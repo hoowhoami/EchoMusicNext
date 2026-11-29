@@ -408,6 +408,7 @@ Window {
                     width: parent.width
                     height: 64
                     EchoUiRow {
+                        id: controlsRow
                         partRole: "layout.miniplayer"
                         partKey: "row2"
                         anchors.fill: parent
@@ -457,6 +458,8 @@ Window {
                             onClicked: window.service.setPanel(window.service.panel === "lyric" ? "" : "lyric")
                         }
                         Item {
+                            id: metadataArea
+                            objectName: "miniPlayerMetadataArea"
                             Layout.fillWidth: true
                             Layout.minimumWidth: 0
                             Layout.preferredHeight: 44
@@ -616,13 +619,14 @@ Window {
                     }
                     PlaybackProgress {
                         objectName: "miniPlayerProgress"
-                        x: 91
+                        x: window.playback.live ? controlsRow.x + metadataArea.x : 91
                         y: parent.height - height - 5
-                        width: parent.width - x - 16
+                        width: window.playback.live ? metadataArea.width : parent.width - x - 16
                         height: 16
                         playback: window.playback
                         compact: true
                         edgeToEdge: true
+                        liveAlignLeft: true
                         colors: window.miniColors
                     }
                 }

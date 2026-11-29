@@ -22,6 +22,7 @@ qt_add_qml_module(
     LyricMaterial.cpp
     QML_FILES
     PlaybackProgress.qml
+    PlaybackLiveStatus.qml
     PlaybackControls.qml
     PlaybackPage.qml
     CoverPlayback.qml

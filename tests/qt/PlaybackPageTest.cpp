@@ -37,6 +37,7 @@
 #include <QFontInfo>
 #include <QFontMetricsF>
 #include <QVector4D>
+#include <QVector3D>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QMediaPlayer>
@@ -189,11 +190,39 @@ public:
     {
         playback.m_track.id = "radio-render";
         playback.m_track.localPath = "/render-only-radio.wav";
+        if (playback.m_track.title.isEmpty()) {
+            playback.m_track.title = QStringLiteral("经典音乐广播");
+            playback.m_track.artist = QStringLiteral("听FM网络电台");
+        }
         playback.m_timelineKind = live ? "live" : "finite";
         playback.m_seekable = !live;
         playback.m_loading = false;
         playback.m_startPending = false;
         playback.m_duration = live ? 0 : 60000;
+        emit playback.changed();
+    }
+    static void liveDisplay(PlaybackService &playback, const QString &state)
+    {
+        playback.m_loading = state == "loading";
+        playback.m_playing = state == "playing" || state == "buffering";
+        playback.m_error =
+            state == "error" ? QStringLiteral("Test stream disconnected") : QString();
+        playback.m_progress.reset();
+        if (state == "buffering") {
+            playback.m_progress.observe({{"event", "core-state-change"},
+                                         {"core_state", "buffering"},
+                                         {"track_seq", 1},
+                                         {"event_id", 1},
+                                         {"generation", 1}});
+            playback.m_progress.observe({{"event", "ao-state-change"},
+                                         {"ao_paused", true},
+                                         {"ao_buffering_state", 20},
+                                         {"track_seq", 1},
+                                         {"event_id", 2},
+                                         {"generation", 1}});
+        }
+        playback.publishProgressStatus();
+        playback.syncClock();
         emit playback.changed();
     }
     static void deliver(PlaybackService &playback, const QJsonObject &event)
@@ -300,6 +329,41 @@ QQuickItem *findVisual(QQuickItem *root, const QString &name)
             return item;
     return nullptr;
 }
+QQuickItem *findVisibleVisual(QQuickItem *root, const QString &name)
+{
+    if (root->objectName() == name && root->isVisible())
+        return root;
+    for (auto *child : root->childItems())
+        if (auto *item = findVisibleVisual(child, name))
+            return item;
+    return nullptr;
+}
+// Half-coverage bounds include antialiasing edges at fractional scale; solid
+// foreground-only pixels can give different, misleading centers for small text.
+std::optional<QRect> liveInkBounds(const QImage &image, QQuickItem *item, const QColor &background,
+                                   const QColor &foreground)
+{
+    const qreal ratio = qreal(image.width()) / item->window()->width();
+    const auto box = item->mapRectToScene(item->boundingRect());
+    const auto region =
+        QRectF(box.topLeft() * ratio, box.size() * ratio).toAlignedRect().intersected(image.rect());
+    const QVector3D signal(foreground.red() - background.red(),
+                           foreground.green() - background.green(),
+                           foreground.blue() - background.blue());
+    if (signal.lengthSquared() < 1)
+        return std::nullopt;
+    QRect result;
+    for (int y = region.top(); y <= region.bottom(); ++y)
+        for (int x = region.left(); x <= region.right(); ++x) {
+            const auto pixel = image.pixelColor(x, y);
+            const QVector3D delta(pixel.red() - background.red(),
+                                  pixel.green() - background.green(),
+                                  pixel.blue() - background.blue());
+            if (QVector3D::dotProduct(delta, signal) / signal.lengthSquared() >= .5)
+                result = result.united(QRect(x, y, 1, 1));
+        }
+    return result.isEmpty() ? std::nullopt : std::optional<QRect>(result);
+}
 int lyricItems(QQuickItem *root)
 {
     int result = qobject_cast<LyricLine *>(root) ? 1 : 0;
@@ -377,10 +441,26 @@ void PlaybackPageTest::liveProgressCapabilities_data()
     QTest::addColumn<int>("width");
     QTest::addColumn<bool>("edgeToEdge");
     QTest::addColumn<bool>("dark");
+    QTest::addColumn<qreal>("scale");
+    QTest::addColumn<int>("fontScale");
+    QTest::addColumn<QString>("family");
     for (bool dark : {false, true}) {
-        QTest::newRow(dark ? "playerbar-dark" : "playerbar-light") << 480 << false << dark;
-        QTest::newRow(dark ? "page-dark" : "page-light") << 900 << true << dark;
-        QTest::newRow(dark ? "mini-dark" : "mini-light") << 253 << true << dark;
+        for (qreal scale : {1., 1.25}) {
+            for (int fontScale : {100, 125})
+                for (const auto &family : {QString(), QString("monospace")}) {
+                    const auto tag = QString("%1-%2-font%3-%4")
+                                         .arg(dark ? "dark" : "light")
+                                         .arg(scale)
+                                         .arg(fontScale)
+                                         .arg(family.isEmpty() ? "default" : family);
+                    QTest::newRow(qPrintable("playerbar-" + tag))
+                        << 480 << false << dark << scale << fontScale << family;
+                    QTest::newRow(qPrintable("page-" + tag))
+                        << 900 << true << dark << scale << fontScale << family;
+                    QTest::newRow(qPrintable("mini-" + tag))
+                        << 253 << true << dark << scale << fontScale << family;
+                }
+        }
     }
 }
 void PlaybackPageTest::liveProgressCapabilities()
@@ -388,9 +468,16 @@ void PlaybackPageTest::liveProgressCapabilities()
     QFETCH(int, width);
     QFETCH(bool, edgeToEdge);
     QFETCH(bool, dark);
+    QFETCH(qreal, scale);
+    QFETCH(int, fontScale);
+    QFETCH(QString, family);
     Session session;
     QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
     session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+    session.theme.setMotionEnabled(false);
+    session.theme.setGlobalFontSizeScale(fontScale);
+    if (!family.isEmpty())
+        session.theme.setGlobalFont(family);
     const auto qml = session.directory.filePath("live.qml");
     QFile file(qml);
     QVERIFY(file.open(QIODevice::WriteOnly));
@@ -413,29 +500,269 @@ Window {
     auto *progress = session.item("liveProgress");
     QVERIFY(progress);
     progress->setWidth(width);
+    progress->setScale(scale);
     progress->setProperty("edgeToEdge", edgeToEdge);
     PlaybackServiceTestAccess::inputFacts(session.playback, true);
+    PlaybackServiceTestAccess::position(session.playback, 8000);
     auto *label = session.item("playbackLiveText");
     auto *slider = session.item("playbackSeekSlider");
     QVERIFY(label && slider);
     QTRY_VERIFY(label->isVisible());
-    QCOMPARE(label->property("text").toString(), QStringLiteral("直播"));
+    QCOMPARE(label->property("text").toString(), QStringLiteral("LIVE"));
+    auto *time = session.item("playbackLiveTime");
+    QVERIFY(time);
+    QVERIFY(time->isVisible());
+    QCOMPARE(time->property("text").toString(), QStringLiteral("00:08"));
     QVERIFY(!slider->isVisible());
     QVERIFY(!slider->isEnabled());
-    session.window->update();
-    QTest::qWait(40);
-    const auto frame = session.window->grabWindow();
-    QVERIFY(!frame.isNull());
+    auto *badge = session.item("playbackLiveStatus");
+    auto *dot = session.item("playbackLiveDot");
+    QVERIFY(badge && dot);
+    for (const auto &state : {QString("playing"), QString("loading"), QString("buffering"),
+                              QString("error"), QString("paused")}) {
+        PlaybackServiceTestAccess::liveDisplay(session.playback, state);
+        session.window->update();
+        QTest::qWait(40);
+        const auto frame = session.window->grabWindow();
+        QVERIFY(!frame.isNull());
+        const auto expected = state == "error"                             ? QColor("#ef4444")
+                              : state == "loading" || state == "buffering" ? QColor("#eab308")
+                                                                           : QColor("#22c55e");
+        QCOMPARE(dot->property("color").value<QColor>(), expected);
+        // Actual dot pixels prove the status is painted, including alpha in paused state.
+        const auto center = dot->mapToScene({dot->width() / 2, dot->height() / 2}) *
+                            (qreal(frame.width()) / session.window->width());
+        const auto actual = frame.pixelColor(qRound(center.x()), qRound(center.y()));
+        if (state != "paused") {
+            QVERIFY(qAbs(actual.red() - expected.red()) < 3);
+            QVERIFY(qAbs(actual.green() - expected.green()) < 3);
+            QVERIFY(qAbs(actual.blue() - expected.blue()) < 3);
+        } else {
+            QCOMPARE(dot->opacity(), .35);
+            QCOMPARE(label->opacity(), .45);
+            QVERIFY(actual != expected);
+        }
+        const auto group = findVisual(badge, "playbackLiveContent");
+        QVERIFY(group);
+        const auto midpoint = group->mapToScene({group->width() / 2, group->height() / 2});
+        const auto progressMid =
+            progress->mapToScene({progress->width() / 2, progress->height() / 2});
+        QVERIFY(qAbs(midpoint.x() - progressMid.x()) < 1);
+        if (state == "playing") {
+            const auto background = frame.pixelColor(0, 0);
+            const auto timeInk =
+                liveInkBounds(frame, time, background, time->property("color").value<QColor>());
+            const auto liveInk = liveInkBounds(frame, label, background, expected);
+            const auto dotInk = liveInkBounds(frame, dot, background, expected);
+            QVERIFY(timeInk && liveInk && dotInk);
+            const auto centerY = [](const QRect &box) {
+                return (box.top() + box.bottom() + 1) / 2.;
+            };
+            const auto low = std::min({centerY(*timeInk), centerY(*liveInk), centerY(*dotInk)});
+            const auto high = std::max({centerY(*timeInk), centerY(*liveInk), centerY(*dotInk)});
+            QVERIFY2(high - low <= 1.,
+                     qPrintable(QString("Painted centers time=%1 LIVE=%2 dot=%3 (device pixels)")
+                                    .arg(centerY(*timeInk))
+                                    .arg(centerY(*liveInk))
+                                    .arg(centerY(*dotInk))));
+        }
+        if (const auto directory = qEnvironmentVariable("ECHO_HLS_UI_ARTIFACTS");
+            !directory.isEmpty()) {
+            QDir().mkpath(directory);
+            QVERIFY(frame.save(directory + "/" + QString::fromLatin1(QTest::currentDataTag()) +
+                               "-" + state + ".png"));
+        }
+    }
+    QPointer<QQuickItem> retired = badge;
+    PlaybackServiceTestAccess::liveDisplay(session.playback, "paused");
+    PlaybackServiceTestAccess::inputFacts(session.playback, false);
+    QTRY_VERIFY(retired.isNull());
+    QVERIFY(slider->isVisible());
+    QVERIFY(slider->isEnabled());
+}
+
+void PlaybackPageTest::liveStatusProductionSurfaces_data()
+{
+    QTest::addColumn<QString>("surface");
+    QTest::addColumn<qreal>("scale");
+    QTest::addColumn<bool>("dark");
+    for (const auto &surface : {QString("playerbar"), QString("page"), QString("mini")})
+        for (qreal scale : {1., 1.25})
+            for (bool dark : {false, true})
+                QTest::newRow(
+                    qPrintable(surface + QString::number(scale) + (dark ? "-dark" : "-light")))
+                    << surface << scale << dark;
+}
+void PlaybackPageTest::liveStatusProductionSurfaces()
+{
+    QFETCH(QString, surface);
+    QFETCH(qreal, scale);
+    QFETCH(bool, dark);
+    Session session;
+    session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+    FloatingPlayerController floating(session.settings, false);
+    const auto retireBeforeFloating = qScopeGuard([&] { session.root.reset(); });
+    QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
+    // Prevent asynchronous engine setup from overwriting render-only facts.
+    QObject::disconnect(PlaybackServiceTestAccess::engine(session.playback),
+                        &AudioEngine::eventReceived, &session.playback, nullptr);
+    session.theme.setMotionEnabled(false);
+    if (surface == "mini") {
+        session.theme.attachToEngine(session.engine);
+        floating.setMiniScale(scale);
+        floating.showMini();
+        QQmlComponent component(&session.engine,
+                                QUrl("qrc:/qt/qml/EchoMusic/Shell/MiniPlayerWindow.qml"));
+        session.root.reset(component.createWithInitialProperties(
+            {{"service", QVariant::fromValue(&floating)},
+             {"playback", QVariant::fromValue(&session.playback)}}));
+        QVERIFY2(session.root, qPrintable(component.errorString()));
+        session.window = qobject_cast<QQuickWindow *>(session.root.data());
+        QVERIFY(session.window && Test::prepareNativeInput(session.window));
+    } else if (surface == "page") {
+        QVERIFY(session.create());
+        session.root->setProperty("surfaceScale", scale);
+        QTRY_VERIFY(session.page()->property("opened").toBool());
+    } else {
+        const auto qml = session.directory.filePath("bar.qml");
+        QFile file(qml);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"(
+import QtQuick
+import EchoMusic.Playback
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window {
+    id: window
+    required property PlaybackService playback
+    required property ShellController controller
+    required property RouteController router
+    property real surfaceScale: 1
+    visible: true; width: 1500; height: 130
+    color: Theme.colors.card
+    PlayerBar {
+        width: parent.width / window.surfaceScale; height: implicitHeight
+        scale: window.surfaceScale; transformOrigin: Item.TopLeft
+        controller: window.controller; router: window.router
+        uiScale: window.surfaceScale
+    }
+})");
+        file.close();
+        QVERIFY(session.create(false, QUrl::fromLocalFile(qml).toString()));
+        session.root->setProperty("surfaceScale", scale);
+    }
+    PlaybackServiceTestAccess::inputFacts(session.playback, true);
+    PlaybackServiceTestAccess::position(session.playback, 32000);
+    PlaybackServiceTestAccess::liveDisplay(session.playback, "playing");
+    QQuickItem *badge = nullptr;
+    QTRY_VERIFY((badge = findVisibleVisual(session.window->contentItem(), "playbackLiveStatus")));
+    auto *dot = findVisual(badge, "playbackLiveDot");
+    auto *pulse = findVisual(badge, "playbackLivePulseOwner");
+    QVERIFY(dot && pulse);
+    auto *liveTime = findVisual(badge, "playbackLiveTime");
+    QVERIFY(liveTime && liveTime->isVisible());
+    QCOMPARE(liveTime->property("text").toString(), QStringLiteral("00:32"));
+    if (surface == "mini") {
+        // Live swaps the width of the production progress row. Inspect after
+        // a rendered polish, rather than halfway through the binding update.
+        QTest::qWait(60);
+        QVERIFY(!session.window->grabWindow().isNull());
+        auto *metadata = session.item("miniPlayerMetadataArea");
+        auto *progress = session.item("miniPlayerProgress");
+        auto *artist = session.item("miniPlayerArtist");
+        QVERIFY(metadata && progress && artist);
+        const auto metadataBox = metadata->mapRectToScene(metadata->boundingRect());
+        const auto badgeBox = badge->mapRectToScene(badge->boundingRect());
+        QVERIFY2(qAbs(metadataBox.left() - badgeBox.left()) < 1.,
+                 qPrintable(QString("Mini metadata left=%1, live left=%2")
+                                .arg(metadataBox.left())
+                                .arg(badgeBox.left())));
+        QVERIFY(badgeBox.left() >= metadataBox.left() - 1);
+        QVERIFY(badgeBox.right() <= metadataBox.right() + 1);
+        const auto liveY = progress->mapToScene({0, 0}).y();
+        QVERIFY(liveY > artist->mapToScene({0, 0}).y());
+        // Expanding the Mini must keep the same row and alignment; no duplicate
+        // status instance appears in the lyrics panel.
+        floating.setPanel("lyric");
+        QTest::qWait(300);
+        QCOMPARE(findVisibleVisual(session.window->contentItem(), "playbackLiveStatus"), badge);
+        floating.setPanel("");
+        QTest::qWait(300);
+    }
+    const auto animationItem = [&] { return pulse->property("item").value<QObject *>(); };
+    QVERIFY(!animationItem());
+    QCOMPARE(dot->opacity(), 1.);
+    const auto dotFrame = [&] {
+        const auto image = session.window->grabWindow();
+        const auto box = dot->mapRectToScene(dot->boundingRect());
+        const qreal ratio = qreal(image.width()) / session.window->width();
+        return image.copy(QRect(qFloor(box.x() * ratio), qFloor(box.y() * ratio),
+                                qCeil(box.width() * ratio), qCeil(box.height() * ratio)));
+    };
+    QTest::qWait(60);
+    const auto steady = dotFrame();
+    QVERIFY(!steady.isNull());
+    session.theme.setMotionEnabled(true);
+    QTRY_VERIFY(animationItem());
+    QTRY_VERIFY(dot->opacity() < .8);
+    QVERIFY(dotFrame() != steady); // A real intermediate rendered breathing frame.
+    QPointer<QObject> retiredPulse = animationItem();
+    PlaybackServiceTestAccess::liveDisplay(session.playback, "paused");
+    QTRY_VERIFY(retiredPulse.isNull());
+    QVERIFY(!animationItem());
+    QCOMPARE(dot->opacity(), .35);
+    PlaybackServiceTestAccess::liveDisplay(session.playback, "buffering");
+    QTRY_VERIFY(animationItem());
+    QTRY_VERIFY(dot->opacity() < .6);
+    QCOMPARE(dot->property("color").value<QColor>(), QColor("#eab308"));
+    retiredPulse = animationItem();
+    PlaybackServiceTestAccess::liveDisplay(session.playback, "error");
+    QTRY_VERIFY(retiredPulse.isNull());
+    QCOMPARE(dot->opacity(), 1.);
+    QCOMPARE(badge->property("statusText").toString(), QStringLiteral("播放异常"));
+    PlaybackServiceTestAccess::liveDisplay(session.playback, "playing");
+    QTRY_VERIFY(animationItem());
+    retiredPulse = animationItem();
+    session.theme.setMotionEnabled(false);
+    QTRY_VERIFY(retiredPulse.isNull());
+    QCOMPARE(dot->opacity(), 1.);
+    session.theme.setMotionEnabled(true);
+    QTRY_VERIFY(animationItem());
+    retiredPulse = animationItem();
+    // Retire via ancestor visibility, then window minimize and hide separately.
+    auto *group = badge->parentItem();
+    QVERIFY(group);
+    group->setVisible(false);
+    QTRY_VERIFY(retiredPulse.isNull());
+    group->setVisible(true);
+    QTRY_VERIFY(animationItem());
+    retiredPulse = animationItem();
+    session.window->setVisibility(QWindow::Minimized);
+    QTRY_VERIFY(retiredPulse.isNull());
+    session.window->setVisibility(QWindow::Windowed);
+    QTRY_VERIFY(animationItem());
+    retiredPulse = animationItem();
+    session.window->hide();
+    QTRY_VERIFY(retiredPulse.isNull());
+    session.window->show();
+    QTRY_VERIFY(animationItem());
     if (const auto directory = qEnvironmentVariable("ECHO_HLS_UI_ARTIFACTS");
         !directory.isEmpty()) {
         QDir().mkpath(directory);
-        QVERIFY(
-            frame.save(directory + "/" + QString::fromLatin1(QTest::currentDataTag()) + ".png"));
+        session.theme.setMotionEnabled(false);
+        QTest::qWait(50);
+        QVERIFY(session.window->grabWindow().save(directory + "/production-" + surface +
+                                                  QString::number(scale) +
+                                                  (dark ? "-dark" : "-light") + ".png"));
     }
+    QPointer<QQuickItem> retiredBadge = badge;
+    PlaybackServiceTestAccess::liveDisplay(session.playback, "paused");
     PlaybackServiceTestAccess::inputFacts(session.playback, false);
-    QTRY_VERIFY(!label->isVisible());
-    QVERIFY(slider->isVisible());
-    QVERIFY(slider->isEnabled());
+    QTRY_VERIFY(retiredBadge.isNull());
+    auto *slider = findVisibleVisual(session.window->contentItem(), "playbackSeekSlider");
+    QVERIFY(slider && slider->isVisible() && slider->isEnabled());
+    if (surface == "mini")
+        QCOMPARE(session.item("miniPlayerProgress")->x(), 91.);
 }
 
 void PlaybackPageTest::progressReleaseWaitsForSeekConfirmation_data()

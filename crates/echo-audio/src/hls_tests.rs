@@ -251,3 +251,203 @@ fn ordinary_mp3_and_aac_keep_the_existing_http_decoder_path() {
         flag.store(true, Ordering::Release);
     }
 }
+
+// FFmpeg's callback is process-global. Keep this regression in its own child,
+// so recording its logs cannot replace another player's diagnostics.
+#[test]
+fn custom_http_and_https_hls_skip_native_protocol_probe_without_hiding_warnings() {
+    const CHILD: &str = "ECHO_HLS_PROTOCOL_LOG_CHILD";
+    if std::env::var_os(CHILD).is_none() {
+        let output = std::process::Command::new(std::env::current_exe().unwrap())
+            .args(["--exact", "hls_tests::custom_http_and_https_hls_skip_native_protocol_probe_without_hiding_warnings", "--nocapture"])
+            .env(CHILD, "1")
+            .output()
+            .unwrap();
+        assert!(
+            output.status.success(),
+            "{}\n{}",
+            String::from_utf8_lossy(&output.stdout),
+            String::from_utf8_lossy(&output.stderr)
+        );
+        return;
+    }
+    use ffmpeg_audio::{
+        AudioReader, PacketCacheOptions,
+        decode::resource::{OpenedResource, ResourceOpener},
+        sys,
+    };
+    use std::{ffi::CStr, io::Cursor};
+
+    static LOGS: Mutex<Vec<String>> = Mutex::new(Vec::new());
+    unsafe extern "C" fn record(
+        context: *mut std::ffi::c_void,
+        level: i32,
+        format: *const std::ffi::c_char,
+        args: sys::VaList,
+    ) {
+        if level > sys::AV_LOG_WARNING as i32 {
+            return;
+        }
+        let mut text = [0_u8; 2048];
+        let mut prefix = 1;
+        unsafe {
+            sys::av_log_format_line2(
+                context,
+                level,
+                format,
+                args,
+                text.as_mut_ptr().cast(),
+                text.len() as i32,
+                &raw mut prefix,
+            );
+        }
+        if let Ok(mut logs) = LOGS.lock() {
+            if logs.len() < 128 {
+                logs.push(
+                    unsafe { CStr::from_ptr(text.as_ptr().cast()) }
+                        .to_string_lossy()
+                        .into_owned(),
+                );
+            }
+        }
+    }
+    struct RestoreLog;
+    impl Drop for RestoreLog {
+        fn drop(&mut self) {
+            unsafe {
+                sys::av_log_set_callback(Some(sys::av_log_default_callback));
+            }
+        }
+    }
+    struct Fixtures {
+        origin: String,
+        live: bool,
+        broken: bool,
+        seen: Mutex<Vec<String>>,
+    }
+    impl ResourceOpener for Fixtures {
+        fn timeout(&self) -> Duration {
+            Duration::from_millis(500)
+        }
+        fn open(&self, url: &str, _: u64, _: Option<u64>) -> ffmpeg_audio::Result<OpenedResource> {
+            self.seen.lock().unwrap().push(url.into());
+            let path = url
+                .strip_prefix(&format!("{}/radio/", self.origin))
+                .ok_or_else(|| {
+                    ffmpeg_audio::AudioError::InvalidParameter("Unexpected fixture URL".into())
+                })?;
+            let root =
+                PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/fixtures/audio/hls");
+            let bytes = if path == "master.m3u8" {
+                b"#EXTM3U\n#EXT-X-STREAM-INF:BANDWIDTH=40000,CODECS=\"mp4a.40.2\"\nlive.m3u8\n"
+                    .to_vec()
+            } else if path == "live.m3u8" {
+                let mut manifest = if self.broken {
+                    "#EXTM3U\n#EXT-X-TARGETDURATION:1\n#EXTINF:1,\nmissing.ts\n#EXT-X-ENDLIST\n"
+                        .to_string()
+                } else {
+                    std::fs::read_to_string(root.join("vod.m3u8"))?
+                        .replace("\ns0.ts\n", &format!("\n{}/radio/s0.ts\n", self.origin))
+                };
+                if self.live {
+                    manifest = manifest.replace("#EXT-X-ENDLIST\n", "");
+                }
+                manifest.into_bytes()
+            } else {
+                std::fs::read(root.join(path))?
+            };
+            Ok(OpenedResource {
+                source: Box::new(Cursor::new(bytes)),
+                effective_url: url.into(),
+                is_playlist: path.ends_with(".m3u8"),
+            })
+        }
+    }
+    ffmpeg_audio::log::init_ffmpeg_logging();
+    unsafe {
+        sys::av_log_set_callback(Some(record));
+    }
+    let _restore = RestoreLog;
+    for scheme in ["http", "https"] {
+        for live in [false, true] {
+            let opener = Arc::new(Fixtures {
+                origin: format!("{scheme}://radio.invalid"),
+                live,
+                broken: false,
+                seen: Mutex::new(Vec::new()),
+            });
+            let flag = Arc::new(AtomicBool::new(false));
+            let mut reader = AudioReader::new_resource(
+                opener.clone(),
+                &format!("{}/radio/master.m3u8", opener.origin),
+                None,
+                PacketCacheOptions::default(),
+                flag.clone(),
+            )
+            .unwrap();
+            assert_eq!(reader.is_live(), live);
+            let mut frames = 0;
+            while frames < 48_000 {
+                let frame = reader.receive_frame().unwrap().expect("HLS fixture PCM");
+                frames += frame.samples();
+            }
+            flag.store(true, Ordering::Release);
+            drop(reader);
+            let seen = opener.seen.lock().unwrap();
+            assert!(
+                seen.iter().any(|url| url.ends_with("live.m3u8")),
+                "{seen:?}"
+            );
+            assert!(seen.iter().any(|url| url.ends_with(".ts")), "{seen:?}");
+            assert!(
+                seen.iter()
+                    .all(|url| url.starts_with(&format!("{scheme}://"))),
+                "{seen:?}"
+            );
+        }
+    }
+    assert!(
+        !LOGS
+            .lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("https or dtls protocol not found")),
+        "{:?}",
+        *LOGS.lock().unwrap()
+    );
+
+    let broken = Arc::new(Fixtures {
+        origin: "https://radio.invalid".into(),
+        live: false,
+        broken: true,
+        seen: Mutex::new(Vec::new()),
+    });
+    assert!(
+        AudioReader::new_resource(
+            broken,
+            "https://radio.invalid/radio/live.m3u8",
+            None,
+            PacketCacheOptions::default(),
+            Arc::new(AtomicBool::new(false))
+        )
+        .is_err()
+    );
+    assert!(
+        LOGS.lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("custom media IO failed")),
+        "Real IO failures must remain diagnostic"
+    );
+    // Native inputs still use the native registry and retain its real warning.
+    unsafe {
+        assert!(sys::avio_find_protocol_name(c"https://native.invalid/audio".as_ptr()).is_null());
+    }
+    assert!(
+        LOGS.lock()
+            .unwrap()
+            .iter()
+            .any(|line| line.contains("https or dtls protocol not found")),
+        "Do not silence the FFmpeg logger globally"
+    );
+}

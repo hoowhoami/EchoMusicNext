@@ -33,6 +33,9 @@ This directory vendors `ffmpeg-audio` as ordinary source files, not as a Git sub
 - HLS custom resource IO uses a caller-owned opener/session, effective-URL AVOptions,
   cancellation and read deadlines. The pinned FFmpeg HLS patch publishes timeline
   facts and permits HTTP(S) with custom IO while FFmpeg networking stays disabled.
+  Recognize plain HTTP(S) before the native protocol query in custom-IO HLS:
+  that query otherwise emits a misleading missing-TLS warning. Wrapped and
+  non-custom inputs retain upstream probing; real IO/FFmpeg warnings stay enabled.
   `scripts/enable_hls_bundle.py` deterministically adds the configure-verified HLS
   source/component delta to all existing configurations without changing platform
   flags. The upstream bundle workflow applies `scripts/hls-custom-io.patch` too.

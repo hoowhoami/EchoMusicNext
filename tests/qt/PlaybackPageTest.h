@@ -17,6 +17,8 @@ class PlaybackPageTest : public QObject
 private slots:
     void liveProgressCapabilities_data();
     void liveProgressCapabilities();
+    void liveStatusProductionSurfaces_data();
+    void liveStatusProductionSurfaces();
     void simpleSkinPreferencesLayoutAndLifecycle();
     void progressReleaseWaitsForSeekConfirmation_data();
     void progressReleaseWaitsForSeekConfirmation();

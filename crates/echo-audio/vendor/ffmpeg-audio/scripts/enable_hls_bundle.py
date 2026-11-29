@@ -18,16 +18,20 @@ vendor = root / "crates/ffmpeg_audio_sys/vendor"
 source = args.source
 hls = (source / "libavformat/hls.c").read_text()
 original = hls
-# With custom IO, HTTP is implemented by the caller, not FFmpeg's disabled
-# protocol registry. Keep upstream's protocol restrictions for other inputs.
+# With custom IO, recognize plain HTTP(S) before querying the disabled native
+# registry: avio_find_protocol_name itself warns for unavailable TLS protocols.
+# Wrapped/non-HTTP URLs retain upstream probing and protocol restrictions.
+needle = '    if (av_strstart(url, "crypto", NULL)) {'
+assert hls.count(needle) == 1
 hls = hls.replace(
-    "    if (!proto_name)\n        return AVERROR_INVALIDDATA;",
-    """    if (!proto_name && (s->flags & AVFMT_FLAG_CUSTOM_IO)) {
-        if (av_strstart(url, "https:", NULL)) proto_name = "https";
-        else if (av_strstart(url, "http:", NULL)) proto_name = "http";
-    }
-    if (!proto_name)
-        return AVERROR_INVALIDDATA;""",
+    needle,
+    """    // The caller owns HTTP(S) for custom IO, including TLS. Do not query
+    // native protocols first: that query emits an inapplicable TLS warning.
+    if ((s->flags & AVFMT_FLAG_CUSTOM_IO) && av_strstart(url, "https:", NULL))
+        proto_name = "https";
+    else if ((s->flags & AVFMT_FLAG_CUSTOM_IO) && av_strstart(url, "http:", NULL))
+        proto_name = "http";
+    else if (av_strstart(url, "crypto", NULL)) {""",
     1,
 )
 # Publish a library-owned fact, including EVENT playlists. No private HLS

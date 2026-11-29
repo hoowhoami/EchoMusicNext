@@ -15,6 +15,7 @@ RowLayout {
     property bool compact: true
     property ThemeColors colors: Theme.colors
     property bool edgeToEdge: false
+    property bool liveAlignLeft: false
     readonly property bool live: playback !== null && playback.live
     implicitHeight: compact ? 16 : 24
     spacing: 12
@@ -31,14 +32,23 @@ RowLayout {
         Layout.preferredWidth: root.compact ? 36 : 46
         horizontalAlignment: Text.AlignRight
     }
-    Label {
-        objectName: "playbackLiveText"
+    Item {
+        objectName: "playbackLiveGroup"
         visible: root.live
-        text: qsTr("直播")
-        color: root.colors.secondaryText
-        font: Theme.font(root.compact ? 10 : 12, Theme.mediumWeight)
         Layout.fillWidth: true
-        horizontalAlignment: Text.AlignHCenter
+        implicitHeight: liveIndicator.implicitHeight
+        Loader {
+            id: liveIndicator
+            anchors.verticalCenter: parent.verticalCenter
+            x: root.liveAlignLeft ? 0 : (parent.width - width) / 2
+            active: root.live
+            sourceComponent: PlaybackLiveStatus {
+                playback: root.playback
+                elapsedText: root.time(root.playback ? root.playback.positionMs : 0)
+                compact: root.compact
+                colors: root.colors
+            }
+        }
     }
     EchoSlider {
         id: slider
