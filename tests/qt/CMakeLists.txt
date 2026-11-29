@@ -2714,8 +2714,9 @@ add_test(
     NAME plugin-runtime-websocket-client
     COMMAND
         echo-plugin-runtime-test outboundWebSocketDuplexAndClose
-        outboundWebSocketErrorsAuthorizationAndLimits outboundWebSocketTls
-        outboundWebSocketLifecycle outboundWebSocketHostProxy
+        outboundWebSocketErrorsAuthorizationAndLimits outboundWebSocketConfiguredLimits
+        localWebSocketConfiguredLimits outboundWebSocketTls outboundWebSocketLifecycle
+        outboundWebSocketHostProxy
 )
 set_tests_properties(
     plugin-runtime-websocket-client

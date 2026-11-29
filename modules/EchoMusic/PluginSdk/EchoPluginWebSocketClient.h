@@ -1,5 +1,6 @@
 #pragma once
 #include "EchoPluginOperation.h"
+#include "PluginWebSocketLimits_p.h"
 #include <QHash>
 #include <QPointer>
 #include <QThread>
@@ -23,7 +24,7 @@ class EchoPluginWebSocketConnection final : public QObject
     Q_PROPERTY(QString closeReason READ closeReason NOTIFY changed)
 public:
     EchoPluginWebSocketConnection(EchoPluginWebSocketClient &, QString id, QString url,
-                                  QString protocol);
+                                  QString protocol, PluginWebSocketLimits limits);
     QString id() const
     {
         return m_id;
@@ -63,6 +64,8 @@ private:
     friend class EchoPluginWebSocketClient;
     QPointer<EchoPluginWebSocketClient> m_owner;
     QString m_id, m_url, m_protocol, m_closeReason;
+    PluginWebSocketLimits m_limits;
+    qint64 m_queuedBytes = 0;
     int m_state = 1, m_closeCode = 0;
 };
 
@@ -101,7 +104,6 @@ private:
     PluginWebSocketClientWorker *m_worker;
     QHash<QString, QPointer<EchoPluginOperation>> m_pending;
     QHash<QString, QPointer<EchoPluginWebSocketConnection>> m_connections;
-    qint64 m_queuedBytes = 0;
     bool m_started = false, m_stopping = false, m_drained = false;
 };
 } // namespace EchoMusic

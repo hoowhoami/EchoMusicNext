@@ -138,7 +138,7 @@ HLS 音频源沿用同一音源解析器返回 HTTP(S) 清单 URL，由宿主负
 
 `ctx.windows.list/get/show` 管理 manifest 中声明的 QML 窗口，窗口组件接收 `plugin: EchoPluginContext` 与 `window: EchoPluginWindow`。插件管理卡片提供窗口入口，隐藏或关闭销毁组件和展示作用域；支持几何、置顶声明、输入穿透、前置及系统/指针拖动缩放。Wayland 对绝对定位的限制通过错误与能力状态反馈。
 
-`ctx.net.webSocket.connect(url, options?)` 主动建立 `ws://` / `wss://` 长连接，声明独立的 `webSocket` capability 与 `net.webSocket.client` feature，经用户授权后使用；不需要本地监听权限。结果为 `EchoPluginWebSocketConnection`，提供 `sendText/sendBytes/ping/close`、`message/error/closed/pong`，以及 `readyState/closeCode/closeReason/protocol`。TLS 始终校验证书及主机名，远端连接沿用宿主代理路由（回环目标保留Qt socket原生直连例外）；握手失败、TLS失败与超时分别为 NetworkError/TlsError/Timeout。取消、撤权、换账号及scope退休同步撤销句柄、取消握手并排空后台连接，丢弃旧实例消息。每scope最多16连接、单消息1MiB，异步收发有界；发送成功仅表示交给传输缓冲。选项、额度和用法见作者仓库 `docs/windows-network.md`。现有 `net.webSocket` feature 和 `ctx.webServer.onConnection` 继续表示入站连接。
+`ctx.net.webSocket.connect(url, options?)` 主动建立 `ws://` / `wss://` 长连接，声明独立的 `webSocket` capability 与 `net.webSocket.client` feature，经用户授权后使用；不需要本地监听权限。结果为 `EchoPluginWebSocketConnection`，提供 `sendText/sendBytes/ping/close`、`message/error/closed/pong`，以及 `readyState/closeCode/closeReason/protocol`。TLS 始终校验证书及主机名，远端连接沿用宿主代理路由（回环目标保留Qt socket原生直连例外）；握手失败、TLS失败与超时分别为 NetworkError/TlsError/Timeout。取消、撤权、换账号及scope退休同步撤销句柄、取消握手并排空后台连接，丢弃旧实例消息。每scope最多16连接；`maxMessageBytes`与`maxBufferedBytes`按连接显式配置消息及各阶段累计载荷字节，默认分别为1MiB与max(4MiB, maxMessageBytes)，不加额外业务封顶、不按声明预分配。配置须为正安全整数、缓冲至少容纳一条消息，并满足Qt原生可表示范围。文本按UTF-8字节计量，异步收发继续有界；发送成功仅表示交给传输缓冲。选项、额度和用法见作者仓库 `docs/windows-network.md`。现有 `net.webSocket` feature 和 `ctx.webServer.onConnection` 继续表示入站连接。
 
 `ctx.net.tcp.connect` 返回类型化连接，提供可取消的二进制 `read/write/end` 和 `close`；end 排空写入并发送 FIN，保留读取。TCP 直接连接，不套用 HTTP 代理或 TLS。
 

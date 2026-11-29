@@ -136,6 +136,7 @@ private slots:
     void resourceAuthorizationDoesNotConsumeActivationDeadline();
     void outboundWebSocketDuplexAndClose();
     void outboundWebSocketErrorsAuthorizationAndLimits();
+    void outboundWebSocketConfiguredLimits();
     void outboundWebSocketTls();
     void outboundWebSocketLifecycle();
     void outboundWebSocketHostProxy_data();
@@ -144,6 +145,7 @@ private slots:
     void tcpHalfCloseReceivesResponseAfterFin();
     void localHttpRealRequestsChunkingAndErrors();
     void localWebSocketUpgradeBinaryPingAndLimits();
+    void localWebSocketConfiguredLimits();
     void resourceAccountAndDisableDrainRealTransports();
     void ecosystemTasksActionsRetentionAndAccountLifetime();
     void marketplaceUpdateTasksFilterDismissAndReplace();

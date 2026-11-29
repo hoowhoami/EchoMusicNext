@@ -613,6 +613,68 @@ void PluginRuntimeTest::localWebSocketUpgradeBinaryPingAndLimits()
     QTRY_COMPARE(live.state(), QAbstractSocket::UnconnectedState);
     QTRY_VERIFY(!scope->webServer()->status().value("running").toBool());
 }
+void PluginRuntimeTest::localWebSocketConfiguredLimits()
+{
+    Host host;
+    auto *scope = resources(host, R"(
+        c.webServer.onConnection('large', function(s) {
+            s.message.connect(function(data, binary) {
+                if (binary) s.sendBytes(data); else s.sendText(data);
+            });
+        });
+    )");
+    QVERIFY(scope);
+    auto *api = scope->webServer();
+    auto *invalid = api->listen({{"maxMessageBytes", 1024}, {"maxBufferedBytes", 1023}});
+    auto invalidRoot = host.engine.newQObject(invalid);
+    QCOMPARE(invalid->errorCode(), "InvalidArgument");
+    constexpr int limit = 9 * 1024 * 1024;
+    auto *listen = api->listen({{"maxMessageBytes", limit}, {"maxBufferedBytes", qint64(1) << 40}});
+    auto listenRoot = host.engine.newQObject(listen);
+    QTRY_COMPARE(listen->state(), EchoPluginOperation::Succeeded);
+    const auto origin = listen->result().toMap().value("origin").toString();
+    QWebSocket peer;
+    peer.open(QUrl(QString(origin).replace("http:", "ws:") + "/"));
+    QTRY_COMPARE(peer.state(), QAbstractSocket::ConnectedState);
+    EchoPluginWebSocket *socket = nullptr;
+    QTRY_VERIFY(([&] {
+        const auto sockets = api->findChildren<EchoPluginWebSocket *>();
+        if (sockets.isEmpty())
+            return false;
+        socket = sockets.first();
+        return socket->readyState() == 1;
+    })());
+    QSignalSpy text(&peer, &QWebSocket::textMessageReceived);
+    const QString fullText(limit, 'x');
+    peer.sendTextMessage(fullText);
+    QTRY_COMPARE(text.size(), 1);
+    QCOMPARE(text.last()[0].toString(), fullText);
+    QSignalSpy binary(&peer, &QWebSocket::binaryMessageReceived);
+    const QByteArray fullBinary(limit, 'b');
+    peer.sendBinaryMessage(fullBinary);
+    QTRY_COMPARE(binary.size(), 1);
+    QCOMPARE(binary.last()[0].toByteArray(), fullBinary);
+    auto *over = socket->sendBytes(fullBinary + 'b');
+    auto overRoot = host.engine.newQObject(over);
+    QCOMPARE(over->errorCode(), "InvalidArgument");
+    peer.sendBinaryMessage(fullBinary + 'b');
+    QTRY_COMPARE(peer.state(), QAbstractSocket::UnconnectedState);
+    QCOMPARE(peer.closeCode(), QWebSocketProtocol::CloseCodeTooMuchData);
+    auto *close = api->close();
+    auto closeRoot = host.engine.newQObject(close);
+    QTRY_COMPARE(close->state(), EchoPluginOperation::Succeeded);
+    // A new listener applies its new limit rather than retaining the old one.
+    auto *again = api->listen({{"maxMessageBytes", 64}, {"maxBufferedBytes", 64}});
+    auto againRoot = host.engine.newQObject(again);
+    QTRY_COMPARE(again->state(), EchoPluginOperation::Succeeded);
+    QWebSocket small;
+    small.open(QUrl(
+        QString(again->result().toMap().value("origin").toString()).replace("http:", "ws:") + "/"));
+    QTRY_COMPARE(small.state(), QAbstractSocket::ConnectedState);
+    small.sendTextMessage(QString(65, 'x'));
+    QTRY_COMPARE(small.state(), QAbstractSocket::UnconnectedState);
+}
+
 void PluginRuntimeTest::resourceAccountAndDisableDrainRealTransports()
 {
     Host host;

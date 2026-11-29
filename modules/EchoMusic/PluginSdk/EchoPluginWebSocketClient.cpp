@@ -21,8 +21,6 @@ namespace EchoMusic
 {
 namespace
 {
-constexpr qint64 messageLimit = 1024 * 1024;
-constexpr qint64 bufferLimit = 4 * messageLimit;
 struct DeliveryBudget
 {
     std::atomic<qint64> bytes{0};
@@ -42,6 +40,8 @@ public:
         QWebSocket *socket;
         QTimer *timer;
         QString opening;
+        PluginWebSocketLimits limits;
+        std::shared_ptr<DeliveryBudget> delivery;
     };
     explicit PluginWebSocketClientWorker(EchoPluginWebSocketClient &owner) : owner(owner) {}
     void result(const QString &op, QVariant value = {}, QString code = {}, QString message = {})
@@ -73,21 +73,26 @@ public:
                  bool binary = false)
     {
         // Bound the worker -> GUI event backlog even if a plugin stalls the JS engine.
-        if (budget->events.load() >= 128 || budget->bytes.load() + size > 8 * messageLimit) {
+        const auto c = connections.constFind(id);
+        if (c == connections.cend())
+            return;
+        auto delivery = c->delivery;
+        if (budget->events.load() >= 128 ||
+            size > c->limits.bufferedBytes - delivery->bytes.load()) {
             finish(id, "Backpressure", "WebSocket receive queue is full");
             return;
         }
         budget->events.fetch_add(1);
-        budget->bytes.fetch_add(size);
-        QMetaObject::invokeMethod(&owner,
-                                  [target = &owner, id, kind, data, binary, size, b = budget] {
-                                      b->events.fetch_sub(1);
-                                      b->bytes.fetch_sub(size);
-                                      target->receive(id, kind, data, binary);
-                                  });
+        delivery->bytes.fetch_add(size);
+        QMetaObject::invokeMethod(
+            &owner, [target = &owner, id, kind, data, binary, size, b = budget, delivery] {
+                b->events.fetch_sub(1);
+                delivery->bytes.fetch_sub(size);
+                target->receive(id, kind, data, binary);
+            });
     }
     void open(const QString &id, const QString &op, const QNetworkRequest &request,
-              const QStringList &protocols, int timeout)
+              const QStringList &protocols, int timeout, PluginWebSocketLimits limits)
     {
         if (connections.size() >= 16) {
             result(op, {}, "QuotaExceeded", "At most 16 outbound WebSocket connections per scope");
@@ -109,13 +114,13 @@ public:
         socket->setSslConfiguration(ssl);
         // Qt's frame decoder may wait for a complete frame before consuming it.
         // A smaller socket buffer would stall otherwise valid large messages.
-        socket->setReadBufferSize(messageLimit + 1024);
-        socket->setMaxAllowedIncomingFrameSize(messageLimit);
-        socket->setMaxAllowedIncomingMessageSize(messageLimit);
+        socket->setReadBufferSize(limits.messageBytes + 1024);
+        socket->setMaxAllowedIncomingFrameSize(quint64(limits.messageBytes));
+        socket->setMaxAllowedIncomingMessageSize(quint64(limits.messageBytes));
         socket->setOutgoingFrameSize(64 * 1024);
         auto *timer = new QTimer(socket);
         timer->setSingleShot(true);
-        connections.insert(id, {socket, timer, op});
+        connections.insert(id, {socket, timer, op, limits, std::make_shared<DeliveryBudget>()});
         QObject::connect(timer, &QTimer::timeout, this,
                          [this, id] { finish(id, "Timeout", "WebSocket operation timed out"); });
         QObject::connect(socket, &QWebSocket::connected, this, [this, id, socket] {
@@ -126,11 +131,14 @@ public:
             result(std::exchange(c.opening, {}),
                    QVariantMap{{"id", id},
                                {"url", socket->requestUrl().toString()},
-                               {"protocol", socket->subprotocol()}});
+                               {"protocol", socket->subprotocol()},
+                               {"maxMessageBytes", c.limits.messageBytes},
+                               {"maxBufferedBytes", c.limits.bufferedBytes}});
         });
-        QObject::connect(
-            socket, &QWebSocket::textMessageReceived, this,
-            [this, id](const QString &text) { deliver(id, "message", text, text.size() * 2); });
+        QObject::connect(socket, &QWebSocket::textMessageReceived, this,
+                         [this, id](const QString &text) {
+                             deliver(id, "message", text, text.toUtf8().size());
+                         });
         QObject::connect(socket, &QWebSocket::binaryMessageReceived, this,
                          [this, id](const QByteArray &bytes) {
                              deliver(id, "message", bytes, bytes.size(), true);
@@ -164,7 +172,7 @@ public:
             result(op, {}, "ConnectionClosed", "WebSocket is not open");
             return;
         }
-        if (c.socket->bytesToWrite() + bytes.size() > bufferLimit) {
+        if (bytes.size() > c.limits.bufferedBytes - c.socket->bytesToWrite()) {
             result(op, {}, "Backpressure", "WebSocket write buffer is full");
             return;
         }
@@ -238,8 +246,14 @@ EchoPluginOperation *EchoPluginWebSocketClient::connect(const QString &input,
         input.size() > 8192)
         return invalid();
     for (auto it = options.begin(); it != options.end(); ++it)
-        if (!QStringList{"headers", "protocols", "connectTimeoutMs"}.contains(it.key()))
+        if (!QStringList{"headers", "protocols", "connectTimeoutMs", "maxMessageBytes",
+                         "maxBufferedBytes"}
+                 .contains(it.key()))
             return invalid();
+    PluginWebSocketLimits limits;
+    QString limitError;
+    if (!limits.read(options, limitError))
+        return m_scope.rejected("InvalidArgument", limitError);
     bool ok;
     const auto timeout = options.value("connectTimeoutMs", 10000).toDouble(&ok);
     if (!ok || !std::isfinite(timeout) || timeout < 1 || timeout > 120000 ||
@@ -285,7 +299,7 @@ EchoPluginOperation *EchoPluginWebSocketClient::connect(const QString &input,
     }
     return m_scope.permissions()->authorize(
         "webSocket", tr("连接 WebSocket 服务 %1").arg(url.host()),
-        [this, request, protocols, timeout](auto *op) {
+        [this, request, protocols, timeout, limits](auto *op) {
             if (m_stopping) {
                 op->cancel();
                 return;
@@ -306,8 +320,8 @@ EchoPluginOperation *EchoPluginWebSocketClient::connect(const QString &input,
                     abort(id);
             });
             QMetaObject::invokeMethod(
-                m_worker, [w = m_worker, id, oid = op->id(), request, protocols, timeout] {
-                    w->open(id, oid, request, protocols, int(timeout));
+                m_worker, [w = m_worker, id, oid = op->id(), request, protocols, timeout, limits] {
+                    w->open(id, oid, request, protocols, int(timeout), limits);
                 });
         });
 }
@@ -324,9 +338,11 @@ void EchoPluginWebSocketClient::result(const QString &id, const QVariant &input,
     QVariant value = input;
     if (input.metaType().id() == QMetaType::QVariantMap) {
         const auto result = input.toMap();
-        auto *socket = new EchoPluginWebSocketConnection(*this, result.value("id").toString(),
-                                                         result.value("url").toString(),
-                                                         result.value("protocol").toString());
+        auto *socket = new EchoPluginWebSocketConnection(
+            *this, result.value("id").toString(), result.value("url").toString(),
+            result.value("protocol").toString(),
+            {result.value("maxMessageBytes").toLongLong(),
+             result.value("maxBufferedBytes").toLongLong()});
         m_connections.insert(socket->id(), socket);
         m_scope.engine().newQObject(socket);
         value = QVariant::fromValue(socket);
@@ -341,20 +357,22 @@ EchoPluginOperation *EchoPluginWebSocketClient::send(const QString &id, const QS
     auto socket = m_connections.value(id);
     if (m_stopping || !socket || socket->readyState() != 1)
         return m_scope.rejected("ConnectionClosed", "WebSocket is not open");
-    if (bytes.size() > (kind == "ping" ? 125 : messageLimit))
+    if (bytes.size() > (kind == "ping" ? 125 : socket->m_limits.messageBytes))
         return m_scope.rejected("InvalidArgument", "WebSocket payload exceeds its byte limit");
-    if (m_pending.size() >= 64 || m_queuedBytes + bytes.size() > 8 * messageLimit)
+    if (m_pending.size() >= 64 ||
+        bytes.size() > socket->m_limits.bufferedBytes - socket->m_queuedBytes)
         return m_scope.rejected("Backpressure", "WebSocket dispatch queue is full");
     auto *op = m_scope.operation();
     if (op->finished())
         return op;
     op->start();
     m_pending.insert(op->id(), op);
-    m_queuedBytes += bytes.size();
+    socket->m_queuedBytes += bytes.size();
     QObject::connect(op, &EchoPluginOperation::completed, this,
-                     [this, id, op, size = bytes.size()] {
+                     [this, id, op, socket, size = bytes.size()] {
                          m_pending.remove(op->id());
-                         m_queuedBytes -= size;
+                         if (socket)
+                             socket->m_queuedBytes -= size;
                          if (op->state() == EchoPluginOperation::Canceled)
                              abort(id);
                      });
@@ -446,9 +464,10 @@ void EchoPluginWebSocketClient::shutdown()
 }
 EchoPluginWebSocketConnection::EchoPluginWebSocketConnection(EchoPluginWebSocketClient &owner,
                                                              QString id, QString url,
-                                                             QString protocol)
+                                                             QString protocol,
+                                                             PluginWebSocketLimits limits)
     : QObject(&owner), m_owner(&owner), m_id(std::move(id)), m_url(std::move(url)),
-      m_protocol(std::move(protocol))
+      m_protocol(std::move(protocol)), m_limits(limits)
 {
 }
 EchoPluginOperation *EchoPluginWebSocketConnection::sendText(const QString &text)
@@ -456,8 +475,9 @@ EchoPluginOperation *EchoPluginWebSocketConnection::sendText(const QString &text
     // Avoid an unbounded UTF-8 temporary before dispatch validation.
     if (!m_owner)
         return nullptr;
-    if (text.size() > messageLimit)
-        return m_owner->m_scope.rejected("InvalidArgument", "WebSocket text exceeds 1 MiB");
+    if (text.size() > m_limits.messageBytes)
+        return m_owner->m_scope.rejected("InvalidArgument",
+                                         "WebSocket text exceeds maxMessageBytes");
     return m_owner->send(m_id, "text", text.toUtf8());
 }
 EchoPluginOperation *EchoPluginWebSocketConnection::sendBytes(const QByteArray &bytes)

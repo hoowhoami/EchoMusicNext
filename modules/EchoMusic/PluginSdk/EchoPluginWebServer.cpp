@@ -60,9 +60,6 @@ EchoPluginOperation *EchoPluginWebServer::listen(const QVariantMap &input)
                  .contains(i.key()))
             return m_scope.rejected("InvalidArgument", "Unknown server option");
     if (!integer(input, "port", 0, 0, 65535) || !integer(input, "maxConnections", 16, 1, 64) ||
-        !integer(input, "maxMessageBytes", 1024 * 1024, 1, 8 * 1024 * 1024) ||
-        !integer(input, "maxBufferedBytes", 4 * input.value("maxMessageBytes", 1024 * 1024).toInt(),
-                 1, 32 * 1024 * 1024) ||
         !QStringList{"127.0.0.1", "localhost"}.contains(
             input.value("host", "127.0.0.1").toString()))
         return m_scope.rejected("InvalidArgument", "Invalid server limits or loopback address");
@@ -79,10 +76,13 @@ EchoPluginOperation *EchoPluginWebServer::listen(const QVariantMap &input)
                         {"allowCrossOrigin", false}};
     for (auto i = input.begin(); i != input.end(); ++i)
         options[i.key()] = i.value();
-    options["maxBufferedBytes"] = input.value(
-        "maxBufferedBytes", qMin(4 * options.value("maxMessageBytes").toInt(), 32 * 1024 * 1024));
-    if (options.value("maxBufferedBytes").toInt() < options.value("maxMessageBytes").toInt())
-        return m_scope.rejected("InvalidArgument", "Buffer must hold at least one message");
+    PluginWebSocketLimits limits;
+    QString limitError;
+    if (!limits.read(input, limitError))
+        return m_scope.rejected("InvalidArgument", limitError);
+    options["maxMessageBytes"] = limits.messageBytes;
+    options["maxBufferedBytes"] = limits.bufferedBytes;
+    m_limits = limits;
     m_listening = true;
     auto *op = m_scope.permissions()->authorize(
         "webServer",
@@ -273,20 +273,24 @@ EchoPluginOperation *EchoPluginWebServer::send(const QString &id, const QString 
         return m_scope.rejected("PermissionDenied", "Server permission is unavailable");
     if (!m_sockets.contains(id) || !m_sockets.value(id) || m_sockets.value(id)->readyState() != 1)
         return m_scope.rejected("ConnectionClosed", "WebSocket is closed");
-    if (bytes.size() > 8 * 1024 * 1024 || (kind == "ping" && bytes.size() > 125))
+    if (bytes.size() > (kind == "ping" ? 125 : m_limits.messageBytes))
         return m_scope.rejected("InvalidArgument", "WebSocket payload too large");
-    if (m_pending.size() >= 64 || m_queuedBytes + bytes.size() > 32 * 1024 * 1024)
+    if (m_pending.size() >= 64 || bytes.size() > m_limits.bufferedBytes - m_queuedBytes.value(id))
         return m_scope.rejected("Backpressure", "WebSocket dispatch queue is full");
     auto *op = m_scope.operation();
     if (op->finished())
         return op;
-    m_payloads[op->id()] = bytes.size();
-    m_queuedBytes += bytes.size();
+    m_queuedBytes[id] += bytes.size();
     op->start([this, id] { closeSocket(id, 1001, "Operation canceled"); });
     m_pending[op->id()] = op;
-    connect(op, &EchoPluginOperation::completed, this, [this, op] {
+    connect(op, &EchoPluginOperation::completed, this, [this, id, op, size = bytes.size()] {
         m_pending.remove(op->id());
-        m_queuedBytes -= m_payloads.take(op->id());
+        auto queued = m_queuedBytes.find(id);
+        if (queued != m_queuedBytes.end()) {
+            *queued -= size;
+            if (*queued == 0)
+                m_queuedBytes.erase(queued);
+        }
     });
     QMetaObject::invokeMethod(m_worker, [w = m_worker, id, oid = op->id(), kind, bytes] {
         w->send(id, oid, kind, bytes);
@@ -373,6 +377,9 @@ EchoPluginWebSocket::EchoPluginWebSocket(EchoPluginWebServer &o, QString id, QVa
 }
 EchoPluginOperation *EchoPluginWebSocket::sendText(const QString &text)
 {
+    if (m_owner && text.size() > m_owner->m_limits.messageBytes)
+        return m_owner->scope().rejected("InvalidArgument",
+                                         "WebSocket text exceeds maxMessageBytes");
     return m_owner ? m_owner->send(m_id, "text", text.toUtf8()) : nullptr;
 }
 EchoPluginOperation *EchoPluginWebSocket::sendBytes(const QByteArray &bytes)

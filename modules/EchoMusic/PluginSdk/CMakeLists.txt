@@ -126,6 +126,8 @@ qt_add_qml_module(
     EchoPluginTcp.cpp
     EchoPluginWebSocketClient.h
     EchoPluginWebSocketClient.cpp
+    PluginWebSocketLimits_p.h
+    PluginWebSocketLimits.cpp
     EchoPluginWebServer.h
     EchoPluginWebServer.cpp
     PluginWebServerWorker_p.h

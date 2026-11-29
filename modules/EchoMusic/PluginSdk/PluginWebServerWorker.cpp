@@ -45,10 +45,11 @@ void PluginWebServerWorker::notify(const QString &id, const QString &kind, const
     const bool message = kind == "message";
     const qint64 bytes =
         message ? (data.value("binary").toBool() ? data.value("data").toByteArray().size()
-                                                 : data.value("data").toString().size() * 2)
+                                                 : data.value("data").toString().toUtf8().size())
                 : 0;
-    if (message && (deliveryCount.value(id) >= 256 ||
-                    deliveryBytes.value(id) + bytes > options.value("maxBufferedBytes").toInt())) {
+    if (message &&
+        (deliveryCount.value(id) >= 256 ||
+         bytes > options.value("maxBufferedBytes").toLongLong() - deliveryBytes.value(id))) {
         closeSocket(id, 1009, "Plugin message queue is full");
         return;
     }
@@ -124,9 +125,10 @@ void PluginWebServerWorker::listen(const QString &operation, const QVariantMap &
             return;
         }
         sockets[id] = s;
-        s->setMaxAllowedIncomingFrameSize(quint64(options.value("maxMessageBytes").toInt()));
-        s->setMaxAllowedIncomingMessageSize(quint64(options.value("maxMessageBytes").toInt()));
-        s->setReadBufferSize(quint64(options.value("maxMessageBytes").toInt()) + 1024);
+        s->setMaxAllowedIncomingFrameSize(quint64(options.value("maxMessageBytes").toLongLong()));
+        s->setMaxAllowedIncomingMessageSize(quint64(options.value("maxMessageBytes").toLongLong()));
+        s->setReadBufferSize(options.value("maxMessageBytes").toLongLong() + 1024);
+        s->setOutgoingFrameSize(64 * 1024);
         connect(s, &QWebSocket::textMessageReceived, this, [this, id](const QString &text) {
             notify(id, "message", {{"data", text}, {"binary", false}});
         });
@@ -545,8 +547,11 @@ void PluginWebServerWorker::send(const QString &id, const QString &op, const QSt
         result(op, {}, "ConnectionClosed", "WebSocket is closed");
         return;
     }
-    if (bytes.size() > options.value("maxMessageBytes").toInt() ||
-        s->bytesToWrite() + bytes.size() > options.value("maxBufferedBytes").toInt()) {
+    if (bytes.size() > (kind == "ping" ? 125 : options.value("maxMessageBytes").toLongLong())) {
+        result(op, {}, "InvalidArgument", "WebSocket payload exceeds maxMessageBytes");
+        return;
+    }
+    if (bytes.size() > options.value("maxBufferedBytes").toLongLong() - s->bytesToWrite()) {
         result(op, {}, "Backpressure", "WebSocket outbound buffer is full");
         return;
     }

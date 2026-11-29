@@ -1,6 +1,7 @@
 #pragma once
 #include "EchoPluginOperation.h"
 #include "EchoPluginRegistration.h"
+#include "PluginWebSocketLimits_p.h"
 #include <QJSValue>
 #include <QPointer>
 #include <QThread>
@@ -88,6 +89,7 @@ signals:
 
 private:
     friend class PluginWebServerWorker;
+    friend class EchoPluginWebSocket;
     void start();
     void stop();
     EchoPluginRegistration *handler(const QString &, const QString &, const QJSValue &);
@@ -104,8 +106,8 @@ private:
     QHash<QString, QJSValue> m_callbacks;
     QHash<QString, QPointer<EchoPluginRegistration>> m_leases;
     QPointer<EchoPluginOperation> m_opening;
-    QHash<QString, qint64> m_payloads;
-    qint64 m_queuedBytes = 0;
+    PluginWebSocketLimits m_limits;
+    QHash<QString, qint64> m_queuedBytes;
     bool m_started = false, m_stopping = false, m_drained = false, m_listening = false;
     quint64 m_revision = 0;
 };

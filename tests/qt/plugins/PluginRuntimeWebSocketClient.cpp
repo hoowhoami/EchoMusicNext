@@ -8,6 +8,8 @@
 #include <QSslSocket>
 #include <QWebSocket>
 #include <QWebSocketServer>
+#include <limits>
+#include <QThread>
 
 namespace
 {
@@ -233,6 +235,117 @@ void PluginRuntimeTest::outboundWebSocketErrorsAuthorizationAndLimits()
     auto refusedRoot = refused.engine.newQObject(refusedOp);
     QTRY_COMPARE(refusedOp->state(), EchoPluginOperation::Failed);
     QCOMPARE(refusedOp->errorCode(), "PermissionDenied");
+}
+
+void PluginRuntimeTest::outboundWebSocketConfiguredLimits()
+{
+    Host host;
+    auto *scope = clientScope(host);
+    QVERIFY(scope);
+    QList<QJSValue> roots;
+    const auto keep = [&](auto *o) {
+        roots.append(host.engine.newQObject(o));
+        return o;
+    };
+    auto *api = scope->net()->webSocket();
+    for (const auto &key : {"maxMessageBytes", "maxBufferedBytes"})
+        for (const auto &value :
+             QList<QVariant>{0, -1, 1.5, true, "1024", std::numeric_limits<double>::infinity(),
+                             std::numeric_limits<double>::quiet_NaN(), 9007199254740992.}) {
+            auto *invalid = keep(api->connect("ws://localhost/", {{key, value}}));
+            QCOMPARE(invalid->errorCode(), "InvalidArgument");
+        }
+    auto *smallBuffer = keep(
+        api->connect("ws://localhost/", {{"maxMessageBytes", 1024}, {"maxBufferedBytes", 1023}}));
+    QCOMPARE(smallBuffer->errorCode(), "InvalidArgument");
+    QWebSocketServer server("configured limits", QWebSocketServer::NonSecureMode);
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    // Real payloads cross the former 1/4/8 MiB gates. Omitted buffer options
+    // must still admit one full configured message, including ASCII UTF-16.
+    constexpr int limit = 9 * 1024 * 1024;
+    host.engine.globalObject().setProperty("__limitApi", host.engine.newQObject(api));
+    host.engine.globalObject().setProperty("__limitUrl", server.serverUrl().toString());
+    const auto opened = js(host, "__limitApi.connect(__limitUrl, {maxMessageBytes:9*1024*1024})");
+    QVERIFY2(!opened.isError(), qPrintable(opened.toString()));
+    auto *open = qobject_cast<EchoPluginOperation *>(opened.toQObject());
+    QVERIFY(open);
+    keep(open);
+    QTRY_COMPARE(open->state(), EchoPluginOperation::Succeeded);
+    auto *socket = keep(clientConnection(open));
+    QVERIFY(socket);
+    auto *peer = server.nextPendingConnection();
+    QVERIFY(peer);
+    QObject::connect(peer, &QWebSocket::textMessageReceived, peer, &QWebSocket::sendTextMessage);
+    QObject::connect(peer, &QWebSocket::binaryMessageReceived, peer,
+                     &QWebSocket::sendBinaryMessage);
+    QSignalSpy messages(socket, &EchoPluginWebSocketConnection::message);
+    const QString chinese(limit / 3, QChar(0x754c));
+    auto *chineseSend = keep(socket->sendText(chinese));
+    QTRY_COMPARE(chineseSend->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(chineseSend->result().toLongLong(), limit);
+    QTRY_COMPARE(messages.size(), 1);
+    QCOMPARE(messages.last()[0].toString(), chinese);
+    auto *overText = keep(socket->sendText(chinese + QChar(0x754c)));
+    QCOMPARE(overText->errorCode(), "InvalidArgument");
+    const QString ascii(limit, 'a');
+    host.engine.globalObject().setProperty("__limitSocket", host.engine.newQObject(socket));
+    host.engine.globalObject().setProperty("__limitAscii", ascii);
+    const auto sent = js(host, "__limitSocket.sendText(__limitAscii)");
+    QVERIFY2(!sent.isError(), qPrintable(sent.toString()));
+    auto *asciiSend = qobject_cast<EchoPluginOperation *>(sent.toQObject());
+    QVERIFY(asciiSend);
+    keep(asciiSend);
+    QTRY_COMPARE(asciiSend->state(), EchoPluginOperation::Succeeded);
+    QTRY_COMPARE(messages.size(), 2);
+    QCOMPARE(messages.last()[0].toString(), ascii);
+    const QByteArray binary(limit, 'b');
+    auto *binarySend = keep(socket->sendBytes(binary));
+    auto *queued = keep(socket->sendBytes(binary));
+    QCOMPARE(queued->errorCode(), "Backpressure");
+    QTRY_COMPARE(binarySend->state(), EchoPluginOperation::Succeeded);
+    QTRY_COMPARE(messages.size(), 3);
+    QCOMPARE(messages.last()[0].toByteArray(), binary);
+    auto *overBinary = keep(socket->sendBytes(binary + 'b'));
+    QCOMPARE(overBinary->errorCode(), "InvalidArgument");
+    // A second connection keeps its own default, not the first one's override.
+    auto *defaultOpen = keep(api->connect(server.serverUrl().toString()));
+    QTRY_COMPARE(defaultOpen->state(), EchoPluginOperation::Succeeded);
+    auto *defaults = keep(clientConnection(defaultOpen));
+    QVERIFY(defaults);
+    auto *defaultPeer = server.nextPendingConnection();
+    QVERIFY(defaultPeer);
+    QCOMPARE(keep(defaults->sendBytes(binary))->errorCode(), "InvalidArgument");
+    peer->sendBinaryMessage(binary + 'b');
+    QTRY_COMPARE(socket->readyState(), 3);
+    QCOMPARE(socket->closeCode(), 1009);
+    // A buffer greater than INT_MAX is a numeric policy, not a reservation.
+    auto *wideOpen =
+        keep(api->connect(server.serverUrl().toString(),
+                          {{"maxMessageBytes", 64}, {"maxBufferedBytes", qint64(1) << 40}}));
+    QTRY_COMPARE(wideOpen->state(), EchoPluginOperation::Succeeded);
+    auto *wide = keep(clientConnection(wideOpen));
+    QVERIFY(wide);
+    auto *widePeer = server.nextPendingConnection();
+    QVERIFY(widePeer);
+    QSignalSpy wideReceived(widePeer, &QWebSocket::binaryMessageReceived);
+    auto *tinySend = keep(wide->sendBytes("tiny"));
+    QTRY_COMPARE(tinySend->state(), EchoPluginOperation::Succeeded);
+    QTRY_COMPARE(wideReceived.size(), 1);
+    auto *boundedOpen = keep(api->connect(server.serverUrl().toString(),
+                                          {{"maxMessageBytes", 64}, {"maxBufferedBytes", 64}}));
+    QTRY_COMPARE(boundedOpen->state(), EchoPluginOperation::Succeeded);
+    auto *bounded = keep(clientConnection(boundedOpen));
+    QVERIFY(bounded);
+    auto *boundedPeer = server.nextPendingConnection();
+    QVERIFY(boundedPeer);
+    QSignalSpy errors(bounded, &EchoPluginWebSocketConnection::error);
+    boundedPeer->sendBinaryMessage(QByteArray(40, 'q'));
+    boundedPeer->sendBinaryMessage(QByteArray(40, 'q'));
+    QVERIFY(boundedPeer->flush());
+    QThread::msleep(100); // Stall JS delivery while the transport continues.
+    QTRY_COMPARE(bounded->readyState(), 3);
+    QVERIFY(!errors.isEmpty());
+    QVERIFY(errors.last()[0].toString().contains("receive queue"));
 }
 
 void PluginRuntimeTest::outboundWebSocketTls()
