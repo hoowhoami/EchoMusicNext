@@ -93,6 +93,9 @@ impl Server {
                     ("404 Not Found", "", Vec::new())
                 };
                 let mut extra = extra.to_string();
+                if format == "icy-vod" {
+                    extra += "icy-name: Manifest mirror\r\n";
+                }
                 if !path.ends_with(".m3u8") && !body.is_empty() {
                     if let Some(range) = request
                         .lines()
@@ -192,7 +195,7 @@ fn rolling_hls_decodes_new_relative_segments_and_cancels_without_eof() {
 
 #[test]
 fn finite_hls_ts_and_fmp4_decode_to_eof() {
-    for format in ["ts", "fmp4", "range", "master"] {
+    for format in ["ts", "fmp4", "range", "master", "icy-vod"] {
         let server = Server::new(false, format, false);
         let flag = Arc::new(AtomicBool::new(false));
         let mut decoder = server.decoder(flag.clone()).unwrap();
@@ -203,7 +206,7 @@ fn finite_hls_ts_and_fmp4_decode_to_eof() {
         }
         assert!(
             frames
-                >= if matches!(format, "ts" | "master") {
+                >= if matches!(format, "ts" | "master" | "icy-vod") {
                     520_000
                 } else {
                     260_000

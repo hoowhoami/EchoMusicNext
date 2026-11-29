@@ -3380,3 +3380,5 @@ pub fn get_embedded_metadata(
 
 #[cfg(test)]
 mod hls_tests;
+#[cfg(test)]
+mod icecast_tests;

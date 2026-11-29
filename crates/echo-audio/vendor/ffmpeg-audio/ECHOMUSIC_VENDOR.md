@@ -37,6 +37,19 @@ This directory vendors `ffmpeg-audio` as ordinary source files, not as a Git sub
   source/component delta to all existing configurations without changing platform
   flags. The upstream bundle workflow applies `scripts/hls-custom-io.patch` too.
 
+- Detect explicit `icy-*` declarations on the adopted HTTP response and export
+  a transport live hint before AudioReader/cache construction. The host carries
+  it separately from the opaque byte stream through format sniffing; HLS keeps
+  its demuxer-derived timeline. Ordinary missing-length/chunked files stay unchanged.
+- ICY framing is stripped with a bounded async reader only when `icy-metaint`
+  declares an interval. Preserve state across partial/Pending reads; zero and
+  maximum (4080-byte) metadata blocks are consumed without exposing them as PCM.
+  Invalid intervals and truncated metadata report InvalidData. Do not request
+  interleaved metadata by default or change the queue title from metadata text.
+- Live responses cannot seek/reopen old byte ranges; each reconnect resets its
+  own metadata framing. A finite input changing to ICY during a byte reopen fails
+  explicitly so the host can reopen the decoder instead of adopting stale facts.
+
 ## Local Usage
 
 EchoMusic uses `crates/ffmpeg_audio` from this vendored tree in:

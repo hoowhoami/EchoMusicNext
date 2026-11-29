@@ -46,17 +46,32 @@ pub fn is_network_url(url: &str) -> bool {
 
 /// Retain the route actually selected after proxy transport fallback so nested
 /// resources do not silently switch back to a failed proxy or direct access.
+pub struct DecoderInput {
+    pub source: Box<dyn ReadSeek>,
+    pub options: StreamOptions,
+    pub live: bool,
+}
+
 pub fn open_decoder_input(
     url: &str,
     interrupt: Arc<AtomicBool>,
     options: &StreamOptions,
-) -> Result<(Box<dyn ReadSeek>, StreamOptions), String> {
+) -> Result<DecoderInput, String> {
     if is_network_url(url) {
         let (source, proxy) = http::open_with_route(url, interrupt, options)?;
         let mut selected = options.clone();
         selected.http_proxies = vec![proxy];
-        Ok((source, selected))
+        let live = source.is_live();
+        Ok(DecoderInput {
+            source: Box::new(source),
+            options: selected,
+            live,
+        })
     } else {
-        Ok((file::open(url)?, options.clone()))
+        Ok(DecoderInput {
+            source: file::open(url)?,
+            options: options.clone(),
+            live: false,
+        })
     }
 }

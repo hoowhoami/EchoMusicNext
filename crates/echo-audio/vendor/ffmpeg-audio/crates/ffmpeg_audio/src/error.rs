@@ -16,6 +16,9 @@ pub enum HttpError {
     #[error("Invalid Content-Range: {0}")]
     InvalidContentRange(String),
 
+    #[error("Invalid ICY response: {0}")]
+    InvalidIcy(String),
+
     #[error("HTTP error status: {0}")]
     Status(u16),
 
@@ -90,6 +93,9 @@ impl From<AudioError> for IoError {
             AudioError::Eof => Self::new(IoErrorKind::UnexpectedEof, err.to_string()),
             AudioError::Http(HttpError::Cancelled) => {
                 Self::new(IoErrorKind::Interrupted, err.to_string())
+            }
+            AudioError::Http(HttpError::InvalidIcy(_)) => {
+                Self::new(IoErrorKind::InvalidData, err.to_string())
             }
             AudioError::Http(HttpError::Timeout) => {
                 Self::new(IoErrorKind::TimedOut, err.to_string())

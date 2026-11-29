@@ -109,10 +109,19 @@ impl DecoderData {
         packet_cache: PacketCacheOptions,
         stream_options: &StreamOptions,
     ) -> Result<Self, String> {
-        let (source, stream_options) =
-            crate::stream::open_decoder_input(&url, interrupt.clone(), stream_options)?;
+        let input = crate::stream::open_decoder_input(&url, interrupt.clone(), stream_options)?;
+        let source = input.source;
+        let stream_options = input.options;
+        let input_options = ffmpeg_audio::InputOptions { live: input.live };
         if !crate::stream::is_network_url(&url) {
-            return Self::from_source(url, audio_stream_ordinal, interrupt, source, packet_cache);
+            return Self::from_source(
+                url,
+                audio_stream_ordinal,
+                interrupt,
+                source,
+                packet_cache,
+                input_options,
+            );
         }
         let (hls, source) = crate::stream::sniff::sniff(source).map_err(|e| e.to_string())?;
         if hls {
@@ -138,7 +147,14 @@ impl DecoderData {
             .map_err(|e| format!("failed to create HLS decoder: {e}"))?;
             return Self::from_reader(reader, interrupt);
         }
-        Self::from_source(url, audio_stream_ordinal, interrupt, source, packet_cache)
+        Self::from_source(
+            url,
+            audio_stream_ordinal,
+            interrupt,
+            source,
+            packet_cache,
+            input_options,
+        )
     }
 
     fn from_source(
@@ -147,12 +163,14 @@ impl DecoderData {
         interrupt: Arc<AtomicBool>,
         source: Box<dyn ReadSeek>,
         packet_cache: PacketCacheOptions,
+        input_options: ffmpeg_audio::InputOptions,
     ) -> Result<Self, String> {
-        let reader = AudioReader::new_with_audio_stream_packet_cache_and_interrupt(
+        let reader = AudioReader::new_input(
             source,
             audio_stream_ordinal,
             packet_cache,
             interrupt.clone(),
+            input_options,
         )
         .map_err(|err| format!("failed to create audio decoder: {err}"))?;
         Self::from_reader(reader, interrupt)

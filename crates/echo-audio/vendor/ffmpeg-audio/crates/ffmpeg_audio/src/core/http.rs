@@ -17,6 +17,7 @@ use tokio::{
 };
 use tokio_util::{io::StreamReader, sync::CancellationToken};
 
+use super::icy::{IcyInfo, IcyReader};
 use crate::{Result, error::HttpError};
 
 /// Soft Seek threshold
@@ -149,6 +150,9 @@ pub struct HttpAudioSource {
 
     /// Whether nonzero byte offsets can be reopened with a Range request.
     range_supported: bool,
+
+    /// Explicit ICY response declaration, independent of URL/length heuristics.
+    live: bool,
 
     /// Tracks the current absolute byte offset within the file.
     current_pos: u64,
@@ -303,21 +307,23 @@ impl HttpAudioSource {
             .map_err(|e| HttpError::Transport(e.to_string()))?;
 
         let active_token = handle.token();
-        let (content_length, range_supported, stream_end, body_reader) = rt.block_on(async {
-            tokio::select! {
-                res = Self::probe_stream(&client, url, options.recv_timeout) => res,
+        let (content_length, range_supported, stream_end, body_reader, live) =
+            rt.block_on(async {
+                tokio::select! {
+                    res = Self::probe_stream(&client, url, options.recv_timeout) => res,
 
-                () = active_token.cancelled() => {
-                    Err(HttpError::Cancelled.into())
+                    () = active_token.cancelled() => {
+                        Err(HttpError::Cancelled.into())
+                    }
                 }
-            }
-        })?;
+            })?;
 
         Ok(Self {
             url: url.to_string(),
             client,
             content_length,
             range_supported,
+            live,
             current_pos: 0,
             body_reader: Some(body_reader),
             stream_end,
@@ -332,6 +338,11 @@ impl HttpAudioSource {
             recv_timeout: options.recv_timeout,
             rt: Some(rt),
         })
+    }
+
+    /// Broadcast declaration from the adopted response (after redirects).
+    pub fn is_live(&self) -> bool {
+        self.live
     }
 
     /// Injects EchoMusic's legacy atomic interrupt flag after initialization.
@@ -390,7 +401,7 @@ impl HttpAudioSource {
         client: &Client,
         url: &str,
         recv_timeout: Duration,
-    ) -> Result<(Option<u64>, bool, Option<u64>, AsyncReader)> {
+    ) -> Result<(Option<u64>, bool, Option<u64>, AsyncReader, bool)> {
         let response = tokio::time::timeout(
             recv_timeout,
             client.get(url).header(header::RANGE, "bytes=0-").send(),
@@ -418,10 +429,13 @@ impl HttpAudioSource {
         #[cfg(feature = "tracing")]
         tracing::info!("Probing successful. Stream length: {content_length:?} bytes.");
 
-        let stream = response.bytes_stream().map_err(io::Error::other);
-        let reader: AsyncReader = Box::pin(StreamReader::new(stream));
-
-        Ok((content_length, range_supported, stream_end, reader))
+        let (reader, live) = Self::response_reader(response)?;
+        // Broadcast offsets (and ICY framing bytes) are not a finite file range.
+        Ok(if live {
+            (None, false, None, reader, true)
+        } else {
+            (content_length, range_supported, stream_end, reader, false)
+        })
     }
 
     fn parse_content_range(value: &str) -> Option<ContentRange> {
@@ -469,6 +483,28 @@ impl HttpAudioSource {
             )));
         }
         Ok(range)
+    }
+
+    fn response_reader(response: reqwest::Response) -> Result<(AsyncReader, bool)> {
+        let icy = IcyInfo::from_headers(response.headers())?;
+        let stream = response.bytes_stream().map_err(io::Error::other);
+        let reader = StreamReader::new(stream);
+        let reader: AsyncReader = if let Some(interval) = icy.metaint {
+            Box::pin(IcyReader::new(reader, interval))
+        } else {
+            Box::pin(reader)
+        };
+        Ok((reader, icy.live))
+    }
+
+    fn reader_for_reopen(&self, response: reqwest::Response) -> Result<AsyncReader> {
+        let (reader, live) = Self::response_reader(response)?;
+        if live && !self.live {
+            return Err(
+                HttpError::InvalidIcy("HTTP input changed to ICY; reopen decoder".into()).into(),
+            );
+        }
+        Ok(reader)
     }
 
     fn parse_and_validate_content_range(
@@ -520,10 +556,15 @@ impl HttpAudioSource {
                             Err(error) => return FetchAction::Fatal(error),
                         };
 
-                        let stream = resp.bytes_stream().map_err(io::Error::other);
-                        let reader: AsyncReader = Box::pin(StreamReader::new(stream));
-
-                        FetchAction::Success(reader, Some(content_range.end.saturating_add(1)))
+                        match self.reader_for_reopen(resp) {
+                            Ok(reader) => FetchAction::Success(
+                                reader,
+                                Some(content_range.end.saturating_add(1)),
+                            ),
+                            Err(error) => {
+                                FetchAction::Fatal(HttpError::InvalidIcy(error.to_string()))
+                            }
+                        }
                     }
                     _ if status == StatusCode::TOO_MANY_REQUESTS || status.is_server_error() => {
                         let delay = resp
@@ -547,8 +588,12 @@ impl HttpAudioSource {
                     }
                     StatusCode::OK if target_pos == 0 => {
                         let stream_end = resp.content_length();
-                        let stream = resp.bytes_stream().map_err(io::Error::other);
-                        FetchAction::Success(Box::pin(StreamReader::new(stream)), stream_end)
+                        match self.reader_for_reopen(resp) {
+                            Ok(reader) => FetchAction::Success(reader, stream_end),
+                            Err(error) => {
+                                FetchAction::Fatal(HttpError::InvalidIcy(error.to_string()))
+                            }
+                        }
                     }
                     StatusCode::OK => FetchAction::Fatal(HttpError::UnsupportedRange),
                     _ if status.is_client_error() => {
@@ -586,8 +631,7 @@ impl HttpAudioSource {
 
         if !self.range_supported {
             if self.content_length.is_none() && response.status() == StatusCode::OK {
-                let stream = response.bytes_stream().map_err(io::Error::other);
-                return Ok((Box::pin(StreamReader::new(stream)), None));
+                return Ok((self.reader_for_reopen(response)?, None));
             }
             return Err(HttpError::Status(response.status().as_u16()).into());
         }
@@ -603,9 +647,7 @@ impl HttpAudioSource {
         let content_range =
             Self::parse_and_validate_content_range(&response, target_pos, self.content_length)?;
 
-        let stream = response.bytes_stream().map_err(io::Error::other);
-        let reader: AsyncReader = Box::pin(StreamReader::new(stream));
-
+        let reader = self.reader_for_reopen(response)?;
         Ok((reader, Some(content_range.end.saturating_add(1))))
     }
 
@@ -652,7 +694,14 @@ impl HttpAudioSource {
                     self.stream_end = stream_end;
                     return Ok(());
                 }
-                Err(error) if error.kind() == ErrorKind::Interrupted => return Err(error),
+                Err(error)
+                    if matches!(
+                        error.kind(),
+                        ErrorKind::Interrupted | ErrorKind::InvalidData
+                    ) =>
+                {
+                    return Err(error);
+                }
                 Err(_) => continue,
             }
         }
@@ -836,7 +885,7 @@ impl Read for HttpAudioSource {
                     self.reconnect_total_delay = Duration::ZERO;
                     return Ok(n);
                 }
-                Err(e) if e.kind() == ErrorKind::Interrupted => {
+                Err(e) if matches!(e.kind(), ErrorKind::Interrupted | ErrorKind::InvalidData) => {
                     return Err(e);
                 }
                 #[allow(unused_variables)]
@@ -957,6 +1006,12 @@ impl Seek for HttpAudioSource {
         if target_pos == self.current_pos {
             return Ok(target_pos);
         }
+        if self.live {
+            return Err(Error::new(
+                ErrorKind::Unsupported,
+                "ICY broadcast is not seekable",
+            ));
+        }
 
         if target_pos > self.current_pos {
             let delta = target_pos - self.current_pos;
@@ -1065,6 +1120,7 @@ mod tests {
             client: Client::builder().no_proxy().build().unwrap(),
             content_length,
             range_supported,
+            live: false,
             current_pos: 0,
             body_reader,
             stream_end,
@@ -1307,6 +1363,7 @@ mod tests {
             client: Client::new(),
             content_length: Some(1024),
             range_supported: true,
+            live: false,
             current_pos: 0,
             body_reader: None,
             stream_end: Some(0),
@@ -1605,6 +1662,7 @@ mod tests {
             client: Client::new(),
             content_length: Some(1024),
             range_supported: true,
+            live: false,
             current_pos: 0,
             body_reader: None,
             stream_end: Some(0),

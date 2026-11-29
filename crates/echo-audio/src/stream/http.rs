@@ -13,14 +13,15 @@ pub fn open(
     interrupt: Arc<AtomicBool>,
     options: &StreamOptions,
 ) -> Result<Box<dyn ReadSeek>, String> {
-    open_with_route(url, interrupt, options).map(|(source, _)| source)
+    open_with_route(url, interrupt, options)
+        .map(|(source, _)| Box::new(source) as Box<dyn ReadSeek>)
 }
 
 pub(super) fn open_with_route(
     url: &str,
     interrupt: Arc<AtomicBool>,
     options: &StreamOptions,
-) -> Result<(Box<dyn ReadSeek>, Option<String>), String> {
+) -> Result<(HttpAudioSource, Option<String>), String> {
     let candidates = if options.http_proxies.is_empty() {
         vec![None]
     } else {
@@ -38,7 +39,7 @@ pub(super) fn open_with_route(
             },
             interrupt.clone(),
         ) {
-            Ok(source) => return Ok((Box::new(source) as Box<dyn ReadSeek>, proxy_url)),
+            Ok(source) => return Ok((source, proxy_url)),
             Err(error) => {
                 let can_fallback = can_fallback_proxy_candidate(&error);
                 last_error = Some(error);

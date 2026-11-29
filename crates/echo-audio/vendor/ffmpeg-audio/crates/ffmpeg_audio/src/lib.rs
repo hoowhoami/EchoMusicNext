@@ -37,6 +37,13 @@ pub struct AudioCover {
     pub mime_type: Option<String>,
 }
 
+/// Transport facts known before constructing the demuxer/cache. HLS still
+/// derives its timeline from the adopted manifest, not this HTTP hint.
+#[derive(Clone, Copy, Debug, Default)]
+pub struct InputOptions {
+    pub live: bool,
+}
+
 pub struct AudioReader {
     engine: DecodeEngine,
     source_info: SourceAudioInfo,
@@ -105,11 +112,30 @@ impl AudioReader {
     where
         T: Read + Seek + Send + 'static,
     {
+        Self::new_input(
+            source,
+            audio_stream_ordinal,
+            packet_cache_options,
+            interrupt,
+            InputOptions::default(),
+        )
+    }
+
+    pub fn new_input<T>(
+        source: T,
+        audio_stream_ordinal: Option<usize>,
+        packet_cache_options: PacketCacheOptions,
+        interrupt: Arc<AtomicBool>,
+        input: InputOptions,
+    ) -> Result<Self>
+    where
+        T: Read + Seek + Send + 'static,
+    {
         init_ffmpeg_logging();
 
         let io_ctx = IoContext::new_with_interrupt(source, interrupt)?;
         let demuxer = Demuxer::new_with_audio_stream(io_ctx, audio_stream_ordinal)?;
-        Self::from_demuxer(demuxer, packet_cache_options)
+        Self::from_demuxer(demuxer, packet_cache_options, input.live)
     }
 
     pub fn new_resource(
@@ -121,14 +147,15 @@ impl AudioReader {
     ) -> Result<Self> {
         init_ffmpeg_logging();
         let demuxer = Demuxer::new_resource(opener, url, audio_stream_ordinal, interrupt)?;
-        Self::from_demuxer(demuxer, packet_cache_options)
+        Self::from_demuxer(demuxer, packet_cache_options, false)
     }
 
     fn from_demuxer(
         demuxer: Demuxer,
         mut packet_cache_options: PacketCacheOptions,
+        live_hint: bool,
     ) -> Result<Self> {
-        let live = demuxer.is_live();
+        let live = live_hint || demuxer.is_live();
         if live {
             packet_cache_options.disk_cache = false;
             packet_cache_options.max_bytes = packet_cache_options.max_bytes.min(8 * 1024 * 1024);
@@ -142,8 +169,11 @@ impl AudioReader {
         let source_info = SourceAudioInfo::probe_parts(&demuxer, &decoder);
         let metadata = demuxer.metadata();
         let audio_streams = demuxer.audio_streams();
-        let duration =
-            timeline.declared_duration(demuxer.stream_duration(), demuxer.container_duration());
+        let duration = if live {
+            None
+        } else {
+            timeline.declared_duration(demuxer.stream_duration(), demuxer.container_duration())
+        };
         let cover = demuxer.cover();
         let engine = DecodeEngine::from_parts(demuxer, decoder, timeline, packet_cache_options)?;
 
