@@ -94,6 +94,7 @@ struct ApiClient::SocialClient
     quint64 userInfo();
     quint64 userVipDetail();
     quint64 userGradeInfo(std::optional<quint64> userId, bool automaticVerification);
+    quint64 listeningRank(ListeningRankScope scope, quint32 page, quint32 pageSize);
     quint64 socialUsers(SocialList list);
     quint64 followUser(quint64 id, bool following);
     quint64 followArtist(quint64 id, bool following);

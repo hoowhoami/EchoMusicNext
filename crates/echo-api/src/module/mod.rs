@@ -50,6 +50,7 @@ pub mod user_verify;
 pub mod user_video_collect;
 pub mod user_vip_detail;
 pub mod verify_user_info;
+pub mod youth_listen_level_rank;
 
 pub mod login_wx_check;
 pub mod login_wx_create;

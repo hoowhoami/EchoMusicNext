@@ -244,6 +244,13 @@ public:
     quint64 userInfo();
     quint64 userVipDetail();
     quint64 userGradeInfo(std::optional<quint64> userId = {}, bool automaticVerification = true);
+    enum class ListeningRankScope
+    {
+        GlobalYear = 2,
+        ProvinceMonth = 3,
+        CityWeek = 4
+    };
+    quint64 listeningRank(ListeningRankScope scope, quint32 page = 1, quint32 pageSize = 30);
     enum class ListeningEvent
     {
         Start,

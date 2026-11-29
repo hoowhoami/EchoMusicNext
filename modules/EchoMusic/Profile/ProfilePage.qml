@@ -24,7 +24,7 @@ RoutePage {
             preferencesOwner.close();
             blacklistOwner.close();
             avatarPickerOwner.close();
-            details.closePopups();
+            memberships.closePopups();
         }
     }
     EchoPageScrollContainer {
@@ -128,7 +128,9 @@ RoutePage {
                     uploadingAvatar: page.profile.uploadingAvatar
                     onAvatarRequested: avatarPickerOwner.open()
                     onGradeRequested: {
-                        gradeOwner.open();
+                        gradeOwner.open({
+                            currentSection: 0
+                        });
                         page.account.loadGrade();
                     }
                     onSocialRequested: tab => {
@@ -136,11 +138,22 @@ RoutePage {
                         socialOwner.open();
                     }
                 }
+                ProfileMemberships {
+                    id: memberships
+                    Layout.fillWidth: true
+                    account: page.account
+                    uiScale: page.settings.uiScale
+                    onGradeRequested: {
+                        gradeOwner.open({
+                            currentSection: 1
+                        });
+                        page.account.loadGrade();
+                    }
+                }
                 ProfileDetails {
                     id: details
                     Layout.fillWidth: true
                     account: page.account
-                    uiScale: page.settings.uiScale
                 }
             }
         }

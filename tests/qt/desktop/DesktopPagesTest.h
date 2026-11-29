@@ -144,6 +144,10 @@ private slots:
     void remainingSettingsProductionSections();
     void settingsFilterAndUnsupportedProviderNeverLoadStub();
     void accountProfileAndGradeRejectOldAccountResult();
+    void profileGrowthSeparatesMembershipAndListeningAcrossAccounts();
+    void accountListeningRanksRejectLatePages();
+    void profileListeningRanksAreScopedAndVirtualized();
+    void liveListeningRanksThroughQtService();
     void identityProjectionAndSessionIsolation();
     void productionIdentitySummaryAndAvatarCorners();
     void transparentAvatarsRetireFallbackInCommentsAndSidebar();

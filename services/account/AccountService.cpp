@@ -15,6 +15,7 @@ AccountService::AccountService(ApiClient &api, QObject *parent, MembershipServic
       m_ownedMembership(membership ? nullptr : std::make_unique<MembershipService>(api)),
       m_membership(membership ? membership : m_ownedMembership.get())
 {
+    m_listeningRank = std::make_unique<ListeningRankService>(api, *this, this);
     connect(m_membership, &MembershipService::settled, this, &AccountService::applyMembership);
     connect(&api, &ApiClient::succeeded, this, &AccountService::succeed);
     connect(&api, &ApiClient::failed, this,
@@ -80,6 +81,13 @@ void AccountService::resetProfile()
     m_nextGrade = 0;
     m_registeredSeconds = m_visitors = m_gradePoints = m_nextGradePoints = 0;
     m_grade = 0;
+    m_gradeKnown = m_gradeProgressKnown = false;
+    m_gradeStartPoints = 0;
+    m_listeningSpeed = -1;
+    m_membershipGrade = -1;
+    m_membershipScore = m_conceptDailyQuota = -1;
+    m_conceptMembershipStatus.clear();
+    m_annualMembershipType.clear();
     m_listeningSeconds = -1;
     m_revision = 0;
     m_userId = 0;
@@ -179,6 +187,13 @@ bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonO
         m_nextGrade = 0;
         m_registeredSeconds = m_visitors = m_gradePoints = m_nextGradePoints = 0;
         m_grade = 0;
+        m_gradeKnown = m_gradeProgressKnown = false;
+        m_gradeStartPoints = 0;
+        m_listeningSpeed = -1;
+        m_membershipGrade = -1;
+        m_membershipScore = m_conceptDailyQuota = -1;
+        m_conceptMembershipStatus.clear();
+        m_annualMembershipType.clear();
         m_listeningSeconds = -1;
     }
     m_nickname = value.value("nickname").toString();
@@ -230,7 +245,8 @@ void AccountService::applyProfile(const QJsonObject &object)
     m_registeredSeconds = object.value("registered_at_seconds").toInteger();
     m_visitors = object.value("visitors").toInteger();
     m_grade = object.value("grade").toInt();
-    if (m_listeningSeconds < 0)
+    m_gradeKnown = object.value("grade").isDouble();
+    if (m_listeningSeconds < 0 && object.value("listening_minutes").isDouble())
         m_listeningSeconds = object.value("listening_minutes").toInteger() * 60;
     m_statistics = {
         QVariantMap{{"label", tr("好友")}, {"value", object.value("friends").toInteger()}},
@@ -249,7 +265,15 @@ void AccountService::succeed(quint64 id, const QByteArray &payload)
             applyProfile(object);
         } else if (id == m_gradeRequest) {
             m_gradeRequest = 0;
-            m_grade = object.value("grade").toInt();
+            if (object.value("grade").isDouble()) {
+                m_grade = object.value("grade").toInt();
+                m_gradeKnown = true;
+            }
+            m_gradeProgressKnown = object.value("current_points").isDouble() &&
+                                   object.value("next_grade_points").isDouble() &&
+                                   object.value("next_grade").isDouble();
+            m_gradeStartPoints = object.value("grade_points").toInteger();
+            m_listeningSpeed = object.value("listening_speed").toDouble(-1);
             m_listeningSeconds = object.value("listening_seconds").toInteger(-1);
             m_gradePoints = object.value("current_points").toInteger();
             m_nextGradePoints = object.value("next_grade_points").toInteger();
@@ -463,9 +487,11 @@ void EchoMusic::AccountService::applyMembership()
         emit changed();
         return;
     }
+    applyMembershipGrowth(object);
     m_memberships.clear();
     const auto append = [this](const QString &kind, const QString &label, const QString &begin,
-                               const QString &expiry) {
+                               const QString &expiry, const QString &annualLabel,
+                               const QString &paidLabel = QString()) {
         const auto date = QDateTime::fromString(expiry, Qt::ISODate).date();
         const auto format = [](const QString &value) {
             const auto time = QDateTime::fromString(value, Qt::ISODate);
@@ -473,34 +499,113 @@ void EchoMusic::AccountService::applyMembership()
                    : value.isEmpty() ? QStringLiteral("--")
                                      : value;
         };
-        m_memberships.append(
-            QVariantMap{{"kind", kind},
-                        {"label", label},
-                        {"beginsAt", format(begin)},
-                        {"expiresAt", format(expiry)},
-                        {"expires", date.isValid() ? date.toString("yyyy-MM-dd") + tr(" 到期")
-                                                   : tr("已开通")}});
+        m_memberships.append(QVariantMap{
+            {"kind", kind},
+            {"label", label},
+            {"annualLabel", annualLabel},
+            {"annual", annualLabel.isEmpty() ? QVariant() : QVariant(annualLabel == tr("年费"))},
+            {"paidLabel", paidLabel},
+            {"beginsAt", format(begin)},
+            {"expiresAt", format(expiry)},
+            {"expires",
+             date.isValid() ? date.toString("yyyy-MM-dd") + tr(" 到期") : tr("已开通")}});
     };
+    const auto annual = object.value("annual_type_code");
+    const auto annualCode = annual.isDouble() ? annual.toInt() : -1;
+    const auto superAnnual = annualCode == 21                                         ? tr("年费")
+                             : annualCode == 0 || annualCode == 5 || annualCode == 13 ? tr("非年费")
+                                                                                      : QString();
+    const auto deluxeAnnual = annualCode == 5 || annualCode == 13 ? tr("年费")
+                              : annualCode == 0                   ? tr("非年费")
+                                                                  : QString();
     // Membership precedence is a display rule; credentials and provider parsing
     // remain in the Rust endpoint.
     if (object.value("user_type_code").toInt() & 16)
         append("super", tr("超级VIP"), object.value("super_begins_at").toString(),
-               object.value("super_expires_at").toString());
+               object.value("super_expires_at").toString(), superAnnual);
     if (object.value("vip_type_code").toInt() == 6)
         append("deluxe", tr("豪华VIP"), object.value("deluxe_begins_at").toString(),
-               object.value("deluxe_expires_at").toString());
+               object.value("deluxe_expires_at").toString(), deluxeAnnual);
     for (const auto &value : object.value("products").toArray()) {
         const auto product = value.toObject();
         if (!product.value("active").toBool() ||
             product.value("business").toString() != QStringLiteral("concept"))
             continue;
         const auto type = product.value("product").toString();
+        const auto year = product.value("year_code");
+        const auto yearLabel = !year.isDouble()    ? QString()
+                               : year.toInt() == 1 ? tr("年费")
+                               : year.toInt() == 0 ? tr("非年费")
+                                                   : QString();
+        const auto paid = product.value("paid");
+        const auto paidLabel =
+            paid.isBool() ? (paid.toBool() ? tr("付费会员") : tr("试用 / 赠送")) : QString();
         if (type == QStringLiteral("svip"))
             append("concept", tr("概念会员"), product.value("begins_at").toString(),
-                   product.value("expires_at").toString());
+                   product.value("expires_at").toString(), yearLabel, paidLabel);
         else if (type == QStringLiteral("tvip"))
             append("music", tr("畅听会员"), product.value("begins_at").toString(),
-                   product.value("expires_at").toString());
+                   product.value("expires_at").toString(), yearLabel, paidLabel);
     }
     emit changed();
 }
+
+namespace EchoMusic
+{
+double AccountService::gradeProgress() const
+{
+    if (!gradeAvailable() || m_nextGradePoints <= m_gradeStartPoints)
+        return 0;
+    const auto current = qMax(m_gradePoints, m_gradeStartPoints);
+    return qBound(
+        0.0, double(current - m_gradeStartPoints) / double(m_nextGradePoints - m_gradeStartPoints),
+        1.0);
+}
+void AccountService::applyMembershipGrowth(const QJsonObject &domain)
+{
+    const auto annual = domain.value("annual_type_code");
+    if (annual.isDouble()) {
+        switch (annual.toInt()) {
+        case 0:
+            m_annualMembershipType = tr("非年费");
+            break;
+        case 5:
+        case 13:
+            m_annualMembershipType = tr("年费VIP");
+            break;
+        case 21:
+            m_annualMembershipType = tr("年费超级VIP");
+            break;
+        default:
+            m_annualMembershipType.clear();
+            break;
+        }
+    } else {
+        m_annualMembershipType.clear();
+    }
+    m_membershipGrade = domain.value("membership_grade").toInt(-1);
+    m_membershipScore = domain.value("membership_score").toInteger(-1);
+    m_conceptDailyQuota = -1;
+    m_conceptMembershipStatus.clear();
+    for (const auto &value : domain.value("products").toArray()) {
+        const auto product = value.toObject();
+        if (product.value("business").toString() != QStringLiteral("concept") ||
+            product.value("product").toString() != QStringLiteral("svip"))
+            continue;
+        m_conceptDailyQuota = product.value("daily_quota").toInteger(-1);
+        if (product.value("active").isBool() && !product.value("active").toBool())
+            m_conceptMembershipStatus = tr("未开通");
+        else if (!product.value("active").isBool() || !product.value("paid").isBool())
+            m_conceptMembershipStatus = tr("未确认");
+        else if (!product.value("paid").toBool())
+            m_conceptMembershipStatus = tr("试用 / 赠送会员");
+        else if (product.value("year_code").isDouble() && product.value("year_code").toInt() == 1)
+            m_conceptMembershipStatus = tr("付费会员 · 年费");
+        else if (product.value("year_code").isDouble() && product.value("year_code").toInt() == 0)
+            m_conceptMembershipStatus = tr("付费会员 · 非年费");
+        else
+            m_conceptMembershipStatus = tr("付费会员");
+        break;
+    }
+}
+} // namespace EchoMusic

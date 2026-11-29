@@ -640,6 +640,10 @@ quint64 ApiClient::userGradeInfo(std::optional<quint64> userId, bool automaticVe
 {
     return m_social->userGradeInfo(userId, automaticVerification);
 }
+quint64 ApiClient::listeningRank(ListeningRankScope scope, quint32 page, quint32 pageSize)
+{
+    return m_social->listeningRank(scope, page, pageSize);
+}
 quint64 ApiClient::reportListeningEvent(ListeningEvent event, quint64 songId, qint64 durationMs,
                                         bool completed)
 {

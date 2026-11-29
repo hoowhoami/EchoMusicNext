@@ -1081,7 +1081,8 @@ void DesktopPagesTest::productionProfileSettingsAndSidebarOverlays()
                 auto *owner = profilePage->findChild<QObject *>("profileGradeDialogOwner");
                 return owner && owner->property("available").toBool();
             })());
-            gradeDialog = session.openOwnedPopup("profileGradeDialogOwner");
+            gradeDialog =
+                session.openOwnedPopup("profileGradeDialogOwner", {{"currentSection", 1}});
             QVERIFY(gradeDialog);
             QTRY_VERIFY(gradeDialog->property("opened").toBool());
             QQuickItem *card = nullptr, *outline = nullptr, *planet = nullptr, *track = nullptr,
@@ -1380,7 +1381,7 @@ void DesktopPagesTest::productionProfileSettingsAndSidebarOverlays()
         // QObject owner belongs to the route loader rather than Main.qml.
         auto *profilePage = visual(session.window->contentItem(), "profilePage");
         QVERIFY(profilePage);
-        gradeDialog = session.openOwnedPopup("profileGradeDialogOwner");
+        gradeDialog = session.openOwnedPopup("profileGradeDialogOwner", {{"currentSection", 1}});
         QVERIFY(gradeDialog);
         QTRY_VERIFY(gradeDialog->property("opened").toBool());
         auto *planet = visual(session.window->contentItem(), "profileGradePlanet");

@@ -5,6 +5,7 @@
 #include "ApiClient.h"
 #include "AccountIdentity.h"
 #include "MembershipService.h"
+#include "ListeningRankService.h"
 #include <memory>
 namespace EchoMusic
 {
@@ -46,9 +47,18 @@ class AccountService final : public QObject
     Q_PROPERTY(QString profileError READ profileError NOTIFY changed)
     Q_PROPERTY(bool gradeLoading READ gradeLoading NOTIFY changed)
     Q_PROPERTY(bool gradeAvailable READ gradeAvailable NOTIFY changed)
+    Q_PROPERTY(bool gradeKnown READ gradeKnown NOTIFY changed)
+    Q_PROPERTY(double gradeProgress READ gradeProgress NOTIFY changed)
+    Q_PROPERTY(double listeningSpeed READ listeningSpeed NOTIFY changed)
+    Q_PROPERTY(int membershipGrade READ membershipGrade NOTIFY changed)
+    Q_PROPERTY(qint64 membershipScore READ membershipScore NOTIFY changed)
+    Q_PROPERTY(QString conceptMembershipStatus READ conceptMembershipStatus NOTIFY changed)
+    Q_PROPERTY(qint64 conceptDailyQuota READ conceptDailyQuota NOTIFY changed)
+    Q_PROPERTY(QString annualMembershipType READ annualMembershipType NOTIFY changed)
     Q_PROPERTY(quint64 gradePoints READ gradePoints NOTIFY changed)
     Q_PROPERTY(quint64 nextGradePoints READ nextGradePoints NOTIFY changed)
     Q_PROPERTY(int nextGrade READ nextGrade NOTIFY changed)
+    Q_PROPERTY(EchoMusic::ListeningRankService *listeningRank READ listeningRank CONSTANT)
 public:
     enum class State
     {
@@ -182,7 +192,36 @@ public:
     }
     bool gradeAvailable() const
     {
-        return m_nextGrade > m_grade && m_nextGradePoints > 0;
+        return m_gradeProgressKnown && m_nextGrade > m_grade && m_nextGradePoints > 0;
+    }
+    bool gradeKnown() const
+    {
+        return m_gradeKnown;
+    }
+    double gradeProgress() const;
+    double listeningSpeed() const
+    {
+        return m_listeningSpeed;
+    }
+    QString annualMembershipType() const
+    {
+        return m_annualMembershipType.isEmpty() ? tr("未确认") : m_annualMembershipType;
+    }
+    int membershipGrade() const
+    {
+        return m_membershipGrade;
+    }
+    qint64 membershipScore() const
+    {
+        return m_membershipScore;
+    }
+    QString conceptMembershipStatus() const
+    {
+        return m_conceptMembershipStatus.isEmpty() ? tr("未确认") : m_conceptMembershipStatus;
+    }
+    qint64 conceptDailyQuota() const
+    {
+        return m_conceptDailyQuota;
     }
     quint64 gradePoints() const
     {
@@ -195,6 +234,10 @@ public:
     int nextGrade() const
     {
         return m_nextGrade;
+    }
+    ListeningRankService *listeningRank() const
+    {
+        return m_listeningRank.get();
     }
     /// Trusted canonical Rust AccountSession only; deliberately not Q_INVOKABLE.
     bool adoptSession(const QByteArray &payload);
@@ -228,9 +271,11 @@ private:
     void fail(quint64 id, const QByteArray &payload);
     void resetProfile();
     void applyMembership();
+    void applyMembershipGrowth(const QJsonObject &domain);
     ApiClient &m_api;
     std::unique_ptr<MembershipService> m_ownedMembership;
     MembershipService *m_membership = nullptr;
+    std::unique_ptr<ListeningRankService> m_listeningRank;
     bool m_membershipPending = false;
     bool m_profileExtrasStarted = false;
     State m_state = State::SignedOut;
@@ -247,6 +292,12 @@ private:
     quint64 m_registeredSeconds = 0, m_visitors = 0, m_gradePoints = 0, m_nextGradePoints = 0;
     QVariantList m_statistics, m_memberships;
     int m_grade = 0;
+    bool m_gradeKnown = false, m_gradeProgressKnown = false;
+    quint64 m_gradeStartPoints = 0;
+    double m_listeningSpeed = -1;
+    int m_membershipGrade = -1;
+    qint64 m_membershipScore = -1, m_conceptDailyQuota = -1;
+    QString m_conceptMembershipStatus, m_annualMembershipType;
     qint64 m_listeningSeconds = -1;
     quint64 m_detail = 0, m_identity = 0, m_gradeRequest = 0;
     bool m_profileLoaded = false;

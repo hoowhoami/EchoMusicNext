@@ -93,16 +93,16 @@ void DesktopPagesTest::fixedProfileSocialAndSidebarActionsKeepIntrinsicWidths()
                 session.window->resize(width, 850);
                 QTRY_COMPARE(actions->width(), 212.);
                 QTRY_COMPARE(
-                    visualAll(session.window->contentItem(), "profileStatisticValue").size(), 5);
+                    visualAll(session.window->contentItem(), "profileStatisticValue").size(), 4);
                 const auto values =
                     visualAll(session.window->contentItem(), "profileStatisticValue");
-                QCOMPARE(values.size(), 5);
+                QCOMPARE(values.size(), 4);
                 for (auto *value : values) {
                     auto *row = value->parentItem();
                     auto *stat = row->parentItem();
                     // Native layouts distribute the fractional remainder across physical
                     // columns.
-                    QTRY_VERIFY2(qAbs(stat->width() - stat->parentItem()->width() / 5) <= 1.,
+                    QTRY_VERIFY2(qAbs(stat->width() - (stat->parentItem()->width() - 24) / 4) <= 1.,
                                  qPrintable(QString("stat=%1 grid=%2 parent=%3")
                                                 .arg(stat->width())
                                                 .arg(stat->parentItem()->width())
@@ -111,14 +111,15 @@ void DesktopPagesTest::fixedProfileSocialAndSidebarActionsKeepIntrinsicWidths()
                     auto *caption = visual(row, "profileStatisticLabel");
                     QVERIFY(caption);
                     QTRY_COMPARE(value->width(), value->implicitWidth());
-                    QTRY_VERIFY(qAbs((value->x() + caption->x() + caption->width()) / 2 -
-                                     row->width() / 2) < .6);
+                    QTRY_VERIFY(qAbs(value->x() + value->width() / 2 - row->width() / 2) < .6);
+                    QTRY_VERIFY(qAbs(caption->x() + caption->width() / 2 - row->width() / 2) < .6);
                 }
-                QTRY_COMPARE(last->mapToItem(heading, {36, 0}).x(), heading->width());
-                QTRY_COMPARE(last->mapToItem(actions, {0, 0}).x(), 176.);
+                QTRY_VERIFY(qFuzzyCompare(last->mapToItem(heading, {36, 0}).x(), heading->width()));
+                QTRY_VERIFY(qFuzzyCompare(last->mapToItem(actions, {0, 0}).x(), 176.));
                 QTRY_COMPARE(sidebarActions->width(), 76.);
-                QTRY_COMPARE(sidebarActions->mapToItem(sidebarActions->parentItem(), {76, 0}).x(),
-                             sidebarActions->parentItem()->width());
+                QTRY_VERIFY(qFuzzyCompare(
+                    sidebarActions->mapToItem(sidebarActions->parentItem(), {76, 0}).x(),
+                    sidebarActions->parentItem()->width()));
                 for (const bool known : {false, true}) {
                     social->setProperty("relationshipKnown", known);
                     for (const int rowWidth : {360, 540}) {
@@ -229,11 +230,10 @@ void DesktopPagesTest::productionProfileFieldsAndMembershipDates()
     QTRY_VERIFY(retiredProfile.isNull());
     QTRY_VERIFY(visual(session.window->contentItem(), "profileChangeAvatar"));
     QTRY_VERIFY(visual(session.window->contentItem(), "profileAccountGroup0"));
-    QTRY_VERIFY(visual(session.window->contentItem(), "profileAccountGroup1"));
     auto *basics = visual(session.window->contentItem(), "profileAccountGroup0");
-    auto *times = visual(session.window->contentItem(), "profileAccountGroup1");
-    QVERIFY(basics && times);
-    QTRY_VERIFY(times->y() > basics->y() + basics->height());
+    auto *growth = visual(session.window->contentItem(), "profileListeningGrowth");
+    QVERIFY(basics && growth);
+    QTRY_VERIFY(growth->mapToScene(QPointF()).y() < basics->mapToScene(QPointF()).y());
     QTRY_COMPARE(visualAll(basics, "profileAccountFieldLabel").size(), 3);
     const auto labels = visualAll(basics, "profileAccountFieldLabel");
     QCOMPARE(labels.size(), 3);
@@ -247,6 +247,11 @@ void DesktopPagesTest::productionProfileFieldsAndMembershipDates()
             if (zoomed)
                 for (int step = 0; step < 5; ++step)
                     session.shell.zoomIn();
+            // Zoom can change the overview to stacked and grow the membership
+            // grid. Wait for native layout before using its scroll extent.
+            Test::FrameSpy layoutFrame(session.window);
+            session.window->update();
+            QVERIFY(layoutFrame.wait());
             auto *info = visual(session.window->contentItem(), "profileMembershipInfo-super");
             QVERIFY(info && info->isVisible());
             QVERIFY(!info->findChild<QObject *>("iconButtonToolTip"));
@@ -255,6 +260,8 @@ void DesktopPagesTest::productionProfileFieldsAndMembershipDates()
             view->setProperty("contentY", std::max(0., view->property("contentHeight").toReal() -
                                                            view->height()));
             QTest::qWait(50);
+            QTRY_VERIFY(info->mapToItem(view, QPointF()).y() >= 0 &&
+                        info->mapToItem(view, QPointF(0, info->height())).y() <= view->height());
             auto *page = visual(session.window->contentItem(), "profilePage");
             QVERIFY(!page->findChild<QObject *>("profileMembershipDates"));
             QPointer<QObject> popup;
@@ -1009,7 +1016,7 @@ void DesktopPagesTest::profileMembershipDatesUseAllAvailableWidth()
     QQuickItem host(window.contentItem());
     host.setPosition({24, 24});
     QQmlComponent component(&session.engine,
-                            QUrl("qrc:/qt/qml/EchoMusic/Profile/ProfileDetails.qml"));
+                            QUrl("qrc:/qt/qml/EchoMusic/Profile/ProfileMemberships.qml"));
     QScopedPointer<QObject> root(component.createWithInitialProperties(
         {{"account", QVariant::fromValue(&session.accounts.account)}}));
     QVERIFY2(root, qPrintable(component.errorString()));
@@ -1059,7 +1066,7 @@ void DesktopPagesTest::profileMembershipDatesUseAllAvailableWidth()
                         firstWidth = content->width();
                     QVERIFY2(qAbs(content->width() - firstWidth) <= 1,
                              qPrintable("Unequal content width: " + kind));
-                    if (width >= 800)
+                    if (width >= 360)
                         QVERIFY2(!expiry->property("truncated").toBool(),
                                  qPrintable("Expiry unnecessarily elided: " + kind));
                     QCOMPARE(expiry->property("lineCount").toInt(), 1);
@@ -1080,5 +1087,259 @@ void DesktopPagesTest::profileMembershipDatesUseAllAvailableWidth()
             }
         }
     }
+    QCOMPARE(warnings.size(), 0);
+}
+
+void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccounts()
+{
+    Session session;
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create());
+    QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900001)));
+    auto &owner = session.accounts.account;
+    const auto profile = AccountServiceTestAccess::profileRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, profile,
+        R"({"id":900001,"nickname":"听歌的每一天","biography":"在音乐里，收藏每一天。","ip_location":"四川","identity":{"business":true},"grade":5,"registered_at_seconds":1420070400,"listening_minutes":14409})");
+    const auto grade = AccountServiceTestAccess::gradeRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, grade,
+        R"({"grade":5,"listening_seconds":864577,"current_points":17120,"grade_points":12000,"next_grade_points":20000,"next_grade":6,"listening_speed":1})");
+    const auto vip = AccountServiceTestAccess::vipRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, vip,
+        R"({"membership_grade":4,"membership_score":11238,"annual_type_code":13,"user_type_code":29,"vip_type_code":6,"super_expires_at":"2028-01-06T00:00:00","deluxe_expires_at":"2030-01-02T00:00:00","products":[{"business":"concept","product":"svip","active":true,"paid":true,"year_code":0,"daily_quota":500,"expires_at":"2029-04-09T01:57:58"},{"business":"concept","product":"tvip","active":true,"paid":true,"year_code":0,"expires_at":"2030-05-20T07:57:58"}]})");
+    const auto tags = AccountServiceTestAccess::identityRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, tags,
+        R"({"student_status":1,"student_school":"领域测试学校","student_expire_time":"2030-01-01","tags":["摇滚","旅行"]})");
+    QCOMPARE(owner.grade(), 5);
+    QCOMPARE(owner.membershipGrade(), 4);
+    QCOMPARE(owner.annualMembershipType(), QStringLiteral("年费VIP"));
+    QCOMPARE(owner.membershipScore(), 11238);
+    const auto membership = [&owner](const QString &kind) {
+        for (const auto &entry : owner.memberships())
+            if (entry.toMap().value("kind").toString() == kind)
+                return entry.toMap();
+        return QVariantMap{};
+    };
+    QCOMPARE(membership("super").value("annualLabel").toString(), QStringLiteral("非年费"));
+    QCOMPARE(membership("deluxe").value("annualLabel").toString(), QStringLiteral("年费"));
+    QCOMPARE(membership("concept").value("annualLabel").toString(), QStringLiteral("非年费"));
+    QCOMPARE(membership("concept").value("paidLabel").toString(), QStringLiteral("付费会员"));
+    QCOMPARE(owner.conceptDailyQuota(), 500);
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("付费会员 · 非年费"));
+    QVERIFY(qAbs(owner.gradeProgress() - 0.64) < 0.0001);
+    session.router.invalidateAccount();
+    session.router.navigate("profile");
+    QTRY_VERIFY(visual(session.window->contentItem(), "profileUnifiedOverview"));
+    const auto captures = qEnvironmentVariable("ECHO_PROFILE_GROWTH_CAPTURE_DIR");
+    if (!captures.isEmpty())
+        QVERIFY(QDir().mkpath(captures));
+    for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        for (const bool zoomed : {false, true}) {
+            session.shell.resetZoom();
+            if (zoomed)
+                for (int step = 0; step < 5; ++step)
+                    session.shell.zoomIn();
+            for (const auto width : {1150, 800}) {
+                session.window->resize(width, 800);
+                QQuickItem *summary = nullptr, *member = nullptr, *annual = nullptr,
+                           *growth = nullptr, *view = nullptr;
+                QTRY_VERIFY2(
+                    ([&] {
+                        summary = visual(session.window->contentItem(), "profileUnifiedOverview");
+                        member = visual(session.window->contentItem(), "profileMembership-super");
+                        annual =
+                            visual(session.window->contentItem(), "profileMembershipAnnual-deluxe");
+                        growth =
+                            visual(session.window->contentItem(), "profileMembershipGrowthTag");
+                        view = visual(session.window->contentItem(), "profileScrollView");
+                        return summary && member && annual && growth && view;
+                    })(),
+                    qPrintable(QString("summary=%1 member=%2 annual=%3 growth=%4 view=%5")
+                                   .arg(bool(summary))
+                                   .arg(bool(member))
+                                   .arg(bool(annual))
+                                   .arg(bool(growth))
+                                   .arg(bool(view))));
+                QTRY_VERIFY(summary->width() > 0 && summary->height() > 0);
+                QTRY_VERIFY(summary->mapToItem(view, QPointF(0, summary->height())).y() <=
+                            member->mapToItem(view, QPointF{}).y());
+                QCOMPARE(annual->property("text").toString(), QStringLiteral("年费"));
+                QVERIFY(annual->isVisible());
+                for (const auto *kind : {"super", "concept", "music"}) {
+                    auto *nonAnnual = visual(session.window->contentItem(),
+                                             QString("profileMembershipAnnual-%1").arg(kind));
+                    QVERIFY(nonAnnual);
+                    QVERIFY(!nonAnnual->isVisible());
+                }
+                auto *listening = visual(session.window->contentItem(), "profileListeningGrowth");
+                auto *identity = visual(session.window->contentItem(), "profileIdentityArea");
+                QVERIFY(listening && identity);
+                QTRY_VERIFY2(
+                    listening->mapToItem(summary, QPointF(listening->width(), 0)).x() <=
+                        summary->width() + 1,
+                    qPrintable(QString("overview=%1 identity x=%2 width=%3 listening x=%4 width=%5")
+                                   .arg(summary->width())
+                                   .arg(identity->x())
+                                   .arg(identity->width())
+                                   .arg(listening->x())
+                                   .arg(listening->width())));
+                QTRY_VERIFY(
+                    summary->property("compact").toBool()
+                        ? listening->mapToItem(summary, QPointF{}).y() >=
+                              identity->mapToItem(summary, QPointF(0, identity->height())).y()
+                        : listening->mapToItem(summary, QPointF{}).x() >
+                              identity->mapToItem(summary, QPointF{}).x());
+                QVERIFY(visual(session.window->contentItem(), "profileGrowthLevel"));
+                QVERIFY(growth->property("text").toString().contains("Lv.4"));
+                QVERIFY(growth->property("text").toString().contains("11"));
+                QTRY_COMPARE(visualAll(summary, "userIdentityBadge").size(), 2);
+                QTRY_COMPARE(visualAll(summary, "userInterestTag").size(), 2);
+                auto *region = visual(summary, "profileRegionTag");
+                QVERIFY(region && region->isVisible());
+                QCOMPARE(region->property("text").toString(), QStringLiteral("四川"));
+                for (auto *tag : visualAll(summary, "userInterestTag")) {
+                    const auto position = tag->mapToItem(summary, QPointF{});
+                    QVERIFY(position.x() >= 0);
+                    QVERIFY(position.x() + tag->width() <= summary->width() + 1);
+                }
+                view->setProperty("contentY", 0);
+                QTest::qWait(100);
+                if (!zoomed && width == 1150)
+                    QVERIFY(member->mapToItem(view, QPointF(0, member->height())).y() <=
+                            view->height());
+                if (!captures.isEmpty()) {
+                    QTest::qWait(100);
+                    QVERIFY(session.window->grabWindow().save(
+                        captures + QString("/profile-unified-%1-%2-%3.png")
+                                       .arg(mode == ThemeStore::Light ? "light" : "dark")
+                                       .arg(zoomed ? "125" : "100")
+                                       .arg(width)));
+                }
+                view->setProperty("contentY", qMax(0., view->property("contentHeight").toDouble() -
+                                                           view->height()));
+                QTest::qWait(100);
+                QVERIFY(annual->mapToItem(view, QPointF{}).y() >= 0);
+                QVERIFY(annual->mapToItem(view, QPointF(0, annual->height())).y() <=
+                        view->height());
+                if (!captures.isEmpty())
+                    QVERIFY(session.window->grabWindow().save(
+                        captures + QString("/profile-memberships-%1-%2-%3.png")
+                                       .arg(mode == ThemeStore::Light ? "light" : "dark")
+                                       .arg(zoomed ? "125" : "100")
+                                       .arg(width)));
+            }
+            auto *profilePage = visual(session.window->contentItem(), "profilePage");
+            QVERIFY(profilePage);
+            QTRY_VERIFY(profilePage->findChild<QObject *>("profileGradeDialogOwner")
+                            ->property("available")
+                            .toBool());
+            QPointer<QObject> dialog =
+                session.openOwnedPopup("profileGradeDialogOwner", {{"currentSection", 1}});
+            QVERIFY(dialog);
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            if (!captures.isEmpty()) {
+                QTest::qWait(1000);
+                QVERIFY(session.window->grabWindow().save(
+                    captures + QString("/grade-details-%1-%2.png")
+                                   .arg(mode == ThemeStore::Light ? "light" : "dark")
+                                   .arg(zoomed ? "125" : "100")));
+            }
+            QQuickItem *gradeView = nullptr;
+            QTRY_VERIFY(
+                (gradeView = visual(session.window->contentItem(), "profileGradeScrollView")) &&
+                gradeView->height() > 0);
+            if (!zoomed) {
+                QTRY_VERIFY2(gradeView->property("contentHeight").toDouble() <= gradeView->height(),
+                             qPrintable(QString("content=%1 viewport=%2")
+                                            .arg(gradeView->property("contentHeight").toDouble())
+                                            .arg(gradeView->height())));
+            } else {
+                QTRY_VERIFY(gradeView->property("contentHeight").toDouble() > gradeView->height());
+            }
+            gradeView->setProperty(
+                "contentY",
+                qMax(0., gradeView->property("contentHeight").toDouble() - gradeView->height()));
+            QTest::qWait(100);
+            QVERIFY(gradeView->property("atYEnd").toBool());
+            if (!captures.isEmpty())
+                QVERIFY(session.window->grabWindow().save(
+                    captures + QString("/grade-details-bottom-%1-%2.png")
+                                   .arg(mode == ThemeStore::Light ? "light" : "dark")
+                                   .arg(zoomed ? "125" : "100")));
+            QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+            QTRY_VERIFY(dialog.isNull());
+        }
+    }
+    const auto failedRefresh = AccountServiceTestAccess::vipRequest(owner, session.api);
+    AccountServiceTestAccess::failMembership(owner, failedRefresh);
+    QCOMPARE(owner.membershipGrade(), 4);
+    QCOMPARE(owner.membershipScore(), 11238);
+    QCOMPARE(owner.annualMembershipType(), QStringLiteral("年费VIP"));
+    const auto stale = AccountServiceTestAccess::vipRequest(owner, session.api);
+    QVERIFY(AccountServiceTestAccess::adopt(owner, account(900002)));
+    QCOMPARE(owner.membershipGrade(), -1);
+    QCOMPARE(owner.membershipScore(), -1);
+    QCOMPARE(owner.conceptDailyQuota(), -1);
+    QVERIFY(!owner.gradeKnown());
+    QVERIFY(!owner.gradeAvailable());
+    AccountServiceTestAccess::complete(owner, stale,
+                                       R"({"membership_grade":99,"membership_score":999})");
+    QCOMPARE(owner.membershipGrade(), -1);
+    const auto other = AccountServiceTestAccess::vipRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, other,
+        R"({"membership_grade":1,"membership_score":15,"annual_type_code":0,"products":[{"business":"concept","product":"svip","active":true,"paid":true,"year_code":0,"daily_quota":500}]})");
+    QCOMPARE(owner.membershipGrade(), 1);
+    QCOMPARE(owner.annualMembershipType(), QStringLiteral("非年费"));
+    QCOMPARE(owner.membershipScore(), 15);
+    const auto unknown = AccountServiceTestAccess::vipRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, unknown,
+        R"({"membership_grade":null,"membership_score":null,"products":[{"business":"concept","product":"svip","active":true,"paid":null}]})");
+    QCOMPARE(owner.membershipGrade(), -1);
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("未确认"));
+    for (const auto annual : {5, 21, 99}) {
+        const auto request = AccountServiceTestAccess::vipRequest(owner, session.api);
+        const auto domain =
+            QJsonDocument(QJsonObject{{"annual_type_code", annual},
+                                      {"user_type_code", 29},
+                                      {"vip_type_code", 6},
+                                      {"products", QJsonArray{QJsonObject{{"business", "concept"},
+                                                                          {"product", "svip"},
+                                                                          {"active", true},
+                                                                          {"paid", true},
+                                                                          {"year_code", 1}}}}})
+                .toJson();
+        AccountServiceTestAccess::complete(owner, request, domain);
+        QCOMPARE(owner.annualMembershipType(), annual == 5    ? QStringLiteral("年费VIP")
+                                               : annual == 21 ? QStringLiteral("年费超级VIP")
+                                                              : QStringLiteral("未确认"));
+        QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("付费会员 · 年费"));
+        const auto super = membership("super");
+        const auto deluxe = membership("deluxe");
+        QCOMPARE(super.value("annual").isValid(), annual != 99);
+        QCOMPARE(deluxe.value("annual").isValid(), annual == 5);
+        if (annual != 99)
+            QCOMPARE(super.value("annual").toBool(), annual == 21);
+        QCOMPARE(deluxe.value("annualLabel").toString(),
+                 annual == 5 ? QStringLiteral("年费") : QString());
+        QCOMPARE(membership("concept").value("annual").toBool(), true);
+    }
+    const auto trial = AccountServiceTestAccess::vipRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, trial,
+        R"({"membership_grade":0,"membership_score":0,"products":[{"business":"concept","product":"svip","active":true,"paid":false}]})");
+    QCOMPARE(owner.membershipGrade(), 0);
+    QCOMPARE(owner.membershipScore(), 0);
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("试用 / 赠送会员"));
+    const auto incompleteGrade = AccountServiceTestAccess::gradeRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, incompleteGrade,
+        R"({"grade":1,"next_grade":2,"next_grade_points":1000,"current_points":null})");
+    QVERIFY(!owner.gradeAvailable());
     QCOMPARE(warnings.size(), 0);
 }

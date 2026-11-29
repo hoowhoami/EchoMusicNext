@@ -140,6 +140,10 @@ public:
         account.m_membership->m_revision = api.sessionRevision();
         return account.m_membership->m_request = api.capabilities();
     }
+    static void failMembership(AccountService &account, quint64 id)
+    {
+        account.m_membership->fail(id, R"({"kind":"transport","message":"读取失败"})");
+    }
     static quint64 identityRequest(AccountService &account, ApiClient &api)
     {
         return account.m_identity = api.capabilities();

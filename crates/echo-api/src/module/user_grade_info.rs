@@ -23,6 +23,8 @@ struct Data {
     #[serde(default, deserialize_with = "crate::util::response::optional")]
     p_grade: Option<u32>,
     #[serde(default, deserialize_with = "crate::util::response::optional")]
+    p_speed: Option<f64>,
+    #[serde(default, deserialize_with = "crate::util::response::optional")]
     d_sec: Option<u64>,
     #[serde(default, deserialize_with = "crate::util::response::optional")]
     p_current_point: Option<u64>,
@@ -37,6 +39,7 @@ struct Data {
 pub struct ListeningGrade {
     pub user_id: Option<u64>,
     pub grade: Option<u32>,
+    pub listening_speed: Option<f64>,
     pub listening_seconds: Option<u64>,
     pub current_points: Option<u64>,
     pub grade_points: Option<u64>,
@@ -50,6 +53,7 @@ pub fn convert(bytes: &[u8]) -> Result<ListeningGrade, ApiError> {
     Ok(ListeningGrade {
         user_id: d.userid,
         grade: d.p_grade,
+        listening_speed: d.p_speed,
         listening_seconds: d.d_sec,
         current_points: d.p_current_point,
         grade_points: d.p_grade_point,

@@ -1334,8 +1334,8 @@ void DesktopPagesTest::productionIdentitySummaryAndAvatarCorners()
         QCOMPARE(narrowAvatarButton->size(), QSizeF(56, 56));
     }
     QTRY_VERIFY(narrowSummary->height() > 50);
-    QVERIFY(narrowSummary->mapToItem(narrowItem, QPointF()).y() <
-            narrowAvatar->mapToItem(narrowItem, QPointF()).y());
+    QVERIFY(narrowSummary->mapToItem(narrowItem, QPointF()).y() >=
+            narrowAvatar->mapToItem(narrowItem, QPointF(0, narrowAvatar->height())).y());
     for (auto *tag : visualAll(narrowSummary, "userInterestTag")) {
         const auto position = tag->mapToItem(narrowSummary, QPointF());
         QVERIFY(position.x() >= -0.5);

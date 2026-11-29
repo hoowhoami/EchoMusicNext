@@ -4,6 +4,10 @@ add_library(
     LoginCandidateModel.h
     AccountService.cpp
     AccountService.h
+    ListeningRankService.h
+    ListeningRankService.cpp
+    ListeningRankModel.h
+    ListeningRankModel.cpp
     AccountIdentity.h
     AccountIdentity.cpp
     MembershipService.h

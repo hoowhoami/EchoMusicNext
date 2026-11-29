@@ -2,7 +2,6 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
-import QtQuick.Shapes
 import EchoMusic.Account
 import EchoMusic.Controls
 import EchoMusic.Theme
@@ -11,182 +10,119 @@ EchoDialog {
     id: dialog
     objectName: "profileGradeDialog"
     required property AccountService account
-    heading: qsTr("我的等级")
+    property int currentSection: 0
+    readonly property ListeningRankService ranks: account.listeningRank
+    heading: qsTr("听歌等级")
     headingPixelSize: 16
-    descriptionPixelSize: 12
-    descriptionSpacing: 14
-    preferredWidth: 400
-    topPadding: 26
-    bottomPadding: 28
-    maximumHeight: 720
-    windowHeightMargin: 108
-    description: qsTr("每一次聆听，都在积累成长。")
+    preferredWidth: 600
+    maximumHeight: 760
+    windowHeightMargin: 96
+    topPadding: 24
+    bottomPadding: 24
+    flushBody: true
+    onAboutToShow: if (currentSection === 0)
+        ranks.activate()
+    onAboutToHide: ranks.deactivate()
+    onCurrentSectionChanged: if (visible) {
+        if (currentSection === 0)
+            ranks.activate();
+        else
+            ranks.deactivate();
+    }
+    Connections {
+        target: dialog.account
+        function onSessionAdopted(): void {
+            dialog.close();
+        }
+    }
     body: ColumnLayout {
-        spacing: 0
-        Item {
-            id: gradeCard
-            objectName: "profileGradeCard"
+        spacing: 16
+        EchoTabBar {
+            objectName: "profileGradeSections"
             Layout.fillWidth: true
-            implicitHeight: Math.max(176, card.implicitHeight + 42)
-            Layout.minimumHeight: 176
-            Shape {
-                anchors.fill: parent
-                preferredRendererType: Shape.CurveRenderer
-                ShapePath {
-                    strokeWidth: 0
-                    strokeColor: "transparent"
-                    fillGradient: LinearGradient {
-                        // Project the diagonal gradient onto the bounding rectangle
-                        // so its direction is independent of the card aspect ratio.
-                        x1: (gradeCard.width - (gradeCard.width + gradeCard.height) / 2) / 2
-                        y1: (gradeCard.height - (gradeCard.width + gradeCard.height) / 2) / 2
-                        x2: gradeCard.width - x1
-                        y2: gradeCard.height - y1
-                        GradientStop {
-                            position: 0
-                            color: Theme.withAlpha(Theme.accent, 0.14)
-                        }
-                        GradientStop {
-                            position: 1
-                            color: Theme.withAlpha(Theme.accent, 0.03)
-                        }
-                    }
-                    PathRectangle {
-                        width: gradeCard.width
-                        height: gradeCard.height
-                        radius: Theme.cardRadius
-                    }
-                }
-            }
-            // CSS paints the gradient beneath a translucent border. A centered
-            // Shape stroke protrudes/clips and does not cover the same border box.
-            EchoDashedFrame {
-                objectName: "profileGradeCardOutline"
-                anchors.fill: parent
-                solid: true
-                strokeColor: Theme.floating.subtleBorder
-                radius: Theme.cardRadius
-            }
-            ColumnLayout {
-                id: card
-                x: 21
-                y: 23
-                width: parent.width - 42
-                spacing: 18
-                RowLayout {
-                    Layout.fillHeight: false
-                    Layout.fillWidth: true
-                    spacing: 12
-                    ColumnLayout {
-                        Layout.fillHeight: false
-                        Layout.fillWidth: true
-                        Layout.maximumWidth: Number.POSITIVE_INFINITY
-                        spacing: 4
-                        Label {
-                            text: qsTr("当前等级")
-                            color: Theme.floatingSecondaryText
-                            font: Theme.spacedFont(11, Theme.semiboldWeight, 0.88)
-                        }
-                        Label {
-                            text: "Lv." + dialog.account.grade
-                            color: Theme.floatingText
-                            font: Theme.spacedFont(30, 800, -1.2)
-                        }
-                    }
-                    GradePlanet {
-                        objectName: "profileGradePlanet"
-                        Layout.fillWidth: false
-                        Layout.fillHeight: false
-                        Layout.minimumWidth: 88
-                        Layout.maximumWidth: 88
-                        Layout.preferredHeight: 76
-                    }
-                }
-                ColumnLayout {
-                    visible: dialog.account.gradeAvailable
-                    Layout.fillWidth: true
-                    spacing: 8
-                    RowLayout {
-                        Layout.fillHeight: false
-                        spacing: 5
-                        Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: qsTr("距 Lv.%1 还差 %2 经验").arg(dialog.account.nextGrade).arg(Math.max(0, dialog.account.nextGradePoints - dialog.account.gradePoints).toLocaleString(Qt.locale(), 'f', 0))
-                            color: Theme.floatingSecondaryText
-                            font: Theme.font(12, Theme.regularWeight)
-                            elide: Text.ElideRight
-                        }
-                        EchoRollingNumber {
-                            text: dialog.account.gradePoints.toLocaleString(Qt.locale(), 'f', 0) + " / " + dialog.account.nextGradePoints.toLocaleString(Qt.locale(), 'f', 0)
-                            resourceActive: dialog.visible
-                            color: Theme.floatingSecondaryText
-                            font: Theme.font(12, Theme.regularWeight)
-                        }
-                    }
-                    Rectangle {
-                        objectName: "profileGradeTrack"
-                        Layout.fillWidth: true
-                        implicitHeight: 5
-                        radius: 99
-                        color: Theme.floating.subtleBorder
-                        Rectangle {
-                            width: parent.width * Math.min(1, dialog.account.gradePoints / Math.max(1, dialog.account.nextGradePoints))
-                            height: parent.height
-                            radius: 99
-                            color: Theme.accent
-                        }
-                    }
-                }
-                Label {
-                    visible: !dialog.account.gradeAvailable
-                    Layout.fillWidth: true
-                    text: dialog.account.gradeLoading ? qsTr("正在获取升级进度…") : qsTr("暂未获取到下一等级进度，请稍后刷新")
-                    color: Theme.floatingSecondaryText
-                    font: Theme.font(12, Theme.regularWeight)
-                    wrapMode: Text.Wrap
-                }
+            Layout.rightMargin: 24
+            compact: true
+            colors: Theme.floating
+            labels: [qsTr("概念版听歌"), qsTr("主站与会员")]
+            currentIndex: dialog.currentSection
+            accessibleName: qsTr("听歌成长体系")
+            onPicked: index => dialog.currentSection = index
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            Layout.minimumHeight: 0
+            Layout.preferredHeight: dialog.currentSection === 0 || !item ? 520 : (item as Item).implicitHeight
+            active: dialog.visible
+            sourceComponent: dialog.currentSection === 0 ? concept : facts
+        }
+        Component {
+            id: concept
+            ProfileListeningRanks {
+                service: dialog.ranks
+                surface: dialog
+                resourceActive: dialog.visible && dialog.currentSection === 0
             }
         }
-        RowLayout {
-            Layout.fillHeight: false
-            Layout.fillWidth: true
-            Layout.topMargin: 16
-            Layout.bottomMargin: 4
-            Layout.leftMargin: 2
-            Layout.rightMargin: 2
-            spacing: 12
-            Label {
-                text: qsTr("累计听歌")
-                color: Theme.floatingSecondaryText
-                font: Theme.font(12, Theme.regularWeight)
-            }
-            Item {
-                Layout.fillWidth: true
-            }
-            Label {
-                text: dialog.account.listeningDuration
-                color: Theme.floatingText
-                font: Theme.font(12, Theme.semiboldWeight)
+        Component {
+            id: facts
+            ProfileGradeFacts {
+                account: dialog.account
+                surface: dialog
+                resourceActive: dialog.visible && dialog.currentSection === 1
             }
         }
     }
     footerContent: RowLayout {
         spacing: 12
+        EchoSoftButton {
+            objectName: "profileGradeRefresh"
+            text: qsTr("刷新")
+            colors: Theme.floating
+            enabled: dialog.currentSection === 0 ? !dialog.ranks.loading : !dialog.account.gradeLoading
+            onClicked: dialog.currentSection === 0 ? dialog.ranks.refresh() : dialog.account.loadGrade()
+        }
         Item {
             Layout.fillWidth: true
         }
-        EchoSoftButton {
-            objectName: "profileGradeRefresh"
-            text: qsTr("刷新进度")
-            colors: Theme.floating
-            enabled: !dialog.account.gradeLoading
-            onClicked: dialog.account.loadGrade()
+        RowLayout {
+            visible: dialog.currentSection === 0
+            spacing: 8
+            EchoIconButton {
+                objectName: "profileListeningRankPrevious"
+                glyph: "chevron-left"
+                text: qsTr("上一页")
+                colors: Theme.floating
+                enabled: dialog.ranks.page > 1 && !dialog.ranks.loading
+                onClicked: dialog.ranks.previousPage()
+            }
+            EchoSpinner {
+                Layout.preferredWidth: 18
+                Layout.preferredHeight: 18
+                visible: dialog.ranks.loading && dialog.ranks.entries.count > 0
+                resourceActive: dialog.visible && visible
+            }
+            Label {
+                objectName: "profileListeningRankPage"
+                text: dialog.ranks.page.toString()
+                font: Theme.font(12, Theme.regularWeight)
+                color: Theme.floatingSecondaryText
+            }
+            EchoIconButton {
+                objectName: "profileListeningRankNext"
+                glyph: "chevron-right"
+                text: qsTr("下一页")
+                colors: Theme.floating
+                enabled: dialog.ranks.hasNext && !dialog.ranks.loading
+                onClicked: dialog.ranks.nextPage()
+            }
+        }
+        Item {
+            Layout.fillWidth: true
         }
         EchoButton {
             text: qsTr("继续听歌")
             colors: Theme.floating
-            size: EchoControlSize.Standard
             onClicked: dialog.close()
         }
     }

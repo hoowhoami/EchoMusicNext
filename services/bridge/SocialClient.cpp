@@ -197,6 +197,17 @@ quint64 ApiClient::SocialClient::socialUsers(SocialList list)
         return 0;
     return api.submit({{"operation", operations[value]}});
 }
+quint64 ApiClient::SocialClient::listeningRank(ListeningRankScope scope, quint32 page,
+                                               quint32 pageSize)
+{
+    if (!api.m_userId || int(scope) < 2 || int(scope) > 4 || !page || !pageSize || pageSize > 100)
+        return 0;
+    return api.submit({{"operation", "youth_listen_level_rank"},
+                       {"query", QJsonObject{{"rank_type", int(scope)},
+                                             {"page", qint64(page)},
+                                             {"page_size", qint64(pageSize)}}}},
+                      true, {AuthenticationMode::CurrentAccount, true});
+}
 
 quint64 ApiClient::SocialClient::followUser(quint64 id, bool following)
 {

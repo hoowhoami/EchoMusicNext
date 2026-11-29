@@ -8,6 +8,48 @@ use echo_api::{
     },
 };
 use serde_json::Value;
+
+#[test]
+fn profile_membership_growth_preserves_both_real_accounts_and_unknowns() {
+    use echo_api::module::{user_grade_info, user_vip_detail};
+    for (account, level, score, annual) in [(1, 4, 11238, 13), (2, 1, 15, 0)] {
+        let bytes = sample(&format!(
+            "user_vip_detail/growth-account-{account}-20261128.json"
+        ));
+        let membership = user_vip_detail::convert(&bytes).unwrap();
+        assert_eq!(membership.membership_grade, Some(level));
+        assert_eq!(membership.membership_score, Some(score));
+        assert_eq!(membership.annual_type_code, Some(annual));
+        let concept = membership
+            .products
+            .iter()
+            .find(|p| p.product == "svip")
+            .unwrap();
+        assert_eq!(concept.active, Some(true));
+        assert_eq!(concept.paid, Some(true));
+        assert_eq!(concept.year_code, Some(0));
+        assert_eq!(concept.daily_quota, Some(500));
+        assert!(concept.extension.contains_key("paid_vip_expire_time"));
+        let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
+        missing["data"]
+            .as_object_mut()
+            .unwrap()
+            .remove("svip_level");
+        missing["data"]["svip_score"] = Value::Null;
+        missing["data"]["busi_vip"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove("is_paid_vip");
+        let unknown = user_vip_detail::convert(&serde_json::to_vec(&missing).unwrap()).unwrap();
+        assert_eq!(unknown.membership_grade, None);
+        assert_eq!(unknown.membership_score, None);
+        assert_eq!(unknown.products[0].paid, None);
+    }
+    let grade = user_grade_info::convert(&sample("user_grade_info/current-account.json")).unwrap();
+    assert_eq!(grade.listening_speed, Some(1.0));
+    assert_eq!(grade.grade_points, Some(12000));
+    assert_eq!(grade.current_points, Some(17120));
+}
 use std::{fs, path::PathBuf};
 fn sample(path: &str) -> Vec<u8> {
     sample_response(path, 0)

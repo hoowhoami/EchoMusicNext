@@ -126,6 +126,7 @@ pub enum Origin {
     Tracker,
     Verification,
     UserService,
+    ConceptUserInfo,
     Registration,
     QrLogin,
     Vip,
@@ -248,6 +249,17 @@ impl ApiClient {
     /// Discovery recipes already contain fixed concept signatures, including
     /// child timestamps. Preserve them without injecting transport defaults.
     pub async fn request_discovery(
+        &self,
+        identity: &Identity,
+        endpoint: Endpoint<'_>,
+    ) -> Result<Vec<u8>, ApiError> {
+        Ok(self
+            .send_endpoint(identity, endpoint, true, true)
+            .await?
+            .bytes)
+    }
+    /// H5 recipes own their Web signature, exact JSON body and full query.
+    pub async fn request_h5(
         &self,
         identity: &Identity,
         endpoint: Endpoint<'_>,
@@ -599,6 +611,7 @@ impl ApiClient {
                                 "https://userservice.kugou.com",
                             Origin::QrLogin => "https://login-user.kugou.com",
                             Origin::Vip => "https://kugouvip.kugou.com",
+                            Origin::ConceptUserInfo => "https://userinfoservice.kugou.com",
                             Origin::LoginRetry => "https://loginserviceretry.kugou.com",
                         }
                     ),

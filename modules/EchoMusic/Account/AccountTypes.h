@@ -9,6 +9,20 @@
 
 namespace EchoMusic
 {
+struct ListeningRankServiceRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(ListeningRankService)
+    QML_NAMED_ELEMENT(ListeningRankService)
+    QML_UNCREATABLE("Account-owned listening ranks")
+};
+struct ListeningRankModelRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(ListeningRankModel)
+    QML_NAMED_ELEMENT(ListeningRankModel)
+    QML_UNCREATABLE("Bounded listening rank page")
+};
 struct PreferenceStrengthModelRegistration
 {
     Q_GADGET

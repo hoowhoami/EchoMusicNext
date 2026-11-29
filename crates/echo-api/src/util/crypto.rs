@@ -8,6 +8,64 @@ use rsa::{BigUint, RsaPublicKey, pkcs8::DecodePublicKey, traits::PublicKeyParts}
 // RFC PEM line wrapping preserves the protocol public key DER bytes.
 const LITE_PUBLIC_KEY: &str = "-----BEGIN PUBLIC KEY-----\nMIGfMA0GCSqGSIb3DQEBAQUAA4GNADCBiQKBgQDECi0Np2UR87scwrvTr72L6oO0\n1rBbbBPriSDFPxr3Z5syug0O24QyQO8bg27+0+4kBzTBTBOZ/WWU0WryL1JSXRTX\nLgFVxtzIY41Pe7lPOgsfTCn5kZcvKhYKJesKnnJDNr5/abvTGf+rHG3YRwsCHcQ0\n8/q6ifSioBszvb3QiwIDAQAB\n-----END PUBLIC KEY-----\n";
 
+/// Concept H5 uses a distinct RSA key and a reversed, little-endian block.
+/// Source: KuGouMusicApi/util/crypto.js cryptoH5RsaEncryptHex (2026-11-29).
+fn h5_rsa(plaintext: &[u8], mut padding: [u8; 128]) -> Result<String, ApiError> {
+    if plaintext.len() > 117 {
+        return Err(ApiError::new("input", "H5请求参数长度超出协议限制"));
+    }
+    for (target, byte) in padding.iter_mut().zip(plaintext.iter().rev()) {
+        *target = *byte;
+    }
+    padding[plaintext.len()] = 0;
+    padding[126] = 2;
+    padding[127] = 0;
+    let modulus = BigUint::parse_bytes(
+        concat!(
+            "B1B1EC76A1BBDBF0D18E8CD9A87E53FA3881E2F004C67C9DDA2CA677DBEFA3D61",
+            "DF8463FE12D84FF4B4699E02C9D41CAB917F5A8FB9E35580C4BDF97763A0420A4",
+            "76295D763EE10174E6F9EBF7DF8A77BA5B20CDA4EE705DEF5BBA3C88567B9656E",
+            "52C9CD5CD95CA735FF2D25F762B133273EEEB7B4F3EA8B6DA29040F3B67CD"
+        )
+        .as_bytes(),
+        16,
+    )
+    .ok_or_else(ApiError::encoding)?;
+    Ok(format!(
+        "{:0>256}",
+        BigUint::from_bytes_le(&padding)
+            .modpow(&BigUint::from(65537u32), &modulus)
+            .to_str_radix(16)
+    ))
+}
+pub fn h5_parameter_envelope(
+    plaintext: &[u8],
+    timestamp_ms: u64,
+) -> Result<(String, String), ApiError> {
+    let mut entropy = [0u8; 8];
+    OsRng.fill_bytes(&mut entropy);
+    let seed: String = entropy.iter().map(|b| format!("{b:02x}")).collect();
+    let key = format!("{:x}", Md5::digest(seed.as_bytes()));
+    let encrypted = aes256_hex(plaintext, key.as_bytes(), &key.as_bytes()[16..])?;
+    #[derive(serde::Serialize)]
+    struct Portrait<'a> {
+        clienttime: String,
+        key: &'a str,
+    }
+    let public = serde_json::to_vec(&Portrait {
+        clienttime: timestamp_ms.to_string(),
+        key: &seed,
+    })
+    .map_err(|_| ApiError::encoding())?;
+    let mut padding = [0u8; 128];
+    for byte in &mut padding {
+        while *byte == 0 {
+            *byte = OsRng.next_u32() as u8;
+        }
+    }
+    Ok((h5_rsa(&public, padding)?, encrypted))
+}
+
 /// CSCC handshake uses PKCS#1 v1.5, unlike the grade portrait's raw RSA.
 pub fn lite_pkcs1_base64(plaintext: &[u8]) -> Result<String, ApiError> {
     let key = RsaPublicKey::from_public_key_pem(LITE_PUBLIC_KEY).map_err(|_| ApiError::decode())?;
@@ -333,6 +391,26 @@ impl PlaylistEnvelope {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn h5_concept_rsa_matches_upstream_fixed_nonzero_padding() {
+        assert_eq!(
+            h5_rsa(
+                br#"{"clienttime":"1700000000123","key":"0123456789abcdef"}"#,
+                [7; 128]
+            )
+            .unwrap(),
+            "0bffcd21ccea74546c90382959543fef6852fcff4c8055c86ff2909b257c174e1ed03212bd5bb235904b0ba46a9734568fe0ec55494cc2ef3938c86462942e88b1ae89222bd60631c1a66f7a1d3bb5fb32caf069a07ed0bfdc56ec665ce621bf38e51f714b3a22049c3c096379964bf59db5601d35a34ce6dcb0365ece49d878"
+        );
+        assert!(h5_rsa(&[1; 118], [7; 128]).is_err());
+        let seed = "0123456789abcdef";
+        let key = format!("{:x}", Md5::digest(seed));
+        assert_eq!(aes256_hex(br#"{"token":"fixture-token","page":1,"page_size":30,"rank_type":2,"busi_type":"concept","get_type":3}"#, key.as_bytes(), &key.as_bytes()[16..]).unwrap(),
+            "ca246c02b0cc7493b06b6f9afc465c072fc5b0a3483fc19b91da3b90da9ce4986c71d1f9f7ed19fc8be2ea5012ecb1fa4eb2ab7b04a03be23f1010da0fb4eaf00ab7939f8a2cca67f55c9e718d891407b647dc936f59f23871618bb44bd881079012267e2c6b91863d3c75ca7355c148");
+        let a = h5_parameter_envelope(b"{}", 1700000000123).unwrap();
+        let b = h5_parameter_envelope(b"{}", 1700000000123).unwrap();
+        assert_eq!(a.0.len(), 256);
+        assert_ne!(a, b);
+    }
     #[test]
     fn generated_playlist_seed_matches_source_and_remains_fresh() {
         let mut seeds = std::collections::BTreeSet::new();

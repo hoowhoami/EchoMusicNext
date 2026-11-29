@@ -356,6 +356,10 @@ pub enum Request {
         query: module::user_grade_info::Query,
         identity: Identity,
     },
+    YouthListenLevelRank {
+        query: module::youth_listen_level_rank::Query,
+        identity: Identity,
+    },
     SearchSuggest {
         query: module::search_suggest::Query,
         identity: Identity,
@@ -804,6 +808,9 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         }
         Request::UserGradeInfo { query, identity } => {
             module::user_grade_info::execute(client, &identity, query).await
+        }
+        Request::YouthListenLevelRank { query, identity } => {
+            module::youth_listen_level_rank::execute(client, &identity, query).await
         }
         Request::SearchSuggest { query, identity } => {
             module::search_suggest::execute(client, &identity, query).await

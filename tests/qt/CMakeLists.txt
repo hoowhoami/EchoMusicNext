@@ -791,6 +791,7 @@ target_sources(
             desktop/DesktopPagesPlayback3.cpp
             desktop/DesktopPagesNavigation1.cpp
             desktop/DesktopPagesNavigation2.cpp
+            desktop/DesktopPagesListeningRanks.cpp
             desktop/DesktopPagesPresentation1.cpp
             desktop/DesktopPagesPresentation2.cpp
             desktop/DesktopPagesPopups.cpp
@@ -963,6 +964,7 @@ add_test(
         productionSidebarCardsMenusAndLayout sidebarResizeKeepsContinuousGeometryAndIdentity
         sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
         accountProfileAndGradeRejectOldAccountResult
+        profileGrowthSeparatesMembershipAndListeningAcrossAccounts
         fixedProfileSocialAndSidebarActionsKeepIntrinsicWidths productionProfileNameTagsStayAligned
         productionProfileFieldsAndMembershipDates profileMembershipDatesUseAllAvailableWidth
         productionAccountSurfacesAndAnchors profileEditorKeepsEqualColumnsAndDateActionsClear
