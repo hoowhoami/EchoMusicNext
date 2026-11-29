@@ -667,12 +667,13 @@ void PluginRuntimeTest::localWebSocketConfiguredLimits()
     auto *again = api->listen({{"maxMessageBytes", 64}, {"maxBufferedBytes", 64}});
     auto againRoot = host.engine.newQObject(again);
     QTRY_COMPARE(again->state(), EchoPluginOperation::Succeeded);
-    QWebSocket small;
-    small.open(QUrl(
+    // 注意：不能用 small 作变量名——Windows SDK 的 rpcndr.h 将其定义为宏（#define small char）
+    QWebSocket smallSocket;
+    smallSocket.open(QUrl(
         QString(again->result().toMap().value("origin").toString()).replace("http:", "ws:") + "/"));
-    QTRY_COMPARE(small.state(), QAbstractSocket::ConnectedState);
-    small.sendTextMessage(QString(65, 'x'));
-    QTRY_COMPARE(small.state(), QAbstractSocket::UnconnectedState);
+    QTRY_COMPARE(smallSocket.state(), QAbstractSocket::ConnectedState);
+    smallSocket.sendTextMessage(QString(65, 'x'));
+    QTRY_COMPARE(smallSocket.state(), QAbstractSocket::UnconnectedState);
 }
 
 void PluginRuntimeTest::resourceAccountAndDisableDrainRealTransports()
