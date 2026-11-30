@@ -34,6 +34,7 @@ class SidebarLayoutModel final : public QAbstractListModel
     Q_PROPERTY(QVariantList sections READ sections NOTIFY changed)
     Q_PROPERTY(QVariantList groups READ groups NOTIFY changed)
     Q_PROPERTY(QAbstractItemModel *sidebarModel READ sidebarModel CONSTANT)
+    Q_PROPERTY(QVariantMap sidebarMetrics READ sidebarMetrics NOTIFY sidebarMetricsChanged)
     Q_PROPERTY(QAbstractItemModel *sectionModel READ sectionModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel *groupLayoutModel READ groupLayoutModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel *defaultPlaylistModel READ defaultPlaylistModel CONSTANT)
@@ -83,6 +84,7 @@ public:
     QVariantList sections() const;
     QVariantList groups() const;
     QAbstractItemModel *sidebarModel() const;
+    QVariantMap sidebarMetrics() const;
     Q_INVOKABLE QVariant sidebarAnchor(int row) const;
     Q_INVOKABLE int sidebarAnchorRow(const QVariant &anchor) const;
     Q_INVOKABLE QAbstractItemModel *groupItems(const QString &key, bool hidden = false);
@@ -150,6 +152,7 @@ public:
 signals:
     void changed();
     void railModeChanged();
+    void sidebarMetricsChanged();
 
 private:
     struct Entry

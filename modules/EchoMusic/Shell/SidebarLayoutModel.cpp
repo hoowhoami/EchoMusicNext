@@ -51,6 +51,13 @@ SidebarLayoutModel::SidebarLayoutModel(EchoMusic::SettingsStore &preferences, QO
     m_pluginOrder = order;
     m_collapsedGroups =
         preferences.value(EchoMusic::SettingsKeys::Sidebar::CollapsedPluginGroups).toStringList();
+    for (auto *keys : {&m_hiddenGroups, &m_collapsedGroups}) {
+        if (keys->removeOne("playlists")) {
+            for (const auto &key : {QString("playlists-owned"), QString("playlists-collected")})
+                if (!keys->contains(key))
+                    keys->append(key);
+        }
+    }
     // Ignore removed/unknown entries and append newly introduced entries in their
     // source order. Reordering never permits one entry to leave its group.
     std::stable_sort(m_entries.begin(), m_entries.end(), [&order](const Entry &a, const Entry &b) {
@@ -133,7 +140,7 @@ QVariantList SidebarLayoutModel::sections() const
             if (e.group == key)
                 items.append(describe(e));
         result.append(QVariantMap{{"key", key},
-                                  {"title", tr("我的")},
+                                  {"title", tr("我的音乐")},
                                   {"glyph", "music"},
                                   {"cover", ""},
                                   {"collapsed", m_collapsedGroups.contains(key)},
@@ -147,14 +154,16 @@ QVariantList SidebarLayoutModel::sections() const
         entry.insert("hidden", m_hidden.contains(entry.value("key").toString()));
         value = entry;
     }
-    result.append(QVariantMap{{"key", "playlists"},
-                              {"title", tr("歌单")},
-                              {"glyph", "playlist-add"},
-                              {"cover", ""},
-                              {"lockedOrder", true},
-                              {"collapsed", m_collapsedGroups.contains("playlists")},
-                              {"hidden", !playlistAreaVisible()},
-                              {"items", pinned}});
+    for (int tab = 0; tab < 2; ++tab) {
+        const auto key = tab == 0 ? QString("playlists-owned") : QString("playlists-collected");
+        result.append(QVariantMap{{"key", key},
+                                  {"title", tab == 0 ? tr("自建歌单") : tr("收藏歌单")},
+                                  {"glyph", tab == 0 ? "playlist-add" : "heart"},
+                                  {"playlistTab", tab},
+                                  {"collapsed", m_collapsedGroups.contains(key)},
+                                  {"hidden", m_hiddenGroups.contains(key)},
+                                  {"items", tab == 0 ? pinned : QVariantList{}}});
+    }
     return result;
 }
 QVariantList SidebarLayoutModel::groups() const
@@ -168,16 +177,12 @@ QVariantList SidebarLayoutModel::groups() const
         value = entry;
     }
     result.prepend(QVariantMap{{"key", "shortcuts"},
-                               {"title", tr("常用")},
+                               {"title", tr("常用功能")},
                                {"glyph", "sparkles"},
                                {"hidden", m_hiddenGroups.contains("shortcuts")},
                                {"collapsed", groupCollapsed("shortcuts")},
                                {"items", common}});
     std::stable_sort(result.begin(), result.end(), [this](const auto &a, const auto &b) {
-        if (a.toMap().value("key") == "playlists")
-            return false;
-        if (b.toMap().value("key") == "playlists")
-            return true;
         const auto ai = m_groupOrder.indexOf(a.toMap().value("key").toString());
         const auto bi = m_groupOrder.indexOf(b.toMap().value("key").toString());
         return (ai < 0 ? m_groupOrder.size() : ai) < (bi < 0 ? m_groupOrder.size() : bi);
@@ -187,6 +192,10 @@ QVariantList SidebarLayoutModel::groups() const
 QAbstractItemModel *SidebarLayoutModel::sidebarModel() const
 {
     return m_sidebarView;
+}
+QVariantMap SidebarLayoutModel::sidebarMetrics() const
+{
+    return m_sidebarView->metrics();
 }
 QVariant SidebarLayoutModel::sidebarAnchor(int row) const
 {
@@ -211,14 +220,6 @@ QVariantList editorEntries(QAbstractItemModel *source, bool hidden)
     }
     return result;
 }
-QVariantList orderedGroups(const QVariantList &groups)
-{
-    QVariantList result;
-    for (const auto &group : groups)
-        if (group.toMap().value("key") != "playlists")
-            result.append(group);
-    return result;
-}
 } // namespace
 QAbstractItemModel *SidebarLayoutModel::defaultPlaylistModel()
 {
@@ -229,15 +230,15 @@ QAbstractItemModel *SidebarLayoutModel::groupLayoutModel()
 {
     sectionModel();
     if (!m_groupLayout)
-        m_groupLayout = new SidebarProjectionModel(orderedGroups(groups()), this, true);
+        m_groupLayout = new SidebarProjectionModel(groups(), this, true);
     return m_groupLayout;
 }
 QAbstractItemModel *SidebarLayoutModel::groupItems(const QString &key, bool hidden)
 {
     sectionModel();
-    auto *source = key == "library"     ? m_menuItems
-                   : key == "playlists" ? m_playlistItems
-                                        : m_pluginSectionModels.value(key);
+    auto *source = key == "library"           ? m_menuItems
+                   : key == "playlists-owned" ? m_playlistItems
+                                              : m_pluginSectionModels.value(key);
     if (!source)
         return nullptr;
     auto &projections = hidden ? m_hiddenGroupItems : m_visibleGroupItems;
@@ -248,8 +249,6 @@ QAbstractItemModel *SidebarLayoutModel::groupItems(const QString &key, bool hidd
 }
 void SidebarLayoutModel::moveGroupBefore(const QString &key, const QString &before, bool after)
 {
-    if (key == "playlists" || before == "playlists")
-        return;
     QStringList order = m_groupOrder;
     const auto current = groups();
     if (std::none_of(current.cbegin(), current.cend(),
@@ -323,7 +322,7 @@ void SidebarLayoutModel::refreshSectionModel()
     for (const auto &value : sections()) {
         const auto section = value.toMap();
         const auto key = section.value("key").toString();
-        if (key == "playlists" || section.value("hidden").toBool())
+        if (section.contains("playlistTab") || section.value("hidden").toBool())
             continue;
         navigation.append(QVariantMap{{"key", "section:" + key},
                                       {"section", key},
@@ -349,7 +348,7 @@ void SidebarLayoutModel::refreshSectionModel()
         const auto entries = section.take("items").toList();
         const auto sectionKey = section.value("key").toString();
         QAbstractItemModel *projection = sectionKey == "library" ? m_menuItems
-                                         : sectionKey == "playlists"
+                                         : sectionKey == "playlists-owned"
                                              ? m_playlistItems
                                              : m_pluginSectionModels.value(sectionKey);
         if (!projection) {
@@ -376,8 +375,7 @@ void SidebarLayoutModel::refreshSectionModel()
     }
     static_cast<SidebarProjectionModel *>(m_sections)->reconcile(rows);
     if (m_groupLayout)
-        static_cast<SidebarProjectionModel *>(m_groupLayout)
-            ->reconcile(orderedGroups(editorSections));
+        static_cast<SidebarProjectionModel *>(m_groupLayout)->reconcile(editorSections);
     QSet<QString> retained;
     for (const auto &row : rows)
         retained.insert(row.toMap().value("key").toString());
@@ -512,7 +510,8 @@ void SidebarLayoutModel::toggleHidden(const QString &key)
 }
 void SidebarLayoutModel::toggleGroup(const QString &key)
 {
-    if (key != "shortcuts" && key != "library" && key != "playlists" &&
+    if (key != "shortcuts" && key != "library" && key != "playlists-owned" &&
+        key != "playlists-collected" &&
         std::none_of(m_plugins.cbegin(), m_plugins.cend(),
                      [&](const auto &e) { return e.values.value("section") == key; }))
         return;
@@ -635,7 +634,8 @@ void SidebarLayoutModel::setLibraryController(LibraryController *controller)
 }
 bool SidebarLayoutModel::playlistAreaVisible() const
 {
-    return !m_hiddenGroups.contains("playlists");
+    return !m_hiddenGroups.contains("playlists-owned") ||
+           !m_hiddenGroups.contains("playlists-collected");
 }
 bool SidebarLayoutModel::menuVisible() const
 {

@@ -3568,9 +3568,17 @@ ApplicationWindow { id:host; required property RouteController router; required 
         auto *remove = findVisual(window->contentItem(), "recommendationRemove-daily");
         QVERIFY(remove);
         auto *rowBody = remove->parentItem()->parentItem();
+        QCOMPARE(rowBody->height(), 42.);
+        QCOMPARE(configIcon->width(), 18.);
+        QCOMPARE(remove->width(), 28.);
+        const auto rowCenter = rowBody->mapToScene(QPointF(0, rowBody->height() / 2)).y();
+        QVERIFY(std::abs(configIcon->mapToScene(QPointF(0, configIcon->height() / 2)).y() -
+                         rowCenter) < 0.6 * settings.uiScale());
+        QVERIFY(std::abs(remove->mapToScene(QPointF(0, remove->height() / 2)).y() - rowCenter) <
+                0.6 * settings.uiScale());
         QVERIFY(rowBody->mapToScene(QPointF(rowBody->width(), 0)).x() -
                     remove->mapToScene(QPointF(remove->width(), 0)).x() >=
-                11 * settings.uiScale());
+                9 * settings.uiScale());
         auto *reorder = findVisual(window->contentItem(), "recommendationCardReorder");
         QVERIFY(reorder);
         QTRY_VERIFY(reorder->property("usable").toBool());

@@ -15,7 +15,7 @@ Item {
         readonly property bool available: modelData.plugin ? popup.layout.entryEnabled(modelData.key) : popup.router.available(modelData.route)
         Layout.fillWidth: true
         Layout.minimumWidth: 0
-        implicitHeight: artist ? 142 : modelData.resourceId ? Math.max(36, label.implicitHeight) + 20 : Math.max(23, label.implicitHeight) + 30
+        implicitHeight: artist ? 108 : modelData.resourceId ? Math.max(28, label.implicitHeight) + 16 : Math.max(Theme.layoutOptionHeight, label.implicitHeight + 22)
         EchoActionButton {
             id: activate
             objectName: "shortcutCandidate-" + option.modelData.key
@@ -40,17 +40,24 @@ Item {
             contentItem: Item {}
         }
         RowLayout {
-            anchors.fill: parent
-            anchors.margins: option.modelData.resourceId ? 10 : 15
-            spacing: 12
+            objectName: "shortcutCandidateContent"
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.verticalCenter: parent.verticalCenter
+            anchors.leftMargin: option.modelData.resourceId ? 8 : Theme.layoutOptionInset
+            anchors.rightMargin: anchors.leftMargin
+            spacing: Theme.layoutOptionSpacing
             visible: !option.artist
             Loader {
-                Layout.preferredWidth: option.modelData.resourceId ? 36 : 23
+                active: !option.artist
+                Layout.alignment: Qt.AlignVCenter
+                Layout.preferredWidth: option.modelData.resourceId ? 28 : Theme.layoutOptionIconSize
                 Layout.preferredHeight: width
                 sourceComponent: option.modelData.resourceId ? artwork : icon
                 Component {
                     id: icon
                     EchoIcon {
+                        objectName: "shortcutCandidateIcon"
                         name: option.modelData.glyph
                         color: option.modelData.pinned || !option.available ? Theme.floatingSecondaryText : Theme.floatingText
                     }
@@ -58,6 +65,9 @@ Item {
                 Component {
                     id: artwork
                     EchoCover {
+                        objectName: "shortcutCandidateCover"
+                        implicitWidth: 28
+                        implicitHeight: implicitWidth
                         source: option.modelData.cover || ""
                         coverAlt: option.modelData.title
                         cornerRadius: 5
@@ -68,31 +78,34 @@ Item {
             }
             EchoTextTagRow {
                 id: label
+                objectName: "shortcutCandidateLabel"
+                Layout.alignment: Qt.AlignVCenter
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: option.modelData.title
                 wrap: true
                 fillTextWidth: true
                 color: option.modelData.pinned || !option.available ? Theme.floatingSecondaryText : Theme.floatingText
-                font: Theme.font(14, Theme.regularWeight)
+                font: Theme.font(Theme.layoutOptionFontSize, Theme.regularWeight)
             }
             Item {
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 24
+                Layout.preferredWidth: Theme.layoutOptionActionSize
+                Layout.preferredHeight: Theme.layoutOptionActionSize
             }
         }
         Loader {
             active: option.artist
             anchors.fill: parent
             sourceComponent: ColumnLayout {
-                spacing: 10
+                spacing: 6
                 Item {
-                    Layout.preferredHeight: 20
+                    Layout.preferredHeight: 12
                 }
                 EchoCover {
+                    objectName: "shortcutCandidateCover"
                     Layout.alignment: Qt.AlignHCenter
-                    Layout.preferredWidth: 64
-                    Layout.preferredHeight: 64
+                    Layout.preferredWidth: 44
+                    Layout.preferredHeight: 44
                     source: option.modelData.cover || ""
                     coverAlt: option.modelData.title
                     circular: true
@@ -108,7 +121,7 @@ Item {
                     elide: Text.ElideRight
                     horizontalAlignment: Text.AlignHCenter
                     color: Theme.floatingText
-                    font: Theme.font(14, Theme.regularWeight)
+                    font: Theme.font(Theme.layoutOptionFontSize, Theme.regularWeight)
                 }
                 Item {
                     Layout.fillHeight: true
@@ -118,12 +131,12 @@ Item {
         EchoIconButton {
             objectName: "shortcutCandidateToggle-" + option.modelData.key
             anchors.right: parent.right
-            anchors.rightMargin: option.artist ? 6 : 12
+            anchors.rightMargin: option.artist ? 4 : Theme.layoutOptionInset
             anchors.top: option.artist ? parent.top : undefined
-            anchors.topMargin: 6
+            anchors.topMargin: 4
             anchors.verticalCenter: option.artist ? undefined : parent.verticalCenter
-            width: 30
-            height: 30
+            width: Theme.layoutOptionActionSize
+            height: Theme.layoutOptionActionSize
             padding: 6
             enabled: option.modelData.pinned ? popup.layout.shortcuts.length > 1 : option.available
             glyph: option.modelData.pinned ? "minus" : "plus"
@@ -153,7 +166,7 @@ Item {
         property var catalog: popup.layout.shortcutCatalog.filter(entry => !entry.pinned)
         readonly property int columns: width >= 440 ? 2 : 1
         model: Math.ceil(catalog.length / columns)
-        spacing: 10
+        spacing: Theme.layoutOptionGap
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         contentWidth: width
@@ -163,7 +176,7 @@ Item {
             resourceActive: popup.resourceActive
         }
         header: Label {
-            width: shortcutView.width - 24
+            width: shortcutView.width
             bottomPadding: 8
             text: qsTr("可添加功能")
             color: Theme.floatingText
@@ -172,8 +185,8 @@ Item {
         delegate: RowLayout {
             id: optionRow
             required property int index
-            width: shortcutView.width - 24
-            spacing: 10
+            width: shortcutView.width
+            spacing: 8
             uniformCellSizes: true
             ShortcutOption {
                 modelData: shortcutView.catalog[optionRow.index * shortcutView.columns]
@@ -190,24 +203,24 @@ Item {
             }
         }
         footer: ColumnLayout {
-            width: shortcutView.width - 24
+            width: shortcutView.width
             spacing: 0
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: 30
-                spacing: 16
+                Layout.topMargin: 16
+                spacing: 10
                 Label {
                     objectName: "shortcutArtistsHeading"
                     text: qsTr("常听艺人")
                     color: Theme.floatingText
-                    font: Theme.font(17, Theme.semiboldWeight)
+                    font: Theme.font(14, Theme.semiboldWeight)
                 }
                 GridLayout {
                     Layout.fillWidth: true
                     visible: popup.artists.length > 0
                     columns: shortcutView.width >= 400 ? 3 : 2
-                    columnSpacing: 12
-                    rowSpacing: 12
+                    columnSpacing: 8
+                    rowSpacing: 8
                     Repeater {
                         model: popup.artists
                         delegate: ShortcutOption {
@@ -219,28 +232,28 @@ Item {
                     objectName: "shortcutArtistsEmpty"
                     visible: popup.artists.length === 0
                     Layout.fillWidth: true
-                    Layout.topMargin: 18
-                    Layout.bottomMargin: 18
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 8
                     text: popup.layout.historyLoading ? qsTr("正在加载播放记录…") : popup.layout.historyError.length ? qsTr("暂时无法加载播放记录，请稍后重试") : qsTr("播放歌曲后，常听艺人会出现在这里")
                     wrapMode: Text.Wrap
                     color: Theme.floatingSecondaryText
-                    font: Theme.font(13, Theme.regularWeight)
+                    font: Theme.font(Theme.layoutOptionFontSize, Theme.regularWeight)
                 }
             }
             ColumnLayout {
                 Layout.fillWidth: true
-                Layout.topMargin: 30
-                spacing: 16
+                Layout.topMargin: 16
+                spacing: 10
                 Label {
                     objectName: "shortcutPlaylistsHeading"
                     text: qsTr("最近常听")
                     color: Theme.floatingText
-                    font: Theme.font(17, Theme.semiboldWeight)
+                    font: Theme.font(14, Theme.semiboldWeight)
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     visible: popup.playlists.length > 0
-                    spacing: 4
+                    spacing: 6
                     Repeater {
                         model: popup.playlists
                         delegate: ShortcutOption {}
@@ -250,12 +263,12 @@ Item {
                     objectName: "shortcutPlaylistsEmpty"
                     visible: popup.playlists.length === 0
                     Layout.fillWidth: true
-                    Layout.topMargin: 18
-                    Layout.bottomMargin: 18
+                    Layout.topMargin: 8
+                    Layout.bottomMargin: 8
                     text: qsTr("播放过的歌单会出现在这里")
                     wrapMode: Text.Wrap
                     color: Theme.floatingSecondaryText
-                    font: Theme.font(13, Theme.regularWeight)
+                    font: Theme.font(Theme.layoutOptionFontSize, Theme.regularWeight)
                 }
             }
         }

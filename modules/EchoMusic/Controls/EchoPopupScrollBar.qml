@@ -14,15 +14,18 @@ EchoScrollBar {
     objectName: "popupScrollBar"
     required property T.Popup surface
     required property Item view
+    // Independent columns keep their own track; a full-page view can use
+    // the popup's padding without reserving a second content inset.
+    property bool surfaceEdge: true
     wheelView: (view as Flickable) || ((view as T.ScrollView) ? (view as T.ScrollView).contentItem as Flickable : null)
     angleWheelEnabled: surface.visible
     readonly property EchoFloatingSurface frame: surface.visible ? surface.background as EchoFloatingSurface : null
     // The thumb lives beside the content layer. Keep its ends clear of an
     // outer corner when a flush viewport reaches the panel edge.
-    topPadding: Math.max(6, frame ? frame.radius - Math.max(0, geometry.rect.y - frame.y) : 0)
-    bottomPadding: Math.max(6, frame ? frame.radius - Math.max(0, frame.y + frame.height - geometry.rect.y - geometry.rect.height) : 0)
-    parent: surface.contentItem ? surface.contentItem.parent : null
-    hoverTarget: surface.contentItem
+    topPadding: Math.max(6, surfaceEdge && frame ? frame.radius - Math.max(0, geometry.rect.y - frame.y) : 0)
+    bottomPadding: Math.max(6, surfaceEdge && frame ? frame.radius - Math.max(0, frame.y + frame.height - geometry.rect.y - geometry.rect.height) : 0)
+    parent: surfaceEdge ? (surface.contentItem ? surface.contentItem.parent : null) : view
+    hoverTarget: surfaceEdge ? surface.contentItem : view
     x: parent ? parent.width - width : 0
     y: geometry.rect.y
     height: geometry.rect.height

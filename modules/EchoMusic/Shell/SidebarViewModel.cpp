@@ -12,7 +12,8 @@ namespace EchoMusic
 class SidebarPlaylistProjection final : public QIdentityProxyModel
 {
 public:
-    explicit SidebarPlaylistProjection(QObject *parent) : QIdentityProxyModel(parent)
+    explicit SidebarPlaylistProjection(int tab, QObject *parent)
+        : QIdentityProxyModel(parent), m_tab(tab)
     {
         setHandleSourceDataChanges(false);
     }
@@ -36,12 +37,13 @@ public:
         return {{Qt::UserRole + 1, "rowData"}};
     }
     QMetaObject::Connection m_dataChanged;
+    int m_tab;
     QVariant data(const QModelIndex &index, int role) const override
     {
         if (!index.isValid() || role != Qt::UserRole + 1 || !sourceModel())
             return {};
         const auto source = mapToSource(index);
-        QVariantMap row{{"rowType", "playlist"}};
+        QVariantMap row{{"rowType", "playlist"}, {"playlistTab", m_tab}};
         const auto roles = sourceModel()->roleNames();
         for (auto it = roles.cbegin(); it != roles.cend(); ++it)
             row.insert(QString::fromUtf8(it.value()), sourceModel()->data(source, it.key()));
@@ -49,14 +51,72 @@ public:
     }
 };
 SidebarViewModel::SidebarViewModel(SidebarLayoutModel &layout)
-    : QConcatenateTablesProxyModel(&layout), m_layout(layout),
-      m_playlists(new QConcatenateTablesProxyModel(this)),
-      m_playlistRows(new SidebarPlaylistProjection(this)),
-      m_status(new SidebarProjectionModel({}, this, true))
+    : QConcatenateTablesProxyModel(&layout), m_layout(layout)
 {
-    for (const auto signal : {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
-        connect(m_playlistRows, signal, this, [this] { scheduleRefresh(); });
-    connect(m_playlistRows, &QAbstractItemModel::modelReset, this, [this] { scheduleRefresh(); });
+    connect(this, &QAbstractItemModel::rowsInserted, &layout,
+            &SidebarLayoutModel::sidebarMetricsChanged);
+    connect(this, &QAbstractItemModel::rowsRemoved, &layout,
+            &SidebarLayoutModel::sidebarMetricsChanged);
+    connect(this, &QAbstractItemModel::modelReset, &layout,
+            &SidebarLayoutModel::sidebarMetricsChanged);
+    for (int tab = 0; tab < 2; ++tab) {
+        auto &part = m_playlists[tab];
+        part.model = new QConcatenateTablesProxyModel(this);
+        part.rows = new SidebarPlaylistProjection(tab, this);
+        part.status = new SidebarProjectionModel({}, this, true);
+        connect(part.rows, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
+            // Both filters share the catalog. Its reset reaches them in turn;
+            // a concatenate model cannot nest two source reset transactions.
+            // Detach both branches before either forwards the reset, retaining
+            // the unrelated navigation sources until the queued rebuild.
+            for (const auto &section : m_playlists)
+                if (section.model && sourceModels().contains(section.model))
+                    removeSourceModel(section.model);
+        });
+        for (const auto signal :
+             {&QAbstractItemModel::rowsInserted, &QAbstractItemModel::rowsRemoved})
+            connect(part.rows, signal, this, [this] { scheduleRefresh(); });
+        connect(part.rows, &QAbstractItemModel::modelReset, this, [this] { scheduleRefresh(); });
+    }
+}
+QVariantMap SidebarViewModel::metrics() const
+{
+    int headings = 0, navigation = 0, playlists = 0, status = 0;
+    QVariantList sections;
+    int first = 0;
+    // Count joined sources rather than reading every cloud playlist role.
+    for (auto *source : sourceModels()) {
+        int sectionNavigation = 0, sectionPlaylists = 0;
+        bool playlistSection = false;
+        for (const auto &part : m_playlists)
+            if (source == part.model) {
+                playlistSection = true;
+                ++headings;
+                const auto joined = part.model->sourceModels();
+                if (joined.contains(part.rows)) {
+                    sectionPlaylists = part.rows->rowCount();
+                    playlists += sectionPlaylists;
+                }
+                if (joined.contains(part.status))
+                    status += part.status->rowCount();
+                break;
+            }
+        if (!playlistSection && source->rowCount() > 0) {
+            ++headings;
+            navigation += source->rowCount() - 1;
+            sectionNavigation = source->rowCount() - 1;
+        }
+        sections.append(QVariantMap{{"first", first},
+                                    {"count", source->rowCount()},
+                                    {"navigation", sectionNavigation},
+                                    {"playlists", sectionPlaylists}});
+        first += source->rowCount();
+    }
+    return {{"headings", headings},
+            {"navigation", navigation},
+            {"playlists", playlists},
+            {"status", status},
+            {"sections", sections}};
 }
 QPersistentModelIndex SidebarViewModel::anchor(int row) const
 {
@@ -134,9 +194,13 @@ void reconcileSources(QConcatenateTablesProxyModel &model, const QList<QAbstract
 void SidebarViewModel::rebuild()
 {
     auto *library = m_layout.libraryController();
-    auto *playlistSource = library ? library->playlists() : nullptr;
-    if (m_playlistRows->sourceModel() != playlistSource)
-        m_playlistRows->setSourceModel(playlistSource);
+    for (int tab = 0; tab < 2; ++tab) {
+        auto *source = !library   ? nullptr
+                       : tab == 0 ? library->ownedPlaylists()
+                                  : library->collectedPlaylists();
+        if (m_playlists[tab].rows->sourceModel() != source)
+            m_playlists[tab].rows->setSourceModel(source);
+    }
     QList<QAbstractItemModel *> sources;
     QSet<QString> retained;
     for (const auto &value : m_layout.groups()) {
@@ -146,7 +210,8 @@ void SidebarViewModel::rebuild()
         auto *&rows = m_sections[key];
         if (!rows)
             rows = new SidebarProjectionModel({}, this, true);
-        if (key == "playlists" && !library) {
+        const int tab = group.value("playlistTab", -1).toInt();
+        if (tab >= 0 && !library) {
             rows->reconcile({});
             continue;
         }
@@ -156,24 +221,25 @@ void SidebarViewModel::rebuild()
                                          {"first", sources.isEmpty()},
                                          {"title", group.value("title")},
                                          {"collapsible", group.value("collapsible", true)},
-                                         {"editable", true},
+                                         {"editable", key == "shortcuts"},
+                                         {"playlistTab", tab},
                                          {"collapsed", group.value("collapsed")}}};
         const bool expanded = m_layout.railMode() || !group.value("collapsed").toBool();
-        if (key == "playlists") {
-            if (expanded)
-                entries.append(
-                    QVariantMap{{"key", "playlist-toolbar"}, {"rowType", "playlistToolbar"}});
+        if (tab >= 0) {
+            auto &part = m_playlists[tab];
             rows->reconcile(entries);
             QList<QAbstractItemModel *> playlistParts{rows};
             if (expanded) {
-                playlistParts.append(m_playlistRows);
-                m_status->reconcile(m_playlistRows->rowCount() == 0
-                                        ? QVariantList{QVariantMap{{"key", "playlist-status"},
-                                                                   {"rowType", "playlistStatus"}}}
-                                        : QVariantList{});
-                playlistParts.append(m_status);
+                playlistParts.append(part.rows);
+                part.status->reconcile(
+                    part.rows->rowCount() == 0
+                        ? QVariantList{QVariantMap{{"key", "playlist-status:" + key},
+                                                   {"rowType", "playlistStatus"},
+                                                   {"playlistTab", tab}}}
+                        : QVariantList{});
+                playlistParts.append(part.status);
             }
-            reconcileSources(*m_playlists, playlistParts);
+            reconcileSources(*part.model, playlistParts);
         } else {
             int entryIndex = 0;
             if (expanded)
@@ -189,8 +255,8 @@ void SidebarViewModel::rebuild()
             rows->reconcile(entries);
         }
         if (!group.value("hidden").toBool())
-            sources.append(key == "playlists" ? static_cast<QAbstractItemModel *>(m_playlists)
-                                              : rows);
+            sources.append(tab >= 0 ? static_cast<QAbstractItemModel *>(m_playlists[tab].model)
+                                    : rows);
     }
     reconcileSources(*this, sources);
     for (const auto &key : m_sections.keys())

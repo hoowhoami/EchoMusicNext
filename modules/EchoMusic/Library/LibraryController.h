@@ -14,7 +14,9 @@ class LibraryController final : public QObject
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Application-owned library")
-    Q_PROPERTY(EchoMusic::SidebarPlaylistModel *playlists READ playlists CONSTANT)
+    Q_PROPERTY(EchoMusic::SidebarPlaylistModel *playlists READ playlists NOTIFY changed)
+    Q_PROPERTY(EchoMusic::SidebarPlaylistModel *ownedPlaylists READ ownedPlaylists CONSTANT)
+    Q_PROPERTY(EchoMusic::SidebarPlaylistModel *collectedPlaylists READ collectedPlaylists CONSTANT)
     Q_PROPERTY(EchoMusic::PlaylistOrderModel *order READ order CONSTANT)
     Q_PROPERTY(EchoMusic::PlaylistImportService *importer READ importer CONSTANT)
     Q_PROPERTY(EchoMusic::PlaylistEditModel *editor READ editor CONSTANT)
@@ -29,7 +31,15 @@ public:
                       QObject *parent = nullptr);
     SidebarPlaylistModel *playlists()
     {
-        return &m_projection;
+        return m_tab == 0 ? &m_ownedProjection : &m_collectedProjection;
+    }
+    SidebarPlaylistModel *ownedPlaylists()
+    {
+        return &m_ownedProjection;
+    }
+    SidebarPlaylistModel *collectedPlaylists()
+    {
+        return &m_collectedProjection;
     }
     PlaylistEditModel *editor()
     {
@@ -93,7 +103,7 @@ private:
     ApiClient &m_api;
     UserPlaylistModel &m_source;
     PlaylistMutationService &m_mutations;
-    SidebarPlaylistModel m_projection;
+    SidebarPlaylistModel m_ownedProjection, m_collectedProjection;
     PlaylistOrderModel m_order;
     PlaylistEditModel m_editor;
     PlaylistImportService m_importer;

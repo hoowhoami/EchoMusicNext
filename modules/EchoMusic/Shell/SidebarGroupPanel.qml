@@ -8,6 +8,7 @@ import EchoMusic.Shell
 
 GridLayout {
     id: panel
+    objectName: "sidebarGroupPanel"
     required property SidebarLayoutModel layout
     required property var groupData
     required property Popup surface
@@ -20,10 +21,11 @@ GridLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0
-        Layout.preferredWidth: 220
-        Layout.maximumHeight: panel.columns === 1 ? 200 : Infinity
+        Layout.preferredWidth: panel.groupData.key === "shortcuts" ? 240 : 220
+        Layout.maximumHeight: panel.columns === 1 ? Math.min(200, panel.height * .7, selected.count > 0 ? selected.implicitHeight + selectedHeading.implicitHeight + 8 : 64) : Infinity
         spacing: 8
         Label {
+            id: selectedHeading
             text: qsTr("已添加")
             font: Theme.font(13, Theme.semiboldWeight)
             color: Theme.floatingText
@@ -33,7 +35,8 @@ GridLayout {
             objectName: "sidebarEditorItems-" + panel.groupData.key
             Layout.fillWidth: true
             Layout.fillHeight: true
-            Layout.maximumHeight: implicitHeight
+            Layout.minimumHeight: 0
+            visible: count > 0
             layout: panel.layout
             sectionKey: panel.groupData.key || ""
             model: {
@@ -53,6 +56,7 @@ GridLayout {
             wrapMode: Text.Wrap
         }
         Item {
+            visible: selected.count === 0
             Layout.fillHeight: true
             Layout.minimumHeight: 0
         }
@@ -61,7 +65,7 @@ GridLayout {
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0
-        Layout.preferredWidth: 340
+        Layout.preferredWidth: panel.groupData.key === "shortcuts" ? 320 : 340
         sourceComponent: panel.groupData.key === "shortcuts" && panel.router ? commonCandidates : menuCandidates
     }
     Component {
@@ -87,7 +91,8 @@ GridLayout {
                 objectName: "sidebarAvailableItems-" + panel.groupData.key
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                Layout.maximumHeight: implicitHeight
+                Layout.minimumHeight: 0
+                visible: count > 0
                 layout: panel.layout
                 sectionKey: panel.groupData.key || ""
                 model: {
@@ -107,6 +112,7 @@ GridLayout {
                 wrapMode: Text.Wrap
             }
             Item {
+                visible: available.count === 0
                 Layout.fillHeight: true
                 Layout.minimumHeight: 0
             }

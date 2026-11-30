@@ -97,6 +97,14 @@ QtObject {
     readonly property int sidebarLeadingGap: 9
     readonly property int sidebarTextColumn: sidebarOuterInset + sidebarRowPadding + sidebarLeadingWidth + sidebarLeadingGap
     readonly property int sidebarActionInset: sidebarOuterInset + sidebarRowPadding
+    // Shared compact options in recommendation and sidebar layout editors.
+    readonly property int layoutOptionHeight: 42
+    readonly property int layoutOptionIconSize: 18
+    readonly property int layoutOptionActionSize: 28
+    readonly property int layoutOptionFontSize: 13
+    readonly property int layoutOptionInset: 10
+    readonly property int layoutOptionSpacing: 8
+    readonly property int layoutOptionGap: 6
     // Shared outer gutter for standard content routes, independent of card padding.
     readonly property int pageHorizontalInset: 24
     // Use semantic radii for detail, control, card and dialog surfaces.

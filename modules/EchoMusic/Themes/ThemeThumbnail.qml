@@ -64,7 +64,7 @@ Rectangle {
                 id: shortcut
                 required property string modelData
                 required property int index
-                y: 30 + index * 12
+                y: 30 + index * 10
                 width: sidebar.width
                 height: 8
                 ThumbnailIcon {
@@ -118,19 +118,10 @@ Rectangle {
             visible: height >= 6
             Rectangle {
                 y: 2
-                width: 14
+                width: 22
                 height: 2
                 radius: 1
                 color: preview.previewColors.accent
-            }
-            Rectangle {
-                x: 19
-                y: 2
-                width: 11
-                height: 2
-                radius: 1
-                color: preview.previewColors.secondary
-                opacity: 0.45
             }
             ThumbnailIcon {
                 x: playlists.width - width
@@ -177,9 +168,9 @@ Rectangle {
             y: sidebar.height - height
             width: sidebar.width
             height: 8
-            spacing: Math.max(0, (width - 24) / 2)
+            spacing: Math.max(0, (width - 32) / 3)
             Repeater {
-                model: ["layout-sidebar", "settings", "shirt"]
+                model: ["circle-chevron-left", "layout-sidebar", "settings", "shirt"]
                 delegate: ThumbnailIcon {
                     required property string modelData
                     Layout.preferredWidth: 8
@@ -199,13 +190,6 @@ Rectangle {
         height: preview.height - 24
         color: preview.previewColors.secondary
         opacity: .2
-        Rectangle {
-            anchors.centerIn: parent
-            width: 2
-            height: 14
-            radius: 1
-            color: preview.previewColors.text
-        }
     }
 
     Rectangle {

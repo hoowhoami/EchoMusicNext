@@ -38,7 +38,7 @@ EchoDialog {
             objectName: "recommendationConfigList"
             implicitHeight: popup.bodyHeightLimit
             clip: true
-            spacing: 4
+            spacing: Theme.layoutOptionGap
             model: popup.layout
             reuseItems: true
             interactive: !reorderControl.busy
@@ -87,28 +87,32 @@ EchoDialog {
                     z: -1
                 }
                 RowLayout {
-                    anchors.fill: parent
-                    anchors.leftMargin: 12
-                    anchors.rightMargin: 12
-                    spacing: 12
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.leftMargin: Theme.layoutOptionInset
+                    anchors.rightMargin: Theme.layoutOptionInset
+                    spacing: Theme.layoutOptionSpacing
                     EchoIcon {
                         objectName: "recommendationConfigIcon-" + cardRow.card.key
-                        Layout.preferredWidth: 24
-                        Layout.preferredHeight: 24
+                        Layout.preferredWidth: Theme.layoutOptionIconSize
+                        Layout.preferredHeight: Theme.layoutOptionIconSize
                         name: popup.cardGlyphs[cardRow.card.key] || "music"
                         color: Theme.floatingSecondaryText
                     }
-                    Label {
+                    EchoTextTagRow {
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
                         text: cardRow.card.title
-                        elide: Text.ElideRight
+                        fillTextWidth: true
                         color: Theme.floatingText
-                        font: Theme.font(14, Theme.regularWeight)
+                        font: Theme.font(Theme.layoutOptionFontSize, Theme.regularWeight)
                     }
                     EchoIconButton {
-                        Layout.preferredWidth: 30
-                        Layout.preferredHeight: 30
+                        Layout.preferredWidth: Theme.layoutOptionActionSize
+                        Layout.preferredHeight: Theme.layoutOptionActionSize
                         objectName: "recommendationRemove-" + cardRow.card.key
+                        padding: 6
                         glyph: "minus"
                         text: qsTr("移除推荐")
                         colors: Theme.floating
@@ -130,8 +134,8 @@ EchoDialog {
                 width: selected.width - 24
                 view: selected
                 sourceModel: popup.layout
-                rowHeight: 52
-                handleRight: 46
+                rowHeight: Theme.layoutOptionHeight
+                handleRight: Theme.layoutOptionInset + Theme.layoutOptionActionSize + Theme.layoutOptionSpacing / 2
                 resourceActive: popup.opened
                 snapshotForRow: row => ({
                             title: row.card.title
@@ -147,11 +151,12 @@ EchoDialog {
                         radius: Theme.controlRadius
                         Label {
                             anchors.fill: parent
-                            anchors.margins: 14
+                            anchors.leftMargin: Theme.layoutOptionInset
+                            anchors.rightMargin: Theme.layoutOptionInset
                             verticalAlignment: Text.AlignVCenter
                             text: reorderControl.snapshot ? reorderControl.snapshot.title : ""
                             color: Theme.floatingText
-                            font: Theme.font(14, Theme.regularWeight)
+                            font: Theme.font(Theme.layoutOptionFontSize, Theme.regularWeight)
                             elide: Text.ElideRight
                         }
                     }
@@ -179,28 +184,31 @@ EchoDialog {
                         radius: Theme.controlRadius
                         color: Theme.floating.mutedSurface
                         RowLayout {
-                            anchors.fill: parent
-                            anchors.leftMargin: 12
-                            anchors.rightMargin: 12
-                            spacing: 12
+                            anchors.left: parent.left
+                            anchors.right: parent.right
+                            anchors.verticalCenter: parent.verticalCenter
+                            anchors.leftMargin: Theme.layoutOptionInset
+                            anchors.rightMargin: Theme.layoutOptionInset
+                            spacing: Theme.layoutOptionSpacing
                             EchoIcon {
-                                Layout.preferredWidth: 24
-                                Layout.preferredHeight: 24
+                                Layout.preferredWidth: Theme.layoutOptionIconSize
+                                Layout.preferredHeight: Theme.layoutOptionIconSize
                                 name: popup.cardGlyphs[option.modelData.key] || "music"
                                 color: Theme.floatingSecondaryText
                             }
-                            Label {
+                            EchoTextTagRow {
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 text: option.modelData.title
-                                elide: Text.ElideRight
+                                fillTextWidth: true
                                 color: Theme.floatingText
-                                font: Theme.font(14, Theme.regularWeight)
+                                font: Theme.font(Theme.layoutOptionFontSize, Theme.regularWeight)
                             }
                             EchoIconButton {
-                                Layout.preferredWidth: 30
-                                Layout.preferredHeight: 30
+                                Layout.preferredWidth: Theme.layoutOptionActionSize
+                                Layout.preferredHeight: Theme.layoutOptionActionSize
                                 objectName: "recommendationAdd-" + option.modelData.key
+                                padding: 6
                                 glyph: "plus"
                                 text: qsTr("添加推荐")
                                 colors: Theme.floating

@@ -12,7 +12,8 @@ EchoActionButton {
     property real collapseProgress: 0
     property string groupKey: ""
     readonly property bool rowHovered: hovered || editAction.hovered
-    signal editRequested
+    property Component actions: null
+    signal editRequested(Item trigger)
     objectName: "sidebarGroupHeader"
     implicitHeight: Theme.sidebarSectionHeight * (1 - collapseProgress)
     padding: 0
@@ -29,24 +30,20 @@ EchoActionButton {
             Layout.minimumWidth: 0
             text: header.text
             labelObjectName: "sidebarGroupLabel"
+            glyph: header.collapsible ? header.groupCollapsed ? "chevron-right" : "chevron-down" : ""
             glyphSize: 10
-            glyphSlotWidth: Theme.sidebarLeadingWidth
-            glyphContent: Component {
-                Item {
-                    EchoIcon {
-                        anchors.centerIn: parent
-                        width: 10
-                        height: 10
-                        visible: header.collapsible
-                        name: header.groupCollapsed ? "chevron-right" : "chevron-down"
-                        color: header.rowHovered ? Theme.text : Theme.secondaryText
-                    }
-                }
-            }
-            spacing: Theme.sidebarLeadingGap
+            glyphAfterText: true
+            spacing: 6
             horizontalAlignment: Qt.AlignLeft
-            color: header.rowHovered ? Theme.text : Theme.secondaryText
+            color: header.visualFocus ? Theme.accentText : header.rowHovered ? Theme.text : Theme.secondaryText
             font: Theme.font(11, Theme.semiboldWeight)
+        }
+        Loader {
+            Layout.preferredWidth: implicitWidth
+            Layout.preferredHeight: 24
+            visible: active
+            active: header.actions !== null
+            sourceComponent: header.actions
         }
         EchoIconButton {
             id: editAction
@@ -57,15 +54,9 @@ EchoActionButton {
             implicitHeight: 24
             padding: 5
             glyph: "edit"
-            hoverBackground: false
-            foreground: header.rowHovered ? Theme.text : Theme.secondaryText
             text: qsTr("编辑%1分组").arg(header.text)
-            onClicked: header.editRequested()
+            onClicked: header.editRequested(editAction)
         }
     }
-    background: Rectangle {
-        objectName: "sidebarGroupHoverSurface"
-        radius: Theme.itemRadius
-        color: header.rowHovered || header.visualFocus || editAction.visualFocus ? Theme.rowHover : "transparent"
-    }
+    background: null
 }

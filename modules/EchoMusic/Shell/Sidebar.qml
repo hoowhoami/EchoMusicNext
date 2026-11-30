@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
@@ -23,8 +22,6 @@ EchoUiPartHost {
     required property real uiScale
     required property AccountController accountController
     required property LibraryController libraryController
-    readonly property int playlistTab: libraryController.tab
-    readonly property bool playlistGroupCollapsed: settings.sidebarLayout.collapsedGroups.includes("playlists")
     Binding {
         target: sidebar.settings.sidebarLayout
         property: "libraryController"
@@ -167,10 +164,13 @@ EchoUiPartHost {
             collapsed: sidebar.collapsed
             collapseProgress: sidebar.collapseProgress
             resourceActive: sidebar.visible && sidebar.Window.window !== null && sidebar.Window.window.visible && sidebar.Window.window.visibility !== Window.Minimized
-            onEditRequested: section => layoutPopupOwner.open({
-                    initialSection: section
+            onEditRequested: (section, trigger) => layoutPopupOwner.open({
+                    initialSection: section,
+                    anchorItem: trigger
                 })
-            onOrderRequested: orderDialogOwner.open()
+            onOrderRequested: tab => orderDialogOwner.open({
+                    playlistTab: tab
+                })
             onCreateRequested: createDialogOwner.open()
             onImportRequested: {
                 if (!sidebar.libraryController.importer.busy)
@@ -188,30 +188,42 @@ EchoUiPartHost {
                 partKey: "row2"
                 anchors.centerIn: parent
                 anchors.alignWhenCentered: false
-                width: 112 - 80 * sidebar.collapseProgress
+                width: 152 - 120 * sidebar.collapseProgress
                 height: 32
                 spacing: 0
                 EchoIconButton {
-                    id: layoutTrigger
-                    objectName: "sidebarLayoutTrigger"
-                    glyph: "layout-sidebar"
-                    text: qsTr("编辑侧栏布局")
-                    onClicked: layoutPopupOwner.open()
+                    objectName: "sidebarCollapseTrigger"
+                    glyph: sidebar.collapsed ? "circle-chevron-right" : "circle-chevron-left"
+                    text: sidebar.collapsed ? qsTr("展开侧栏") : qsTr("折叠侧栏")
                     implicitWidth: 32
                     implicitHeight: 32
+                    onClicked: sidebar.settings.toggleSidebar()
                 }
                 Item {
-                    Layout.preferredWidth: 80 * (1 - sidebar.collapseProgress)
+                    Layout.preferredWidth: 120 * (1 - sidebar.collapseProgress)
                     Layout.preferredHeight: 32
                     visible: sidebar.collapseProgress < 1
                     opacity: sidebar.expandedOpacity
                     enabled: !sidebar.collapsed
                     RowLayout {
                         x: 8
-                        width: 72
+                        width: 112
                         height: 32
                         spacing: 8
                         EchoIconButton {
+                            id: layoutTrigger
+                            objectName: "sidebarLayoutTrigger"
+                            glyph: "layout-sidebar"
+                            text: qsTr("编辑侧栏布局")
+                            onClicked: layoutPopupOwner.open({
+                                initialSection: "",
+                                anchorItem: layoutTrigger
+                            })
+                            implicitWidth: 32
+                            implicitHeight: 32
+                        }
+                        EchoIconButton {
+                            objectName: "sidebarSettingsTrigger"
                             glyph: "settings"
                             text: qsTr("设置")
                             implicitWidth: 32
@@ -219,6 +231,7 @@ EchoUiPartHost {
                             onClicked: sidebar.router.navigate("settings")
                         }
                         EchoIconButton {
+                            objectName: "sidebarThemeTrigger"
                             glyph: "shirt"
                             text: qsTr("主题中心")
                             implicitWidth: 32
@@ -238,7 +251,8 @@ EchoUiPartHost {
             SidebarLayoutPopup {
                 id: layoutPopup
                 layout: sidebar.settings.sidebarLayout
-                anchorItem: sidebar
+                sidebarItem: sidebar
+                anchorItem: layoutTrigger
                 router: sidebar.router
                 uiScale: sidebar.uiScale
             }

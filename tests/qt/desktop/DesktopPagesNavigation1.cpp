@@ -1058,7 +1058,7 @@ void DesktopPagesTest::productionSidebarOrderEditor()
     QTest::mouseClick(
         session.window, Qt::LeftButton, Qt::NoModifier,
         button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
-    auto *dialog = session.root->findChild<QObject *>("playlistOrderDialog");
+    QPointer<QObject> dialog = session.root->findChild<QObject *>("playlistOrderDialog");
     QVERIFY(dialog);
     QTRY_VERIFY(dialog->property("opened").toBool());
     auto &model = *session.accounts.library.order();
@@ -1075,8 +1075,10 @@ void DesktopPagesTest::productionSidebarOrderEditor()
         QJsonArray chunk;
         for (int i = (page - 1) * 200; i < page * 200; ++i)
             chunk.append(items[i]);
+        const auto request = PlaylistOrderModelTestAccess::request(model);
+        session.api.cancel(request);
         PlaylistOrderModelTestAccess::complete(
-            model, PlaylistOrderModelTestAccess::request(model),
+            model, request,
             QJsonDocument(QJsonObject{{"user_id", 900001},
                                       {"total_revision", 20},
                                       {"page", QJsonObject{{"page", page},
@@ -1128,8 +1130,25 @@ void DesktopPagesTest::productionSidebarOrderEditor()
         }
     }
     QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
-    QTRY_VERIFY(!dialog->property("opened").toBool());
+    QTRY_VERIFY(dialog.isNull());
     QTRY_COMPARE(model.rowCount(), 0);
+    session.accounts.library.setTab(0);
+    auto *collectedButton = visual(session.window->contentItem(), "sidebarCollectedPlaylistOrder");
+    QVERIFY(collectedButton);
+    QSignalSpy collectedClick(collectedButton, SIGNAL(clicked()));
+    QSignalSpy collectedOrder(
+        visual(session.window->contentItem(), "sidebarCollectedPlaylistHeader"),
+        SIGNAL(orderRequested()));
+    QVERIFY(session.clickItem("sidebarCollectedPlaylistOrder"));
+    QCOMPARE(collectedClick.size(), 1);
+    QCOMPARE(collectedOrder.size(), 1);
+    QTRY_VERIFY((dialog = session.root->findChild<QObject *>("playlistOrderDialog")));
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QCOMPARE(dialog->property("playlistTab").toInt(), 1);
+    QCOMPARE(model.tab(), 1);
+    QCOMPARE(session.accounts.library.tab(), 0);
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+    QTRY_VERIFY(dialog.isNull());
     QCOMPARE(warnings.size(), 0);
 }
 
@@ -1242,7 +1261,9 @@ void DesktopPagesTest::sidebarHistoryNavigationRevealsPlaylistSection()
     QTRY_COMPARE(session.accounts.library.tab(), 0);
     QTRY_VERIFY(visual(session.window->contentItem(), "playlistDetailPage"));
     QTRY_VERIFY(selected("display-playlist-1"));
-    QVERIFY(click(collapsed ? "sidebarRailPlaylistTab-1" : "sidebarCollectedTab"));
+    session.accounts.library.setTab(1);
+    QCOMPARE(session.accounts.library.ownedPlaylists()->rowCount(), 2);
+    QCOMPARE(session.accounts.library.collectedPlaylists()->rowCount(), 1);
     QTRY_COMPARE(session.accounts.library.tab(), 1);
     const auto reloadCatalog = [&] {
         const auto routeKey = session.router.current()->key();
@@ -1269,7 +1290,7 @@ void DesktopPagesTest::sidebarHistoryNavigationRevealsPlaylistSection()
     QTRY_COMPARE(session.router.current()->resourceId(), QString("history-collected-public"));
     QTRY_COMPARE(session.accounts.library.tab(), 1);
     QTRY_VERIFY(selected("history-collected-public"));
-    QVERIFY(click(collapsed ? "sidebarRailPlaylistTab-0" : "sidebarCreatedTab"));
+    session.accounts.library.setTab(0);
     QTRY_COMPARE(session.accounts.library.tab(), 0);
     QVERIFY(reloadCatalog());
     QVERIFY(click("titlebarBackAction"));
@@ -1351,8 +1372,8 @@ void DesktopPagesTest::productionSidebarScrollbar()
     const auto item = [&session](const QString &name) {
         return visual(session.window->contentItem(), name);
     };
-    auto *header = item("sidebarPlaylistHeader");
-    QVERIFY(header);
+    QQuickItem *header = nullptr;
+    QTRY_VERIFY((header = item("sidebarPlaylistHeader")));
     QTRY_COMPARE(header->height(), qreal(24));
     const auto iconCenter = [header](QQuickItem *button) {
         auto *content = button->property("contentItem").value<QQuickItem *>();
@@ -1450,7 +1471,7 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QVERIFY(QMetaObject::invokeMethod(scroll, "cancelFlick"));
     // The inline header changes ListView's origin while its delegates
     // polish. Restore the beginning including that header, not stale contentY.
-    QVERIFY(QMetaObject::invokeMethod(scroll, "positionViewAtBeginning"));
+    QVERIFY(QMetaObject::invokeMethod(scroll, "scrollToStart"));
     QTRY_VERIFY(!scroll->property("moving").toBool());
     auto *sidebarBar = item("sidebarScrollBar");
     QVERIFY(sidebarBar);
@@ -1470,10 +1491,12 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     auto *homeRow = item("sidebarShortcut-home");
     auto *myRow = item("sidebarMenu-favorites");
     QVERIFY(header && homeRow && myRow);
-    QCOMPARE(visual(item("sidebarGroup-shortcuts"), "sidebarGroupLabel")->mapToScene({}).x(),
-             visual(homeRow, "sidebarShortcutLabel")->mapToScene({}).x());
-    QCOMPARE(visual(item("sidebarGroup-library"), "sidebarGroupLabel")->mapToScene({}).x(),
-             visual(myRow, "sidebarMenuLabel")->mapToScene({}).x());
+    QCOMPARE(
+        visual(item("sidebarGroup-shortcuts"), "sidebarGroupLabel")->property("text").toString(),
+        QStringLiteral("常用功能"));
+    QCOMPARE(visual(item("sidebarGroup-library"), "sidebarGroupLabel")->property("text").toString(),
+             QStringLiteral("我的音乐"));
+    QCOMPARE(homeRow->height(), myRow->height());
     QVERIFY(!item("sidebarShortcutAdd"));
     const auto verifyPlaylistInset = [&item](bool collapsed) {
         auto *row = item("sidebarPlaylistRow");
@@ -1482,13 +1505,6 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
             return false;
         const auto width = item("sidebarPlaylistScroll")->width();
         const auto expectedX = collapsed ? (width - 42) / 2 : 24;
-        if (!collapsed) {
-            auto *tab = item("sidebarCreatedTab");
-            auto *text = tab ? tab->property("contentItem").value<QQuickItem *>() : nullptr;
-            if (!text ||
-                qAbs(text->mapToScene(QPointF()).x() - cover->mapToScene(QPointF()).x()) > .01)
-                return false;
-        }
         return qAbs(row->mapToItem(item("sidebarPlaylistScroll"), QPointF()).x() - expectedX) <
                    0.01 &&
                qAbs(cover->mapToItem(row, QPointF()).x() - (collapsed ? 5 : 9)) < 0.01 &&
@@ -1504,7 +1520,7 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QVERIFY(!item("sidebarShortcutPointer-home"));
     QTRY_COMPARE(item("sidebarShortcut-home")->width(), 198.);
     auto *popupOwner = session.root->findChild<QObject *>("sidebarLayoutPopupOwner");
-    auto *popupTrigger = item("sidebarGroupEdit-library");
+    auto *popupTrigger = item("sidebarLayoutTrigger");
     QVERIFY(popupOwner && popupTrigger);
     const auto nativePopupCount = [popupOwner] {
         int count = 0;
@@ -1523,6 +1539,7 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QPointer<QObject> popupContent = popup->property("contentItem").value<QObject *>();
     QPointer<QObject> popupBackground = popup->property("background").value<QObject *>();
     QVERIFY(popupContent && popupBackground);
+    QVERIFY(session.clickItem(visual(qobject_cast<QQuickItem *>(popupContent.data()), "tab-1")));
     QVERIFY(item("sidebarEditorItems-library"));
     QVERIFY(item("sidebarAvailableItems-library"));
     QVERIFY(!item("sidebarEditorItem-home"));
@@ -1534,8 +1551,9 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     auto *first = item("sidebarEditorItem-favorites");
     QVERIFY(historyRow && first);
     QCOMPARE(popup->property("side").toInt(), 1);
-    const auto anchor = popup->property("anchorRect").toRectF();
-    QCOMPARE(popup->property("x").toReal(), anchor.right() + 8);
+    QCOMPARE(popup->property("x").toReal(),
+             visual(session.window->contentItem(), "mainPanelSurface")->mapToScene(QPointF()).x() +
+                 12 * session.shell.uiScale());
     const auto dragStart = center(historyRow);
     const auto dragEnd = first->mapToScene(QPointF(first->width() / 2, 5)).toPoint();
     QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, dragStart);
@@ -1556,16 +1574,21 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QTRY_VERIFY(popup.isNull());
     QTRY_VERIFY(popupContent.isNull());
     QTRY_VERIFY(popupBackground.isNull());
-    QVERIFY(session.clickItem("sidebarGroupEdit-playlists"));
+    QVERIFY(session.clickItem("sidebarLayoutTrigger"));
     popup = popupOwner->property("item").value<QObject *>();
     QTRY_VERIFY(popup && popup->property("opened").toBool());
+    QVERIFY(
+        session.clickItem(visual(popup->property("contentItem").value<QQuickItem *>(), "tab-2")));
     QVERIFY(!item("sidebarMenuReorder-playlists"));
     QVERIFY(session.clickItem("sidebarVisibility-playlist:created:default"));
     QTRY_COMPARE(session.accounts.library.playlists()->rowCount(), 999);
     QCOMPARE(session.accounts.playlists.rowCount(), 1000);
     QVERIFY(item("sidebarDefaultPlaylist-playlist:created:default"));
     QVERIFY(capture("sidebar-editor-hidden-default"));
-    QVERIFY(session.clickItem("sidebarVisibility-playlists"));
+    QVERIFY(
+        session.clickItem(visual(popup->property("contentItem").value<QQuickItem *>(), "tab-0")));
+    QVERIFY(session.clickItem("sidebarVisibility-playlists-owned"));
+    QVERIFY(session.clickItem("sidebarVisibility-playlists-collected"));
     QTRY_VERIFY(!layout->playlistAreaVisible());
     QCOMPARE(session.accounts.playlists.rowCount(), 1000);
     layout->restoreDefaults();
@@ -1587,8 +1610,9 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     popupContent = popup->property("contentItem").value<QObject *>();
     popupBackground = popup->property("background").value<QObject *>();
     QVERIFY(popupContent && popupBackground);
-    const auto scaledAnchor = popup->property("anchorRect").toRectF();
-    QCOMPARE(popup->property("x").toReal(), scaledAnchor.right() + 8 * session.shell.uiScale());
+    QCOMPARE(popup->property("x").toReal(),
+             visual(session.window->contentItem(), "mainPanelSurface")->mapToScene(QPointF()).x() +
+                 12 * session.shell.uiScale());
     QTRY_VERIFY(verifyPlaylistInset(false));
     QVERIFY(capture("sidebar-editor-scaled-light"));
     QTest::keyClick(session.window, Qt::Key_Escape);
@@ -1600,11 +1624,11 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QCOMPARE(nativePopupCount(), 0);
     session.shell.resetZoom();
     session.shell.toggleSidebar();
-    QTRY_COMPARE(item("sidebarPlaylistHeader")->height(), 30.0);
+    QTRY_COMPARE(item("sidebarPlaylistHeader")->height(), 24.0);
     QTRY_VERIFY(sidebarBar->isVisible());
     QTRY_COMPARE(sidebarBar->x() + sidebarBar->width(), scroll->width());
     QVERIFY(!item("sidebarShortcutAdd"));
-    QCOMPARE(item("sidebarShortcut-home")->width(), 38.0);
+    QTRY_COMPARE(item("sidebarShortcut-home")->width(), 38.0);
     QCOMPARE(item("sidebarShortcut-home")->mapToScene(QPointF()).x(), 21.0);
     auto *railMenu = item("sidebarMenu-favorites");
     QVERIFY(railMenu);

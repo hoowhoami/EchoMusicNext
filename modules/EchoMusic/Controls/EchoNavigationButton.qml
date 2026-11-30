@@ -45,6 +45,8 @@ EchoActionButton {
     }
     background: Rectangle {
         objectName: "navigationEntrySurface"
+        height: entry.height - Math.max(0, entry.height - entry.width) * entry.collapseProgress
+        y: (entry.height - height) / 2
         radius: Theme.itemRadius
         color: entry.selected ? entry.colors.selected : entry.presentationHovered && entry.enabled ? Theme.withAlpha(entry.colors.tone, .05) : "transparent"
         border.width: entry.visualFocus ? 2 : 0

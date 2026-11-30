@@ -330,11 +330,12 @@ ApplicationWindow {
                         accountController: mainWindow.accountController
                         libraryController: mainWindow.libraryController
                     }
-                    SidebarDivider {
+                    EchoDivider {
+                        objectName: "sidebarBoundary"
                         x: parent.width - width / 2
-                        width: 14
                         height: parent.height
-                        settings: mainWindow.shellSettings
+                        orientation: Qt.Vertical
+                        lineColor: Theme.subtleBorder
                     }
                 }
                 EchoUiColumn {

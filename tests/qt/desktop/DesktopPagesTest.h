@@ -64,6 +64,7 @@ private slots:
     void toastKeepsPlacementAcrossPlaybackPageSwitches();
     void toastFrostedLayerKeepsBorderHuggingPanel();
     void sidebarPluginRegistrationKeepsHeaderVisible();
+    void sidebarRapidScrollKeepsViewportFilled();
     void sidebarResizeKeepsContinuousGeometryAndIdentity();
     void nativePlaybackSurvivesRepeatedAppearanceUpdates();
     void productionHeaderWindowActionsStayAtRightEdge();

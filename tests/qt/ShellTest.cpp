@@ -3150,7 +3150,10 @@ Window {
         auto *view = find("sidebarEditorItems-library");
         QVERIFY(reorder && view);
         QTRY_COMPARE(view->property("count").toInt(), 3);
-        QTRY_COMPARE(view->height(), 126.);
+        auto *groupPanel = find("sidebarGroupPanel");
+        QVERIFY(groupPanel);
+        QTRY_VERIFY(qAbs(view->mapToItem(groupPanel, QPointF(0, view->height())).y() -
+                         groupPanel->height()) < 1.);
         auto *underlay = find("underlay");
         auto *sections = view;
         QVERIFY(underlay && sections);
@@ -4755,13 +4758,14 @@ Window {
                     for (int i = 0; i < 5; ++i)
                         shell.zoomIn();
                 QTest::qWait(100);
-                auto *trigger = item("sidebarGroupEdit-playlists");
+                auto *trigger = item("sidebarLayoutTrigger");
                 QVERIFY(trigger);
                 click(trigger);
                 QTRY_COMPARE(nativePopups().size(), 1);
                 QPointer<QObject> popup = nativePopups().first();
                 QTRY_VERIFY(popup && popup->property("opened").toBool());
-                QVERIFY(item("sidebarPlaylistGroupVisibility"));
+                click(findVisual(popup->property("contentItem").value<QQuickItem *>(), "tab-2"));
+                QVERIFY(item("sidebarDefaultPlaylist-playlist:created:default"));
                 QVERIFY(!item("sidebarEditorGroups"));
                 QVERIFY(!item("sidebarVisibility-library"));
                 QVERIFY(!item("sidebarMenuReorder-playlists"));
@@ -4787,6 +4791,8 @@ Window {
                         QTRY_COMPARE(renderedColor(), i ? QColor("#2476d8") : QColor("#dc3656"));
                 }
                 const auto captureDir = qEnvironmentVariable("ECHO_SIDEBAR_EDITOR_CAPTURE_DIR");
+                QVERIFY(
+                    Test::settleNativeItem(popup->property("background").value<QQuickItem *>()));
                 if (!captureDir.isEmpty() && rendersCoverMasks) {
                     QVERIFY(QDir().mkpath(captureDir));
                     auto *background = popup->property("background").value<QQuickItem *>();
@@ -4821,9 +4827,8 @@ Window {
                     if (nativePopups().size() != 1)
                         ++extraPopups;
                 });
-                for (const auto *name :
-                     {"sidebarVisibility-playlist:created:default",
-                      "sidebarVisibility-playlist:created:liked", "sidebarVisibility-playlists"}) {
+                for (const auto *name : {"sidebarVisibility-playlist:created:default",
+                                         "sidebarVisibility-playlist:created:liked"}) {
                     qInfo() << "visibility_control" << name;
                     for (int i = 0; i < 20; ++i) {
                         QPointer<QQuickItem> button = item(QString::fromLatin1(name));

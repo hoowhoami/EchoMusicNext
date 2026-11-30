@@ -9,14 +9,14 @@ import EchoMusic.Library
 Item {
     id: header
     required property LibraryController service
-    required property bool collapsed
-    property real collapseProgress: collapsed ? 1 : 0
+    required property int playlistTab
     property real uiScale: 1
     signal orderRequested
     signal createRequested
     signal importRequested
-    objectName: "sidebarPlaylistHeader"
-    implicitHeight: 24 + 6 * collapseProgress
+    objectName: playlistTab === 0 ? "sidebarPlaylistHeader" : "sidebarCollectedPlaylistHeader"
+    implicitHeight: 24
+    implicitWidth: playlistTab === 0 ? 76 : 50
     // Keep the three toolbar glyphs on the same 12px source grid. A 13px
     // refresh box requires fractional resampling at common display scales.
     component PlaylistAction: EchoIconButton {
@@ -24,94 +24,36 @@ Item {
         implicitHeight: 24
         padding: 6
     }
-    component PlaylistCategory: EchoActionButton {
-        padding: 0
-        horizontalPadding: 0
-        background: null
-    }
     RowLayout {
-        width: parent.width
-        height: 24
-        anchors.verticalCenter: parent.verticalCenter
-        visible: header.collapseProgress < 1
-        enabled: !header.collapsed
-        opacity: Math.max(0, 1 - 2 * header.collapseProgress)
-        spacing: 6
-        RowLayout {
-            Layout.fillHeight: false
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            spacing: 4
-            PlaylistCategory {
-                id: created
-                objectName: "sidebarCreatedTab"
-                text: qsTr("自建")
-                Accessible.name: qsTr("自建歌单")
-                onClicked: header.service.tab = 0
-                contentItem: Text {
-                    text: created.text
-                    color: header.service.tab === 0 ? Theme.accentText : created.hovered ? Theme.text : Theme.secondaryText
-                    font: Theme.spacedFont(11, Theme.semiboldWeight, 0.1)
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
-            Rectangle {
-                Layout.preferredWidth: 1
-                Layout.preferredHeight: 12
-                color: Theme.withAlpha(Theme.text, Theme.dark ? 0.36 : 0.22)
-            }
-            PlaylistCategory {
-                id: collected
-                objectName: "sidebarCollectedTab"
-                text: qsTr("收藏")
-                Accessible.name: qsTr("收藏歌单")
-                onClicked: header.service.tab = 1
-                contentItem: Text {
-                    text: collected.text
-                    color: header.service.tab === 1 ? Theme.accentText : collected.hovered ? Theme.text : Theme.secondaryText
-                    font: Theme.spacedFont(11, Theme.semiboldWeight, 0.1)
-                    verticalAlignment: Text.AlignVCenter
-                }
-            }
-            Item {
-                Layout.fillWidth: true
-            }
+        anchors.fill: parent
+        spacing: 2
+        PlaylistAction {
+            glyph: "arrows-sort"
+            text: qsTr("调整歌单顺序")
+            tooltipText: text
+            objectName: header.playlistTab === 0 ? "sidebarPlaylistOrder" : "sidebarCollectedPlaylistOrder"
+            enabled: header.service.signedIn && !header.service.busy
+            onClicked: header.orderRequested()
         }
-        RowLayout {
-            Layout.fillWidth: false
-            Layout.fillHeight: false
-            spacing: 2
-            Layout.leftMargin: 2
-            PlaylistAction {
-                glyph: "arrows-sort"
-                text: qsTr("调整歌单顺序")
-                tooltipText: text
-                objectName: "sidebarPlaylistOrder"
+        PlaylistAction {
+            objectName: header.playlistTab === 0 ? "sidebarPlaylistRefresh" : "sidebarCollectedPlaylistRefresh"
+            glyph: "refresh"
+            text: qsTr("刷新歌单")
+            enabled: header.service.signedIn && !header.service.busy
+            onClicked: header.service.reload()
+        }
+        Repeater {
+            model: header.playlistTab === 0 ? 1 : 0
+            delegate: PlaylistAction {
+                objectName: "sidebarPlaylistAdd"
+                glyph: "plus"
+                text: qsTr("添加歌单")
                 enabled: header.service.signedIn && !header.service.busy
-                onClicked: header.orderRequested()
-            }
-            PlaylistAction {
-                objectName: "sidebarPlaylistRefresh"
-                glyph: "refresh"
-                text: qsTr("刷新歌单")
-                enabled: header.service.signedIn && !header.service.busy
-                onClicked: header.service.reload()
-            }
-            Item {
-                Layout.preferredWidth: 24
-                Layout.preferredHeight: 24
-                PlaylistAction {
-                    anchors.fill: parent
-                    visible: header.service.tab === 0
-                    objectName: "sidebarPlaylistAdd"
-                    glyph: "plus"
-                    text: qsTr("添加歌单")
-                    enabled: header.service.signedIn && !header.service.busy
-                    onClicked: addMenuOwner.open()
-                }
+                onClicked: addMenuOwner.open()
             }
         }
     }
+
     EchoPopupLoader {
         id: addMenuOwner
         objectName: "sidebarPlaylistAddMenuOwner"
@@ -207,63 +149,6 @@ Item {
                             }
                         }
                     }
-                }
-            }
-        }
-    }
-    Rectangle {
-        anchors.fill: parent
-        visible: header.collapseProgress > 0
-        enabled: header.collapsed
-        opacity: Math.max(0, 2 * header.collapseProgress - 1)
-        radius: Theme.itemRadius
-        color: Theme.withAlpha(Theme.text, 0.06)
-        border.color: Theme.withAlpha(Theme.text, 0.04)
-        Rectangle {
-            x: 3 + header.service.tab * (width + 2)
-            y: 3
-            width: (parent.width - 8) / 2
-            height: parent.height - 6
-            radius: Theme.itemRadius
-            color: Theme.sidebar
-            border.color: Theme.withAlpha(Theme.accent, 0.1)
-            Behavior on x {
-                NumberAnimation {
-                    duration: 220
-                    easing.type: Easing.OutCubic
-                }
-            }
-        }
-        RowLayout {
-            anchors.fill: parent
-            anchors.margins: 3
-            spacing: 2
-            Repeater {
-                model: [qsTr("自建歌单"), qsTr("收藏歌单")]
-                delegate: EchoIconButton {
-                    id: railTab
-                    required property int index
-                    required property string modelData
-                    objectName: "sidebarRailPlaylistTab-" + index
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 24
-                    glyph: index === 0 ? "playlist-add" : "heart"
-                    text: modelData
-                    tooltipText: text
-                    padding: 4.5
-                    contentItem: Item {
-                        EchoIcon {
-                            anchors.centerIn: parent
-                            width: 15
-                            height: 15
-                            name: railTab.glyph
-                            color: railTab.foreground
-                            retainWhileLoading: true
-                        }
-                    }
-                    foreground: header.service.tab === index ? Theme.accentText : hovered ? Theme.text : Theme.iconMain
-                    background: null
-                    onClicked: header.service.tab = index
                 }
             }
         }

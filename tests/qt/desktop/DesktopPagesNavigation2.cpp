@@ -865,6 +865,19 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     QVERIFY(popup && popup->property("opened").toBool());
     QVERIFY(!item("sidebarVisibility-home")->isEnabled());
     QVERIFY(!item("shortcutCandidateToggle-home"));
+    auto *functionCandidate = item("shortcutCandidate-explore");
+    QVERIFY(functionCandidate && session.revealItem(functionCandidate));
+    QVERIFY(session.settleScene());
+    const auto centerY = [functionCandidate](QQuickItem *part) {
+        return part->mapToItem(functionCandidate, part->boundingRect().center()).y();
+    };
+    const auto contentRoot = functionCandidate->parentItem();
+    for (const auto *name : {"shortcutCandidateContent", "shortcutCandidateIcon",
+                             "shortcutCandidateLabel", "shortcutCandidateToggle-explore"}) {
+        auto *part = visual(contentRoot, name);
+        QVERIFY(part);
+        QTRY_VERIFY(qAbs(centerY(part) - functionCandidate->height() / 2) < .6);
+    }
     QVERIFY(session.clickItem("shortcutCandidate-explore"));
     QCOMPARE(layout->shortcuts().size(), 1);
     QTRY_COMPARE(session.router.current()->name(), QString("explore"));
@@ -953,6 +966,13 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
         QCOMPARE(layout->recentPlaylists().size(), 2);
         QCOMPARE(layout->recentPlaylists().first().toMap(), liked);
     }
+    auto *artistCandidate = item("shortcutCandidate-artist-detail:1");
+    QVERIFY(artistCandidate);
+    QCOMPARE(artistCandidate->height(), 108.);
+    auto *artistCover = visual(artistCandidate->parentItem(), "shortcutCandidateCover");
+    QVERIFY(artistCover);
+    QTRY_COMPARE(artistCover->size(), QSizeF(44, 44));
+    QVERIFY(artistCover->property("circular").toBool());
     QVERIFY(session.clickItem("shortcutCandidateToggle-artist-detail:1"));
     QCOMPARE(layout->shortcuts().size(), 3);
     QCOMPARE(session.router.current()->name(), QString("explore"));
@@ -974,6 +994,14 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     const auto output = qEnvironmentVariable("ECHO_SHORTCUT_CAPTURE_DIR");
     if (!output.isEmpty()) {
         QDir().mkpath(output);
+        auto *candidateView = item("shortcutPickerView");
+        auto *artistHeading = item("shortcutArtistsHeading");
+        QVERIFY(candidateView && artistHeading);
+        auto *candidateContent = candidateView->property("contentItem").value<QQuickItem *>();
+        QVERIFY(candidateContent);
+        candidateView->setProperty("contentY",
+                                   artistHeading->mapToItem(candidateContent, QPointF()).y());
+        QVERIFY(session.settleScene());
         QVERIFY(session.window->grabWindow().save(
             output +
             QString("/shortcuts-%1-%2.png").arg(dark ? "dark" : "light", scaled ? "125" : "100")));
@@ -985,6 +1013,8 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     auto *homeGlyph = visual(homeEntry, "sidebarShortcutIcon");
     auto *homeLabel = visual(homeEntry, "sidebarShortcutLabel");
     QVERIFY(homeGlyph && homeLabel);
+    auto *playlistCover = item("sidebarPlaylistCover");
+    QVERIFY(playlistCover);
     for (const auto &key : {QString("artist-detail:1"), QString("playlist-detail:902")}) {
         auto *resourceEntry = item("sidebarShortcut-" + key);
         QVERIFY(resourceEntry);
@@ -993,6 +1023,12 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
         QVERIFY(cover && label);
         QCOMPARE(cover->size(), homeGlyph->size());
         QCOMPARE(cover->width(), cover->height());
+        const auto radius = cover->property("cornerRadius").toReal();
+        if (key.startsWith("artist-detail:"))
+            QCOMPARE(radius, cover->width() / 2);
+        else
+            QCOMPARE(radius / cover->width(),
+                     playlistCover->property("cornerRadius").toReal() / playlistCover->width());
         // Native leading-slot rounding may differ by half a logical pixel.
         const auto centerDelta =
             cover->mapToItem(resourceEntry, cover->boundingRect().center()).y() -
@@ -1003,6 +1039,10 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
                  homeGlyph->mapToScene(homeGlyph->boundingRect().center()).x());
         QCOMPARE(label->mapToScene(QPointF()).x(), homeLabel->mapToScene(QPointF()).x());
     }
+    if (!output.isEmpty())
+        QVERIFY(session.window->grabWindow().save(
+            output + QString("/sidebar-covers-%1-%2.png")
+                         .arg(dark ? "dark" : "light", scaled ? "125" : "100")));
     QVERIFY(session.clickItem("sidebarShortcut-playlist-detail:902"));
     QTRY_COMPARE(session.router.current()->resourceId(), QString("902"));
     QCOMPARE(session.router.current()->name(), QString("playlist-detail"));

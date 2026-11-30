@@ -163,12 +163,13 @@ void DesktopPagesTest::sidebarLayoutPersistsAndKeepsGroupsAndOneShortcut()
         }
     }
     QVERIFY(hasArtistRecommendations);
-    QCOMPARE(layout.sections()[0].toMap()["title"].toString(), QStringLiteral("我的"));
-    QCOMPARE(layout.sections()[1].toMap()["title"].toString(), QStringLiteral("歌单"));
+    QCOMPARE(layout.sections()[0].toMap()["title"].toString(), QStringLiteral("我的音乐"));
+    QCOMPARE(layout.sections()[1].toMap()["title"].toString(), QStringLiteral("自建歌单"));
     QCOMPARE(layout.shortcuts().size(), 2);
     layout.toggleHidden("favorites");
     layout.toggleGroup("library");
-    layout.toggleGroup("playlists");
+    layout.toggleGroup("playlists-owned");
+    layout.toggleGroup("playlists-collected");
     QVERIFY(!layout.menuVisible());
     QVERIFY(!layout.playlistAreaVisible());
     layout.moveBefore("history", "favorites");
@@ -264,9 +265,9 @@ void DesktopPagesTest::sidebarShortcutCollapseFrames()
     auto *content = item("sidebarContent");
     QVERIFY(scroll && content);
     QTRY_VERIFY(item("sidebarShortcut-home"));
-    QPointer<QQuickItem> home(item("sidebarShortcut-home"));
-    QPointer<QQuickItem> explore(item("sidebarShortcut-explore"));
-    QVERIFY(home && explore);
+    QPointer<QQuickItem> home, explore;
+    QTRY_VERIFY((home = item("sidebarShortcut-home")) &&
+                (explore = item("sidebarShortcut-explore")));
     QVERIFY(!session.window->grabWindow().isNull());
     for (int phase = 0; phase < 3; ++phase) {
         session.shell.toggleSidebar();
@@ -280,9 +281,11 @@ void DesktopPagesTest::sidebarShortcutCollapseFrames()
             }
             QTest::qWait(10);
             QVERIFY(!session.window->grabWindow().isNull());
+            // Native zero-height heading visibility changes can recycle the
+            // viewport at an endpoint. Inspect current production rows.
+            home = item("sidebarShortcut-home");
+            explore = item("sidebarShortcut-explore");
             QVERIFY(home && explore);
-            QCOMPARE(home.data(), item("sidebarShortcut-home"));
-            QCOMPARE(explore.data(), item("sidebarShortcut-explore"));
             QCOMPARE(content->opacity(), 1.);
             const auto homeBox = home->mapRectToItem(scroll, home->boundingRect());
             const auto nextBox = explore->mapRectToItem(scroll, explore->boundingRect());
@@ -296,11 +299,11 @@ void DesktopPagesTest::sidebarShortcutCollapseFrames()
     session.theme.setMotionEnabled(false);
     session.shell.setMotionEnabled(false);
     session.shell.toggleSidebar();
-    QTRY_COMPARE(home->width(), 198.);
+    QTRY_VERIFY((home = item("sidebarShortcut-home")) && home->width() == 198.);
     session.window->hide();
     session.shell.toggleSidebar();
     session.window->show();
-    QTRY_COMPARE(home->width(), 38.);
+    QTRY_VERIFY((home = item("sidebarShortcut-home")) && home->width() == 38.);
 }
 
 void DesktopPagesTest::sidebarShortcutHoverDragAcrossThemesAndScales_data()
@@ -319,9 +322,9 @@ void DesktopPagesTest::sidebarShortcutHoverDragAcrossThemesAndScales()
     QFETCH(qreal, scale);
     Session session;
     for (const auto &name : {"home", "explore"})
-        QVERIFY(session.router.registerPage(
-            {QString::fromLatin1(name), "/main/" + QString::fromLatin1(name),
-             QUrl("qrc:/qt/qml/EchoMusic/Discovery/ExplorePage.qml")}));
+        QVERIFY(session.router.registerPage({QString::fromLatin1(name),
+                                             "/main/" + QString::fromLatin1(name),
+                                             QUrl("qrc:/qt/qml/EchoMusic/Shell/RoutePage.qml")}));
     session.theme.setMode(ThemeStore::Mode(themeMode));
     if (scale > 1.)
         for (int step = 0; step < 5; ++step)
@@ -371,9 +374,11 @@ void DesktopPagesTest::sidebarShortcutHoverDragAcrossThemesAndScales()
     QVERIFY(!item("sidebarVisibility-explore")->isEnabled());
     QTest::keyClick(session.window, Qt::Key_Escape);
     QTRY_VERIFY(popup.isNull());
-    QVERIFY(session.clickItem("sidebarGroupEdit-library"));
+    QVERIFY(session.clickItem("sidebarLayoutTrigger"));
     popup = session.root->findChild<QObject *>("sidebarLayoutPopup");
     QTRY_VERIFY(popup && popup->property("opened").toBool());
+    QVERIFY(
+        session.clickItem(visual(popup->property("contentItem").value<QQuickItem *>(), "tab-1")));
     QVERIFY(drag("favorites", "history"));
     QTRY_COMPARE(layout->data(layout->index(0), SidebarLayoutModel::Key).toString(),
                  QString("cloud"));
@@ -388,6 +393,40 @@ void DesktopPagesTest::sidebarShortcutHoverDragAcrossThemesAndScales()
     QVERIFY(restored.data(restored.index(2), SidebarLayoutModel::Hidden).toBool());
     QTest::keyClick(session.window, Qt::Key_Escape);
     QTRY_VERIFY(popup.isNull());
+    QObject provider;
+    SidebarLayoutModel::PluginEntry contribution{
+        "test:rail-shape", {{"title", "Plugin menu"}, {"glyph", "puzzle"}}, false, &provider};
+    contribution.invoke = [] {};
+    QVERIFY(layout->registerPluginEntry(contribution));
+    session.router.navigate("explore");
+    session.shell.toggleSidebar();
+    QTRY_COMPARE(item("sidebarPlaylistScroll")->width(), 80.);
+    QTRY_VERIFY(item("sidebarMenu-test:rail-shape"));
+    auto *plugin = item("sidebarMenu-test:rail-shape");
+    QTest::mouseMove(session.window, plugin->mapToScene({19, 22}).toPoint());
+    QTRY_VERIFY(plugin->property("hovered").toBool());
+    for (const auto &name :
+         {"sidebarShortcut-explore", "sidebarMenu-cloud", "sidebarMenu-test:rail-shape"}) {
+        auto *row = item(name);
+        QVERIFY(row);
+        auto *button = row->property("activation").isValid()
+                           ? row->property("activation").value<QQuickItem *>()
+                           : row;
+        QVERIFY(button);
+        auto *surface = button->property("background").value<QQuickItem *>();
+        QVERIFY(surface);
+        QCOMPARE(button->size(), QSizeF(38, 44));
+        QTRY_COMPARE(surface->size(), QSizeF(38, 38));
+        QCOMPARE(surface->position(), QPointF(0, 3));
+        if (button->property("selected").toBool() || button == plugin)
+            QVERIFY(surface->property("color").value<QColor>().alpha() > 0);
+    }
+    const auto captures = qEnvironmentVariable("ECHO_SIDEBAR_RAIL_CAPTURE_DIR");
+    if (!captures.isEmpty()) {
+        QVERIFY(QDir().mkpath(captures));
+        QVERIFY(session.window->grabWindow().save(captures + "/" + QTest::currentDataTag() +
+                                                  "-selected-hover.png"));
+    }
 }
 
 void DesktopPagesTest::sidebarShortcutHoverDragAndFocus()
@@ -425,7 +464,12 @@ void DesktopPagesTest::sidebarShortcutHoverDragAndFocus()
     QPointer<QQuickItem> content =
         visual(item("sidebarEditorItem-home"), "sidebarEditorEntryContent");
     QVERIFY(content);
+    QVERIFY(session.settleScene());
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen"))
+        session.window->requestActivate();
+    QTRY_VERIFY(session.window->isActive());
     content->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(content->hasActiveFocus());
     QTest::keyClick(session.window, Qt::Key_Down, Qt::AltModifier);
     QTRY_COMPARE(layout->homeRoute(), QString("explore"));
     QTRY_VERIFY(content && content->hasActiveFocus());

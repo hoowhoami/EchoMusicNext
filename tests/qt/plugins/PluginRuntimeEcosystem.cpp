@@ -73,6 +73,7 @@ ApplicationWindow {id:win;required property TaskCenterModel tasks; width:700;hei
 void PluginRuntimeTest::ecosystemSidebarSongMenuAndPresentation()
 {
     Host host;
+    QSignalSpy qmlWarnings(&host.engine, &QQmlEngine::warnings);
     host.sidebar.moveBefore("history", "favorites");
     auto *scope = ecosystem(host, R"(
  c.ui.setState({calls:0});
@@ -174,7 +175,7 @@ ApplicationWindow {
  width:1000;height:700;visible:true
  SidebarList { id:rail; collapsed:false;layout:win.layout;router:win.router;width:230;height:parent.height }
  EchoPopupLoader { id:owner;hostItem:win.contentItem
-  sourceComponent:Component { SidebarLayoutPopup { initialSection:win.groupKey;layout:win.layout;router:win.router;anchorItem:rail } }
+  sourceComponent:Component { SidebarLayoutPopup { layout:win.layout;router:win.router;anchorItem:rail;sidebarItem:rail } }
  }
  Component.onCompleted:Qt.callLater(owner.open)
 })",
@@ -190,7 +191,21 @@ ApplicationWindow {
     QPointer<QObject> editor;
     QTRY_VERIFY((editor = window->findChild<QObject *>("sidebarLayoutPopup")));
     QTRY_VERIFY(editor->property("opened").toBool());
+    QCOMPARE(editor->property("x").toReal(), 242.);
+    const auto editorGeometry = [&editor] {
+        return QRectF(editor->property("x").toReal(), editor->property("y").toReal(),
+                      editor->property("width").toReal(), editor->property("height").toReal());
+    };
+    const auto stableEditorGeometry = editorGeometry();
+    QVERIFY(Test::prepareNativeInput(win));
+    auto *pluginTab =
+        ecosystemVisual(editor->property("contentItem").value<QQuickItem *>(), "tab-3");
+    QVERIFY(pluginTab);
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier,
+                      pluginTab->mapToScene(pluginTab->boundingRect().center()).toPoint());
+    QTRY_COMPARE(editor->property("editorSection").toString(), groupKey);
     QTRY_VERIFY(visual("sidebarEditorItems-" + groupKey));
+    QCOMPARE(editorGeometry(), stableEditorGeometry);
     QTRY_VERIFY(visual("sidebarAvailableItems-" + groupKey));
     QQuickItem *add = nullptr;
     QTRY_VERIFY((add = visual("sidebarVisibility-" + first)));
@@ -212,11 +227,67 @@ ApplicationWindow {
                      .value("key")
                      .toString(),
                  first);
+    QVERIFY(QMetaObject::invokeMethod(visual("sidebarPlaylistScroll"), "scrollToEnd"));
+    QTRY_VERIFY(visual("sidebarMenu-" + first) && visual("sidebarMenu-" + second));
+    QTRY_VERIFY(visual("sidebarMenu-" + first)->mapToScene(QPointF()).y() <
+                visual("sidebarMenu-" + second)->mapToScene(QPointF()).y());
+    const auto sidebarCapture = qEnvironmentVariable("ECHO_SIDEBAR_PLUGIN_CAPTURE_DIR");
+    if (!sidebarCapture.isEmpty()) {
+        QVERIFY(QDir().mkpath(sidebarCapture));
+        QVERIFY(Test::settleNativeItem(visual("sidebarMenu-" + first)));
+        QVERIFY(win->grabWindow().save(sidebarCapture + "/plugin-menu-management.png"));
+    }
+    for (int i = 0; i < 2; ++i)
+        QVERIFY(scope->ui()->registerSidebarItem(
+            "extra-" + QString::number(i),
+            js(host, QString("({title:'Extra',section:'extra-%1',sectionTitle:'Extra "
+                             "%1',onClick:function(){}})")
+                         .arg(i))));
+    QTRY_VERIFY(visual("sidebarEditorSectionPicker") &&
+                visual("sidebarEditorSectionPicker")->isVisible());
+    QCOMPARE(editor->property("editorSection").toString(), groupKey);
+    QCOMPARE(editorGeometry(), stableEditorGeometry);
+    auto *picker = visual("sidebarEditorSectionPicker");
+    QVERIFY(Test::settleNativeItem(picker));
+    if (!sidebarCapture.isEmpty())
+        QVERIFY(win->grabWindow().save(sidebarCapture + "/plugin-groups-select-closed.png"));
+    QTest::mouseClick(win, Qt::LeftButton, Qt::NoModifier,
+                      picker->mapToScene(picker->boundingRect().center()).toPoint());
+    QPointer<QObject> dropdown;
+    QTRY_VERIFY((dropdown = picker->property("popup").value<QObject *>()));
+    QTRY_VERIFY(dropdown->property("opened").toBool());
+    QVERIFY(Test::settleNativeItem(picker));
+    if (!sidebarCapture.isEmpty())
+        QVERIFY(win->grabWindow().save(sidebarCapture + "/plugin-groups-select-open.png"));
+    QCOMPARE(editorGeometry(), stableEditorGeometry);
+    QVERIFY(QMetaObject::invokeMethod(picker, "closePopup"));
+    QTRY_VERIFY(dropdown.isNull());
+    QVERIFY(editor->setProperty("editorSection", "layout"));
+    QQuickItem *groupsView = nullptr;
+    QTRY_VERIFY((groupsView = visual("sidebarEditorGroups")));
+    QQuickItem *groupsBar = nullptr;
+    QTRY_VERIFY((groupsBar = visual("popupScrollBar")) && groupsBar->isVisible());
+    QVERIFY(groupsBar->property("size").toReal() < 1.);
+    QCOMPARE(groupsView->property("rowRightInset").toReal(), 0.);
+    QCOMPARE(groupsBar->mapToScene(QPointF(groupsBar->width(), 0)).x(),
+             stableEditorGeometry.right());
+    QVERIFY(QMetaObject::invokeMethod(groupsView, "positionViewAtEnd"));
+    QTRY_VERIFY(groupsView->property("contentY").toReal() > 0);
+    QVERIFY(Test::settleNativeItem(groupsView));
+    if (!sidebarCapture.isEmpty())
+        QVERIFY(win->grabWindow().save(sidebarCapture + "/plugin-groups-scroll.png"));
+    QCOMPARE(editorGeometry(), stableEditorGeometry);
+    QVERIFY(editor->setProperty("editorSection", groupKey));
+    QTRY_VERIFY(visual("sidebarEditorItems-" + groupKey));
     host.runtime.setEnabled(host.runtime.installationForId("ecosystem"), false);
     QTRY_VERIFY(menus->entries(context).isEmpty());
     QTRY_VERIFY(!host.sidebar.isPlugin(first));
+    QTRY_COMPARE(editor->property("editorSection").toString(), QString("layout"));
+    QCOMPARE(editorGeometry(), stableEditorGeometry);
+    QVERIFY(QMetaObject::invokeMethod(editor, "close"));
     QTRY_VERIFY(editor.isNull());
     QVERIFY(!host.sidebar.activate(card));
+    QCOMPARE(qmlWarnings.size(), 0);
 }
 void PluginRuntimeTest::ecosystemShortcutsToastAndScroll()
 {

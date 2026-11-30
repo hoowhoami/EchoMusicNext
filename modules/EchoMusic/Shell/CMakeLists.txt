@@ -99,7 +99,6 @@ qt_add_qml_module(
     TitleBar.qml
     Sidebar.qml
     SidebarList.qml
-    SidebarDivider.qml
     SidebarSectionHeader.qml
     SidebarShortcutEntry.qml
     SidebarPlaylistHeader.qml

@@ -126,7 +126,39 @@ HTTP Icecast 广播复用同一音源接口，由宿主根据实际 ICY 响应�
 
 `userHistory` 返回 `HistoryPage {user_id, cursor, finished, has_more, items}`；歌曲 ID 使用十进制字符串，`duration_ms` 为毫秒、`last_played_at` 为 Unix 秒。`finished` / `has_more` / `play_count` 在上游未提供有效值时为 `null`；仅 `finished === true` 表示已结束，不能把未知当作末页或播放 0 次。不要自动重试未知分页状态或重复游标。合法空页仍返回 `items: []`；成功响应的必要数据解码失败明确返回 `decode`，不伪造成功空页。游标超过 4096 UTF-8 字节时在插件参数层返回 `InvalidArgument`。
 
-`ui.registerSidebarItem/registerShortcutCard/registerSongMenuItem`接入侧栏、常用候选和共享歌曲菜单。侧栏分组复用宿主的分组专用编辑面板，已选与可选同屏，组内排序/加减及底部组级布局归用户偏好；无需新增插件协议，visible/disabled与scope注销仍沿原生命周期。`shortcuts`复用本地/系统快捷键冲突、输入焦点和录制门控；`toast`使用原通知视口；`scroll`只提供活动原生页面的公开引用/快照/滚动动作。`tasks`接入原任务中心的完整状态、图标/优先级patch、动作/明细和保留策略，代际替换、账号切换与停用均回收。
+`ui.registerSidebarItem/registerShortcutCard/registerSongMenuItem`接入侧栏、常用候选和共享歌曲菜单。侧栏插件分组复用底部“编辑侧栏布局”中的组内面板，已选与可选同屏，组内排序/加减及组级布局归用户偏好；标题不另放编辑按钮，编辑中的分组撤下后回布局页；无需新增插件协议，visible/disabled与scope注销仍沿原生命周期。`shortcuts`复用本地/系统快捷键冲突、输入焦点和录制门控；`toast`使用原通知视口；`scroll`只提供活动原生页面的公开引用/快照/滚动动作。`tasks`接入原任务中心的完整状态、图标/优先级patch、动作/明细和保留策略，代际替换、账号切换与停用均回收。
+插件侧栏分组由菜单定义自动建立，不另提供空分组注册接口。通过 `ctx.ui.registerSidebarItem(id, definition)` 注册至少一项后，宿主按 `section` 合并分组；省略时归入 `plugins`（标题“插件”）。
+
+| 字段 | 行为 |
+| --- | --- |
+| `section` / `sectionTitle` | 分组标识和显示名称；同一标识的菜单归同组，一个插件可以使用多个标识 |
+| `sectionOrder` / `collapsible` | 分组默认顺序（默认100）和是否允许折叠（默认true） |
+| `order` | 菜单默认顺序（默认0）；用户保存的组/菜单顺序优先 |
+| `before` / `after` | 同组内相对其它实际注册键的位置，适用于尚无用户排序的入口 |
+| `pageId` / `onClick` | 导航到本插件已注册页面，或执行回调；必须至少提供其一，同时提供时回调优先 |
+| `visible` / `disabled` | 布尔值或同步返回布尔值的函数；ui.state、账号和播放状态更新时重算 |
+
+菜单注册键由宿主按插件隔离；`section` 按原值全局匹配，不自动加插件前缀。独立分组建议使用“插件ID.tools”等稳定标识；多个插件使用相同section会合并。分组标题、默认顺序和折叠配置由组内排序靠前的注册项提供，同组定义应保持一致。
+
+布局编辑器的“分组布局”管理整组顺序/显隐，分组页管理本组已添加/可添加入口及排序。用户移除入口不注销插件贡献，可从“可添加”恢复；插件停用或注册句柄dispose后撤下贡献，最后一项注销后该组移除。布局编辑器不改插件业务，也不卸载插件。常用候选沿独立的registerShortcutCard入口，不因注册侧栏菜单自动固定到常用。
+
+例如在插件主激活上下文注册页面与独立分组：
+
+```ts
+ctx.ui.registerPage('toolbox', 'Toolbox.qml');
+const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
+  title: '工具箱',
+  icon: 'puzzle',
+  pageId: 'toolbox',
+  section: 'com.example.myplugin.tools',
+  sectionTitle: '我的工具',
+  sectionOrder: 100,
+  collapsible: true,
+  order: 10,
+});
+// 动态撤下这项菜单：menu?.dispose();
+```
+
 
 `lyricEffects`对页面和桌面歌词提供样式、包内QML装饰和自动滚动接管，公开视口/行/run快照及Qt实际字形簇几何。逐属性样式与自动滚动优先级确定，用户浏览让权，减少动态效果保持原语义。装饰挂载拥有独立呈现scope；隐藏/裁剪、切账号或停用时撤销组件内的请求、定时器和注册。
 

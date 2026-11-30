@@ -46,7 +46,8 @@ void DesktopPagesTest::sidebarGroupStatePersistsAndRailDoesNotHideEntries()
                                     QAbstractItemModelTester::FailureReportingMode::QtTest);
     const int expandedCount = layout.navigationModel()->rowCount();
     QVERIFY(expandedCount > 1);
-    for (const auto &key : {QString("shortcuts"), QString("library"), QString("playlists")}) {
+    for (const auto &key : {QString("shortcuts"), QString("library"), QString("playlists-owned"),
+                            QString("playlists-collected")}) {
         QVERIFY(!layout.groupCollapsed(key));
         layout.toggleCollapsed(key);
         QVERIFY(layout.groupCollapsed(key));
@@ -63,7 +64,8 @@ void DesktopPagesTest::sidebarGroupStatePersistsAndRailDoesNotHideEntries()
     SettingsStore reloaded(directory.filePath("sidebar.ini"));
     SidebarLayoutModel restored(reloaded, nullptr);
     QVERIFY(!restored.railMode());
-    for (const auto &key : {QString("shortcuts"), QString("library"), QString("playlists")})
+    for (const auto &key : {QString("shortcuts"), QString("library"), QString("playlists-owned"),
+                            QString("playlists-collected")})
         QVERIFY(restored.groupCollapsed(key));
     QCOMPARE(restored.homeRoute(), home);
     restored.toggleCollapsed("library");
@@ -93,9 +95,14 @@ void DesktopPagesTest::sidebarGroupsOwnOrderAndPluginEditors()
     layout->toggleHidden("history");
     QTRY_COMPARE(layout->sidebarAnchorRow(anchor), rowFor("favorites"));
     QCOMPARE(layout->groups().first().toMap().value("key").toString(), QString("library"));
-    QCOMPARE(layout->groupLayoutModel()->rowCount(), 2);
-    layout->moveGroupBefore("playlists", "library");
-    QCOMPARE(layout->groups().last().toMap().value("key").toString(), QString("playlists"));
+    QCOMPARE(layout->groupLayoutModel()->rowCount(), 4);
+    layout->moveGroupBefore("playlists-owned", "library");
+    QCOMPARE(layout->groups().first().toMap().value("key").toString(), QString("playlists-owned"));
+    layout->moveGroupBefore("playlists-collected", "playlists-owned");
+    QCOMPARE(layout->groups().first().toMap().value("key").toString(),
+             QString("playlists-collected"));
+    layout->restoreGroups();
+    layout->moveGroupBefore("library", "shortcuts");
     layout->toggleGroup("library");
     session.preferences.sync();
     SettingsStore saved(session.directory.filePath("preferences.ini"));
@@ -166,15 +173,43 @@ void DesktopPagesTest::sidebarGroupsOwnOrderAndPluginEditors()
     const auto requests = ApiClientTestAccess::pendingCount(session.api);
     layout->toggleHidden("playlist:created:default");
     QTRY_COMPARE(session.accounts.library.playlists()->rowCount(), 999);
-    layout->toggleGroup("playlists");
+    layout->toggleGroup("playlists-owned");
+    layout->toggleGroup("playlists-collected");
     QVERIFY(!layout->playlistAreaVisible());
-    layout->toggleGroup("playlists");
+    layout->toggleGroup("playlists-owned");
+    layout->toggleGroup("playlists-collected");
     QVERIFY(layout->playlistAreaVisible());
     QCOMPARE(session.accounts.library.playlists()->rowCount(), 999);
     layout->toggleHidden("playlist:created:default");
     QTRY_COMPARE(session.accounts.library.playlists()->rowCount(), 1000);
     QCOMPARE(session.accounts.playlists.rowCount(), sourceCount);
     QCOMPARE(session.accounts.library.pinnedLayoutEntries(), defaults);
+    QCOMPARE(orderChanges.size(), 0);
+    QCOMPARE(ApiClientTestAccess::pendingCount(session.api), requests);
+    UserPlaylistModelTestAccess::collectSecond(session.accounts.playlists);
+    QTRY_COMPARE(session.accounts.library.ownedPlaylists()->rowCount(), 999);
+    QTRY_COMPARE(session.accounts.library.collectedPlaylists()->rowCount(), 1);
+    const auto counts = [&](int tab) {
+        int count = 0;
+        for (int row = 0; row < view->rowCount(); ++row) {
+            const auto data = view->data(view->index(row, 0), Qt::UserRole + 1).toMap();
+            count +=
+                data.value("rowType") == "playlist" && data.value("playlistTab").toInt() == tab;
+        }
+        return count;
+    };
+    QTRY_COMPARE(counts(0), 999);
+    QCOMPARE(counts(1), 1);
+    session.accounts.library.setTab(1);
+    QCOMPARE(session.accounts.library.playlists(), session.accounts.library.collectedPlaylists());
+    QCOMPARE(session.accounts.library.ownedPlaylists()->rowCount(), 999);
+    layout->toggleCollapsed("playlists-owned");
+    QTRY_COMPARE(counts(0), 0);
+    QCOMPARE(counts(1), 1);
+    QVERIFY(!layout->groupCollapsed("playlists-collected"));
+    layout->toggleCollapsed("playlists-collected");
+    QTRY_COMPARE(counts(1), 0);
+    QCOMPARE(session.accounts.playlists.rowCount(), 1000);
     QCOMPARE(orderChanges.size(), 0);
     QCOMPARE(ApiClientTestAccess::pendingCount(session.api), requests);
 }
@@ -245,6 +280,8 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         card->collection()->replaceSongs(songs);
         card->setState(2);
     }
+    UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 3);
+    UserPlaylistModelTestAccess::collectSecond(session.accounts.playlists);
     const auto item = [&](const QString &name) {
         return visual(session.window->contentItem(), name);
     };
@@ -298,13 +335,16 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         auto *groupEdit = item("sidebarGroupEdit-shortcuts");
         QVERIFY(group && groupEdit);
         QCOMPARE(groupEdit->property("glyph").toString(), QString("edit"));
-        QVERIFY(!groupEdit->property("hoverBackground").toBool());
+        QVERIFY(groupEdit->property("hoverBackground").toBool());
+        QVERIFY(!group->property("background").value<QQuickItem *>());
+        QCOMPARE(group->property("text").toString(), QString("常用功能"));
         QTest::mouseMove(session.window, QPoint(session.window->width() - 10, 40));
         group->forceActiveFocus(Qt::MouseFocusReason);
         QTRY_COMPARE(groupEdit->opacity(), 0.);
         groupEdit->forceActiveFocus(Qt::TabFocusReason);
         QTRY_COMPARE(groupEdit->opacity(), 1.);
         group->forceActiveFocus(Qt::MouseFocusReason);
+        const auto idleHeader = session.window->grabWindow();
         const auto groupRect = group->mapRectToScene(group->boundingRect());
         QTest::mouseMove(session.window, groupRect.center().toPoint());
         QTRY_VERIFY(group->property("rowHovered").toBool());
@@ -317,16 +357,16 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         };
         const QPointF rowLeft(groupRect.left() + 2 * scale, groupRect.center().y());
         const QPointF rowRight(groupRect.right() - 2 * scale, groupRect.center().y());
-        const auto hoverColor = hoverPixel(titleHover, rowLeft);
-        QCOMPARE(hoverPixel(titleHover, rowRight), hoverColor);
+        QCOMPARE(hoverPixel(titleHover, rowLeft), hoverPixel(idleHeader, rowLeft));
+        QCOMPARE(hoverPixel(titleHover, rowRight), hoverPixel(idleHeader, rowRight));
         const auto editRect = groupEdit->mapRectToScene(groupEdit->boundingRect());
         QTest::mouseMove(session.window, editRect.center().toPoint());
         QTRY_VERIFY(groupEdit->property("hovered").toBool());
         const auto editHover = session.window->grabWindow();
-        QCOMPARE(hoverPixel(editHover, rowLeft), hoverColor);
-        QCOMPARE(hoverPixel(editHover, rowRight), hoverColor);
-        QCOMPARE(hoverPixel(editHover, {editRect.left() + scale, groupRect.center().y()}),
-                 hoverColor);
+        QCOMPARE(hoverPixel(editHover, rowLeft), hoverPixel(idleHeader, rowLeft));
+        QCOMPARE(hoverPixel(editHover, rowRight), hoverPixel(idleHeader, rowRight));
+        const QPointF actionEdge(editRect.left() + 2 * scale, editRect.center().y());
+        QVERIFY(hoverPixel(editHover, actionEdge) != hoverPixel(titleHover, actionEdge));
         QVERIFY(capture(QString("group-hover-%1").arg(width)));
         const auto captureDirectory = qEnvironmentVariable("ECHO_DESIGN_CAPTURE_DIR");
         if (!captureDirectory.isEmpty()) {
@@ -372,51 +412,58 @@ void DesktopPagesTest::designLayoutAndSurfaces()
             return root ? visual(root, "sidebarEditorEntryContent") : nullptr;
         };
         auto *groupLabel = visual(group, "sidebarGroupLabel");
+        auto *chevron = visual(group, "buttonGlyph");
+        QVERIFY(groupLabel && chevron);
+        QVERIFY(chevron->mapToScene(QPointF()).x() >=
+                groupLabel->mapToScene(QPointF(groupLabel->width(), 0)).x());
         auto *homeRoot = item("sidebarShortcut-home");
-        QVERIFY(groupLabel && homeRoot);
-        auto *homeLabel = visual(homeRoot, "sidebarShortcutLabel");
-        QVERIFY(homeLabel);
-        QCOMPARE(groupLabel->mapToScene(QPointF()).x(), homeLabel->mapToScene(QPointF()).x());
-        auto *myGroup = item("sidebarGroup-library");
         auto *favoritesRoot = item("sidebarMenu-favorites");
-        QVERIFY(myGroup && favoritesRoot);
-        auto *myLabel = visual(myGroup, "sidebarGroupLabel");
-        auto *favoritesLabel = visual(favoritesRoot, "sidebarMenuLabel");
-        QVERIFY(myLabel && favoritesLabel);
-        QCOMPARE(myLabel->mapToScene(QPointF()).x(), favoritesLabel->mapToScene(QPointF()).x());
-        QCOMPARE(myLabel->mapToScene(QPointF()).x(), groupLabel->mapToScene(QPointF()).x());
-        for (const auto &key : {QString("library")}) {
-            auto *edit = item("sidebarGroupEdit-" + key);
-            QVERIFY(edit);
-            QCOMPARE(edit->mapToScene(edit->boundingRect().center()).x(), editRect.center().x());
-        }
+        QVERIFY(homeRoot && favoritesRoot);
+        QCOMPARE(homeRoot->height(), favoritesRoot->height());
+        QCOMPARE(item("sidebarShortcut-explore")->mapToScene(QPointF()).y() -
+                     homeRoot->mapToScene(QPointF()).y(),
+                 item("sidebarMenu-cloud")->mapToScene(QPointF()).y() -
+                     favoritesRoot->mapToScene(QPointF()).y());
+        QVERIFY(!item("sidebarGroup-playlists"));
+        QVERIFY(!item("sidebarGroupEdit-library") ||
+                !item("sidebarGroupEdit-library")->isVisible());
+        QTRY_VERIFY(item("sidebarGroup-playlists-owned"));
+        QTRY_VERIFY(item("sidebarGroup-playlists-collected"));
+        QCOMPARE(item("sidebarGroup-library")->property("text").toString(), QString("我的音乐"));
+        auto *collectedToolbar = item("sidebarCollectedPlaylistHeader");
+        QVERIFY(collectedToolbar && !visual(collectedToolbar, "sidebarPlaylistAdd"));
+        QVERIFY(item("sidebarPlaylistOrder") && item("sidebarCollectedPlaylistOrder"));
+        QVERIFY(item("sidebarPlaylistRefresh") && item("sidebarCollectedPlaylistRefresh"));
         QVERIFY(session.clickItem("sidebarGroup-shortcuts"));
-        QTRY_VERIFY(layout->groupCollapsed("shortcuts"));
         QTRY_VERIFY(!item("sidebarShortcut-home"));
         QVERIFY(session.clickItem("sidebarGroup-shortcuts"));
-        QTRY_VERIFY(!layout->groupCollapsed("shortcuts"));
         QTRY_VERIFY(item("sidebarShortcut-home"));
-        QVERIFY(session.clickItem("sidebarGroup-library"));
-        QTRY_VERIFY(layout->groupCollapsed("library"));
-        QTRY_VERIFY(!item("sidebarMenu-favorites"));
-        QVERIFY(session.clickItem("sidebarGroup-playlists"));
-        QTRY_VERIFY(layout->groupCollapsed("playlists"));
-        QTRY_VERIFY(!item("sidebarPlaylistHeader"));
-        QVERIFY(session.clickItem("sidebarGroup-library"));
-        QVERIFY(session.clickItem("sidebarGroup-playlists"));
-        QTRY_VERIFY(item("sidebarMenu-favorites"));
-        QVERIFY(!item("sidebarShortcutAdd"));
-        QVERIFY(!item("sidebarShortcutRemove-home"));
-        QVERIFY(!item("sidebarShortcutPointer-home"));
+        QVERIFY(session.clickItem("sidebarGroup-playlists-owned"));
+        QTRY_VERIFY(layout->groupCollapsed("playlists-owned"));
+        QVERIFY(!layout->groupCollapsed("playlists-collected"));
+        QVERIFY(item("sidebarGroup-playlists-collected"));
+        QVERIFY(session.clickItem("sidebarGroup-playlists-owned"));
         QVERIFY(session.clickItem("sidebarGroupEdit-shortcuts"));
         QPointer<QObject> editor = session.root->findChild<QObject *>("sidebarLayoutPopup");
         QVERIFY(editor);
         QTRY_VERIFY(editor->property("opened").toBool());
         QCOMPARE(editor->property("initialSection").toString(), QString("shortcuts"));
+        QCOMPARE(editor->property("x").toReal(), mainRect.left() + 12 * scale);
+        QVERIFY(editor->property("x").toReal() + editor->property("width").toReal() * scale <=
+                session.window->width() - 12 * scale + .01);
         QVERIFY(!item("sidebarEditorGroups"));
         QVERIFY(!item("sidebarEditorBack"));
         QVERIFY(!item("sidebarEditorAdd-shortcuts"));
         QTRY_VERIFY(item("sidebarEditorItems-shortcuts"));
+        auto *commonPanel = item("sidebarGroupPanel");
+        auto *selectedView = item("sidebarEditorItems-shortcuts");
+        QVERIFY(commonPanel && selectedView);
+        if (commonPanel->property("columns").toInt() == 2) {
+            QTRY_VERIFY(selectedView->height() > 240.);
+            const auto bottom = commonPanel->mapToScene(QPointF(0, commonPanel->height())).y();
+            QTRY_VERIFY(qAbs(selectedView->mapToScene(QPointF(0, selectedView->height())).y() -
+                             bottom) < 1.);
+        }
         QPointer<QQuickItem> picker = item("shortcutPickerView");
         QVERIFY(picker);
         QTRY_VERIFY(editorContent("home"));
@@ -431,6 +478,9 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         editorContent("home")->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(session.window, Qt::Key_Down, Qt::AltModifier);
         QTRY_COMPARE(layout->homeRoute(), QString("explore"));
+        QTRY_VERIFY(item("sidebarShortcut-explore") && item("sidebarShortcut-home") &&
+                    item("sidebarShortcut-explore")->mapToScene(QPointF()).y() <
+                        item("sidebarShortcut-home")->mapToScene(QPointF()).y());
         QVERIFY(session.clickItem("sidebarVisibility-home"));
         QTRY_COMPARE(layout->shortcuts().size(), 1);
         QVERIFY(!item("sidebarVisibility-explore")->isEnabled());
@@ -444,13 +494,30 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         QVERIFY(QMetaObject::invokeMethod(editor, "close"));
         QTRY_VERIFY(editor.isNull());
         QTRY_VERIFY(picker.isNull());
-        QVERIFY(session.clickItem("sidebarGroupEdit-library"));
+        QVERIFY(session.clickItem("sidebarLayoutTrigger"));
         editor = session.root->findChild<QObject *>("sidebarLayoutPopup");
-        QVERIFY(editor);
-        QTRY_VERIFY(editor->property("opened").toBool());
-        QCOMPARE(editor->property("initialSection").toString(), QString("library"));
+        QTRY_VERIFY(editor && editor->property("opened").toBool());
+        QVERIFY(session.settleScene());
+        const auto editorGeometry = [&editor] {
+            return QRectF(editor->property("x").toReal(), editor->property("y").toReal(),
+                          editor->property("width").toReal(), editor->property("height").toReal());
+        };
+        const auto stableEditorGeometry = editorGeometry();
+        QCOMPARE(stableEditorGeometry.height(), 360.);
+        auto *footerTrigger = item("sidebarLayoutTrigger");
+        const auto footerRect = footerTrigger->mapRectToScene(footerTrigger->boundingRect());
+        QCOMPARE(editor->property("anchorRect").toRectF(), footerRect);
+        QCOMPARE(editor->property("x").toReal(), mainRect.left() + 12 * scale);
+        const auto popupBottom =
+            editor->property("y").toReal() + editor->property("height").toReal() * scale;
+        QVERIFY(popupBottom <= footerRect.bottom() + .01 && popupBottom >= footerRect.top() - .01);
+        auto *popupContent = editor->property("contentItem").value<QQuickItem *>();
+        QVERIFY(popupContent);
+        QVERIFY(session.clickItem(visual(popupContent, "tab-1")));
+        QTRY_COMPARE(editor->property("editorSection").toString(), QString("library"));
         QVERIFY(!item("shortcutPickerView"));
         QTRY_VERIFY(editorContent("favorites"));
+        QCOMPARE(editorGeometry(), stableEditorGeometry);
         editorContent("favorites")->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(session.window, Qt::Key_Down, Qt::AltModifier);
         QTRY_COMPARE(layout->data(layout->index(0), SidebarLayoutModel::Key).toString(),
@@ -463,36 +530,39 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         QTRY_VERIFY(item("sidebarMenu-favorites"));
         QVERIFY(capture(QString("library-editor-%1").arg(width)));
         layout->restoreGroup("library");
-        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
-        QTRY_VERIFY(editor.isNull());
-        QVERIFY(session.clickItem("sidebarGroupEdit-playlists"));
-        editor = session.root->findChild<QObject *>("sidebarLayoutPopup");
-        QVERIFY(editor);
-        QTRY_VERIFY(editor->property("opened").toBool());
-        QCOMPARE(editor->property("initialSection").toString(), QString("playlists"));
-        QTRY_VERIFY(item("sidebarPlaylistGroupVisibility"));
-        QVERIFY(!item("sidebarEditorItems-playlists"));
-        QVERIFY(!item("sidebarMenuReorder-playlists"));
-        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
-        QTRY_VERIFY(editor.isNull());
-        QVERIFY(session.clickItem("sidebarLayoutTrigger"));
-        editor = session.root->findChild<QObject *>("sidebarLayoutPopup");
-        QVERIFY(editor);
-        QTRY_VERIFY(editor->property("opened").toBool());
+        QVERIFY(session.clickItem(visual(popupContent, "tab-2")));
+        QTRY_COMPARE(editor->property("editorSection").toString(), QString("defaults"));
+        QTRY_VERIFY(item("sidebarDefaultPlaylist-playlist:created:default"));
+        QCOMPARE(editorGeometry(), stableEditorGeometry);
+        QCOMPARE(item("sidebarDefaultPlaylist-playlist:created:default")->height(), 40.);
+        QTRY_COMPARE(item("sidebarDefaultPlaylist-playlist:created:default")->width(),
+                     popupContent->width());
+        QVERIFY(!item("sidebarMenuReorder-playlists-owned"));
+        QVERIFY(capture(QString("default-settings-%1").arg(width)));
+        QVERIFY(session.clickItem(visual(popupContent, "tab-0")));
         QTRY_VERIFY(item("sidebarEditorGroups"));
-        QTRY_VERIFY(item("sidebarLayoutPlaylistVisibility"));
-        QVERIFY(session.settleScene());
+        QCOMPARE(editorGeometry(), stableEditorGeometry);
+        auto *groupsView = item("sidebarEditorGroups");
+        auto *groupRow = item("sidebarEditorGroup-shortcuts");
+        QVERIFY(groupsView && groupRow);
+        auto *groupContent = visual(groupRow, "sidebarEditorEntryContent");
+        auto *groupCover = visual(groupContent, "sidebarEditorEntryCover");
+        auto *groupEye = item("sidebarVisibility-shortcuts");
+        QVERIFY(groupContent && groupCover && groupEye);
+        QTRY_COMPARE(groupContent->width(), groupsView->width());
+        QCOMPARE(groupCover->parentItem()->mapToItem(groupContent, QPointF()).x(), 10.);
+        QCOMPARE(groupContent->width() -
+                     groupEye->mapToItem(groupContent, QPointF(groupEye->width(), 0)).x(),
+                 10.);
         const auto actionColumn = [&](const QString &key) {
             auto *button = item("sidebarVisibility-" + key);
             return button ? button->mapToScene(button->boundingRect().center()).x() : -1.;
         };
         QVERIFY(actionColumn("shortcuts") > 0);
+        QTRY_VERIFY(actionColumn("library") > 0);
         QCOMPARE(actionColumn("library"), actionColumn("shortcuts"));
-        QCOMPARE(actionColumn("playlists"), actionColumn("shortcuts"));
-        QVERIFY(!item("sidebarPlaylistGroupVisibility"));
-        QVERIFY(!item("sidebarDefaultPlaylist-playlist:created:default"));
-        QVERIFY(!item("sidebarEditorItems-shortcuts"));
-        QVERIFY(!item("shortcutPickerView"));
+        QCOMPARE(actionColumn("playlists-owned"), actionColumn("shortcuts"));
+        QCOMPARE(actionColumn("playlists-collected"), actionColumn("shortcuts"));
         QTRY_VERIFY(editorContent("library", true));
         editorContent("library", true)->forceActiveFocus(Qt::TabFocusReason);
         QTest::keyClick(session.window, Qt::Key_Up, Qt::AltModifier);
@@ -503,35 +573,58 @@ void DesktopPagesTest::designLayoutAndSurfaces()
                          .value("section")
                          .toString(),
                      QString("library"));
-        QVERIFY(!item("sidebarEditorGroup-playlists"));
+        QTRY_VERIFY(editorContent("playlists-owned", true));
+        editorContent("playlists-owned", true)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(session.window, Qt::Key_Up, Qt::AltModifier);
+        QTRY_COMPARE(layout->groups()[1].toMap().value("key").toString(),
+                     QString("playlists-owned"));
+        QTRY_VERIFY(editorContent("playlists-collected", true));
+        editorContent("playlists-collected", true)->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(session.window, Qt::Key_Up, Qt::AltModifier);
+        QTRY_COMPARE(layout->groups()[2].toMap().value("key").toString(),
+                     QString("playlists-collected"));
         QVERIFY(session.clickItem("sidebarVisibility-library"));
         QTRY_VERIFY(!item("sidebarGroup-library"));
         QVERIFY(session.clickItem("sidebarVisibility-library"));
         QTRY_VERIFY(item("sidebarGroup-library"));
         QVERIFY(capture(QString("group-layout-%1").arg(width)));
         layout->restoreGroups();
+        session.window->resize(width, 450);
+        QVERIFY(session.settleScene());
+        const auto shortWindowGeometry = editorGeometry();
+        QVERIFY(shortWindowGeometry.height() * scale <= session.window->height() - 24 * scale);
+        QVERIFY(shortWindowGeometry.top() >= 12 * scale);
+        QVERIFY(shortWindowGeometry.top() + shortWindowGeometry.height() * scale <=
+                session.window->height() - 12 * scale);
+        for (const auto *tab : {"tab-2", "tab-1", "tab-0"}) {
+            QVERIFY(session.clickItem(visual(popupContent, tab)));
+            QVERIFY(session.settleScene());
+            QCOMPARE(editorGeometry(), shortWindowGeometry);
+        }
+        session.window->resize(width, 900);
         QVERIFY(QMetaObject::invokeMethod(editor, "close"));
         QTRY_VERIFY(editor.isNull());
         auto *boundaryItem = item("sidebarBoundary");
         auto *toggle = item("sidebarCollapseTrigger");
         QVERIFY(boundaryItem && toggle);
         QCOMPARE(visualCount(session.window->contentItem(), "sidebarCollapseTrigger"), 1);
-        const auto seam = boundaryItem->mapToScene({boundaryItem->width() / 2, 0});
-        auto *sidebar = item("sidebarContent")->parentItem();
-        const auto sideEdge = sidebar->mapToScene({sidebar->width(), 0});
-        QVERIFY(qAbs(seam.x() - sideEdge.x()) < .01);
+        QVERIFY(!visual(boundaryItem, "sidebarCollapseTrigger"));
+        QVERIFY(toggle->mapToScene(QPointF()).y() > session.window->height() - 60 * scale);
         QVERIFY(session.clickItem(toggle));
         QTRY_VERIFY(session.shell.sidebarCollapsed());
         QVERIFY(session.settleScene());
         QVERIFY(!item("sidebarShortcutLabel")->isVisible());
+        for (const auto *name :
+             {"sidebarLayoutTrigger", "sidebarSettingsTrigger", "sidebarThemeTrigger"}) {
+            QVERIFY(!item(name)->isVisible());
+            QVERIFY(!item(name)->isEnabled());
+        }
+        QCOMPARE(toggle->mapToScene(toggle->boundingRect().center()).x(),
+                 item("sidebarContent")
+                     ->mapRectToScene(item("sidebarContent")->boundingRect())
+                     .center()
+                     .x());
         QVERIFY(capture(QString("collapsed-%1").arg(width)));
-        QVERIFY(session.clickItem("sidebarLayoutTrigger"));
-        editor = session.root->findChild<QObject *>("sidebarLayoutPopup");
-        QVERIFY(editor);
-        QTRY_VERIFY(editor->property("opened").toBool());
-        QCOMPARE(editor->property("initialSection").toString(), QString());
-        QVERIFY(QMetaObject::invokeMethod(editor, "close"));
-        QTRY_VERIFY(editor.isNull());
         // In a narrow window, playback uses the existing automatic icon-rail layout.
         QPointer<QObject> queue = session.openPlayerPopup("queue", "playbackQueueDrawer");
         QVERIFY(queue);

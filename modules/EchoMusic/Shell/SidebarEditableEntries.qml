@@ -12,7 +12,7 @@ EchoBoundedListView {
     property bool groupOrder: false
     property bool reorderable: true
     property bool resourceActive: true
-    readonly property real rowRightInset: scrollBar.width
+    readonly property real rowRightInset: groupOrder ? 0 : scrollBar.width
     property Popup surface: null
     readonly property var lifetime: ({
             active: true
@@ -39,11 +39,13 @@ EchoBoundedListView {
             layout.toggleShortcut(key);
         else
             layout.toggleHidden(key);
-        if (!keyboard)
-            return;
+        if (keyboard)
+            focusEntry(index, "");
+    }
+    function focusEntry(index: int, key: string): void {
         const guard = lifetime;
         Qt.callLater(() => {
-            if (!guard.active)
+            if (!guard.active || !resourceActive || (surface && !surface.opened))
                 return;
             forceLayout();
             const next = Math.min(index, count - 1);
@@ -52,15 +54,15 @@ EchoBoundedListView {
             currentIndex = next;
             positionViewAtIndex(next, ListView.Contain);
             const row = itemAtIndex(next) as EchoReorderRow;
-            if (row && row.presentation.children.length)
+            if (row && (!key.length || controller.snapshotForRow(row).key === key) && row.presentation.children.length)
                 row.presentation.children[0].forceActiveFocus(Qt.TabFocusReason);
         });
     }
-    ScrollBar.vertical: EchoScrollBar {
+    ScrollBar.vertical: EchoPopupScrollBar {
         id: scrollBar
-        // Independent columns need a track at their own viewport edge.
-        hoverTarget: entries
-        wheelView: entries
+        surface: entries.surface
+        view: entries
+        surfaceEdge: entries.groupOrder
         resourceActive: entries.resourceActive
     }
     property EchoListReorder reorderController: EchoListReorder {
@@ -69,7 +71,7 @@ EchoBoundedListView {
         parent: entries
         view: entries
         sourceModel: entries.model
-        rowHeight: entries.groupOrder ? 44 : 40
+        rowHeight: 40
         // Keep the scrollbar slot, row inset and action outside the drag region.
         handleRight: entries.rowRightInset + 10 + 28
         blocked: !entries.reorderable
@@ -112,9 +114,15 @@ EchoBoundedListView {
             onVisibilityRequested: keyboard => entries.toggleEntry(row.modelData.key, row.index, keyboard)
             onMoveRequested: delta => {
                 entries.currentIndex = row.index;
-                const target = entries.itemAtIndex(row.index + delta);
-                if (target)
-                    entries.moveEntry(row.modelData.key, controller.snapshotForRow(target).key, delta > 0);
+                const destination = row.index + delta;
+                const target = entries.itemAtIndex(destination);
+                if (target) {
+                    const key = row.modelData.key;
+                    entries.moveEntry(key, controller.snapshotForRow(target).key, delta > 0);
+                    // Qt may focus the row taking the old current index while
+                    // it polishes a move. Keep keyboard input on the moved row.
+                    entries.focusEntry(destination, key);
+                }
             }
         }
     }

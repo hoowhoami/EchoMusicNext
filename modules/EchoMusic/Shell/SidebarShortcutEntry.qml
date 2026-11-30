@@ -1,8 +1,8 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import EchoMusic.Controls
-import EchoMusic.Theme
 import EchoMusic.Shell
+import EchoMusic.Theme
 
 Item {
     id: entry
@@ -22,9 +22,7 @@ Item {
     objectName: "sidebarShortcut-" + entryKey
     EchoNavigationButton {
         id: activate
-        anchors.left: parent.left
-        anchors.right: parent.right
-        anchors.top: parent.top
+        anchors.fill: parent
         selected: entry.router.current && entry.router.current.name === entry.routeName && entry.router.current.resourceId === entry.resourceId
         collapseProgress: entry.collapseProgress
         text: entry.title
@@ -49,6 +47,7 @@ Item {
                 source: entry.cover
                 coverAlt: entry.title
                 circular: entry.routeName === "artist-detail"
+                cornerRadius: circular ? width / 2 : Theme.mediaRadius * width / Theme.sidebarLeadingWidth
                 placeholderGlyph: circular ? "user" : "playlist-add"
                 resourceActive: entry.resourceActive
             }

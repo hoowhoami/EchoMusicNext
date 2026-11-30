@@ -4,9 +4,11 @@ namespace EchoMusic
 LibraryController::LibraryController(ApiClient &api, UserPlaylistModel &source,
                                      PlaylistMutationService &mutations, QObject *parent)
     : QObject(parent), m_api(api), m_source(source), m_mutations(mutations),
-      m_projection(source, this), m_order(api, mutations, this),
-      m_editor(api, source, mutations, this), m_importer(api, source, mutations, this)
+      m_ownedProjection(source, this), m_collectedProjection(source, this),
+      m_order(api, mutations, this), m_editor(api, source, mutations, this),
+      m_importer(api, source, mutations, this)
 {
+    m_collectedProjection.setCollected(true);
     connect(&m_editor, &PlaylistEditModel::notice, this, &LibraryController::notice);
     connect(&source, &UserPlaylistModel::changed, this, &LibraryController::changed);
     connect(&mutations, &PlaylistMutationService::changed, this, [this] {
@@ -65,14 +67,13 @@ QVariantList LibraryController::pinnedLayoutEntries() const
 }
 void LibraryController::setHiddenDefaultKinds(const QSet<quint32> &kinds)
 {
-    m_projection.setHiddenDefaultKinds(kinds);
+    m_ownedProjection.setHiddenDefaultKinds(kinds);
 }
 void LibraryController::setTab(int tab)
 {
     if (tab < 0 || tab > 1 || tab == m_tab)
         return;
     m_tab = tab;
-    m_projection.setCollected(tab == 1);
     emit changed();
 }
 QString LibraryController::errorMessage() const
@@ -112,7 +113,7 @@ bool LibraryController::remove(quint64 cloudId)
 {
     if (!signedIn() || busy() || loading())
         return false;
-    const int row = m_projection.sourceRow(cloudId);
+    const int row = m_ownedProjection.sourceRow(cloudId);
     const auto index = m_source.index(row, 0);
     if (!index.isValid() || index.data(UserPlaylistModel::SourceCodeRole).toUInt() == 2 ||
         index.data(UserPlaylistModel::DefaultKindRole).toUInt() > 0)
@@ -154,7 +155,7 @@ void LibraryController::finishPlaylistPlayback(quint64 cloudId)
 }
 bool LibraryController::requestPlaylist(quint64 cloudId, bool play)
 {
-    const int row = m_projection.sourceRow(cloudId);
+    const int row = m_ownedProjection.sourceRow(cloudId);
     const auto index = m_source.index(row, 0);
     if (!index.isValid() || index.data(UserPlaylistModel::SourceCodeRole).toUInt() == 2)
         return false;
