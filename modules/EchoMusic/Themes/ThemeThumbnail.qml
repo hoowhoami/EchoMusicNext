@@ -32,7 +32,7 @@ Rectangle {
         y: 19
         width: (preview.width - 24) * 0.23 - 8
         height: preview.height - 38
-        readonly property real menuTop: 36 + (width - 4) / 1.6
+        readonly property real menuTop: 60
         Rectangle {
             width: 18
             height: 18
@@ -59,17 +59,29 @@ Rectangle {
             opacity: 0.25
         }
         Repeater {
-            model: 4
-            delegate: Rectangle {
+            model: ["sparkles", "compass"]
+            delegate: Item {
+                id: shortcut
+                required property string modelData
                 required property int index
-                readonly property real cell: (sidebar.width - 4) / 2
-                x: (index % 2) * (cell + 4)
-                y: 27 + Math.floor(index / 2) * (cell / 1.6 + 4)
-                width: cell
-                height: cell / 1.6
-                radius: 3
-                color: preview.previewColors.secondary
-                opacity: 0.13
+                y: 30 + index * 12
+                width: sidebar.width
+                height: 8
+                ThumbnailIcon {
+                    name: shortcut.modelData
+                    width: 7
+                    height: 7
+                    opacity: .65
+                }
+                Rectangle {
+                    x: 13
+                    y: 2
+                    width: Math.max(0, parent.width - 21)
+                    height: 3
+                    radius: 1.5
+                    color: preview.previewColors.text
+                    opacity: .4
+                }
             }
         }
         Repeater {
@@ -165,9 +177,9 @@ Rectangle {
             y: sidebar.height - height
             width: sidebar.width
             height: 8
-            spacing: Math.max(0, (width - 32) / 3)
+            spacing: Math.max(0, (width - 24) / 2)
             Repeater {
-                model: ["circle-chevron-left", "layout-sidebar", "settings", "shirt"]
+                model: ["layout-sidebar", "settings", "shirt"]
                 delegate: ThumbnailIcon {
                     required property string modelData
                     Layout.preferredWidth: 8
@@ -180,13 +192,30 @@ Rectangle {
     }
 
     Rectangle {
+        objectName: "themeThumbnailSidebarDivider"
+        x: main.x - 4
+        y: 12
+        width: .5
+        height: preview.height - 24
+        color: preview.previewColors.secondary
+        opacity: .2
+        Rectangle {
+            anchors.centerIn: parent
+            width: 2
+            height: 14
+            radius: 1
+            color: preview.previewColors.text
+        }
+    }
+
+    Rectangle {
         id: main
         x: 12 + (preview.width - 24) * 0.23 + 6
         y: 12
         width: preview.width - x - 12
         height: preview.height - player.height - 30
-        color: preview.previewColors.main
-        radius: 6
+        color: "transparent"
+        radius: 0
         clip: true
         Rectangle {
             x: 9

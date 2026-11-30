@@ -274,20 +274,13 @@ ApplicationWindow {
             objectName: "themeWindowBackground"
             anchors.fill: parent
             visible: !mainWindow.playbackCoversShell
-            // Artwork, panel material and atmosphere fade together once.
+            // Artwork and atmosphere fade together once across the shared canvas.
             // Business content retains its own opacity.
             opacity: 1 - Theme.store.transparency / 100
             surfaceEffects: Component {
+                // The background Loader owns the full-window root size. Keep
+                // the player material inside it so its own bounds stay local.
                 Item {
-                    Rectangle {
-                        objectName: "themeMainPanelMaterial"
-                        x: workspace.x + mainPanel.x
-                        y: workspace.y + mainPanel.y
-                        width: mainPanel.width
-                        height: mainPanel.height
-                        color: Theme.panelColor
-                        radius: Theme.shellRadius
-                    }
                     Rectangle {
                         objectName: "themePlayerPanelMaterial"
                         x: workspace.x + playerPanel.x
@@ -319,6 +312,7 @@ ApplicationWindow {
                 spacing: 0
                 Rectangle {
                     Layout.preferredWidth: sidebar.implicitWidth
+                    z: 1
                     Layout.fillHeight: true
                     color: "transparent"
                     EchoWindowDragArea {
@@ -336,6 +330,12 @@ ApplicationWindow {
                         accountController: mainWindow.accountController
                         libraryController: mainWindow.libraryController
                     }
+                    SidebarDivider {
+                        x: parent.width - width / 2
+                        width: 14
+                        height: parent.height
+                        settings: mainWindow.shellSettings
+                    }
                 }
                 EchoUiColumn {
                     id: workspace
@@ -343,17 +343,12 @@ ApplicationWindow {
                     partKey: "workspace"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    Layout.topMargin: 6
-                    Layout.bottomMargin: 6
-                    Layout.rightMargin: 6
                     spacing: 8
-                    Rectangle {
+                    Item {
                         id: mainPanel
                         objectName: "mainPanelSurface"
                         Layout.fillWidth: true
                         Layout.fillHeight: true
-                        color: "transparent"
-                        radius: Theme.shellRadius
                         EchoUiColumn {
                             partRole: "layout.shell"
                             partKey: "mainPanel"
@@ -396,12 +391,15 @@ ApplicationWindow {
                             }
                         }
                     }
-                    // Material belongs to the surface, never to business content opacity.
+                    // The player keeps its own material in the right content column.
                     Rectangle {
                         id: playerPanel
                         objectName: "playerPanelSurface"
                         Layout.fillWidth: true
                         Layout.preferredHeight: 88
+                        Layout.leftMargin: 6
+                        Layout.rightMargin: 6
+                        Layout.bottomMargin: 6
                         color: "transparent"
                         radius: Theme.shellRadius
                         PlayerBar {

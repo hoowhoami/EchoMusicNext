@@ -1899,9 +1899,7 @@ void DesktopPagesTest::sidebarPluginRegistrationKeepsHeaderVisible()
     QVERIFY(Test::prepareNativeInput(session.window));
     UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 1000);
     auto *scroll = visual(session.window->contentItem(), "sidebarPlaylistScroll");
-    auto *cards = visual(session.window->contentItem(), "sidebarShortcuts");
-    auto *menu = visual(session.window->contentItem(), "sidebarMusicMenu");
-    QVERIFY(scroll && cards && menu);
+    QVERIFY(scroll);
     QObject provider;
     auto *layout = session.shell.sidebarLayout();
     for (const auto scale : {1., 1.25}) {
@@ -1913,18 +1911,20 @@ void DesktopPagesTest::sidebarPluginRegistrationKeepsHeaderVisible()
                 session.shell.toggleSidebar();
             QVERIFY(session.settleScene());
             QVERIFY(QMetaObject::invokeMethod(scroll, "positionViewAtBeginning"));
-            QTRY_COMPARE(cards->width(), collapsed ? 44. : 194.);
+            QTRY_VERIFY(visual(scroll, "sidebarShortcut-home"));
+            QTRY_COMPARE(visual(scroll, "sidebarShortcut-home")->width(), collapsed ? 38. : 198.);
             QVERIFY(session.settleScene());
-            const auto top = cards->mapToScene(QPointF()).y();
+            const auto top = visual(scroll, "sidebarShortcut-home")->mapToScene(QPointF()).y();
             const auto check = [&] {
-                return qAbs(cards->mapToScene(QPointF()).y() - top) < .01 &&
+                return qAbs(visual(scroll, "sidebarShortcut-home")->mapToScene(QPointF()).y() -
+                            top) < .01 &&
                        scroll->property("atYBeginning").toBool();
             };
             for (int cycle = 0; cycle < 2; ++cycle) {
                 const auto generation = layout->registerPluginEntry(
                     {"test:late-menu", {{"title", "延迟注册插件"}}, false, &provider});
                 QVERIFY(generation);
-                QTRY_VERIFY(visual(menu, "sidebarMenu-test:late-menu"));
+                QTRY_VERIFY(visual(scroll, "sidebarMenu-test:late-menu"));
                 QTRY_VERIFY(check());
                 QVERIFY(session.settleScene());
                 QVERIFY(check());
@@ -1937,20 +1937,40 @@ void DesktopPagesTest::sidebarPluginRegistrationKeepsHeaderVisible()
                                        QString("/sidebar-%1-%2.png").arg(scale).arg(collapsed)));
                 }
                 layout->unregisterPluginEntry("test:late-menu", generation);
-                QTRY_VERIFY(!visual(menu, "sidebarMenu-test:late-menu"));
+                QTRY_VERIFY(!visual(scroll, "sidebarMenu-test:late-menu"));
                 QTRY_VERIFY(check());
             }
             // A late contribution must not pull a user who has scrolled back to the top.
             scroll->setProperty("contentY", 300.);
             QVERIFY(session.settleScene());
-            const auto y = scroll->property("contentY").toReal();
+            int row = -1;
+            QVERIFY(QMetaObject::invokeMethod(
+                scroll, "indexAt", Q_RETURN_ARG(int, row), Q_ARG(qreal, scroll->width() / 2),
+                Q_ARG(qreal, scroll->property("contentY").toReal() + 1)));
+            const auto anchor = layout->sidebarAnchor(row);
+            QQuickItem *topItem = nullptr;
+            QVERIFY(QMetaObject::invokeMethod(
+                scroll, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, topItem), Q_ARG(int, row)));
+            QVERIFY(topItem);
+            const auto delta = scroll->property("contentY").toReal() - topItem->y();
             const auto generation = layout->registerPluginEntry(
                 {"test:late-menu", {{"title", "延迟注册插件"}}, false, &provider});
-            QTRY_VERIFY(visual(menu, "sidebarMenu-test:late-menu"));
+            QTRY_VERIFY(layout->isPlugin("test:late-menu"));
             QVERIFY(session.settleScene());
-            QCOMPARE(scroll->property("contentY").toReal(), y);
+            QVERIFY(layout->sidebarAnchorRow(anchor) >= 0);
+            int restoredRow = -1;
+            QVERIFY(
+                QMetaObject::invokeMethod(scroll, "indexAt", Q_RETURN_ARG(int, restoredRow),
+                                          Q_ARG(qreal, scroll->width() / 2),
+                                          Q_ARG(qreal, scroll->property("contentY").toReal() + 1)));
+            QCOMPARE(layout->sidebarAnchor(restoredRow), anchor);
+            QVERIFY(QMetaObject::invokeMethod(scroll, "itemAtIndex",
+                                              Q_RETURN_ARG(QQuickItem *, topItem),
+                                              Q_ARG(int, restoredRow)));
+            QVERIFY(topItem);
+            QVERIFY(qAbs(scroll->property("contentY").toReal() - topItem->y() - delta) < .01);
             layout->unregisterPluginEntry("test:late-menu", generation);
-            QTRY_VERIFY(!visual(menu, "sidebarMenu-test:late-menu"));
+            QTRY_VERIFY(!visual(scroll, "sidebarMenu-test:late-menu"));
         }
     }
 }
@@ -1974,8 +1994,9 @@ void DesktopPagesTest::sidebarResizeKeepsContinuousGeometryAndIdentity()
     auto *sidebar = content->parentItem();
     while (sidebar && !sidebar->property("resizeProgress").isValid())
         sidebar = sidebar->parentItem();
-    auto *cards = item("sidebarShortcuts");
-    auto *header = item("sidebarPlaylistHeader");
+    auto *cards = item("sidebarPlaylistScroll");
+    QQuickItem *header = nullptr;
+    QTRY_VERIFY((header = item("sidebarPlaylistHeader")));
     auto *avatar = item("sidebarAccountAvatar");
     auto *toggle = item("sidebarCollapseTrigger");
     QVERIFY(sidebar && cards && header && avatar && toggle);
@@ -2001,7 +2022,7 @@ void DesktopPagesTest::sidebarResizeKeepsContinuousGeometryAndIdentity()
                 activation->forceActiveFocus(Qt::TabFocusReason);
                 QCOMPARE(activation, session.window->activeFocusItem());
                 const auto expandedY = explore->y();
-                const auto railY = explore->property("entryIndex").toInt() * 48.;
+
                 QVERIFY(Test::prepareNativeInput(session.window));
                 QVERIFY(!session.window->grabWindow().isNull());
                 session.theme.setMotionEnabled(true);
@@ -2018,14 +2039,15 @@ void DesktopPagesTest::sidebarResizeKeepsContinuousGeometryAndIdentity()
                     const auto progress = sidebar->property("collapseProgress").toReal();
                     QVERIFY(progress >= previous);
                     QVERIFY(qAbs(sidebar->width() - (230 - 150 * progress)) < 1.1);
-                    QVERIFY(qAbs(explore->y() -
-                                 (expandedY * (1 - cards->property("railProgress").toReal()) +
-                                  railY * cards->property("railProgress").toReal())) < .1);
                     QVERIFY(qAbs(avatar->width() - (36 - 4 * progress)) < 1.1);
                     QCOMPARE(content->opacity(), 1.);
                     QVERIFY(home && explore);
                     const auto homeBox = home->mapRectToItem(cards, home->boundingRect());
                     const auto exploreBox = explore->mapRectToItem(cards, explore->boundingRect());
+                    if (homeBox.intersects(exploreBox))
+                        qInfo() << "Collapsing entries" << mode << scale << odd << progress
+                                << homeBox << exploreBox << home->property("entryIndex")
+                                << explore->property("entryIndex");
                     QVERIFY(!homeBox.intersects(exploreBox));
                     if (sidebar->property("resizeProgress").toReal() > 0 && progress < 1)
                         ++frames;
@@ -2068,19 +2090,18 @@ void DesktopPagesTest::sidebarResizeKeepsContinuousGeometryAndIdentity()
 
     QObject provider;
     auto *layout = session.shell.sidebarLayout();
-    for (int index = 0; index < 14; ++index) {
+    for (int index = 0; index < 40; ++index) {
         const auto key = QString("test:motion-card-%1").arg(index);
         QVERIFY(layout->registerPluginEntry({key, {{"title", key}}, true, &provider}));
         layout->toggleShortcut(key);
     }
     QTRY_VERIFY(layout->shortcuts().size() > 12);
-    QTRY_VERIFY(item("sidebarShortcutAddVirtual"));
-    QTRY_VERIFY(!item("sidebarShortcutAdd")->isVisible());
+    QTRY_VERIFY(item("sidebarLayoutTrigger")->isVisible());
     QVERIFY(session.settleScene());
     QPointer<QQuickItem> virtualHome(item("sidebarShortcut-home"));
     QPointer<QQuickItem> virtualExplore(item("sidebarShortcut-explore"));
     QVERIFY(virtualHome && virtualExplore);
-    QCOMPARE(cards->height(), 240.);
+    QVERIFY(cards->height() <= content->height());
     session.theme.setMotionEnabled(true);
     session.shell.toggleSidebar();
     int virtualFrames = 0;
@@ -2090,8 +2111,9 @@ void DesktopPagesTest::sidebarResizeKeepsContinuousGeometryAndIdentity()
         const auto progress = sidebar->property("collapseProgress").toReal();
         QVERIFY(virtualHome && virtualExplore);
         const auto position = virtualExplore->mapToItem(cards, QPointF());
-        QVERIFY(qAbs(position.x() - 101 * (1 - progress)) < 1.1);
-        QVERIFY(qAbs(position.y() - 48 * cards->property("railProgress").toReal()) < 1.1);
+        QVERIFY(qAbs(position.x() - (16 + 5 * progress)) < 1.1);
+        QVERIFY(position.y() >=
+                virtualHome->mapToItem(cards, QPointF()).y() + virtualHome->height());
         QVERIFY(visualCount(cards, "sidebarShortcutIcon") < layout->shortcuts().size());
         if (progress > 0 && progress < 1)
             ++virtualFrames;

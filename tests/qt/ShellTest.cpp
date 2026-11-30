@@ -3002,11 +3002,14 @@ Window {
                                 "anchorItem: anchor; uiScale: host.uiScale; lyricStyle: ") +
                      (kind == "page-layout" ? "true" : "false") + " }";
         } else if (kind == "menu") {
-            recipe = "SidebarLayoutPopup { layout: host.layout; anchorItem: anchor; uiScale: "
+            recipe = "SidebarLayoutPopup { initialSection: \"library\"; layout: host.layout; "
+                     "anchorItem: anchor; uiScale: "
                      "host.uiScale }";
         } else if (kind == "shortcuts") {
-            recipe = "SidebarShortcutPopup { layout: host.layout; router: host.router; anchorItem: "
-                     "anchor; uiScale: host.uiScale }";
+            recipe =
+                "SidebarLayoutPopup { initialSection: \"shortcuts\"; layout: host.layout; router: "
+                "host.router; anchorItem: "
+                "anchor; uiScale: host.uiScale }";
         } else {
             recipe = "TitleBarMorePopup { actions: host.actions; anchorItem: anchor; uiScale: "
                      "host.uiScale }";
@@ -3042,7 +3045,7 @@ Window {
         QVERIFY(window && Test::prepareNativeInput(window));
         const auto name = playerLayout          ? "playerbarMorePopup"
                           : kind == "menu"      ? "sidebarLayoutPopup"
-                          : kind == "shortcuts" ? "sidebarShortcutPopup"
+                          : kind == "shortcuts" ? "sidebarLayoutPopup"
                                                 : "titlebarMorePopup";
         QPointer<QObject> popup;
         QTRY_VERIFY((popup = root->findChild<QObject *>(name)));
@@ -3121,6 +3124,7 @@ Window {
                     hostItem: host.contentItem
                     sourceComponent: Component {
                         SidebarLayoutPopup {
+                            initialSection: "library"
                             layout: host.layout
                             anchorItem: anchor
                             uiScale: host.uiScale
@@ -3146,11 +3150,9 @@ Window {
         auto *view = find("sidebarEditorItems-library");
         QVERIFY(reorder && view);
         QTRY_COMPARE(view->property("count").toInt(), 3);
-        QTRY_COMPARE(view->height(), 102.);
+        QTRY_COMPARE(view->height(), 126.);
         auto *underlay = find("underlay");
-        auto *sections = view->parentItem()->parentItem();
-        while (sections && !sections->inherits("QQuickListView"))
-            sections = sections->parentItem();
+        auto *sections = view;
         QVERIFY(underlay && sections);
         QSignalSpy moves(layout, &QAbstractItemModel::rowsMoved);
         const auto begin = [&](QQuickItem *source, QPoint target) {
@@ -3195,8 +3197,8 @@ Window {
             const auto displacement = (initial - body->mapToScene({0, 0}).y()) / scale;
             QVERIFY(displacement > 1);
             if (motion)
-                QVERIFY(displacement < 35); // Actual intermediate frame, not only final geometry.
-            QTRY_VERIFY(qAbs((initial - body->mapToScene({0, 0}).y()) / scale - 35) < .6);
+                QVERIFY(displacement < 43); // Actual intermediate frame, not only final geometry.
+            QTRY_VERIFY(qAbs((initial - body->mapToScene({0, 0}).y()) / scale - 43) < .6);
             QCOMPARE(last->y(), rootY); // ListView still owns each root's geometry.
             QCOMPARE(moves.size(), 0);
             QCOMPARE(preferences.value("sidebar/entryOrder"), order);
@@ -4585,7 +4587,7 @@ Window {
  required property RouteController router
  required property real uiScale
  Item { id: rail; width: 190; height: parent.height }
- SidebarShortcutPopup {
+ SidebarLayoutPopup { initialSection: "shortcuts";
   id: picker; layout: host.layout; router: host.router
   anchorItem: rail; uiScale: host.uiScale
   Component.onCompleted: open()
@@ -4616,7 +4618,7 @@ Window {
         };
         capture("top");
         int flickables = 0, bars = 0;
-        QList<QQuickItem *> pending{window->contentItem()};
+        QList<QQuickItem *> pending{view};
         while (!pending.isEmpty()) {
             auto *item = pending.takeLast();
             flickables += item->inherits("QQuickFlickable");
@@ -4624,9 +4626,18 @@ Window {
             pending.append(item->childItems());
         }
         QCOMPARE(flickables, 1);
+        bars = 0;
+        pending = {window->contentItem()};
+        while (!pending.isEmpty()) {
+            auto *child = pending.takeLast();
+            bars += child->inherits("QQuickScrollBar") &&
+                    child->property("view").value<QQuickItem *>() == view;
+            pending.append(child->childItems());
+        }
         QCOMPARE(bars, 1);
         QQuickItem *candidate = nullptr;
-        QTRY_VERIFY((candidate = findVisual(window->contentItem(), "shortcutCandidate-explore")));
+        QTRY_VERIFY(
+            (candidate = findVisual(window->contentItem(), "shortcutCandidate-free-listen")));
         auto *artists = findVisual(window->contentItem(), "shortcutArtistsHeading");
         QVERIFY(artists);
         const auto before = artists->mapToScene(QPointF()).y();
@@ -4647,10 +4658,10 @@ Window {
         QVERIFY(QMetaObject::invokeMethod(view, "positionViewAtBeginning"));
         QQuickItem *toggle = nullptr;
         QTRY_VERIFY(
-            (toggle = findVisual(window->contentItem(), "shortcutCandidateToggle-explore")));
+            (toggle = findVisual(window->contentItem(), "shortcutCandidateToggle-free-listen")));
         const auto hasExplore = [&] {
             for (const auto &entry : layout.shortcuts())
-                if (entry.toMap()["key"] == "explore")
+                if (entry.toMap()["key"] == "free-listen")
                     return true;
             return false;
         };
@@ -4744,28 +4755,19 @@ Window {
                     for (int i = 0; i < 5; ++i)
                         shell.zoomIn();
                 QTest::qWait(100);
-                auto *trigger = item("sidebarLayoutTrigger");
+                auto *trigger = item("sidebarGroupEdit-playlists");
                 QVERIFY(trigger);
                 click(trigger);
                 QTRY_COMPARE(nativePopups().size(), 1);
                 QPointer<QObject> popup = nativePopups().first();
                 QTRY_VERIFY(popup && popup->property("opened").toBool());
-                for (const auto &key : {QString("library"), QString("playlists")}) {
-                    auto *heading = item("sidebarEditorHeading-" + key);
-                    QVERIFY(heading);
-                    auto *glyph = findVisual(heading, "sidebarEditorSectionGlyph");
-                    auto *cover = findVisual(heading, "sidebarEditorSectionCover");
-                    QVERIFY(glyph && cover);
-                    QVERIFY(glyph->isVisible());
-                    QVERIFY(!cover->isVisible());
-                    QCOMPARE(glyph->property("name").toString(),
-                             key == "library" ? QString("music") : QString("playlist-add"));
-                }
-                auto *reorder = item("sidebarMenuReorder-playlists");
-                QVERIFY(reorder && reorder->property("blocked").toBool());
+                QVERIFY(item("sidebarPlaylistGroupVisibility"));
+                QVERIFY(!item("sidebarEditorGroups"));
+                QVERIFY(!item("sidebarVisibility-library"));
+                QVERIFY(!item("sidebarMenuReorder-playlists"));
                 for (int i = 0; i < 2; ++i) {
-                    auto *row = item(i ? "sidebarEditorItem-playlist:created:liked"
-                                       : "sidebarEditorItem-playlist:created:default");
+                    auto *row = item(i ? "sidebarDefaultPlaylist-playlist:created:liked"
+                                       : "sidebarDefaultPlaylist-playlist:created:default");
                     QVERIFY(row);
                     auto *cover = findVisual(row, "sidebarEditorEntryCover");
                     QVERIFY(cover && cover->property("resourceActive").toBool());
@@ -4820,21 +4822,33 @@ Window {
                         ++extraPopups;
                 });
                 for (const auto *name :
-                     {"sidebarVisibility-favorites", "sidebarVisibility-cloud",
-                      "sidebarVisibility-playlist:created:default",
-                      "sidebarVisibility-playlist:created:liked",
-                      "sidebarSectionVisibility-library", "sidebarSectionVisibility-playlists"}) {
+                     {"sidebarVisibility-playlist:created:default",
+                      "sidebarVisibility-playlist:created:liked", "sidebarVisibility-playlists"}) {
+                    qInfo() << "visibility_control" << name;
                     for (int i = 0; i < 20; ++i) {
                         QPointer<QQuickItem> button = item(QString::fromLatin1(name));
                         QVERIFY(button);
                         const auto before = button->property("glyph").toString();
+                        QVERIFY(Test::settleNativeItem(button));
+                        QSignalSpy clicked(button, SIGNAL(clicked()));
                         click(button);
+                        QVERIFY2(
+                            clicked.size() == 1,
+                            qPrintable(QString("%1 step %2 clicked=%3 at %4,%5")
+                                           .arg(name)
+                                           .arg(i)
+                                           .arg(clicked.size())
+                                           .arg(button ? button->mapToScene({0, 0}).x() : -1)
+                                           .arg(button ? button->mapToScene({0, 0}).y() : -1)));
                         QTest::qWait(i % 2 ? 8 : 20);
                         replaced += button.isNull();
                         QVERIFY(popup && popup->property("opened").toBool());
                         QVERIFY(item(QString::fromLatin1(name)));
-                        QCOMPARE(item(QString::fromLatin1(name))->property("glyph").toString(),
-                                 before == "eye" ? QString("eye-off") : QString("eye"));
+                        QTRY_COMPARE(item(QString::fromLatin1(name))->property("glyph").toString(),
+                                     before == "eye"       ? QString("eye-off")
+                                     : before == "eye-off" ? QString("eye")
+                                     : before == "minus"   ? QString("plus")
+                                                           : QString("minus"));
                     }
                 }
                 // Pure icon controls may show their required hint after a fresh hover.

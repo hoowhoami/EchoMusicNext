@@ -88,8 +88,17 @@ QtObject {
     // Keep the readable token on a normal property; ThemeStore remains its owner.
     readonly property color accentForeground: store.onAccent
     readonly property color accentText: store.accentText
+    readonly property int sidebarNavigationHeight: 39
+    readonly property int sidebarRailHeight: 44
+    readonly property int sidebarSectionHeight: 28
+    readonly property int sidebarOuterInset: 16
+    readonly property int sidebarRowPadding: 9
+    readonly property int sidebarLeadingWidth: 28
+    readonly property int sidebarLeadingGap: 9
+    readonly property int sidebarTextColumn: sidebarOuterInset + sidebarRowPadding + sidebarLeadingWidth + sidebarLeadingGap
+    readonly property int sidebarActionInset: sidebarOuterInset + sidebarRowPadding
     // Shared outer gutter for standard content routes, independent of card padding.
-    readonly property int pageHorizontalInset: 32
+    readonly property int pageHorizontalInset: 24
     // Use semantic radii for detail, control, card and dialog surfaces.
     // These values are independent of generic framework size names.
     readonly property int controlRadius: 6

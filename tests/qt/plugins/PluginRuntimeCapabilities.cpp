@@ -24,6 +24,149 @@ void PluginRuntimeTest::settingsContributionRetiresWithScope()
     QTRY_VERIFY(retired.isNull());
 }
 
+void PluginRuntimeTest::builtAuthorPackageSettingsPaletteAndMaterial()
+{
+    const auto source = qEnvironmentVariable("ECHO_AUTHOR_PLUGIN_PACKAGE");
+    if (source.isEmpty())
+        QSKIP("Set ECHO_AUTHOR_PLUGIN_PACKAGE to the built spectrum-visualizer .echomod");
+    Host host;
+    host.theme.setMotionEnabled(false);
+    host.runtime.importDirectory(source);
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installation = host.runtime.installationForId("spectrum-visualizer");
+    QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    auto *scope = host.runtime.context(installation);
+    QImage wallpaper(320, 240, QImage::Format_RGB32);
+    for (int y = 0; y < wallpaper.height(); ++y)
+        for (int x = 0; x < wallpaper.width(); ++x)
+            wallpaper.setPixelColor(
+                x, y, x % 20 < 3 || y % 24 < 3 ? QColor("#8295bb") : QColor("#283042"));
+    const auto wallpaperPath = host.temporary.filePath("wallpaper.png");
+    QVERIFY(wallpaper.save(wallpaperPath));
+    host.theme.importBackground(QUrl::fromLocalFile(wallpaperPath));
+    QTRY_VERIFY(!host.theme.imageImporting());
+    QVERIFY(host.theme.imageError().isEmpty());
+    host.theme.setBackgroundText(Qt::white);
+    QQmlComponent component(&host.engine);
+    component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Controls
+import EchoMusic.Theme
+import EchoMusic.Plugins
+import EchoMusic.PluginSdk
+ApplicationWindow {
+    id: win
+    required property PluginRuntime runtime
+    required property EchoPluginContext scope
+    required property string installation
+    property real uiScale: 1
+    width: 1100; height: 900; visible: true
+    EchoBackdropRoot {
+        anchors.fill: parent
+        ThemeBackground { anchors.fill: parent }
+    }
+    EchoPopupLoader {
+        id: owner
+        hostItem: win.contentItem
+        sourceComponent: Component {
+            PluginSettingsDialog {
+                runtime: win.runtime; scope: win.scope
+                installationId: win.installation; uiScale: win.uiScale
+            }
+        }
+    }
+    function openSettings() { owner.open(); }
+    function closeSettings() { owner.close(); }
+})",
+                      QUrl("qrc:/spectrum-settings-palette.qml"));
+    std::unique_ptr<QObject> root(
+        component.createWithInitialProperties({{"runtime", QVariant::fromValue(&host.runtime)},
+                                               {"scope", QVariant::fromValue(scope)},
+                                               {"installation", installation}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    const auto artifacts = qEnvironmentVariable("ECHO_PLUGIN_UI_ARTIFACTS");
+    if (!artifacts.isEmpty())
+        QVERIFY(QDir().mkpath(artifacts));
+    for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        host.theme.setMode(mode);
+        QCOMPARE(host.theme.text(), QColor(Qt::white));
+        for (const auto scale : {1.0, 1.25}) {
+            root->setProperty("uiScale", scale);
+            QVERIFY(QMetaObject::invokeMethod(root.get(), "openSettings"));
+            QPointer<QObject> dialog;
+            QTRY_VERIFY((dialog = root->findChild<QObject *>("pluginSettingsDialog")) &&
+                        dialog->property("opened").toBool());
+            QPointer<QQuickItem> body = visual(window->contentItem(), "spectrumVisualizerSettings");
+            QVERIFY(body);
+            auto *background = dialog->property("background").value<QQuickItem *>();
+            QVERIFY(background);
+            QList<QQuickItem *> controls;
+            std::function<void(QQuickItem *)> collect = [&](QQuickItem *item) {
+                if (item->property("colors").isValid())
+                    controls.append(item);
+                for (auto *child : item->childItems())
+                    collect(child);
+            };
+            collect(body);
+            QVERIFY(controls.size() >= 20);
+            // Invert the floating surface while the same dialog is open. This
+            // catches controls that still derive colors from the page/mode.
+            for (const bool mixed : {false, true}) {
+                if (mixed) {
+                    const QVariantMap visuals{
+                        {"floating",
+                         QVariantMap{
+                             {"background", mode == ThemeStore::Light ? "#18202b" : "#f2f4f8"}}}};
+                    QVERIFY(host.theme.overrides().put(
+                        "mixed-floating", {{"light", visuals}, {"dark", visuals}}, 0, {}));
+                }
+                for (auto *control : controls) {
+                    auto *colors = control->property("colors").value<QObject *>();
+                    QVERIFY(colors);
+                    QCOMPARE(colors->property("text").value<QColor>(), host.theme.floatingText());
+                    QCOMPARE(colors->property("secondaryText").value<QColor>(),
+                             host.theme.floatingSecondaryText());
+                    QCOMPARE(colors->property("accent").value<QColor>(),
+                             host.theme.floatingAccent());
+                }
+                QVERIFY(ThemeStore::contrast(host.theme.floatingText(),
+                                             host.theme.floatingBackground()) >= 4.5);
+                const auto fill = background->property("color").value<QColor>();
+                QCOMPARE(fill.rgb(), host.theme.floatingBackground().rgb());
+                for (const bool frost : {false, true, false}) {
+                    host.theme.setFloatingFrosted(frost);
+                    QCOMPARE(background->property("frostedEnabled").toBool(), frost);
+                    if (!frost || !background->property("shaderEffectsSupported").toBool()) {
+                        QTRY_VERIFY(!background->property("frosted").toBool());
+                        QTRY_VERIFY(!background->property("hasBackdrop").toBool());
+                        QTRY_VERIFY(!visual(background, "floatingBackdropBlur"));
+                    } else {
+                        QTRY_VERIFY(background->property("frosted").toBool());
+                        QTRY_VERIFY(background->property("hasBackdrop").toBool());
+                    }
+                    QTest::qWait(30);
+                    const auto frame = window->grabWindow();
+                    QVERIFY(!frame.isNull());
+                    if (!artifacts.isEmpty())
+                        QVERIFY(frame.save(artifacts + QString("/settings-%1-%2-%3-%4.png")
+                                                           .arg(int(mode))
+                                                           .arg(scale)
+                                                           .arg(mixed)
+                                                           .arg(frost)));
+                    QCOMPARE(visual(window->contentItem(), "spectrumVisualizerSettings"),
+                             body.data());
+                }
+            }
+            host.theme.overrides().remove("mixed-floating");
+            QVERIFY(QMetaObject::invokeMethod(root.get(), "closeSettings"));
+            QTRY_VERIFY(!dialog && !body);
+        }
+    }
+}
+
 void PluginRuntimeTest::statisticsUseSampledWireAndRejectInvalidNumbers()
 {
     QFile sample(

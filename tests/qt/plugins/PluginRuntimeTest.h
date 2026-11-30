@@ -249,6 +249,7 @@ private slots:
     void spectrumCapabilityAndOwnerLifetime();
     void spectrumTypedFrames();
     void builtAuthorPackageCommands();
+    void builtAuthorPackageSettingsPaletteAndMaterial();
     void builtAuthorPackageSpectrumEntry();
     void packageIntegrityAndCompatibility();
     void backupBarrierDrainsScopesWithoutChangingEnabledPreference();

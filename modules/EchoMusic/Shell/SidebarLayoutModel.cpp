@@ -1,5 +1,7 @@
 #include "SettingsKeys.h"
 #include "SidebarLayoutModel.h"
+#include "SidebarProjectionModel_p.h"
+#include "SidebarViewModel_p.h"
 #include "LibraryController.h"
 #include <algorithm>
 #include <utility>
@@ -8,96 +10,10 @@
 #include <QJsonObject>
 namespace EchoMusic
 {
-namespace
-{
-// Read-only presentation projection. Incremental changes keep surviving cards,
-// hover handlers and an active drag source alive; preferences remain owned by
-// SidebarLayoutModel rather than a second writable UI model.
-class SidebarProjectionModel : public QAbstractListModel
-{
-public:
-    explicit SidebarProjectionModel(QVariantList rows, QObject *parent, bool rowData = false)
-        : QAbstractListModel(parent), m_rows(std::move(rows)), m_rowData(rowData)
-    {
-    }
-    int rowCount(const QModelIndex &parent = {}) const override
-    {
-        return parent.isValid() ? 0 : m_rows.size();
-    }
-    QHash<int, QByteArray> roleNames() const override
-    {
-        if (m_rowData)
-            return {{Qt::UserRole + 1, "rowData"}};
-        return {{Qt::UserRole + 1, "shortcutKey"},   {Qt::UserRole + 2, "shortcutTitle"},
-                {Qt::UserRole + 3, "shortcutGlyph"}, {Qt::UserRole + 4, "shortcutRoute"},
-                {Qt::UserRole + 5, "shortcutCover"}, {Qt::UserRole + 6, "shortcutResourceId"}};
-    }
-    QVariant data(const QModelIndex &index, int role) const override
-    {
-        if (!index.isValid() || index.row() < 0 || index.row() >= m_rows.size())
-            return {};
-        const auto row = m_rows[index.row()].toMap();
-        if (m_rowData)
-            return role == Qt::UserRole + 1 ? QVariant(row) : QVariant{};
-        switch (role) {
-        case Qt::UserRole + 1:
-            return row.value("key");
-        case Qt::UserRole + 2:
-            return row.value("title");
-        case Qt::UserRole + 3:
-            return row.value("glyph");
-        case Qt::UserRole + 4:
-            return row.value("route");
-        case Qt::UserRole + 5:
-            return row.value("cover", "");
-        case Qt::UserRole + 6:
-            return row.value("resourceId", "");
-        default:
-            return {};
-        }
-    }
-    void reconcile(const QVariantList &next)
-    {
-        QSet<QString> keys;
-        for (const auto &value : next)
-            keys.insert(value.toMap().value("key").toString());
-        for (int row = m_rows.size() - 1; row >= 0; --row) {
-            if (keys.contains(m_rows[row].toMap().value("key").toString()))
-                continue;
-            beginRemoveRows({}, row, row);
-            m_rows.removeAt(row);
-            endRemoveRows();
-        }
-        for (int row = 0; row < next.size(); ++row) {
-            const auto key = next[row].toMap().value("key");
-            int from = row;
-            while (from < m_rows.size() && m_rows[from].toMap().value("key") != key)
-                ++from;
-            if (from == m_rows.size()) {
-                beginInsertRows({}, row, row);
-                m_rows.insert(row, next[row]);
-                endInsertRows();
-            } else if (from != row) {
-                beginMoveRows({}, from, from, {}, row);
-                m_rows.move(from, row);
-                endMoveRows();
-            }
-            if (m_rows[row] != next[row]) {
-                m_rows[row] = next[row];
-                emit dataChanged(index(row), index(row));
-            }
-        }
-    }
-
-private:
-    QVariantList m_rows;
-    bool m_rowData;
-};
-} // namespace
 SidebarLayoutModel::SidebarLayoutModel(EchoMusic::SettingsStore &preferences, QObject *parent)
     : QAbstractListModel(parent), m_preferences(preferences)
 {
-    // Exclude entries already represented by shortcut cards.
+    // Exclude entries already represented by common navigation.
     // Only these three catalog entries belong in the visible menu.
     m_entries = {{"favorites", tr("我最喜爱"), "heart", "library"},
                  {"cloud", tr("音乐云盘"), "cloud", "library"},
@@ -126,6 +42,7 @@ SidebarLayoutModel::SidebarLayoutModel(EchoMusic::SettingsStore &preferences, QO
             key == route + ":" + entry.value("resourceId").toString())
             m_resources.insert(key, entry);
     }
+    m_groupOrder = preferences.value(SettingsKeys::Sidebar::GroupOrder).toStringList();
     m_hidden = preferences.value(EchoMusic::SettingsKeys::Sidebar::HiddenEntries).toStringList();
     m_hiddenGroups =
         preferences.value(EchoMusic::SettingsKeys::Sidebar::HiddenGroups).toStringList();
@@ -149,6 +66,7 @@ SidebarLayoutModel::SidebarLayoutModel(EchoMusic::SettingsStore &preferences, QO
             m_pinned.append(key);
     if (m_pinned.isEmpty())
         m_pinned = {"home"};
+    m_sidebarView = new SidebarViewModel(*this);
     m_navigation = new SidebarProjectionModel({}, this, true);
     m_shortcuts = new SidebarProjectionModel(shortcuts(), this);
     connect(this, &SidebarLayoutModel::changed, this, &SidebarLayoutModel::refreshSectionModel);
@@ -194,6 +112,18 @@ QVariantMap SidebarLayoutModel::describe(const Entry &e) const
             {"glyph", e.glyph},
             {"hidden", m_hidden.contains(e.key)}};
 }
+bool SidebarLayoutModel::groupCollapsed(const QString &key) const
+{
+    return m_collapsedGroups.contains(key);
+}
+void SidebarLayoutModel::setRailMode(bool enabled)
+{
+    if (m_railMode == enabled)
+        return;
+    m_railMode = enabled;
+    refreshSectionModel();
+    emit railModeChanged();
+}
 QVariantList SidebarLayoutModel::sections() const
 {
     QVariantList result;
@@ -203,15 +133,15 @@ QVariantList SidebarLayoutModel::sections() const
             if (e.group == key)
                 items.append(describe(e));
         result.append(QVariantMap{{"key", key},
-                                  {"title", tr("音乐菜单")},
+                                  {"title", tr("我的")},
                                   {"glyph", "music"},
                                   {"cover", ""},
-                                  {"collapsed", false},
+                                  {"collapsed", m_collapsedGroups.contains(key)},
                                   {"hidden", m_hiddenGroups.contains(key)},
                                   {"items", items}});
     }
     addPluginSections(result);
-    auto pinned = m_library ? m_library->pinnedLayoutEntries() : QVariantList{};
+    auto pinned = m_defaultPlaylistEntries;
     for (auto &value : pinned) {
         auto entry = value.toMap();
         entry.insert("hidden", m_hidden.contains(entry.value("key").toString()));
@@ -222,10 +152,158 @@ QVariantList SidebarLayoutModel::sections() const
                               {"glyph", "playlist-add"},
                               {"cover", ""},
                               {"lockedOrder", true},
-                              {"collapsed", false},
+                              {"collapsed", m_collapsedGroups.contains("playlists")},
                               {"hidden", !playlistAreaVisible()},
                               {"items", pinned}});
     return result;
+}
+QVariantList SidebarLayoutModel::groups() const
+{
+    auto result = sections();
+    auto common = shortcuts();
+    for (auto &value : common) {
+        auto entry = value.toMap();
+        entry.insert("common", true);
+        entry.insert("removable", common.size() > 1);
+        value = entry;
+    }
+    result.prepend(QVariantMap{{"key", "shortcuts"},
+                               {"title", tr("常用")},
+                               {"glyph", "sparkles"},
+                               {"hidden", m_hiddenGroups.contains("shortcuts")},
+                               {"collapsed", groupCollapsed("shortcuts")},
+                               {"items", common}});
+    std::stable_sort(result.begin(), result.end(), [this](const auto &a, const auto &b) {
+        if (a.toMap().value("key") == "playlists")
+            return false;
+        if (b.toMap().value("key") == "playlists")
+            return true;
+        const auto ai = m_groupOrder.indexOf(a.toMap().value("key").toString());
+        const auto bi = m_groupOrder.indexOf(b.toMap().value("key").toString());
+        return (ai < 0 ? m_groupOrder.size() : ai) < (bi < 0 ? m_groupOrder.size() : bi);
+    });
+    return result;
+}
+QAbstractItemModel *SidebarLayoutModel::sidebarModel() const
+{
+    return m_sidebarView;
+}
+QVariant SidebarLayoutModel::sidebarAnchor(int row) const
+{
+    return QVariant::fromValue(m_sidebarView->anchor(row));
+}
+int SidebarLayoutModel::sidebarAnchorRow(const QVariant &anchor) const
+{
+    return m_sidebarView->rowForAnchor(anchor.value<QPersistentModelIndex>());
+}
+namespace
+{
+QVariantList editorEntries(QAbstractItemModel *source, bool hidden)
+{
+    QVariantList result;
+    if (!source)
+        return result;
+    for (int row = 0; row < source->rowCount(); ++row) {
+        const auto entry = source->data(source->index(row, 0), Qt::UserRole + 1).toMap();
+        if (entry.value("providerVisible", true).toBool() &&
+            entry.value("hidden").toBool() == hidden)
+            result.append(entry);
+    }
+    return result;
+}
+QVariantList orderedGroups(const QVariantList &groups)
+{
+    QVariantList result;
+    for (const auto &group : groups)
+        if (group.toMap().value("key") != "playlists")
+            result.append(group);
+    return result;
+}
+} // namespace
+QAbstractItemModel *SidebarLayoutModel::defaultPlaylistModel()
+{
+    sectionModel();
+    return m_playlistItems;
+}
+QAbstractItemModel *SidebarLayoutModel::groupLayoutModel()
+{
+    sectionModel();
+    if (!m_groupLayout)
+        m_groupLayout = new SidebarProjectionModel(orderedGroups(groups()), this, true);
+    return m_groupLayout;
+}
+QAbstractItemModel *SidebarLayoutModel::groupItems(const QString &key, bool hidden)
+{
+    sectionModel();
+    auto *source = key == "library"     ? m_menuItems
+                   : key == "playlists" ? m_playlistItems
+                                        : m_pluginSectionModels.value(key);
+    if (!source)
+        return nullptr;
+    auto &projections = hidden ? m_hiddenGroupItems : m_visibleGroupItems;
+    auto *&projection = projections[key];
+    if (!projection)
+        projection = new SidebarProjectionModel(editorEntries(source, hidden), this, true);
+    return projection;
+}
+void SidebarLayoutModel::moveGroupBefore(const QString &key, const QString &before, bool after)
+{
+    if (key == "playlists" || before == "playlists")
+        return;
+    QStringList order = m_groupOrder;
+    const auto current = groups();
+    if (std::none_of(current.cbegin(), current.cend(),
+                     [&](const auto &value) { return value.toMap().value("key") == key; }) ||
+        std::none_of(current.cbegin(), current.cend(),
+                     [&](const auto &value) { return value.toMap().value("key") == before; }))
+        return;
+    for (const auto &value : current) {
+        const auto group = value.toMap().value("key").toString();
+        if (!order.contains(group))
+            order.append(group);
+    }
+    const auto from = order.indexOf(key), to = order.indexOf(before);
+    if (from < 0 || to < 0 || from == to)
+        return;
+    order.removeAt(from);
+    order.insert(qBound(0, to + (after ? 1 : 0) - (from < to ? 1 : 0), order.size()), key);
+    for (const auto &retained : m_groupOrder)
+        if (!order.contains(retained))
+            order.append(retained);
+    m_groupOrder = order;
+    save();
+}
+void SidebarLayoutModel::restoreGroups()
+{
+    m_groupOrder.clear();
+    m_hiddenGroups.clear();
+    m_collapsedGroups.clear();
+    save();
+}
+void SidebarLayoutModel::restoreGroup(const QString &key)
+{
+    if (key == "shortcuts") {
+        restoreShortcuts();
+        return;
+    }
+    if (key == "library") {
+        beginResetModel();
+        const QStringList order{"favorites", "cloud", "history"};
+        std::stable_sort(m_entries.begin(), m_entries.end(),
+                         [&order](const auto &a, const auto &b) {
+                             return order.indexOf(a.key) < order.indexOf(b.key);
+                         });
+    }
+    for (const auto &group : groups())
+        if (group.toMap().value("key").toString() == key)
+            for (const auto &value : group.toMap().value("items").toList()) {
+                const auto entry = value.toMap().value("key").toString();
+                m_hidden.removeAll(entry);
+                m_pluginOrder.removeAll(entry);
+            }
+    if (key == "library")
+        endResetModel();
+    save();
 }
 QAbstractItemModel *SidebarLayoutModel::sectionModel()
 {
@@ -247,14 +325,13 @@ void SidebarLayoutModel::refreshSectionModel()
         const auto key = section.value("key").toString();
         if (key == "playlists" || section.value("hidden").toBool())
             continue;
-        if (key != "library")
-            navigation.append(QVariantMap{{"key", "section:" + key},
-                                          {"section", key},
-                                          {"heading", true},
-                                          {"title", section.value("title")},
-                                          {"collapsible", section.value("collapsible", true)},
-                                          {"collapsed", m_collapsedGroups.contains(key)}});
-        if (m_collapsedGroups.contains(key))
+        navigation.append(QVariantMap{{"key", "section:" + key},
+                                      {"section", key},
+                                      {"heading", true},
+                                      {"title", section.value("title")},
+                                      {"collapsible", section.value("collapsible", true)},
+                                      {"collapsed", m_collapsedGroups.contains(key)}});
+        if (!m_railMode && m_collapsedGroups.contains(key))
             continue;
         for (const auto &item : section.value("items").toList())
             if (!item.toMap().value("hidden").toBool())
@@ -262,10 +339,12 @@ void SidebarLayoutModel::refreshSectionModel()
     }
     static_cast<SidebarProjectionModel *>(m_navigation)->reconcile(navigation);
     static_cast<SidebarProjectionModel *>(m_shortcuts)->reconcile(shortcuts());
+    m_sidebarView->refresh();
     if (!m_sections)
         return;
     QVariantList rows;
-    for (const auto &value : sections()) {
+    const auto editorSections = groups();
+    for (const auto &value : editorSections) {
         auto section = value.toMap();
         const auto entries = section.take("items").toList();
         const auto sectionKey = section.value("key").toString();
@@ -279,6 +358,10 @@ void SidebarLayoutModel::refreshSectionModel()
         }
         auto *items = static_cast<SidebarProjectionModel *>(projection);
         items->reconcile(entries);
+        if (auto *visible = m_visibleGroupItems.value(sectionKey))
+            static_cast<SidebarProjectionModel *>(visible)->reconcile(editorEntries(items, false));
+        if (auto *hidden = m_hiddenGroupItems.value(sectionKey))
+            static_cast<SidebarProjectionModel *>(hidden)->reconcile(editorEntries(items, true));
         const auto first = entries.isEmpty() ? QVariantMap{} : entries.first().toMap();
         section.insert("items", QVariant::fromValue<QAbstractItemModel *>(items));
         section.insert("itemCount", entries.size());
@@ -292,11 +375,18 @@ void SidebarLayoutModel::refreshSectionModel()
         rows.append(section);
     }
     static_cast<SidebarProjectionModel *>(m_sections)->reconcile(rows);
+    if (m_groupLayout)
+        static_cast<SidebarProjectionModel *>(m_groupLayout)
+            ->reconcile(orderedGroups(editorSections));
     QSet<QString> retained;
     for (const auto &row : rows)
         retained.insert(row.toMap().value("key").toString());
     for (const auto &key : m_pluginSectionModels.keys())
         if (!retained.contains(key)) {
+            if (auto *visible = m_visibleGroupItems.take(key))
+                visible->deleteLater();
+            if (auto *hidden = m_hiddenGroupItems.take(key))
+                hidden->deleteLater();
             auto *obsolete = m_pluginSectionModels.take(key);
             obsolete->deleteLater();
         }
@@ -384,6 +474,7 @@ void SidebarLayoutModel::save()
     for (const auto &entry : m_entries)
         if (!order.contains(entry.key))
             order.append(entry.key);
+    m_preferences.setValue(SettingsKeys::Sidebar::GroupOrder, m_groupOrder);
     m_preferences.setValue(EchoMusic::SettingsKeys::Sidebar::EntryOrder, order);
     m_preferences.setValue(EchoMusic::SettingsKeys::Sidebar::CollapsedPluginGroups,
                            m_collapsedGroups);
@@ -421,7 +512,7 @@ void SidebarLayoutModel::toggleHidden(const QString &key)
 }
 void SidebarLayoutModel::toggleGroup(const QString &key)
 {
-    if (key != "library" && key != "playlists" &&
+    if (key != "shortcuts" && key != "library" && key != "playlists" &&
         std::none_of(m_plugins.cbegin(), m_plugins.cend(),
                      [&](const auto &e) { return e.values.value("section") == key; }))
         return;
@@ -527,9 +618,17 @@ void SidebarLayoutModel::setLibraryController(LibraryController *controller)
     if (m_library)
         disconnect(m_library, nullptr, this, nullptr);
     m_library = controller;
+    m_defaultPlaylistEntries = controller ? controller->pinnedLayoutEntries() : QVariantList{};
     if (controller) {
-        connect(controller, &LibraryController::changed, this, &SidebarLayoutModel::changed);
-        connect(controller, &QObject::destroyed, this, [this] { emit changed(); });
+        connect(controller, &LibraryController::changed, this, [this] {
+            m_defaultPlaylistEntries =
+                m_library ? m_library->pinnedLayoutEntries() : QVariantList{};
+            emit changed();
+        });
+        connect(controller, &QObject::destroyed, this, [this] {
+            m_defaultPlaylistEntries.clear();
+            emit changed();
+        });
     }
     applyPlaylistVisibility();
     emit changed();
@@ -575,6 +674,7 @@ void SidebarLayoutModel::restoreDefaults()
     });
     m_hidden.clear();
     m_hiddenGroups.clear();
+    m_groupOrder.clear();
     m_pluginOrder.clear();
     m_collapsedGroups.clear();
     endResetModel();

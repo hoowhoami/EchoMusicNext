@@ -126,7 +126,7 @@ HTTP Icecast 广播复用同一音源接口，由宿主根据实际 ICY 响应�
 
 `userHistory` 返回 `HistoryPage {user_id, cursor, finished, has_more, items}`；歌曲 ID 使用十进制字符串，`duration_ms` 为毫秒、`last_played_at` 为 Unix 秒。`finished` / `has_more` / `play_count` 在上游未提供有效值时为 `null`；仅 `finished === true` 表示已结束，不能把未知当作末页或播放 0 次。不要自动重试未知分页状态或重复游标。合法空页仍返回 `items: []`；成功响应的必要数据解码失败明确返回 `decode`，不伪造成功空页。游标超过 4096 UTF-8 字节时在插件参数层返回 `InvalidArgument`。
 
-`ui.registerSidebarItem/registerShortcutCard/registerSongMenuItem`接入原侧栏、添加卡片/布局设置和共享歌曲菜单。`shortcuts`复用本地/系统快捷键冲突、输入焦点和录制门控；`toast`使用原通知视口；`scroll`只提供活动原生页面的公开引用/快照/滚动动作。`tasks`接入原任务中心的完整状态、图标/优先级patch、动作/明细和保留策略，代际替换、账号切换与停用均回收。
+`ui.registerSidebarItem/registerShortcutCard/registerSongMenuItem`接入侧栏、常用候选和共享歌曲菜单。侧栏分组复用宿主的分组专用编辑面板，已选与可选同屏，组内排序/加减及底部组级布局归用户偏好；无需新增插件协议，visible/disabled与scope注销仍沿原生命周期。`shortcuts`复用本地/系统快捷键冲突、输入焦点和录制门控；`toast`使用原通知视口；`scroll`只提供活动原生页面的公开引用/快照/滚动动作。`tasks`接入原任务中心的完整状态、图标/优先级patch、动作/明细和保留策略，代际替换、账号切换与停用均回收。
 
 `lyricEffects`对页面和桌面歌词提供样式、包内QML装饰和自动滚动接管，公开视口/行/run快照及Qt实际字形簇几何。逐属性样式与自动滚动优先级确定，用户浏览让权，减少动态效果保持原语义。装饰挂载拥有独立呈现scope；隐藏/裁剪、切账号或停用时撤销组件内的请求、定时器和注册。
 
@@ -199,6 +199,8 @@ Qt组件纹理可通过EchoGpuSurface.importTextureSource借用到RHI采样：�
 `ctx.ui.showDialog({ component: 'Panel.qml', width: 400, modal: true, closeOnMask: true })` 返回 operation，正文准备完成后得到 `EchoPluginDialog` 句柄；`close()` 关闭，`active`/`closed` 通知生命周期。可选 `title` 默认插件名，width 为160..2048逻辑px并受主窗口约束。QML 根必须是 Item，声明 `required property EchoPluginContext plugin` 和 `required property EchoPluginDialog dialog`，通过 `dialog.close()` 关闭。默认模态、Escape关闭及点击遮罩关闭，使用共享主题、应用缩放和浮层；不离开路由、不创建OS窗口。取消打开operation、账号变化、调用者退休或宿主隐藏会清理，最小化保留实例。最多同时8个弹窗，正文自行提供自然高度及必要滚动。
 
 `ctx.clipboard.write(text)` / `ctx.clipboard.writeImage(bytes)` 返回可等待的operation，分别写系统文本剪贴板（上限1MiB UTF-8）与编码图片（PNG/JPEG 等，上限8MiB；工作线程解码，单边≤4096、总像素≤16M，GUI 只做剪贴板交付）；`writeImage` 的参数必须是编码字节的 ArrayBuffer（`Uint8Array` 会被按空字节处理，base64 字符串不会自动解码），空输入返回 `InvalidArgument`。不读取剪贴板、不需要焦点。账号变化/停用会取消尚未执行的写入。三项能力可分别通过 `kugou.authSnapshot`、`ui.dialogs`、`clipboard.write` feature 声明；`clipboard.write` 同时覆盖文本与图片写入。
+
+插件设置与 `ui.showDialog` 的正文显式使用 `Theme.floating`：文字、卡片和共享控件的 `colors` 保持同一浮层配色，不能混用随壁纸变化的 `Theme.text`。宿主不会自动重写插件正文的颜色绑定，内部控件也不会自动继承外层 `colors`。页面与弹窗共用正文时以 `ThemeColors` 参数传入 `Theme.colors` 或 `Theme.floating`。外框跟随“弹出层毛玻璃”，自绘浮层复用 `EchoPopupSurface` 默认材质绑定，不写死 `frostedEnabled: true`；正文不重复绘制整窗背景。完整示例见[作者配色指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md#页面与弹出层配色)。
 
 ### 页面切换动画
 

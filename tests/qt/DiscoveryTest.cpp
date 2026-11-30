@@ -475,7 +475,7 @@ Window {
                     << page->height() - bottom;
             QVERIFY(qAbs(actionBottom - (page->height() - bottom)) < .01);
             QCOMPARE(stage->y(), top);
-            QCOMPARE(stage->x(), narrow ? 18. : 32.);
+            QCOMPARE(stage->x(), narrow ? 18. : 24.);
             QCOMPARE(actions->property("spacing").toReal(), shortPage ? 6. : 12.);
             QCOMPARE(title->property("font").value<QFont>().pixelSize(),
                      narrow || shortPage ? 24 : 32);
@@ -3460,8 +3460,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
         auto *dailyPanel = findVisual(window->contentItem(), "recommendationPanel-daily");
         auto *stylePanel = findVisual(window->contentItem(), "recommendationPanel-style");
         QVERIFY(dailyPanel && stylePanel);
-        QCOMPARE(dailyPanel->mapToItem(view, QPointF()).x(), 32.);
-        QCOMPARE(dailyPanel->width(), view->width() - 64);
+        QCOMPARE(dailyPanel->mapToItem(view, QPointF()).x(), 24.);
+        QCOMPARE(dailyPanel->width(), view->width() - 48);
         QCOMPARE(stylePanel->mapToItem(view, QPointF()).y() -
                      dailyPanel->mapToItem(view, QPointF()).y() - dailyPanel->height(),
                  32.);
@@ -3549,7 +3549,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QVERIFY(add);
         QCOMPARE(add->property("text").toString(), QStringLiteral("管理推荐"));
         QVERIFY(std::abs(add->mapToScene(QPointF(add->width(), 0)).x() -
-                         view->mapToScene(QPointF(view->width() - 32, 0)).x()) < 1);
+                         view->mapToScene(QPointF(view->width() - 24, 0)).x()) < 1);
         Test::FrameSpy popupFrame(window);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
                           add->mapToScene(QPointF(add->width() / 2, add->height() / 2)).toPoint());
@@ -5002,10 +5002,10 @@ Window {id:host;required property RouteController router;required property Shell
                 settings.zoomIn();
         auto checkEdges = [](QQuickItem *item, QQuickItem *page, qreal trailingGap = 0.) {
             QVERIFY(item && page);
-            QTRY_COMPARE(item->mapToItem(page, QPointF()).x(), 32.);
+            QTRY_COMPARE(item->mapToItem(page, QPointF()).x(), 24.);
             QTRY_VERIFY(qAbs(page->width() -
                              item->mapToItem(page, QPointF(item->width() - trailingGap, 0)).x() -
-                             32.) < .01);
+                             24.) < .01);
         };
         QVERIFY(router.navigate("explore"));
         QJsonArray cards;
@@ -5442,11 +5442,11 @@ Window {
                             QTRY_COMPARE(header->property("progress").toReal(), 0.);
                             auto *coverSlot = findVisual(header, "songDetailCoverSlot");
                             QVERIFY(coverSlot);
-                            QCOMPARE(coverSlot->mapToItem(page, QPointF()).x(), 32.);
-                            QCOMPARE(list->mapToItem(page, QPointF()).x(), 32.);
+                            QCOMPARE(coverSlot->mapToItem(page, QPointF()).x(), 24.);
+                            QCOMPARE(list->mapToItem(page, QPointF()).x(), 24.);
                             QVERIFY(qAbs(page->width() -
                                          list->mapToItem(page, QPointF(list->width(), 0)).x() -
-                                         32.) < .01);
+                                         24.) < .01);
                             QList<QQuickItem *> rows;
                             for (const auto *name :
                                  {"songDetailTitleRow", "songDetailPrimaryDetails",

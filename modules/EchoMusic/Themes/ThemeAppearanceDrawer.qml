@@ -304,7 +304,7 @@ Popup {
                     Layout.bottomMargin: 14
                     spacing: 7
                     Label {
-                        text: qsTr("右侧面板遮罩")
+                        text: qsTr("播放栏遮罩")
                         font: Theme.font(14, Theme.semiboldWeight)
                         color: Theme.floatingText
                     }
@@ -334,11 +334,11 @@ Popup {
                         to: 100
                         stepSize: 1
                         value: Theme.panelOpacity
-                        Accessible.name: qsTr("右侧面板遮罩")
+                        Accessible.name: qsTr("播放栏遮罩")
                         onMoved: Theme.store.setPanelOpacity(value)
                     }
                     Label {
-                        text: qsTr("右侧内容区与底部播放器")
+                        text: qsTr("底部播放器卡片")
                         font: Theme.font(11, Theme.regularWeight)
                         color: Theme.floatingSecondaryText
                     }

@@ -17,6 +17,7 @@ qt_add_qml_module(
     DEPENDENCIES
     EchoMusic.Playback
     EchoMusic.Controls
+    EchoMusic.Library
     SOURCES
     RouteController.h
     RouteController.cpp
@@ -30,6 +31,9 @@ qt_add_qml_module(
     ShortcutActions.cpp
     SidebarLayoutModel.h
     SidebarLayoutModel.cpp
+    SidebarProjectionModel_p.h
+    SidebarViewModel_p.h
+    SidebarViewModel.cpp
     SidebarShortcutResources.cpp
     SidebarPluginEntries.cpp
     FloatingPlayerController.h
@@ -94,14 +98,17 @@ qt_add_qml_module(
     RoutePage.qml
     TitleBar.qml
     Sidebar.qml
-    SidebarShortcuts.qml
-    SidebarShortcutCard.qml
-    SidebarNavigation.qml
+    SidebarList.qml
+    SidebarDivider.qml
+    SidebarSectionHeader.qml
+    SidebarShortcutEntry.qml
     SidebarPlaylistHeader.qml
     SidebarLayoutPopup.qml
-    SidebarLayoutSection.qml
+    SidebarEditableEntries.qml
+    SidebarGroupPanel.qml
+    SidebarPlaylistVisibility.qml
     SidebarLayoutEntry.qml
-    SidebarShortcutPopup.qml
+    SidebarShortcutPicker.qml
     PluginSurfaceHost.qml
     PlayerBar.qml
     PlayerSongText.qml

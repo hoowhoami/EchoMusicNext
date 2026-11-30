@@ -1143,7 +1143,7 @@ Window {
                     for (const int sidebarWidth : {0, 216}) {
                         window->setProperty("sidebarWidth", sidebarWidth);
                         const auto logicalWidth = window->width() / shell.uiScale();
-                        const auto contentWidth = logicalWidth - sidebarWidth - 64;
+                        const auto contentWidth = logicalWidth - sidebarWidth - 48;
                         QTRY_COMPARE(statsView->width(), contentWidth);
                         const int columns = contentWidth >= 640 ? 4 : contentWidth >= 300 ? 2 : 1;
                         QTRY_COMPARE(statGrid->property("columns").toInt(), columns);

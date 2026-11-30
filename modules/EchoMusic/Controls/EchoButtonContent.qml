@@ -10,17 +10,21 @@ Item {
     id: content
     anchors.alignWhenCentered: false
     property string text: ""
+    property string labelObjectName: "buttonLabel"
     // Optional continuous label retirement keeps icon/text geometry stable
     // while a containing navigation surface contracts to an icon rail.
     property real textOpacity: 1
     property real textExtent: 1
     property bool retainGlyphWhileLoading: false
     property string glyph: ""
+    property string glyphObjectName: "buttonGlyph"
+    property Component glyphContent: null
     property bool loading: false
     property color color: Theme.text
     property color iconColor: color
     property font font: Theme.font(12, Theme.semiboldWeight)
     property real glyphSize: 16
+    property real glyphSlotWidth: glyphSize
     // Preserve explicit line boxes for icon and text rows beside tags.
     property real lineHeight: font.pixelSize * 1.5
     property real spacing: 8
@@ -65,15 +69,19 @@ Item {
         // sizing responsibility, but center the glyph inside the full-height
         // slot so half-pixel text line boxes retain the same visual center.
         Loader {
-            active: content.glyph.length > 0 && content.visible
-            visible: content.glyph.length > 0
-            Layout.preferredWidth: content.glyphSize
+            active: (content.glyph.length > 0 || content.glyphContent !== null) && content.visible
+            visible: content.glyph.length > 0 || content.glyphContent !== null
+            Layout.preferredWidth: content.glyphSlotWidth
             Layout.preferredHeight: content.glyphSize
             Layout.fillHeight: true
-            sourceComponent: Item {
+            sourceComponent: content.glyphContent !== null ? content.glyphContent : defaultGlyph
+        }
+        Component {
+            id: defaultGlyph
+            Item {
                 EchoIcon {
                     id: glyphIcon
-                    objectName: "buttonGlyph"
+                    objectName: content.glyphObjectName
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: content.glyphAtFirstLine && content.wrap ? label.y + label.firstLineInkCenter() - parent.y - glyphIcon.visualCenter().y : (parent.height - height) / 2
                     anchors.alignWhenCentered: false
@@ -87,7 +95,7 @@ Item {
         }
         EchoTextLine {
             id: label
-            objectName: "buttonLabel"
+            objectName: content.labelObjectName
             visible: content.text.length > 0 && content.textExtent > 0
             opacity: content.textOpacity
             text: content.text

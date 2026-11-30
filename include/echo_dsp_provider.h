@@ -45,6 +45,12 @@ typedef struct EchoDspInfo {
     // Provider state may report values and ownership for its own manifest
     // controls. Host EQ bypass and final output gain are fixed host graph
     // semantics; providers must not negotiate them through a control policy.
+    // Optional top-level `initialPaddingFrames`: uint32 <= latency_frames,
+    // counting non-source startup frames in the provider's negotiated rate.
+    // Opt-in hosts discard exactly that prefix once per create/reset/preset
+    // change, subtract it from presentation latency, and drain pending source
+    // at EOF or before retiring the graph. Same-preset controls retain state.
+    // Missing/invalid/zero leaves legacy process/drain behavior unchanged.
     const char *state_json;
 } EchoDspInfo;
 

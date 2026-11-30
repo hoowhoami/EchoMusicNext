@@ -19,6 +19,15 @@ pub struct ProviderDescriptor {
     pub state_json: String,
 }
 
+impl ProviderDescriptor {
+    pub fn presentation_latency_frames(&self) -> u32 {
+        self.latency_frames.saturating_sub(initial_padding_frames(
+            &self.state_json,
+            self.latency_frames,
+        ))
+    }
+}
+
 #[repr(C)]
 pub struct EchoDspConfig {
     pub abi_version: u32,
@@ -62,6 +71,49 @@ pub struct NativeDspProvider {
     api: NonNull<EchoDspApi>,
     instance: NonNull<c_void>,
     info: EchoDspInfo,
+    output_padding: ProviderOutputPadding,
+}
+
+#[derive(Default)]
+struct ProviderOutputPadding {
+    declared: u32,
+    remaining: usize,
+    effect_id: Option<String>,
+    epoch: u64,
+    input_frames: u64,
+    output_frames: u64,
+}
+
+impl ProviderOutputPadding {
+    fn update(&mut self, state: &str, latency: u32) {
+        let declared = initial_padding_frames(state, latency);
+        let effect_id = serde_json::from_str::<serde_json::Value>(state)
+            .ok()
+            .and_then(|value| value.get("effect")?.get("id")?.as_str().map(str::to_owned));
+        if declared != self.declared || effect_id != self.effect_id {
+            self.declared = declared;
+            self.remaining = declared as usize;
+            self.effect_id = effect_id;
+            self.epoch = self.epoch.wrapping_add(1);
+            self.input_frames = 0;
+            self.output_frames = 0;
+        }
+    }
+
+    fn trim(&mut self, samples: &mut Vec<f32>, channels: usize) {
+        let channels = channels.max(1);
+        let frames = self.remaining.min(samples.len() / channels);
+        if frames != 0 {
+            let skipped = frames * channels;
+            samples.copy_within(skipped.., 0);
+            samples.truncate(samples.len() - skipped);
+            self.remaining -= frames;
+        }
+        self.output_frames = self.input_frames.min(
+            self.output_frames
+                .saturating_add((samples.len() / channels) as u64),
+        );
+    }
 }
 
 unsafe impl Send for NativeDspProvider {}
@@ -132,16 +184,54 @@ impl NativeDspProvider {
                 info.max_channels, channels
             ));
         }
+        let mut output_padding = ProviderOutputPadding::default();
+        output_padding.update(
+            provider_string(info.state_json)
+                .as_deref()
+                .unwrap_or_default(),
+            info.latency_frames,
+        );
         Ok(Self {
             library,
             api,
             instance,
             info,
+            output_padding,
         })
     }
 
     pub fn info(&self) -> EchoDspInfo {
         self.info
+    }
+
+    pub fn presentation_latency_frames(&self) -> u32 {
+        self.info
+            .latency_frames
+            .saturating_sub(self.output_padding.declared)
+    }
+
+    /// Discard only padding explicitly declared by the Provider. This runs
+    /// before tempo/output conversion, including on short-track drain output.
+    pub fn trim_output_padding(&mut self, samples: &mut Vec<f32>, channels: usize) {
+        self.output_padding.trim(samples, channels);
+    }
+
+    pub fn source_frame_accounting(&self) -> Option<(u64, u64)> {
+        (self.output_padding.declared > 0)
+            .then_some((self.output_padding.epoch, self.output_padding.input_frames))
+    }
+
+    pub fn drain_pending_source(
+        &mut self,
+        output: &mut Vec<f32>,
+        channels: usize,
+    ) -> Result<(), String> {
+        let pending = self
+            .output_padding
+            .input_frames
+            .saturating_sub(self.output_padding.output_frames);
+        let limit = pending.saturating_add(self.output_padding.remaining as u64);
+        self.drain_limited(output, channels, Some(limit))
     }
 
     pub fn descriptor(&self) -> ProviderDescriptor {
@@ -171,6 +261,10 @@ impl NativeDspProvider {
         if result < 0 {
             Err(format!("DSP provider process failed: {result}"))
         } else {
+            self.output_padding.input_frames = self
+                .output_padding
+                .input_frames
+                .saturating_add(frames as u64);
             Ok(())
         }
     }
@@ -181,6 +275,10 @@ impl NativeDspProvider {
         if result < 0 {
             Err(format!("DSP provider reset failed: {result}"))
         } else {
+            self.output_padding.remaining = self.output_padding.declared as usize;
+            self.output_padding.epoch = self.output_padding.epoch.wrapping_add(1);
+            self.output_padding.input_frames = 0;
+            self.output_padding.output_frames = 0;
             Ok(())
         }
     }
@@ -222,16 +320,35 @@ impl NativeDspProvider {
         {
             self.info.latency_frames = latency;
         }
+        self.output_padding.update(
+            provider_string(state).as_deref().unwrap_or_default(),
+            self.info.latency_frames,
+        );
         Ok(())
     }
 
     pub fn drain(&mut self, output: &mut Vec<f32>, channels: usize) -> Result<(), String> {
+        self.drain_limited(output, channels, None)
+    }
+
+    fn drain_limited(
+        &mut self,
+        output: &mut Vec<f32>,
+        channels: usize,
+        mut limit: Option<u64>,
+    ) -> Result<(), String> {
         let api = unsafe { self.api.as_ref() };
         let drain = api.drain.expect("validated drain");
         let channels = channels.max(1);
         let capacity_frames = 4096u32;
         let mut buffer = vec![0.0f32; capacity_frames as usize * channels];
         loop {
+            let capacity_frames = limit
+                .map(|remaining| remaining.min(capacity_frames as u64) as u32)
+                .unwrap_or(capacity_frames);
+            if capacity_frames == 0 {
+                return Ok(());
+            }
             let mut written_frames = 0u32;
             let result = unsafe {
                 drain(
@@ -248,6 +365,9 @@ impl NativeDspProvider {
                 return Ok(());
             }
             output.extend_from_slice(&buffer[..written_frames as usize * channels]);
+            if let Some(remaining) = limit.as_mut() {
+                *remaining = remaining.saturating_sub(written_frames as u64);
+            }
             if written_frames < capacity_frames {
                 return Ok(());
             }
@@ -280,6 +400,15 @@ fn state_latency_frames(state: &str) -> Option<u32> {
     u32::try_from(value.get("latencyFrames")?.as_u64()?).ok()
 }
 
+fn initial_padding_frames(state: &str, latency: u32) -> u32 {
+    let padding = serde_json::from_str::<serde_json::Value>(state)
+        .ok()
+        .and_then(|value| value.get("initialPaddingFrames")?.as_u64())
+        .and_then(|value| u32::try_from(value).ok())
+        .filter(|&padding| padding <= latency);
+    padding.unwrap_or_default()
+}
+
 #[allow(dead_code)]
 fn provider_string(value: *const c_char) -> Option<String> {
     (!value.is_null()).then(|| {
@@ -292,6 +421,54 @@ fn provider_string(value: *const c_char) -> Option<String> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn declared_padding_preserves_first_music_frame_across_chunks_and_metadata_refresh() {
+        let state = r#"{"effect":{"id":"model"},"initialPaddingFrames":3}"#;
+        let mut padding = ProviderOutputPadding::default();
+        padding.update(state, 3);
+        padding.input_frames = 8;
+        let mut first = vec![0.0; 4];
+        padding.trim(&mut first, 2);
+        assert!(first.is_empty());
+        padding.update(state, 3);
+        assert_eq!(padding.remaining, 1);
+        let mut next = vec![0.0, 0.0, 0.25, -0.25, 0.5, -0.5];
+        padding.trim(&mut next, 2);
+        assert_eq!(next, vec![0.25, -0.25, 0.5, -0.5]);
+        assert_eq!(padding.output_frames, 2);
+        let mut actual_silence = vec![0.0; 4];
+        padding.trim(&mut actual_silence, 2);
+        assert_eq!(actual_silence.len(), 4);
+        padding.update(r#"{"effect":{"id":"other"},"initialPaddingFrames":3}"#, 3);
+        assert_eq!(padding.remaining, 3);
+        assert_eq!(padding.input_frames, 0);
+    }
+
+    #[test]
+    fn padding_is_opt_in_bounded_by_latency_and_removed_from_presentation_delay() {
+        let descriptor = ProviderDescriptor {
+            latency_frames: 512,
+            state_json: r#"{"initialPaddingFrames":256}"#.into(),
+            ..ProviderDescriptor::default()
+        };
+        assert_eq!(descriptor.presentation_latency_frames(), 256);
+        for state in [
+            "{}",
+            "not JSON",
+            r#"{"initialPaddingFrames":-1}"#,
+            r#"{"initialPaddingFrames":1.5}"#,
+            r#"{"initialPaddingFrames":"256"}"#,
+            r#"{"initialPaddingFrames":513}"#,
+            r#"{"initialPaddingFrames":4294967296}"#,
+        ] {
+            assert_eq!(initial_padding_frames(state, 512), 0, "{state}");
+        }
+        let mut padding = ProviderOutputPadding::default();
+        let mut samples = vec![0.0, 0.0, 0.25, -0.25];
+        padding.trim(&mut samples, 2);
+        assert_eq!(samples, vec![0.0, 0.0, 0.25, -0.25]);
+    }
 
     #[test]
     fn state_latency_is_optional_nonnegative_integer() {

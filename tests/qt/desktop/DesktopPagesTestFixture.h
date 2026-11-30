@@ -542,6 +542,10 @@ public:
 class ApiClientTestAccess
 {
 public:
+    static int pendingCount(const ApiClient &api)
+    {
+        return api.m_pending.size();
+    }
     static void expireMessageCooldown(ApiClient &api)
     {
         api.m_messageSendDeadline = QDeadlineTimer();
@@ -586,6 +590,14 @@ namespace
 {
 [[maybe_unused]] QQuickItem *visual(QQuickItem *root, const QString &name)
 {
+    // ListView may retain a removed delegate until a later scene polish. Its
+    // old object names must not shadow the active replacement after restore.
+    if ((root->objectName().startsWith("sidebarShortcut-") &&
+         root->property("entryIndex").toInt() < 0) ||
+        (root->objectName().startsWith("sidebarEditorItem-") &&
+         root->property("index").toInt() < 0) ||
+        root->property("pooled").toBool())
+        return nullptr;
     if (root->objectName() == name)
         return root;
     for (auto *child : root->childItems())

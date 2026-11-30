@@ -25,7 +25,7 @@ ItemDelegate {
     property bool playbackBusy: false
     signal playRequested(double cloudId)
     height: 40 + 2 * collapseProgress
-    padding: 14 - 9 * collapseProgress
+    padding: Theme.sidebarRowPadding + (5 - Theme.sidebarRowPadding) * collapseProgress
     topPadding: 6 - collapseProgress
     bottomPadding: 6 - collapseProgress
     hoverEnabled: true
@@ -36,7 +36,7 @@ ItemDelegate {
         color: row.selected ? Theme.selected : row.hovered || row.visualFocus ? Theme.rowHover : "transparent"
     }
     contentItem: RowLayout {
-        spacing: 12 * (1 - row.collapseProgress)
+        spacing: Theme.sidebarLeadingGap * (1 - row.collapseProgress)
         EchoCover {
             id: playlistCover
             objectName: "sidebarPlaylistCover"

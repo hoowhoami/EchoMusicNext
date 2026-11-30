@@ -17,11 +17,11 @@ EchoDialog {
     maximumHeight: 760
     windowHeightMargin: 120
     flushBody: true
-    // Plugin settings provide their own dialog blur and opacity.
-    background: EchoFloatingSurface {
+    // Keep the settings recipe while following the shared floating palette
+    // and the user's floating-frost preference.
+    background: EchoPopupSurface {
         radius: Theme.popoverRadius
-        color: Theme.withAlpha(Theme.elevated, Theme.dark ? 0.98 : 0.96)
-        frostedEnabled: true
+        color: Theme.withAlpha(Theme.floating.elevated, Theme.dark ? 0.98 : 0.96)
         blurSigma: 18
         backdropFillOpacity: 1
         border.width: 0

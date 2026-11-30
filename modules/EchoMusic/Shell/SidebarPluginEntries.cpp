@@ -55,6 +55,12 @@ bool SidebarLayoutModel::activate(const QString &key)
 }
 void SidebarLayoutModel::toggleCollapsed(const QString &key)
 {
+    if (key == "shortcuts") {
+        if (!m_collapsedGroups.removeOne(key))
+            m_collapsedGroups.append(key);
+        save();
+        return;
+    }
     for (const auto &s : sections())
         if (s.toMap().value("key") == key && s.toMap().value("collapsible", true).toBool()) {
             if (!m_collapsedGroups.removeOne(key))
@@ -72,6 +78,7 @@ QVariantMap SidebarLayoutModel::describePlugin(const PluginEntry &entry) const
             {"hidden",
              m_hidden.contains(entry.key) || !entry.owner || (entry.visible && !entry.visible())},
             {"enabled", entryEnabled(entry.key)},
+            {"providerVisible", entry.owner && (!entry.visible || entry.visible())},
             {"plugin", true},
             {"section", entry.values.value("section", "plugins")},
             {"order", entry.values.value("order", 0)},

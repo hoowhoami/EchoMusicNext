@@ -14,6 +14,7 @@ class PlaybackService;
 class ApiClient;
 class UserPlaylistModel;
 class RouteController;
+class SidebarViewModel;
 /// Application-owned menu layout. The finite built-in catalog is separate from
 /// the virtual playlist model; visibility/order survives restart, never changes
 /// API identities or creates a second writable QML preference store.
@@ -28,8 +29,14 @@ class SidebarLayoutModel final : public QAbstractListModel
                    setLibraryController NOTIFY changed)
     Q_PROPERTY(bool playlistAreaVisible READ playlistAreaVisible NOTIFY changed)
     Q_PROPERTY(bool menuVisible READ menuVisible NOTIFY changed)
+    Q_PROPERTY(QStringList collapsedGroups READ collapsedGroups NOTIFY changed)
+    Q_PROPERTY(bool railMode READ railMode WRITE setRailMode NOTIFY railModeChanged)
     Q_PROPERTY(QVariantList sections READ sections NOTIFY changed)
+    Q_PROPERTY(QVariantList groups READ groups NOTIFY changed)
+    Q_PROPERTY(QAbstractItemModel *sidebarModel READ sidebarModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel *sectionModel READ sectionModel CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *groupLayoutModel READ groupLayoutModel CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *defaultPlaylistModel READ defaultPlaylistModel CONSTANT)
     Q_PROPERTY(QVariantList shortcuts READ shortcuts NOTIFY changed)
     Q_PROPERTY(QAbstractItemModel *shortcutModel READ shortcutModel CONSTANT)
     Q_PROPERTY(QAbstractItemModel *navigationModel READ navigationModel CONSTANT)
@@ -74,9 +81,19 @@ public:
     bool playlistAreaVisible() const;
     bool menuVisible() const;
     QVariantList sections() const;
+    QVariantList groups() const;
+    QAbstractItemModel *sidebarModel() const;
+    Q_INVOKABLE QVariant sidebarAnchor(int row) const;
+    Q_INVOKABLE int sidebarAnchorRow(const QVariant &anchor) const;
+    Q_INVOKABLE QAbstractItemModel *groupItems(const QString &key, bool hidden = false);
+    Q_INVOKABLE void moveGroupBefore(const QString &key, const QString &before, bool after = false);
+    Q_INVOKABLE void restoreGroups();
+    Q_INVOKABLE void restoreGroup(const QString &key);
     // Stable, read-only editor projection. Visibility updates must not reset
     // the popup's virtual view or destroy the button handling the click.
     QAbstractItemModel *sectionModel();
+    QAbstractItemModel *groupLayoutModel();
+    QAbstractItemModel *defaultPlaylistModel();
     QVariantList shortcuts() const;
     QAbstractItemModel *shortcutModel() const
     {
@@ -104,7 +121,18 @@ public:
     Q_INVOKABLE bool entryEnabled(const QString &key) const;
     Q_INVOKABLE bool activate(const QString &key);
     Q_INVOKABLE void toggleCollapsed(const QString &section);
-    /// Restored first card, including preference-key to application-route mapping.
+    Q_INVOKABLE bool groupCollapsed(const QString &section) const;
+    QStringList collapsedGroups() const
+    {
+        return m_collapsedGroups;
+    }
+    // Transient presentation: rail entries stay reachable without saving over group folds.
+    bool railMode() const
+    {
+        return m_railMode;
+    }
+    void setRailMode(bool enabled);
+    /// Restored first entry, including preference-key to application-route mapping.
     QString homeRoute() const;
     /// Transient reorder belongs to this model. Only a successful drag commits
     /// preferences; cancellation restores the original order without disk writes.
@@ -121,6 +149,7 @@ public:
     Q_INVOKABLE void restoreShortcuts();
 signals:
     void changed();
+    void railModeChanged();
 
 private:
     struct Entry
@@ -150,6 +179,7 @@ private:
     QString m_historyError;
     EchoMusic::SettingsStore &m_preferences;
     QPointer<LibraryController> m_library;
+    QVariantList m_defaultPlaylistEntries;
     void applyPlaylistVisibility();
     QAbstractItemModel *m_shortcuts = nullptr;
     QAbstractItemModel *m_sections = nullptr, *m_menuItems = nullptr, *m_playlistItems = nullptr;
@@ -161,6 +191,10 @@ private:
     QStringList m_pluginOrder, m_collapsedGroups;
     QAbstractItemModel *m_navigation = nullptr;
     quint64 m_pluginGeneration = 0;
-    bool m_pluginRefreshPending = false;
+    bool m_pluginRefreshPending = false, m_railMode = false;
+    SidebarViewModel *m_sidebarView = nullptr;
+    QAbstractItemModel *m_groupLayout = nullptr;
+    QStringList m_groupOrder;
+    QHash<QString, QAbstractItemModel *> m_visibleGroupItems, m_hiddenGroupItems;
 };
 } // namespace EchoMusic

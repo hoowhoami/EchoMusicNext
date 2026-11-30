@@ -450,7 +450,7 @@ void DesktopPagesTest::productionAccountSurfacesAndAnchors()
         QTRY_VERIFY(switcher.isNull());
     }
     QPointer<QObject> picker;
-    QVERIFY(!session.root->findChild<QObject *>("sidebarShortcutPopup"));
+    QVERIFY(!session.root->findChild<QObject *>("sidebarLayoutPopup"));
     const auto captures = qEnvironmentVariable("ECHO_ACCOUNT_SURFACES_CAPTURE_DIR");
     for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
         session.theme.setMode(mode);
@@ -458,7 +458,8 @@ void DesktopPagesTest::productionAccountSurfacesAndAnchors()
             if (session.shell.sidebarCollapsed() != collapsed)
                 session.shell.toggleSidebar();
             QTest::qWait(300); // Source sidebar width animation stays enabled.
-            picker = session.openOwnedPopup("sidebarShortcutPopupOwner");
+            picker = session.openOwnedPopup("sidebarLayoutPopupOwner",
+                                            {{"initialSection", "shortcuts"}});
             QVERIFY(picker);
             QTRY_VERIFY(picker->property("opened").toBool());
             const auto edge = picker->property("anchorRect").toRectF().right();
@@ -853,23 +854,26 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     const auto item = [&](const QString &name) {
         return visual(session.window->contentItem(), name);
     };
-    QVERIFY(!session.root->findChild<QObject *>("sidebarShortcutPopup"));
-    auto popup = session.openOwnedPopup("sidebarShortcutPopupOwner");
+    QVERIFY(!session.root->findChild<QObject *>("sidebarLayoutPopup"));
+    auto popup =
+        session.openOwnedPopup("sidebarLayoutPopupOwner", {{"initialSection", "shortcuts"}});
     QVERIFY(popup);
-    const auto pins = layout->shortcuts();
-    QVERIFY(session.clickItem("shortcutCandidate-explore"));
-    QTRY_COMPARE(session.router.current()->name(), QString("explore"));
-    QCOMPARE(layout->shortcuts(), pins);
-    QTRY_VERIFY(popup.isNull());
-    popup = session.openOwnedPopup("sidebarShortcutPopupOwner");
-    QVERIFY(popup);
-    QVERIFY(session.clickItem("shortcutCandidateToggle-explore"));
+    const auto route = session.router.current()->name();
+    QVERIFY(session.clickItem("sidebarVisibility-explore"));
     QCOMPARE(layout->shortcuts().size(), 1);
-    QCOMPARE(session.router.current()->name(), QString("explore"));
-    // The final card remains navigable while only its remove action is disabled.
-    QVERIFY(item("shortcutCandidate-home")->isEnabled());
-    QVERIFY(!item("shortcutCandidateToggle-home")->isEnabled());
+    QCOMPARE(session.router.current()->name(), route);
+    QVERIFY(popup && popup->property("opened").toBool());
+    QVERIFY(!item("sidebarVisibility-home")->isEnabled());
+    QVERIFY(!item("shortcutCandidateToggle-home"));
+    QVERIFY(session.clickItem("shortcutCandidate-explore"));
+    QCOMPARE(layout->shortcuts().size(), 1);
+    QTRY_COMPARE(session.router.current()->name(), QString("explore"));
+    QTRY_VERIFY(popup.isNull());
+    QVERIFY(session.router.navigate(route));
+    popup = session.openOwnedPopup("sidebarLayoutPopupOwner", {{"initialSection", "shortcuts"}});
+    QVERIFY(popup);
     QVERIFY(session.clickItem("shortcutCandidateToggle-explore"));
+    QCOMPARE(session.router.current()->name(), route);
     QCOMPARE(layout->shortcuts().size(), 2);
     PlaybackTrack track;
     track.id = "701";
@@ -895,10 +899,22 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     QTRY_VERIFY(item("shortcutCandidate-playlist-detail:display-playlist-2"));
     QVERIFY(!item("shortcutPlaylistsEmpty")->isVisible());
     QVERIFY(session.clickItem("shortcutCandidate-playlist-detail:display-playlist-2"));
+    QCOMPARE(layout->shortcuts().size(), 2);
     QTRY_COMPARE(session.router.current()->resourceId(), QString("display-playlist-2"));
     QTRY_VERIFY(popup.isNull());
+    QVERIFY(session.router.navigate(route));
+    popup = session.openOwnedPopup("sidebarLayoutPopupOwner", {{"initialSection", "shortcuts"}});
+    QVERIFY(popup);
+    QVERIFY(session.clickItem("shortcutCandidateToggle-playlist-detail:display-playlist-2"));
+    QTRY_COMPARE(layout->shortcuts().size(), 3);
+    QCOMPARE(session.router.current()->name(), route);
+    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+    QTRY_VERIFY(popup.isNull());
+    QVERIFY(session.clickItem("sidebarShortcut-playlist-detail:display-playlist-2"));
+    QTRY_COMPARE(session.router.current()->resourceId(), QString("display-playlist-2"));
+    layout->toggleShortcut("playlist-detail:display-playlist-2");
     QVERIFY(session.router.navigate("explore"));
-    popup = session.openOwnedPopup("sidebarShortcutPopupOwner");
+    popup = session.openOwnedPopup("sidebarLayoutPopupOwner", {{"initialSection", "shortcuts"}});
     QVERIFY(popup);
     QJsonArray history;
     for (int i = 1; i <= 9; ++i) {
@@ -940,18 +956,20 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     QVERIFY(session.clickItem("shortcutCandidateToggle-artist-detail:1"));
     QCOMPARE(layout->shortcuts().size(), 3);
     QCOMPARE(session.router.current()->name(), QString("explore"));
-    QVERIFY(session.clickItem("shortcutCandidate-artist-detail:1"));
+    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+    QTRY_VERIFY(popup.isNull());
+    QVERIFY(session.clickItem("sidebarShortcut-artist-detail:1"));
     QTRY_COMPARE(session.router.current()->resourceId(), QString("1"));
     QCOMPARE(session.router.current()->name(), QString("artist-detail"));
     QTRY_VERIFY(popup.isNull());
-    popup = session.openOwnedPopup("sidebarShortcutPopupOwner");
+    popup = session.openOwnedPopup("sidebarLayoutPopupOwner", {{"initialSection", "shortcuts"}});
     QVERIFY(popup);
     playback.historyLoaded(history);
     QVERIFY(session.clickItem("shortcutCandidateToggle-playlist-detail:902"));
     QCOMPARE(layout->shortcuts().size(), 4);
     // Reopen and render real production content in each appearance/scale combination.
-    QTRY_VERIFY(item("shortcutCandidate-playlist-detail:902"));
-    QVERIFY(session.revealItem(item("shortcutCandidate-playlist-detail:902")));
+    QTRY_VERIFY(item("sidebarEditorItem-playlist-detail:902"));
+    QVERIFY(session.revealItem(item("sidebarEditorItem-playlist-detail:902")));
     QVERIFY(session.settleScene());
     const auto output = qEnvironmentVariable("ECHO_SHORTCUT_CAPTURE_DIR");
     if (!output.isEmpty()) {
@@ -960,7 +978,32 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
             output +
             QString("/shortcuts-%1-%2.png").arg(dark ? "dark" : "light", scaled ? "125" : "100")));
     }
-    QVERIFY(session.clickItem("shortcutCandidate-playlist-detail:902"));
+    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+    QTRY_VERIFY(popup.isNull());
+    auto *homeEntry = item("sidebarShortcut-home");
+    QVERIFY(homeEntry);
+    auto *homeGlyph = visual(homeEntry, "sidebarShortcutIcon");
+    auto *homeLabel = visual(homeEntry, "sidebarShortcutLabel");
+    QVERIFY(homeGlyph && homeLabel);
+    for (const auto &key : {QString("artist-detail:1"), QString("playlist-detail:902")}) {
+        auto *resourceEntry = item("sidebarShortcut-" + key);
+        QVERIFY(resourceEntry);
+        auto *cover = visual(resourceEntry, "sidebarShortcutResourceCover");
+        auto *label = visual(resourceEntry, "sidebarShortcutLabel");
+        QVERIFY(cover && label);
+        QCOMPARE(cover->size(), homeGlyph->size());
+        QCOMPARE(cover->width(), cover->height());
+        // Native leading-slot rounding may differ by half a logical pixel.
+        const auto centerDelta =
+            cover->mapToItem(resourceEntry, cover->boundingRect().center()).y() -
+            homeGlyph->mapToItem(homeEntry, homeGlyph->boundingRect().center()).y();
+        QVERIFY(qAbs(centerDelta) * session.shell.uiScale() * session.window->devicePixelRatio() <=
+                1.);
+        QCOMPARE(cover->mapToScene(cover->boundingRect().center()).x(),
+                 homeGlyph->mapToScene(homeGlyph->boundingRect().center()).x());
+        QCOMPARE(label->mapToScene(QPointF()).x(), homeLabel->mapToScene(QPointF()).x());
+    }
+    QVERIFY(session.clickItem("sidebarShortcut-playlist-detail:902"));
     QTRY_COMPARE(session.router.current()->resourceId(), QString("902"));
     QCOMPARE(session.router.current()->name(), QString("playlist-detail"));
     QTRY_VERIFY(popup.isNull());

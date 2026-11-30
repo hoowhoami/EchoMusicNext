@@ -11,6 +11,10 @@ private:
     QFont m_initialFont;
     bool m_initialSystemProxy = false;
 private slots:
+    void sidebarGroupStatePersistsAndRailDoesNotHideEntries();
+    void sidebarGroupsOwnOrderAndPluginEditors();
+    void designLayoutAndSurfaces_data();
+    void designLayoutAndSurfaces();
     void mainWindowUnloadRestoresProductionUi_data();
     void mainWindowUnloadRestoresProductionUi();
     void mainWindowBackgroundKeepsPluginPlaybackAndFloating();

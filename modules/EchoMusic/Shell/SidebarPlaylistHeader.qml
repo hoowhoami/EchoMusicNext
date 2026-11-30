@@ -24,8 +24,13 @@ Item {
         implicitHeight: 24
         padding: 6
     }
+    component PlaylistCategory: EchoActionButton {
+        padding: 0
+        horizontalPadding: 0
+        background: null
+    }
     RowLayout {
-        width: 188
+        width: parent.width
         height: 24
         anchors.verticalCenter: parent.verticalCenter
         visible: header.collapseProgress < 1
@@ -37,13 +42,12 @@ Item {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             spacing: 4
-            EchoActionButton {
+            PlaylistCategory {
                 id: created
                 objectName: "sidebarCreatedTab"
-                padding: 0
-                text: qsTr("自建歌单")
+                text: qsTr("自建")
+                Accessible.name: qsTr("自建歌单")
                 onClicked: header.service.tab = 0
-                background: null
                 contentItem: Text {
                     text: created.text
                     color: header.service.tab === 0 ? Theme.accentText : created.hovered ? Theme.text : Theme.secondaryText
@@ -56,13 +60,12 @@ Item {
                 Layout.preferredHeight: 12
                 color: Theme.withAlpha(Theme.text, Theme.dark ? 0.36 : 0.22)
             }
-            EchoActionButton {
+            PlaylistCategory {
                 id: collected
                 objectName: "sidebarCollectedTab"
-                padding: 0
-                text: qsTr("收藏歌单")
+                text: qsTr("收藏")
+                Accessible.name: qsTr("收藏歌单")
                 onClicked: header.service.tab = 1
-                background: null
                 contentItem: Text {
                     text: collected.text
                     color: header.service.tab === 1 ? Theme.accentText : collected.hovered ? Theme.text : Theme.secondaryText

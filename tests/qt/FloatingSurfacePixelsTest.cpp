@@ -129,6 +129,7 @@ void FloatingSurfacePixelsTest::frostReplacesSharpBackdrop()
     EchoMusic::SettingsStore settings(directory.filePath("settings.ini"));
     EchoMusic::ThemeStore theme(settings);
     theme.setMode(dark ? EchoMusic::ThemeStore::Dark : EchoMusic::ThemeStore::Light);
+    theme.setFloatingFrosted(true);
     SurfaceTarget scene;
     QVERIFY(scene.create(ratio));
     scene.window.setColor(theme.shell());
@@ -161,7 +162,7 @@ Item {
         id: surface
         x: 70; y: 50; width: 330; height: 260
         color: host.dark ? "#303030" : "#eeeeee"; radius: 10; border.width: 0
-        frostedEnabled: true; shadowEnabled: false; dialogShadow: host.modal
+        shadowEnabled: false; dialogShadow: host.modal
     }
 })",
                       QUrl());
@@ -221,6 +222,25 @@ Item {
         QCoreApplication::processEvents();
         scene.read();
     }
+    QCOMPARE(scene.read(), image);
+    // Preference changes must retire the entire effect graph while the same
+    // surface remains visible, and recreate it without a new popup instance.
+    theme.setFloatingFrosted(false);
+    for (int frame = 0; frame < 6; ++frame) {
+        QCoreApplication::processEvents();
+        scene.read();
+    }
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    QVERIFY(!surface->property("frosted").toBool());
+    QVERIFY(!surface->property("hasBackdrop").toBool());
+    QVERIFY(surface->findChildren<EchoMusic::EchoBackdropSampler *>().isEmpty());
+    QVERIFY(scene.read() != image);
+    theme.setFloatingFrosted(true);
+    for (int frame = 0; frame < 6; ++frame) {
+        QCoreApplication::processEvents();
+        scene.read();
+    }
+    QVERIFY(surface->property("hasBackdrop").toBool());
     QCOMPARE(scene.read(), image);
     surface->setVisible(false);
     QCoreApplication::processEvents();

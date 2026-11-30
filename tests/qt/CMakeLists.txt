@@ -780,7 +780,8 @@ qt_add_executable(echo-desktop-pages-test DesktopPagesTest.cpp)
 target_include_directories(echo-desktop-pages-test PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 target_sources(
     echo-desktop-pages-test
-    PRIVATE desktop/DesktopPagesTest.h
+    PRIVATE desktop/DesktopPagesDesign.cpp
+            desktop/DesktopPagesTest.h
             desktop/DesktopPagesTestFixture.h
             desktop/DesktopPagesSettings1.cpp
             desktop/DesktopPagesSettings2.cpp
@@ -834,6 +835,8 @@ echo_copy_rust_runtime(echo-network-consumers-test)
 target_link_libraries(
     echo-desktop-pages-test
     PRIVATE echo_playback
+            echo_discovery
+            echo_discoveryplugin
             echo_artists
             echo_artistsplugin
             echo_albums
@@ -1369,6 +1372,7 @@ add_test(
         echo-plugin-runtime-test settingsContributionRetiresWithScope
         statisticsUseSampledWireAndRejectInvalidNumbers spectrumCapabilityAndOwnerLifetime
         spectrumTypedFrames builtAuthorPackageCommands builtAuthorPackageSpectrumEntry
+        builtAuthorPackageSettingsPaletteAndMaterial
 )
 
 add_test(

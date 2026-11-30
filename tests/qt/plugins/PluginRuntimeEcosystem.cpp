@@ -157,16 +157,65 @@ ApplicationWindow {
         QVERIFY(entry);
         host.sidebar.toggleShortcut(entry->key());
     }
+    menuWindow.reset();
+    QString groupKey;
+    for (const auto &value : host.sidebar.groups())
+        for (const auto &item : value.toMap().value("items").toList())
+            if (item.toMap().value("key").toString() == first)
+                groupKey = value.toMap().value("key").toString();
+    QVERIFY(!groupKey.isEmpty());
     auto window = ecosystemWindow(host, R"(import QtQuick
 import QtQuick.Controls.Basic
+import EchoMusic.Controls
 import EchoMusic.Shell
-ApplicationWindow {id:win;required property SidebarLayoutModel layout;required property RouteController router; width:300;height:500;visible:true; Column {width:parent.width;SidebarShortcuts {collapsed:false;layout:win.layout;router:win.router;width:parent.width}SidebarNavigation {collapsed:false;layout:win.layout;router:win.router;width:parent.width}}})",
+ApplicationWindow {
+ id:win; required property SidebarLayoutModel layout; required property RouteController router
+ required property string groupKey
+ width:1000;height:700;visible:true
+ SidebarList { id:rail; collapsed:false;layout:win.layout;router:win.router;width:230;height:parent.height }
+ EchoPopupLoader { id:owner;hostItem:win.contentItem
+  sourceComponent:Component { SidebarLayoutPopup { initialSection:win.groupKey;layout:win.layout;router:win.router;anchorItem:rail } }
+ }
+ Component.onCompleted:Qt.callLater(owner.open)
+})",
                                   {{"layout", QVariant::fromValue(&host.sidebar)},
-                                   {"router", QVariant::fromValue(&host.router)}});
+                                   {"router", QVariant::fromValue(&host.router)},
+                                   {"groupKey", groupKey}});
     QVERIFY(window);
+    auto *win = qobject_cast<QQuickWindow *>(window.get());
+    QVERIFY(win);
+    const auto visual = [&](const QString &name) {
+        return ecosystemVisual(win->contentItem(), name);
+    };
+    QPointer<QObject> editor;
+    QTRY_VERIFY((editor = window->findChild<QObject *>("sidebarLayoutPopup")));
+    QTRY_VERIFY(editor->property("opened").toBool());
+    QTRY_VERIFY(visual("sidebarEditorItems-" + groupKey));
+    QTRY_VERIFY(visual("sidebarAvailableItems-" + groupKey));
+    QQuickItem *add = nullptr;
+    QTRY_VERIFY((add = visual("sidebarVisibility-" + first)));
+    QVERIFY(QMetaObject::invokeMethod(add, "clicked"));
+    QTRY_COMPARE(host.sidebar.groupItems(groupKey)->rowCount(), 2);
+    QQuickItem *selectedRow = nullptr;
+    QTRY_VERIFY((selectedRow = ecosystemVisual(visual("sidebarEditorItems-" + groupKey),
+                                               "sidebarEditorItem-" + first)));
+    QVERIFY(Test::prepareNativeInput(win));
+    auto *content = ecosystemVisual(selectedRow, "sidebarEditorEntryContent");
+    QVERIFY(content);
+    win->requestActivate();
+    content->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(content->hasActiveFocus());
+    QTest::keyClick(win, Qt::Key_Up, Qt::AltModifier);
+    QTRY_COMPARE(host.sidebar.groupItems(groupKey)
+                     ->data(host.sidebar.groupItems(groupKey)->index(0, 0), Qt::UserRole + 1)
+                     .toMap()
+                     .value("key")
+                     .toString(),
+                 first);
     host.runtime.setEnabled(host.runtime.installationForId("ecosystem"), false);
     QTRY_VERIFY(menus->entries(context).isEmpty());
     QTRY_VERIFY(!host.sidebar.isPlugin(first));
+    QTRY_VERIFY(editor.isNull());
     QVERIFY(!host.sidebar.activate(card));
 }
 void PluginRuntimeTest::ecosystemShortcutsToastAndScroll()

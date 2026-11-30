@@ -141,6 +141,7 @@ qt_add_qml_module(
     EchoScrollLoadMore.qml
     EchoControlSize.qml
     EchoActionButton.qml
+    EchoNavigationButton.qml
     EchoButton.qml
     EchoSendButton.qml
     EchoInputBackground.qml
@@ -311,6 +312,7 @@ qt_add_resources(
     icons/palette.svg
     icons/pause.svg
     icons/pencil.svg
+    icons/edit.svg
     icons/photo.svg
     icons/picture-in-picture.svg
     icons/pin.svg

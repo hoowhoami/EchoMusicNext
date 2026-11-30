@@ -1052,8 +1052,9 @@ void DesktopPagesTest::productionSidebarOrderEditor()
     session.window->resize(1150, 800);
     QVERIFY(Test::prepareNativeInput(session.window));
     QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900001)));
-    auto *button = visual(session.window->contentItem(), "sidebarPlaylistOrder");
-    QVERIFY(button && button->isEnabled());
+    QQuickItem *button = nullptr;
+    QTRY_VERIFY((button = visual(session.window->contentItem(), "sidebarPlaylistOrder")));
+    QTRY_VERIFY(button->isEnabled());
     QTest::mouseClick(
         session.window, Qt::LeftButton, Qt::NoModifier,
         button->mapToScene(QPointF(button->width() / 2, button->height() / 2)).toPoint());
@@ -1465,89 +1466,45 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
         QVERIFY(!item(QString("sidebarMenu-") + key));
     for (const auto &key : {"favorites", "cloud", "history"})
         QVERIFY(item(QString("sidebarMenu-") + key));
-    auto *cards = item("sidebarShortcuts");
-    auto *menu = item("sidebarMusicMenu");
     auto *header = item("sidebarPlaylistHeader");
-    QVERIFY(cards && menu && header);
-    QTRY_COMPARE(
-        menu->mapToScene(QPointF()).y() - cards->mapToScene(QPointF(0, cards->height())).y(), 24.0);
-    QTRY_COMPARE(
-        header->mapToScene(QPointF()).y() - menu->mapToScene(QPointF(0, menu->height())).y(), 18.0);
-    QCOMPARE(item("sidebarShortcutAdd")->height(), 28.0);
+    auto *homeRow = item("sidebarShortcut-home");
+    auto *myRow = item("sidebarMenu-favorites");
+    QVERIFY(header && homeRow && myRow);
+    QCOMPARE(visual(item("sidebarGroup-shortcuts"), "sidebarGroupLabel")->mapToScene({}).x(),
+             visual(homeRow, "sidebarShortcutLabel")->mapToScene({}).x());
+    QCOMPARE(visual(item("sidebarGroup-library"), "sidebarGroupLabel")->mapToScene({}).x(),
+             visual(myRow, "sidebarMenuLabel")->mapToScene({}).x());
+    QVERIFY(!item("sidebarShortcutAdd"));
     const auto verifyPlaylistInset = [&item](bool collapsed) {
         auto *row = item("sidebarPlaylistRow");
         auto *cover = item("sidebarPlaylistCover");
         if (!row || !cover || !row->parentItem())
             return false;
-        const auto width = row->parentItem()->width();
-        const auto expectedX = collapsed ? (width - 42) / 2 : 18;
+        const auto width = item("sidebarPlaylistScroll")->width();
+        const auto expectedX = collapsed ? (width - 42) / 2 : 24;
         if (!collapsed) {
             auto *tab = item("sidebarCreatedTab");
             auto *text = tab ? tab->property("contentItem").value<QQuickItem *>() : nullptr;
             if (!text ||
-                qAbs(cover->mapToScene(QPointF()).x() - text->mapToScene(QPointF()).x()) > .01)
+                qAbs(text->mapToScene(QPointF()).x() - cover->mapToScene(QPointF()).x()) > .01)
                 return false;
         }
-        return qAbs(row->x() - expectedX) < 0.01 &&
-               qAbs(cover->mapToItem(row, QPointF()).x() - (collapsed ? 5 : 14)) < 0.01 &&
-               qAbs(row->width() - (collapsed ? 42 : width - 34)) < 0.01;
+        return qAbs(row->mapToItem(item("sidebarPlaylistScroll"), QPointF()).x() - expectedX) <
+                   0.01 &&
+               qAbs(cover->mapToItem(row, QPointF()).x() - (collapsed ? 5 : 9)) < 0.01 &&
+               qAbs(row->width() - (collapsed ? 42 : width - 40)) < 0.01;
     };
+    QVERIFY(session.settleScene());
+    QVERIFY(capture("sidebar-align-before"));
     QTRY_VERIFY(verifyPlaylistInset(false));
     QVERIFY(capture("sidebar-light"));
     session.theme.setMode(ThemeStore::Dark);
     QVERIFY(capture("sidebar-dark"));
-    // Real pointer drag on the card body, without entering an editor.
-    auto *home = item("sidebarShortcut-home");
-    auto *explore = item("sidebarShortcut-explore");
-    QVERIFY(home && explore);
-    // Initial responsive sidebar width/Flow polish must finish before a
-    // real pointer gesture. Captures used to incidentally supply this wait.
-    QTRY_COMPARE(home->width(), 93.);
-    QTRY_COMPARE(explore->x(), 101.);
-
-    QPointer<QQuickItem> keptHome(home);
-    QPointer<QQuickItem> keptExplore(explore);
-    const auto headerStartY = cards->mapToScene(QPointF()).y();
-    const auto start = center(home);
-    const auto end =
-        explore->mapToScene(QPointF(explore->width() * 0.8, explore->height() / 2)).toPoint();
-    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, start);
-    QTest::mouseMove(session.window, start + QPoint(10, 0), 20);
-    QTest::mouseMove(session.window, end, 40);
-    auto *cardGhost = visual(cards, "home");
-    QVERIFY(cardGhost);
-    QVERIFY(cardGhost->isVisible());
-    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, end);
-    QTRY_COMPARE(layout->shortcuts()[0].toMap()["key"].toString(), QString("explore"));
-    QCOMPARE(session.router.current()->name(), QString("profile"));
-    QVERIFY(keptHome && keptExplore);
-    QCOMPARE(item("sidebarShortcut-home"), keptHome.data());
-    QCOMPARE(item("sidebarShortcut-explore"), keptExplore.data());
-    home = item("sidebarShortcut-home");
-    QVERIFY(Test::prepareNativeInput(session.window));
-    Test::moveNativePointer(session.window, QPoint(700, 50));
-    Test::moveNativePointer(session.window, center(home));
-    auto *removeHome = item("sidebarShortcutRemove-home");
-    QVERIFY(removeHome);
-    // Cursor changes/captures can reconcile Cocoa hover with the real pointer.
-    // Wait for the actual hover fade instead of the always-visible hit item.
-    QTRY_VERIFY(removeHome->property("opacity").toReal() > .9);
-    QVERIFY(capture("sidebar-card-hover"));
-    Test::moveNativePointer(session.window, center(removeHome));
-    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, center(removeHome));
-    QTRY_COMPARE(layout->shortcuts().size(), 1);
-    QTRY_COMPARE(item("sidebarShortcutAdd")->height(), 46.0);
-    // Odd card counts used to allocate nearly all width to the add button.
-    QTRY_COMPARE(item("sidebarShortcut-explore")->width(), item("sidebarShortcutAdd")->width());
-    QCOMPARE(item("sidebarShortcut-explore")->width(), 93.0);
-    QTest::mouseMove(session.window, center(item("sidebarShortcut-explore")), 20);
-    QVERIFY(!item("sidebarShortcutRemove-explore")->isVisible());
-    layout->toggleShortcut("explore");
-    QCOMPARE(layout->shortcuts().size(), 1);
-    layout->restoreShortcuts();
-    QTRY_COMPARE(cards->mapToScene(QPointF()).y(), headerStartY);
+    QVERIFY(!item("sidebarShortcutRemove-home"));
+    QVERIFY(!item("sidebarShortcutPointer-home"));
+    QTRY_COMPARE(item("sidebarShortcut-home")->width(), 198.);
     auto *popupOwner = session.root->findChild<QObject *>("sidebarLayoutPopupOwner");
-    auto *popupTrigger = item("sidebarLayoutTrigger");
+    auto *popupTrigger = item("sidebarGroupEdit-library");
     QVERIFY(popupOwner && popupTrigger);
     const auto nativePopupCount = [popupOwner] {
         int count = 0;
@@ -1566,12 +1523,9 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QPointer<QObject> popupContent = popup->property("contentItem").value<QObject *>();
     QPointer<QObject> popupBackground = popup->property("background").value<QObject *>();
     QVERIFY(popupContent && popupBackground);
-    auto *section = item("sidebarEditorSection-library");
-    auto *groupEye = item("sidebarSectionVisibility-library");
-    auto *rowEye = item("sidebarVisibility-favorites");
-    QVERIFY(section && groupEye && rowEye);
-    QCOMPARE(groupEye->mapToScene(QPointF(groupEye->width(), 0)).x(),
-             rowEye->mapToScene(QPointF(rowEye->width(), 0)).x());
+    QVERIFY(item("sidebarEditorItems-library"));
+    QVERIFY(item("sidebarAvailableItems-library"));
+    QVERIFY(!item("sidebarEditorItem-home"));
     auto *menuReorder = item("sidebarMenuReorder-library");
     QVERIFY(menuReorder);
     QVERIFY(menuReorder->property("usable").toBool());
@@ -1598,44 +1552,33 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, dragEnd);
     QTRY_COMPARE(layout->data(layout->index(0), SidebarLayoutModel::Key).toString(),
                  QString("history"));
-    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
-                      center(item("sidebarVisibility-playlist:created:default")));
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(popup.isNull());
+    QTRY_VERIFY(popupContent.isNull());
+    QTRY_VERIFY(popupBackground.isNull());
+    QVERIFY(session.clickItem("sidebarGroupEdit-playlists"));
+    popup = popupOwner->property("item").value<QObject *>();
+    QTRY_VERIFY(popup && popup->property("opened").toBool());
+    QVERIFY(!item("sidebarMenuReorder-playlists"));
+    QVERIFY(session.clickItem("sidebarVisibility-playlist:created:default"));
     QTRY_COMPARE(session.accounts.library.playlists()->rowCount(), 999);
     QCOMPARE(session.accounts.playlists.rowCount(), 1000);
-    QVERIFY(item("sidebarEditorItem-playlist:created:default"));
+    QVERIFY(item("sidebarDefaultPlaylist-playlist:created:default"));
     QVERIFY(capture("sidebar-editor-hidden-default"));
-    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
-                      center(item("sidebarSectionVisibility-playlists")));
-    QTRY_VERIFY(!header->isVisible());
+    QVERIFY(session.clickItem("sidebarVisibility-playlists"));
+    QTRY_VERIFY(!layout->playlistAreaVisible());
     QCOMPARE(session.accounts.playlists.rowCount(), 1000);
     layout->restoreDefaults();
     session.theme.setMode(ThemeStore::Light);
     QVERIFY(capture("sidebar-editor-light"));
     QTest::keyClick(session.window, Qt::Key_Escape);
     QTRY_VERIFY(popup.isNull());
-    QTRY_VERIFY(popupContent.isNull());
-    QTRY_VERIFY(popupBackground.isNull());
-    QVERIFY(!popupOwner->property("item").value<QObject *>());
-    QVERIFY(!session.root->findChild<QObject *>("sidebarLayoutPopup"));
     QCOMPARE(nativePopupCount(), 0);
-    // Repeat the source-card gesture and popup anchoring in scaled coordinates.
+    // The group editor retains its anchoring in scaled coordinates.
     for (int i = 0; i < 5; ++i)
         session.shell.zoomIn();
     QCOMPARE(session.shell.uiScale(), 1.25);
     QTest::qWait(100);
-    home = item("sidebarShortcut-home");
-    explore = item("sidebarShortcut-explore");
-    const auto scaledStart = center(home);
-    const auto scaledEnd =
-        explore->mapToScene(QPointF(explore->width() * 0.8, explore->height() / 2)).toPoint();
-    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, scaledStart);
-    QTest::mouseMove(session.window, scaledStart + QPoint(12, 0), 20);
-    QTest::mouseMove(session.window, scaledEnd, 40);
-    // Native Cocoa updates Drag enter/leave during the next scene polish.
-    QTest::qWait(40);
-    QTest::mouseMove(session.window, scaledEnd + QPoint(1, 0), 20);
-    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, scaledEnd);
-    QTRY_COMPARE(layout->shortcuts()[0].toMap()["key"].toString(), QString("explore"));
     QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, center(popupTrigger));
     QTRY_VERIFY(popupOwner->property("item").value<QObject *>());
     popup = popupOwner->property("item").value<QObject *>();
@@ -1660,14 +1603,13 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     QTRY_COMPARE(item("sidebarPlaylistHeader")->height(), 30.0);
     QTRY_VERIFY(sidebarBar->isVisible());
     QTRY_COMPARE(sidebarBar->x() + sidebarBar->width(), scroll->width());
-    QTRY_COMPARE(item("sidebarShortcutAdd")->height(), 40.0);
-    QTRY_COMPARE(item("sidebarShortcutAdd")->width(), 44.0);
-    QCOMPARE(item("sidebarShortcut-home")->width(), 44.0);
-    QCOMPARE(item("sidebarShortcuts")->mapToScene(QPointF()).x(), 18.0);
+    QVERIFY(!item("sidebarShortcutAdd"));
+    QCOMPARE(item("sidebarShortcut-home")->width(), 38.0);
+    QCOMPARE(item("sidebarShortcut-home")->mapToScene(QPointF()).x(), 21.0);
     auto *railMenu = item("sidebarMenu-favorites");
     QVERIFY(railMenu);
     QTRY_COMPARE(railMenu->width(), 38.0);
-    QCOMPARE(railMenu->height(), 38.0);
+    QCOMPARE(railMenu->height(), 44.0);
     QCOMPARE(railMenu->mapToScene(QPointF()).x(), 21.0);
     QTRY_VERIFY(verifyPlaylistInset(true));
     auto *avatarButton = item("sidebarUserLink");

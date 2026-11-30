@@ -151,7 +151,7 @@ void DesktopPagesTest::sidebarLayoutPersistsAndKeepsGroupsAndOneShortcut()
     QAbstractItemModelTester cards(layout.shortcutModel(),
                                    QAbstractItemModelTester::FailureReportingMode::QtTest);
     QCOMPARE(layout.rowCount(), 3);
-    QCOMPARE(layout.shortcutCatalog().size(), 10);
+    QCOMPARE(layout.shortcutCatalog().size(), 11);
     bool hasArtistRecommendations = false;
     for (const auto &value : layout.shortcutCatalog()) {
         const auto entry = value.toMap();
@@ -163,7 +163,7 @@ void DesktopPagesTest::sidebarLayoutPersistsAndKeepsGroupsAndOneShortcut()
         }
     }
     QVERIFY(hasArtistRecommendations);
-    QCOMPARE(layout.sections()[0].toMap()["title"].toString(), QStringLiteral("音乐菜单"));
+    QCOMPARE(layout.sections()[0].toMap()["title"].toString(), QStringLiteral("我的"));
     QCOMPARE(layout.sections()[1].toMap()["title"].toString(), QStringLiteral("歌单"));
     QCOMPARE(layout.shortcuts().size(), 2);
     layout.toggleHidden("favorites");
@@ -260,156 +260,47 @@ void DesktopPagesTest::sidebarShortcutCollapseFrames()
     const auto item = [&session](const QString &name) {
         return visual(session.window->contentItem(), name);
     };
-    auto *cards = item("sidebarShortcuts");
-    auto *add = item("sidebarShortcutAdd");
-    auto *content = item("sidebarContent");
-    auto *menu = item("sidebarMusicMenu");
-    auto *playlistHeader = item("sidebarPlaylistHeader");
     auto *scroll = item("sidebarPlaylistScroll");
-    QVERIFY(cards && add && content && menu && playlistHeader && scroll);
-    QTRY_VERIFY(item("sidebarPlaylistRow"));
-    QTRY_COMPARE(cards->width(), 194.);
-    QTRY_COMPARE(content->opacity(), 1.);
-    QList<QPointer<QQuickItem>> retained;
-    for (const auto &entry : layout->shortcuts()) {
-        auto *card = item("sidebarShortcut-" + entry.toMap()["key"].toString());
-        QVERIFY(card);
-        retained.append(card);
-    }
-    const auto directory = qEnvironmentVariable("ECHO_SIDEBAR_REFLOW_CAPTURE_DIR");
-    const QString prefix = directory + '/' + QString::fromLatin1(QTest::currentDataTag());
-    QJsonArray samples;
-    QList<QPair<QString, QImage>> captures;
-    const auto saveSamples = qScopeGuard([&] {
-        if (directory.isEmpty())
-            return;
-        QDir().mkpath(directory);
-        QFile file(prefix + ".json");
-        if (file.open(QIODevice::WriteOnly))
-            file.write(QJsonDocument(samples).toJson());
-        // PNG encoding is deliberately outside the measured animation.
-        for (const auto &[path, frame] : std::as_const(captures))
-            frame.save(path);
-    });
-    // Warm the real rendering path before timing its changing geometry.
+    auto *content = item("sidebarContent");
+    QVERIFY(scroll && content);
+    QTRY_VERIFY(item("sidebarShortcut-home"));
+    QPointer<QQuickItem> home(item("sidebarShortcut-home"));
+    QPointer<QQuickItem> explore(item("sidebarShortcut-explore"));
+    QVERIFY(home && explore);
     QVERIFY(!session.window->grabWindow().isNull());
-    // Two ordinary transitions, then rapid reversal while both directions
-    // are in flight. Sample rendered frames, not only settled endpoints.
     for (int phase = 0; phase < 3; ++phase) {
-        QVERIFY(Test::prepareNativeInput(session.window));
         session.shell.toggleSidebar();
-        QCOMPARE(content->opacity(), 1.);
         QElapsedTimer elapsed;
         elapsed.start();
-        int reversals = 0, frameCount = 0;
-        bool intermediateWidth = false;
-        while (elapsed.elapsed() < 340 || frameCount < 4) {
+        int reversals = 0, intermediate = 0;
+        while (elapsed.elapsed() < 340) {
             if (phase == 2 && reversals < 2 && elapsed.elapsed() >= 64 * (reversals + 1)) {
                 session.shell.toggleSidebar();
                 ++reversals;
             }
-            session.window->update();
             QTest::qWait(10);
-            const auto frame = session.window->grabWindow();
-            QVERIFY(!frame.isNull());
+            QVERIFY(!session.window->grabWindow().isNull());
+            QVERIFY(home && explore);
+            QCOMPARE(home.data(), item("sidebarShortcut-home"));
+            QCOMPARE(explore.data(), item("sidebarShortcut-explore"));
             QCOMPARE(content->opacity(), 1.);
-            ++frameCount;
-            const bool collapsed = session.shell.sidebarCollapsed();
-            const qreal progress = cards->property("collapseProgress").toReal();
-            const qreal railProgress = cards->property("railProgress").toReal();
-            intermediateWidth |= cards->width() > 44 && cards->width() < 194;
-            QJsonArray positions;
-            QString failure;
-            for (int index = 0; index <= retained.size(); ++index) {
-                auto *card = index == retained.size() ? add : retained[index].data();
-                QVERIFY(card);
-                const bool fullAdd = card == add && cardCount % 2 == 0;
-                const qreal x = fullAdd ? 0 : (index % 2) * 101 * (1 - progress);
-                const qreal y = (index / 2) * 54 * (1 - railProgress) + index * 48 * railProgress;
-                positions.append(QJsonObject{{"name", card->objectName()},
-                                             {"x", card->x()},
-                                             {"y", card->y()},
-                                             {"targetX", x},
-                                             {"targetY", y}});
-                if (qAbs(card->x() - x) > .01 || qAbs(card->y() - y) > .01)
-                    failure = QString("%1 phase %2 at %3ms: (%4,%5), target (%6,%7), width %8")
-                                  .arg(card->objectName())
-                                  .arg(phase)
-                                  .arg(elapsed.elapsed())
-                                  .arg(card->x())
-                                  .arg(card->y())
-                                  .arg(x)
-                                  .arg(y)
-                                  .arg(cards->width());
-            }
-            qreal expandedMenuHeight = 0, collapsedMenuHeight = 0;
-            auto *navigation = layout->navigationModel();
-            for (int row = 0; row < navigation->rowCount(); ++row) {
-                const auto data =
-                    navigation->data(navigation->index(row, 0), Qt::UserRole + 1).toMap();
-                const bool heading = data.value("heading").toBool();
-                expandedMenuHeight += heading ? 32 : 39;
-                collapsedMenuHeight += heading ? 0 : 44;
-            }
-            expandedMenuHeight = qMin(expandedMenuHeight, 240.);
-            collapsedMenuHeight = qMin(collapsedMenuHeight, 240.);
-            const auto expectedMenuHeight =
-                expandedMenuHeight * (1 - progress) + collapsedMenuHeight * progress;
-            auto *menuEntry = item("sidebarMenu-favorites");
-            const auto entryY = menuEntry ? menuEntry->mapToItem(menu, QPointF()).y() : -999.;
-            samples.append(
-                QJsonObject{{"menuContentY", menu->property("contentY").toReal()},
-                            {"menuEntryY", entryY},
-                            {"menuHeight", menu->height()},
-                            {"expectedMenuHeight", expectedMenuHeight},
-                            {"playlistHeaderY", playlistHeader->mapToScene(QPointF()).y()},
-                            {"contentY", scroll->property("contentY").toReal()},
-                            {"phase", phase},
-                            {"elapsed", elapsed.elapsed()},
-                            {"collapsed", collapsed},
-                            {"width", cards->width()},
-                            {"contentOpacity", content->opacity()},
-                            {"positions", positions}});
-            if (!directory.isEmpty() && frameCount <= 12 &&
-                (frameCount % 2 == 0 || !failure.isEmpty())) {
-                const auto origin = content->mapToScene(QPointF());
-                const auto dpr = session.window->devicePixelRatio();
-                const QRect crop(qRound(origin.x() * dpr), qRound(origin.y() * dpr),
-                                 qRound(220 * scale * dpr), qRound(720 * scale * dpr));
-                captures.append({prefix + QString("-%1-%2.png").arg(phase).arg(frameCount),
-                                 frame.copy(crop.intersected(frame.rect()))});
-            }
-            QVERIFY2(failure.isEmpty(), qPrintable(failure));
-            QVERIFY2(menuEntry && entryY >= -.01 && entryY < menu->height(),
-                     qPrintable(QString("menu entry y=%1 contentY=%2 originY=%3 phase=%4 t=%5")
-                                    .arg(entryY)
-                                    .arg(menu->property("contentY").toReal())
-                                    .arg(menu->property("originY").toReal())
-                                    .arg(phase)
-                                    .arg(elapsed.elapsed())));
-            // Continuous row heights stay within the two endpoint extents;
-            // native measurement must never fall back to its viewport budget.
-            QVERIFY2(menu->height() >= qMin(expandedMenuHeight, collapsedMenuHeight) - .01 &&
-                         menu->height() <= qMax(expandedMenuHeight, collapsedMenuHeight) + .01,
-                     qPrintable(QString("menu height %1, target %2, phase %3 at %4ms")
-                                    .arg(menu->height())
-                                    .arg(expectedMenuHeight)
-                                    .arg(phase)
-                                    .arg(elapsed.elapsed())));
+            const auto homeBox = home->mapRectToItem(scroll, home->boundingRect());
+            const auto nextBox = explore->mapRectToItem(scroll, explore->boundingRect());
+            QVERIFY(!homeBox.intersects(nextBox));
+            QVERIFY(homeBox.left() >= 0 && homeBox.right() <= scroll->width() + .01);
+            if (home->width() > 38 && home->width() < 198)
+                ++intermediate;
         }
-        QVERIFY(frameCount >= 4);
-        QVERIFY(intermediateWidth);
+        QVERIFY(intermediate >= 2);
     }
     session.theme.setMotionEnabled(false);
     session.shell.setMotionEnabled(false);
     session.shell.toggleSidebar();
-    QTRY_COMPARE(cards->width(), 194.);
+    QTRY_COMPARE(home->width(), 198.);
     session.window->hide();
     session.shell.toggleSidebar();
     session.window->show();
-    QTRY_COMPARE(cards->width(), 44.);
-    for (const auto &card : std::as_const(retained))
-        QVERIFY(card);
+    QTRY_COMPARE(home->width(), 38.);
 }
 
 void DesktopPagesTest::sidebarShortcutHoverDragAcrossThemesAndScales_data()
@@ -426,233 +317,129 @@ void DesktopPagesTest::sidebarShortcutHoverDragAcrossThemesAndScales()
 {
     QFETCH(int, themeMode);
     QFETCH(qreal, scale);
-    const auto mode = ThemeStore::Mode(themeMode);
     Session session;
-    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
-    // Sidebar targets need real registered providers; the test only supplies
-    // page registration, never fabricated protocol responses.
-    for (const auto &name : {"home", "explore", "ranking"})
+    for (const auto &name : {"home", "explore"})
         QVERIFY(session.router.registerPage(
             {QString::fromLatin1(name), "/main/" + QString::fromLatin1(name),
              QUrl("qrc:/qt/qml/EchoMusic/Discovery/ExplorePage.qml")}));
-    session.theme.setMode(mode);
+    session.theme.setMode(ThemeStore::Mode(themeMode));
     if (scale > 1.)
-        for (int i = 0; i < 5; ++i)
+        for (int step = 0; step < 5; ++step)
             session.shell.zoomIn();
-    // Match Application: restored scale and providers precede QML creation.
     QVERIFY(session.create());
     session.window->resize(1150, 800);
-    QVERIFY(Test::prepareNativeInput(session.window));
+    QVERIFY(session.settleScene());
     auto *layout = session.shell.sidebarLayout();
     const auto item = [&session](const QString &name) {
         return visual(session.window->contentItem(), name);
     };
     const auto center = [](QQuickItem *target) {
-        return target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint();
+        return target->mapToScene(QPointF(80, target->height() / 2)).toPoint();
     };
-    const auto capture = [&session](const QString &name) {
-        const auto directory = qEnvironmentVariable("ECHO_SIDEBAR_COMPLETE_CAPTURE_DIR");
-        if (directory.isEmpty())
-            return true;
-        QDir().mkpath(directory);
-        session.window->update();
-        return session.window->grabWindow().save(directory + "/" + name + ".png");
-    };
-    layout->restoreShortcuts();
-    QVERIFY(session.settleScene()); // Commit the native resize before warping the global cursor.
-    Test::moveNativePointer(session.window, QPoint(800, 50));
-    if (QGuiApplication::platformName() == "cocoa")
-        QTRY_COMPARE(QCursor::pos(), session.window->mapToGlobal(QPoint(800, 50)));
-    QTest::qWait(220);
     auto *home = item("sidebarShortcut-home");
-    auto *explore = item("sidebarShortcut-explore");
-    QVERIFY(home && explore);
-    auto *label = visual(home, "sidebarShortcutLabel");
-    auto *icon = visual(home, "sidebarShortcutIcon");
-    auto *remove = item("sidebarShortcutRemove-home");
-    QVERIFY(label && icon && remove);
-    QTRY_COMPARE(icon->opacity(), 1.);
-    QCOMPARE(label->opacity(), 0.);
-    QCOMPARE(icon->width(), 20.);
-    QCOMPARE(remove->width(), 24.);
-    bool iconFaded = false, labelFaded = false;
-    const auto iconFade = QObject::connect(icon, &QQuickItem::opacityChanged, home, [&] {
-        iconFaded |= icon->opacity() > 0 && icon->opacity() < 1;
-    });
-    const auto labelFade = QObject::connect(label, &QQuickItem::opacityChanged, home, [&] {
-        labelFaded |= label->opacity() > 0 && label->opacity() < 1;
-    });
-    const auto stopFade = qScopeGuard([&] {
-        QObject::disconnect(iconFade);
-        QObject::disconnect(labelFade);
-    });
-    QVERIFY(Test::prepareNativeInput(session.window));
-    Test::moveNativePointer(session.window, center(home));
-    if (QGuiApplication::platformName() == "cocoa")
-        QTRY_COMPARE(QCursor::pos(), session.window->mapToGlobal(center(home)));
-    QTRY_VERIFY2(
-        label->opacity() == 1.,
-        qPrintable(
-            QString("Shortcut hover: active=%1 resources=%2 hovered=%3 cursor=%4,%5 target=%6,%7")
-                .arg(session.window->isActive())
-                .arg(home->property("resourceActive").toBool())
-                .arg(home->property("hovered").toBool())
-                .arg(QCursor::pos().x())
-                .arg(QCursor::pos().y())
-                .arg(session.window->mapToGlobal(center(home)).x())
-                .arg(session.window->mapToGlobal(center(home)).y())));
-    QTRY_COMPARE(icon->opacity(), 0.);
-    QVERIFY(iconFaded && labelFaded);
-    QCOMPARE(label->width(), home->width() - 16 - 24);
-    QVERIFY(capture(QString("shortcut-hover-%1-%2").arg(int(mode)).arg(scale)));
-    // Pointer removal does not send keyboard focus to the survivor.
-    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, center(remove));
-    QTRY_COMPARE(layout->shortcuts().size(), 1);
-    QVERIFY(!item("sidebarShortcut-explore")
-                 ->property("activation")
-                 .value<QObject *>()
-                 ->property("activeFocus")
-                 .toBool());
-    layout->restoreShortcuts();
-    QTest::qWait(200);
-    home = item("sidebarShortcut-home");
-    explore = item("sidebarShortcut-explore");
-    QPointer<QQuickItem> kept(home);
-    const auto oldX = home->x();
-    const auto targetX = explore->x();
-    bool animatedBetweenPositions = false;
-    const auto movement = QObject::connect(home, &QQuickItem::xChanged, home, [&] {
-        animatedBetweenPositions |= home->x() > oldX && home->x() < targetX;
-    });
-    const auto stopMovement = qScopeGuard([&] { QObject::disconnect(movement); });
-    const auto start = center(home), end = center(explore);
-    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, start);
-    QTest::mouseMove(session.window, start + QPoint(10, 0), 15);
-    QTest::mouseMove(session.window, end, 20);
-    // Reorder is already visible before the mouse is released.
+    QVERIFY(home);
+    QPointer<QQuickItem> retained(home);
+    QTRY_COMPARE(home->width(), 198.);
+    QTest::mouseMove(session.window, home->mapToScene({40, 18}).toPoint());
+    QTest::qWait(150);
+    QVERIFY(!item("sidebarShortcutRemove-home"));
+    QVERIFY(!item("sidebarShortcutAdd"));
+    QVERIFY(!item("sidebarShortcutPointer-home"));
+    QCOMPARE(visual(home, "sidebarShortcutLabel")->opacity(), 1.);
+    QVERIFY(session.clickItem("sidebarGroupEdit-shortcuts"));
+    QPointer<QObject> popup = session.root->findChild<QObject *>("sidebarLayoutPopup");
+    QVERIFY(popup);
+    QTRY_VERIFY(popup->property("opened").toBool());
+    const auto drag = [&](const QString &key, const QString &target) {
+        auto *source = item("sidebarEditorItem-" + key);
+        auto *destination = item("sidebarEditorItem-" + target);
+        if (!source || !destination || !session.revealItem(source) ||
+            !session.revealItem(destination))
+            return false;
+        const auto start = center(source), end = center(destination);
+        QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, start);
+        QTest::mouseMove(session.window, start + QPoint(0, 15), 20);
+        QTest::mouseMove(session.window, end, 30);
+        QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, end);
+        return true;
+    };
+    QVERIFY(drag("home", "explore"));
     QTRY_COMPARE(layout->homeRoute(), QString("explore"));
-    QTest::mouseMove(session.window, end + QPoint(1, 0), 1);
-    QCOMPARE(layout->homeRoute(), QString("explore"));
-    QTest::qWait(35);
-    QVERIFY(capture(QString("shortcut-drag-%1-%2").arg(int(mode)).arg(scale)));
-    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, end);
-    QTRY_COMPARE(home->x(), targetX);
-    QVERIFY(animatedBetweenPositions);
-    QCOMPARE(item("sidebarShortcut-home"), kept.data());
-    QCOMPARE(session.router.current()->name(), QString("profile"));
-    Test::moveNativePointer(session.window, QPoint(800, 50));
-    QTest::qWait(220);
-    QVERIFY(capture(QString("shortcut-rest-%1-%2").arg(int(mode)).arg(scale)));
+    QCOMPARE(item("sidebarShortcut-home"), retained.data());
+    QVERIFY(session.clickItem("sidebarVisibility-home"));
+    QTRY_COMPARE(layout->shortcuts().size(), 1);
+    QVERIFY(!item("sidebarVisibility-explore")->isEnabled());
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(popup.isNull());
+    QVERIFY(session.clickItem("sidebarGroupEdit-library"));
+    popup = session.root->findChild<QObject *>("sidebarLayoutPopup");
+    QTRY_VERIFY(popup && popup->property("opened").toBool());
+    QVERIFY(drag("favorites", "history"));
+    QTRY_COMPARE(layout->data(layout->index(0), SidebarLayoutModel::Key).toString(),
+                 QString("cloud"));
+    QVERIFY(session.clickItem("sidebarVisibility-favorites"));
+    QTRY_VERIFY(layout->groupItems("library", true)->rowCount() == 1);
+    session.preferences.sync();
+    SettingsStore saved(session.directory.filePath("preferences.ini"));
+    SidebarLayoutModel restored(saved, nullptr);
+    QCOMPARE(restored.homeRoute(), QString("explore"));
+    QCOMPARE(restored.data(restored.index(0), SidebarLayoutModel::Key).toString(),
+             QString("cloud"));
+    QVERIFY(restored.data(restored.index(2), SidebarLayoutModel::Hidden).toBool());
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(popup.isNull());
 }
 
 void DesktopPagesTest::sidebarShortcutHoverDragAndFocus()
 {
     Session session;
-    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
-    // Sidebar targets need real registered providers; the test only supplies
-    // page registration, never fabricated protocol responses.
-    for (const auto &name : {"home", "explore", "ranking"})
-        QVERIFY(session.router.registerPage(
-            {QString::fromLatin1(name), "/main/" + QString::fromLatin1(name),
-             QUrl("qrc:/qt/qml/EchoMusic/Discovery/ExplorePage.qml")}));
-    // Match Application: providers are registered before the first QML binding.
     QVERIFY(session.create());
     session.window->resize(1150, 800);
-    QVERIFY(Test::prepareNativeInput(session.window));
+    QVERIFY(session.settleScene());
     auto *layout = session.shell.sidebarLayout();
     const auto item = [&session](const QString &name) {
         return visual(session.window->contentItem(), name);
     };
-    const auto center = [](QQuickItem *target) {
-        return target->mapToScene(QPointF(target->width() / 2, target->height() / 2)).toPoint();
-    };
-    const auto capture = [&session](const QString &name) {
-        const auto directory = qEnvironmentVariable("ECHO_SIDEBAR_COMPLETE_CAPTURE_DIR");
-        if (directory.isEmpty())
-            return true;
-        QDir().mkpath(directory);
-        session.window->update();
-        return session.window->grabWindow().save(directory + "/" + name + ".png");
-    };
-    // Escape cancels a real preview, including both display and preferences.
-    layout->restoreShortcuts();
-    QTest::qWait(220);
-    auto *cancelHome = item("sidebarShortcut-home");
-    const auto cancelStart = center(cancelHome);
-    const auto cancelEnd = center(item("sidebarShortcut-explore"));
-    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, cancelStart);
-    QTest::mouseMove(session.window, cancelStart + QPoint(10, 0), 15);
-    QTest::mouseMove(session.window, cancelEnd, 20);
-    QTRY_COMPARE(layout->homeRoute(), QString("explore"));
+    QVERIFY(session.clickItem("sidebarGroupEdit-shortcuts"));
+    QPointer<QObject> popup = session.root->findChild<QObject *>("sidebarLayoutPopup");
+    QVERIFY(popup);
+    QTRY_VERIFY(popup->property("opened").toBool());
+    auto *home = item("sidebarEditorItem-home");
+    auto *reorder = item("sidebarMenuReorder-shortcuts");
+    QVERIFY(home && reorder);
+    const auto start = home->mapToScene({80, 16}).toPoint();
+    const auto end = item("sidebarEditorItem-explore")->mapToScene({80, 16}).toPoint();
+    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, start);
+    QTest::mouseMove(session.window, start + QPoint(0, 15), 20);
+    QTest::mouseMove(session.window, end, 30);
+    QTRY_VERIFY(reorder->property("dragging").toBool());
+    QCOMPARE(layout->homeRoute(), QString("home"));
     QTest::keyClick(session.window, Qt::Key_Escape);
-    QTRY_COMPARE(layout->homeRoute(), QString("home"));
-    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, cancelEnd);
-    QCOMPARE(session.preferences.value("sidebar/shortcuts").toStringList().first(),
-             QString("home"));
-    QCOMPARE(session.router.current()->name(), QString("profile"));
-    session.shell.resetZoom();
-    layout->restoreShortcuts();
-    QTest::qWait(200);
-    auto *home = item("sidebarShortcut-home");
-    auto *activate = home->property("activation").value<QQuickItem *>();
-    QVERIFY(activate);
-    QVERIFY(activate->isEnabled());
-    QVERIFY(Test::prepareNativeInput(session.window));
-    item("sidebarShortcutAdd")->forceActiveFocus(Qt::TabFocusReason);
-    activate->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(activate->hasActiveFocus());
-    QTest::keyClick(session.window, Qt::Key_Right, Qt::AltModifier);
+    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, end);
+    QTRY_VERIFY(popup.isNull());
+    QCOMPARE(layout->homeRoute(), QString("home"));
+    QVERIFY(session.clickItem("sidebarGroupEdit-shortcuts"));
+    popup = session.root->findChild<QObject *>("sidebarLayoutPopup");
+    QVERIFY(popup);
+    QTRY_VERIFY(popup->property("opened").toBool());
+    QPointer<QQuickItem> content =
+        visual(item("sidebarEditorItem-home"), "sidebarEditorEntryContent");
+    QVERIFY(content);
+    content->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Down, Qt::AltModifier);
     QTRY_COMPARE(layout->homeRoute(), QString("explore"));
-    QTRY_VERIFY(activate->hasActiveFocus());
-    // Keyboard removal continues at the surviving card, without scrolling.
-    auto *remove = item("sidebarShortcutRemove-home");
-    // Respect macOS's system Tab-text-only preference; direct focus also
-    // exercises the accessibility/keyboard activation path on every platform.
+    QTRY_VERIFY(content && content->hasActiveFocus());
+    auto *remove = item("sidebarVisibility-home");
     remove->forceActiveFocus(Qt::TabFocusReason);
-    QTRY_VERIFY(remove->hasActiveFocus());
-    QTest::keyClick(session.window, Qt::Key_Space);
+    QTest::keyClick(session.window, Qt::Key_Return);
     QTRY_COMPARE(layout->shortcuts().size(), 1);
-    auto *survivor = item("sidebarShortcut-explore")->property("activation").value<QQuickItem *>();
+    QQuickItem *survivor = nullptr;
+    QTRY_VERIFY(item("sidebarEditorItem-explore"));
+    QTRY_VERIFY(
+        (survivor = visual(item("sidebarEditorItem-explore"), "sidebarEditorEntryContent")));
     QTRY_VERIFY(survivor->hasActiveFocus());
-    QVERIFY(!item("sidebarShortcutRemove-explore")->isVisible());
-    // The same Alt+arrow conflict also affected the shared shell action.
-    auto *tasks = item("titlebar-action-tasks");
-    QVERIFY(tasks && tasks->isEnabled());
-    tasks->forceActiveFocus(Qt::TabFocusReason);
-    QTest::keyClick(session.window, Qt::Key_Left, Qt::AltModifier);
-    QTRY_COMPARE(session.preferences.value("shell/titlebar/order").toStringList().value(0),
-                 QString("host/tasks"));
-    QCOMPARE(session.router.current()->name(), QString("profile"));
-    // Reduced motion uses the same target geometry without intermediate frames.
-    session.shell.setMotionEnabled(false);
-    session.theme.setMotionEnabled(false);
-    layout->restoreShortcuts();
-    QTest::qWait(50);
-    home = item("sidebarShortcut-home");
-    Test::moveNativePointer(session.window, center(home));
-    QTRY_COMPARE(visual(home, "sidebarShortcutLabel")->opacity(), 1.);
-    session.shell.toggleSidebar();
-    QTRY_VERIFY(session.shell.sidebarCollapsed());
-    QTest::qWait(50);
-    home = item("sidebarShortcut-home");
-    Test::moveNativePointer(session.window, center(home));
-    QTRY_COMPARE(visual(home, "sidebarShortcutIcon")->opacity(), 1.);
-    QVERIFY(!visual(home, "sidebarShortcutLabel")->isVisible());
-    QVERIFY(!item("sidebarShortcutRemove-home")->isVisible());
-    QVERIFY(capture("shortcut-collapsed-reduced-motion"));
-    const auto railStart = center(home);
-    const auto railEnd = center(item("sidebarShortcut-explore"));
-    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, railStart);
-    QTest::mouseMove(session.window, railStart + QPoint(0, 10), 15);
-    QTest::mouseMove(session.window, railEnd, 20);
-    QTRY_COMPARE(layout->homeRoute(), QString("explore"));
-    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, railEnd);
-    QCOMPARE(session.router.current()->name(), QString("profile"));
-
-    for (const auto &arguments : warnings)
-        for (const auto &warning : qvariant_cast<QList<QQmlError>>(arguments.value(0)))
-            QVERIFY2(!warning.description().contains("SidebarShortcut"),
-                     qPrintable(warning.toString()));
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(popup.isNull());
 }
 
 void DesktopPagesTest::signedOutAccountPopoverAndOddShortcutWidths()
@@ -680,12 +467,11 @@ void DesktopPagesTest::signedOutAccountPopoverAndOddShortcutWidths()
             layout->toggleShortcut("free-listen");
         QTRY_COMPARE(layout->shortcuts().size(), count);
         for (const auto &entry : layout->shortcuts()) {
-            auto *card = item("sidebarShortcut-" + entry.toMap()["key"].toString());
-            QVERIFY(card);
-            QTRY_COMPARE(card->width(), 93.0);
+            QQuickItem *card = nullptr;
+            QTRY_VERIFY((card = item("sidebarShortcut-" + entry.toMap()["key"].toString())));
+            QTRY_COMPARE(card->width(), 198.0);
         }
-        if (count % 2)
-            QTRY_COMPARE(item("sidebarShortcutAdd")->width(), 93.0);
+        QVERIFY(!item("sidebarShortcutAdd"));
     }
     for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
         session.theme.setMode(mode);
