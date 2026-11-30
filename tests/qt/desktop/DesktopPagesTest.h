@@ -145,6 +145,8 @@ private slots:
     void settingsFilterAndUnsupportedProviderNeverLoadStub();
     void accountProfileAndGradeRejectOldAccountResult();
     void profileGrowthSeparatesMembershipAndListeningAcrossAccounts();
+    void profileMembershipPaymentUsesBatchAndRejectsLateResults();
+    void liveProfileMembershipPaymentThroughBatch();
     void accountListeningRanksRejectLatePages();
     void profileListeningRanksAreScopedAndVirtualized();
     void liveListeningRanksThroughQtService();

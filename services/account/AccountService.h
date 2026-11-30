@@ -1,6 +1,7 @@
 #pragma once
 #include <QObject>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QVariantList>
 #include "ApiClient.h"
 #include "AccountIdentity.h"
@@ -184,7 +185,7 @@ public:
     }
     bool profileLoading() const
     {
-        return m_detail || m_membershipPending || m_identity;
+        return m_detail || m_membershipPending || m_identity || m_businessRequest;
     }
     QString profileError() const
     {
@@ -299,7 +300,8 @@ private:
     qint64 m_membershipScore = -1, m_conceptDailyQuota = -1;
     QString m_conceptMembershipStatus, m_annualMembershipType;
     qint64 m_listeningSeconds = -1;
-    quint64 m_detail = 0, m_identity = 0, m_gradeRequest = 0;
+    quint64 m_detail = 0, m_identity = 0, m_gradeRequest = 0, m_businessRequest = 0;
+    QJsonArray m_businessProducts;
     bool m_profileLoaded = false;
     bool m_adopting = false;
 };

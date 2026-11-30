@@ -266,6 +266,97 @@ void DesktopPagesTest::profileListeningRanksAreScopedAndVirtualized()
     QCOMPARE(warnings.size(), 0);
 }
 
+void DesktopPagesTest::profileMembershipPaymentUsesBatchAndRejectsLateResults()
+{
+    Session session;
+    QVERIFY(session.create());
+    auto &owner = session.accounts.account;
+    QVERIFY(AccountServiceTestAccess::adopt(owner, account(900001)));
+    auto primary = AccountServiceTestAccess::vipRequest(owner, session.api);
+    auto batch = AccountServiceTestAccess::businessRequest(owner, session.api);
+    const QByteArray member =
+        R"({"products":[{"business":"concept","product":"svip","active":true,"paid":true,"year_code":0}]})";
+    const QByteArray paid =
+        R"([{"user_id":"900001","products":[{"business":"concept","product":"svip","active":true,"paid":true}]}])";
+    AccountServiceTestAccess::complete(owner, batch, paid);
+    QVERIFY(owner.profileLoading());
+    AccountServiceTestAccess::complete(owner, primary, member);
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("付费会员 · 非年费"));
+    const auto label = [&owner] {
+        for (const auto &entry : owner.memberships())
+            if (entry.toMap().value("kind") == "concept")
+                return entry.toMap().value("paidLabel").toString();
+        return QString();
+    };
+    QCOMPARE(label(), QStringLiteral("付费会员"));
+    batch = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::failBusiness(owner, batch);
+    QCOMPARE(label(), QStringLiteral("付费会员"));
+    batch = AccountServiceTestAccess::businessRequest(owner, session.api);
+    QVERIFY(AccountServiceTestAccess::adopt(owner, account(900002)));
+    AccountServiceTestAccess::complete(owner, batch, paid);
+    primary = AccountServiceTestAccess::vipRequest(owner, session.api);
+    AccountServiceTestAccess::complete(owner, primary, member);
+    QVERIFY(label().isEmpty());
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("已开通"));
+    batch = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::complete(owner, batch, paid);
+    QVERIFY(label().isEmpty());
+    batch = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, batch,
+        R"([{"user_id":"900002","products":[{"business":"concept","product":"svip","active":true,"paid":false}]}])");
+    QCOMPARE(label(), QStringLiteral("试用 / 赠送"));
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("试用 / 赠送会员"));
+    // Adopting identical credentials still retires old reads and payment data.
+    batch = AccountServiceTestAccess::businessRequest(owner, session.api);
+    QVERIFY(AccountServiceTestAccess::adopt(owner, account(900002)));
+    AccountServiceTestAccess::complete(owner, batch, paid);
+    primary = AccountServiceTestAccess::vipRequest(owner, session.api);
+    AccountServiceTestAccess::complete(owner, primary, member);
+    QVERIFY(label().isEmpty());
+}
+
+void DesktopPagesTest::liveProfileMembershipPaymentThroughBatch()
+{
+    if (qEnvironmentVariable("ECHO_LIVE_PROFILE_MEMBERSHIPS") != "1")
+        QSKIP("Explicit read-only saved-account membership verification only");
+    const std::string input((std::istreambuf_iterator<char>(std::cin)),
+                            std::istreambuf_iterator<char>());
+    const auto identities = QJsonDocument::fromJson(QByteArray::fromStdString(input)).array();
+    QCOMPARE(identities.size(), 2);
+    int index = 0;
+    for (const auto &value : identities) {
+        const auto identity = value.toObject();
+        DeviceIdentity device;
+        device.mid = identity.value("mid").toString();
+        device.dfid = identity.value("dfid").toString();
+        ApiClient api(device);
+        AccountService owner(api);
+        QVERIFY(AccountServiceTestAccess::adopt(
+            owner, QJsonDocument(QJsonObject{{"user_id", identity.value("userid")},
+                                             {"token", identity.value("token")}})
+                       .toJson()));
+        owner.loadProfileOnce();
+        QTRY_VERIFY_WITH_TIMEOUT(!owner.profileLoading(), 30000);
+        QString conceptLabel, music;
+        for (const auto &entry : owner.memberships()) {
+            const auto member = entry.toMap();
+            if (member.value("kind") == "concept")
+                conceptLabel = member.value("paidLabel").toString();
+            else if (member.value("kind") == "music")
+                music = member.value("paidLabel").toString();
+        }
+        QCOMPARE(conceptLabel,
+                 index == 0 ? QStringLiteral("付费会员") : QStringLiteral("试用 / 赠送"));
+        QCOMPARE(music, QStringLiteral("试用 / 赠送"));
+        qInfo().noquote() << "live profile account" << index + 1 << "concept" << conceptLabel
+                          << "music" << music;
+        api.shutdown();
+        ++index;
+    }
+}
+
 void DesktopPagesTest::liveListeningRanksThroughQtService()
 {
     if (qEnvironmentVariable("ECHO_LIVE_LISTENING_RANK") != "1")

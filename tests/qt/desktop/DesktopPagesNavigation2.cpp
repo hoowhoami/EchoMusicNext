@@ -1126,7 +1126,14 @@ void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccount
     QCOMPARE(membership("super").value("annualLabel").toString(), QStringLiteral("非年费"));
     QCOMPARE(membership("deluxe").value("annualLabel").toString(), QStringLiteral("年费"));
     QCOMPARE(membership("concept").value("annualLabel").toString(), QStringLiteral("非年费"));
+    QVERIFY(membership("concept").value("paidLabel").toString().isEmpty());
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("已开通"));
+    auto business = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, business,
+        R"([{"user_id":"900001","products":[{"business":"concept","product":"svip","active":true,"paid":true},{"business":"concept","product":"tvip","active":true,"paid":false}]}])");
     QCOMPARE(membership("concept").value("paidLabel").toString(), QStringLiteral("付费会员"));
+    QCOMPARE(membership("music").value("paidLabel").toString(), QStringLiteral("试用 / 赠送"));
     QCOMPARE(owner.conceptDailyQuota(), 500);
     QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("付费会员 · 非年费"));
     QVERIFY(qAbs(owner.gradeProgress() - 0.64) < 0.0001);
@@ -1169,6 +1176,10 @@ void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccount
                             member->mapToItem(view, QPointF{}).y());
                 QCOMPARE(annual->property("text").toString(), QStringLiteral("年费"));
                 QVERIFY(annual->isVisible());
+                QCOMPARE(visual(session.window->contentItem(), "profileMembershipPaid-music")
+                             ->property("text")
+                             .toString(),
+                         QStringLiteral("试用 / 赠送"));
                 for (const auto *kind : {"super", "concept", "music"}) {
                     auto *nonAnnual = visual(session.window->contentItem(),
                                              QString("profileMembershipAnnual-%1").arg(kind));
@@ -1296,12 +1307,25 @@ void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccount
     QCOMPARE(owner.membershipGrade(), 1);
     QCOMPARE(owner.annualMembershipType(), QStringLiteral("非年费"));
     QCOMPARE(owner.membershipScore(), 15);
+    business = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, business,
+        R"([{"user_id":"900002","products":[{"business":"concept","product":"svip","active":true,"paid":false}]}])");
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("试用 / 赠送会员"));
     const auto unknown = AccountServiceTestAccess::vipRequest(owner, session.api);
     AccountServiceTestAccess::complete(
         owner, unknown,
         R"({"membership_grade":null,"membership_score":null,"products":[{"business":"concept","product":"svip","active":true,"paid":null}]})");
     QCOMPARE(owner.membershipGrade(), -1);
-    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("未确认"));
+    business = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, business,
+        R"([{"user_id":"900002","products":[{"business":"concept","product":"svip","active":true,"paid":null}]}])");
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("已开通"));
+    business = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, business,
+        R"([{"user_id":"900002","products":[{"business":"concept","product":"svip","active":true,"paid":true}]}])");
     for (const auto annual : {5, 21, 99}) {
         const auto request = AccountServiceTestAccess::vipRequest(owner, session.api);
         const auto domain =
@@ -1335,6 +1359,12 @@ void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccount
         R"({"membership_grade":0,"membership_score":0,"products":[{"business":"concept","product":"svip","active":true,"paid":false}]})");
     QCOMPARE(owner.membershipGrade(), 0);
     QCOMPARE(owner.membershipScore(), 0);
+    // The primary endpoint cannot override the batch endpoint's payment marker.
+    QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("付费会员"));
+    business = AccountServiceTestAccess::businessRequest(owner, session.api);
+    AccountServiceTestAccess::complete(
+        owner, business,
+        R"([{"user_id":"900002","products":[{"business":"concept","product":"svip","active":true,"paid":false}]}])");
     QCOMPARE(owner.conceptMembershipStatus(), QStringLiteral("试用 / 赠送会员"));
     const auto incompleteGrade = AccountServiceTestAccess::gradeRequest(owner, session.api);
     AccountServiceTestAccess::complete(

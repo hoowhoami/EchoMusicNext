@@ -140,6 +140,16 @@ public:
         account.m_membership->m_revision = api.sessionRevision();
         return account.m_membership->m_request = api.capabilities();
     }
+    static quint64 businessRequest(AccountService &account, ApiClient &api)
+    {
+        if (account.m_businessRequest)
+            api.cancel(account.m_businessRequest);
+        return account.m_businessRequest = api.capabilities();
+    }
+    static void failBusiness(AccountService &account, quint64 id)
+    {
+        account.fail(id, R"({"kind":"transport","message":"读取失败"})");
+    }
     static void failMembership(AccountService &account, quint64 id)
     {
         account.m_membership->fail(id, R"({"kind":"transport","message":"读取失败"})");

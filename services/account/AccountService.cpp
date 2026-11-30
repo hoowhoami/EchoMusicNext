@@ -8,6 +8,19 @@
 #include <QJsonArray>
 #include <QDateTime>
 #include <QLocale>
+namespace
+{
+QJsonValue paymentMarker(const QJsonArray &products, const QString &type)
+{
+    for (const auto &entry : products) {
+        const auto product = entry.toObject();
+        if (product.value("business").toString() == QStringLiteral("concept") &&
+            product.value("product").toString() == type && product.value("active").toBool())
+            return product.value("paid");
+    }
+    return {};
+}
+} // namespace
 namespace EchoMusic
 {
 AccountService::AccountService(ApiClient &api, QObject *parent, MembershipService *membership)
@@ -35,7 +48,7 @@ AccountService::AccountService(ApiClient &api, QObject *parent, MembershipServic
         if (rebound) {
             m_refresh = 0;
             m_revision = revision;
-            m_detail = m_identity = m_gradeRequest = 0;
+            m_detail = m_identity = m_gradeRequest = m_businessRequest = 0;
             m_membershipPending = false;
             m_profileLoaded = false;
             m_profileExtrasStarted = false;
@@ -51,7 +64,7 @@ AccountService::AccountService(ApiClient &api, QObject *parent, MembershipServic
 }
 AccountService::~AccountService()
 {
-    for (auto id : {m_refresh, m_detail, m_identity, m_gradeRequest})
+    for (auto id : {m_refresh, m_detail, m_identity, m_gradeRequest, m_businessRequest})
         if (id)
             m_api.cancel(id);
 }
@@ -60,7 +73,9 @@ void AccountService::resetProfile()
     ++m_generation;
     const auto pending = std::exchange(m_refresh, 0);
     const QList<quint64> profileRequests{std::exchange(m_detail, 0), std::exchange(m_identity, 0),
-                                         std::exchange(m_gradeRequest, 0)};
+                                         std::exchange(m_gradeRequest, 0),
+                                         std::exchange(m_businessRequest, 0)};
+    m_businessProducts = {};
     m_membershipPending = false;
     m_profileLoaded = false;
     m_profileExtrasStarted = false;
@@ -153,7 +168,8 @@ bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonO
         return false;
     // Identical credentials may leave the ApiClient revision unchanged. Cancel
     // owned requests explicitly before replacing their IDs and presentation.
-    for (auto *request : {&m_refresh, &m_detail, &m_identity, &m_gradeRequest}) {
+    for (auto *request :
+         {&m_refresh, &m_detail, &m_identity, &m_gradeRequest, &m_businessRequest}) {
         const auto pending = std::exchange(*request, 0);
         if (pending)
             m_api.cancel(pending);
@@ -166,7 +182,8 @@ bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonO
     m_token = token;
     m_credential = credential;
     {
-        m_detail = m_identity = m_gradeRequest = 0;
+        m_detail = m_identity = m_gradeRequest = m_businessRequest = 0;
+        m_businessProducts = {};
         m_membershipPending = false;
         m_profileLoaded = false;
         m_profileExtrasStarted = false;
@@ -255,6 +272,19 @@ void AccountService::applyProfile(const QJsonObject &object)
 }
 void AccountService::succeed(quint64 id, const QByteArray &payload)
 {
+    if (id && id == m_businessRequest && m_revision == m_api.sessionRevision()) {
+        m_businessRequest = 0;
+        m_businessProducts = {};
+        for (const auto &entry : QJsonDocument::fromJson(payload).array()) {
+            const auto author = entry.toObject();
+            if (author.value("user_id").toString() == QString::number(m_userId)) {
+                m_businessProducts = author.value("products").toArray();
+                break;
+            }
+        }
+        applyMembership();
+        return;
+    }
     if (id && m_revision == m_api.sessionRevision() &&
         (id == m_detail || id == m_identity || id == m_gradeRequest)) {
         const auto object = QJsonDocument::fromJson(payload).object();
@@ -304,6 +334,12 @@ void AccountService::succeed(quint64 id, const QByteArray &payload)
 }
 void AccountService::fail(quint64 id, const QByteArray &payload)
 {
+    if (id && id == m_businessRequest && m_revision == m_api.sessionRevision()) {
+        m_businessRequest = 0;
+        m_profileError = ApiClient::errorMessage(payload, tr("会员身份加载失败"));
+        emit changed();
+        return;
+    }
     if (id && m_revision == m_api.sessionRevision()) {
         for (auto *request : {&m_detail, &m_identity, &m_gradeRequest}) {
             if (id == *request) {
@@ -326,7 +362,8 @@ void AccountService::fail(quint64 id, const QByteArray &payload)
 void AccountService::loadProfileOnce()
 {
     if (!m_userId || (m_profileLoaded && m_profileExtrasStarted) || m_detail ||
-        m_membershipPending || m_identity || m_revision != m_api.sessionRevision())
+        m_membershipPending || m_identity || m_businessRequest ||
+        m_revision != m_api.sessionRevision())
         return;
     if (!m_profileLoaded)
         m_detail = m_api.userDetail();
@@ -334,6 +371,9 @@ void AccountService::loadProfileOnce()
     m_membershipPending = true;
     m_membership->ensure(true);
     m_identity = m_api.userInfo();
+    // This device-signed batch lookup is shared with author products; only the
+    // current account's result is retained by this profile owner.
+    m_businessRequest = m_api.commentAuthorProducts({m_userId});
     m_profileError.clear();
     emit changed();
 }
@@ -479,7 +519,7 @@ QString AccountService::membershipLabel() const
 
 void EchoMusic::AccountService::applyMembership()
 {
-    m_membershipPending = false;
+    m_membershipPending = m_membership->loading();
     const auto &object = m_membership->domain();
     if (object.isEmpty()) {
         if (m_userId && !m_membership->errorMessage().isEmpty())
@@ -537,7 +577,9 @@ void EchoMusic::AccountService::applyMembership()
                                : year.toInt() == 1 ? tr("年费")
                                : year.toInt() == 0 ? tr("非年费")
                                                    : QString();
-        const auto paid = product.value("paid");
+        // get_union_vip's payment marker differs from batch/rank vipinfo.
+        // Only the batch endpoint supplies payment classification.
+        const auto paid = paymentMarker(m_businessProducts, type);
         const auto paidLabel =
             paid.isBool() ? (paid.toBool() ? tr("付费会员") : tr("试用 / 赠送")) : QString();
         if (type == QStringLiteral("svip"))
@@ -593,11 +635,14 @@ void AccountService::applyMembershipGrowth(const QJsonObject &domain)
             product.value("product").toString() != QStringLiteral("svip"))
             continue;
         m_conceptDailyQuota = product.value("daily_quota").toInteger(-1);
+        const auto paid = paymentMarker(m_businessProducts, QStringLiteral("svip"));
         if (product.value("active").isBool() && !product.value("active").toBool())
             m_conceptMembershipStatus = tr("未开通");
-        else if (!product.value("active").isBool() || !product.value("paid").isBool())
+        else if (!product.value("active").isBool())
             m_conceptMembershipStatus = tr("未确认");
-        else if (!product.value("paid").toBool())
+        else if (!paid.isBool())
+            m_conceptMembershipStatus = tr("已开通");
+        else if (!paid.toBool())
             m_conceptMembershipStatus = tr("试用 / 赠送会员");
         else if (product.value("year_code").isDouble() && product.value("year_code").toInt() == 1)
             m_conceptMembershipStatus = tr("付费会员 · 年费");
