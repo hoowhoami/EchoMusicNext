@@ -494,6 +494,9 @@ public:
     {
         return m_sourceRevision;
     }
+    /// Internal resolved source for an authorized, revision-bound media read.
+    /// Kept out of the plugin snapshot so a URL/path is not itself a grant.
+    QUrl currentMediaUrl() const;
     bool engineReady() const
     {
         return m_ready;

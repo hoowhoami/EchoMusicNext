@@ -43,6 +43,38 @@ class LyricPresentationTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void romanizationInheritsBaseWordTiming()
+    {
+        LyricModel model(this);
+        QVERIFY(model.replace(document()));
+        const auto line = model.lineAt(0);
+        QCOMPARE(line.value("startMs").toLongLong(), 880);
+        const auto groups = line.value("romanizationWords").toList();
+        QCOMPARE(groups.size(), 1);
+        QCOMPARE(groups[0].toMap().value("text").toString(), QString("zhǔ chàng"));
+        QCOMPARE(groups[0].toMap().value("start_ms").toLongLong(), 1000);
+        QCOMPARE(groups[0].toMap().value("duration_ms").toLongLong(), 5000);
+        QVERIFY(!line.contains("translationWords"));
+        QVERIFY(model.lineAt(1).value("romanizationWords").toList().isEmpty());
+        auto plain = document();
+        auto lines = plain.value("lines").toArray();
+        auto first = lines[0].toObject();
+        first["words"] = QJsonArray{};
+        lines[0] = first;
+        plain["lines"] = lines;
+        QVERIFY(model.replace(plain));
+        QVERIFY(model.lineAt(0).value("romanizationWords").toList().isEmpty());
+        // A zero-duration placeholder must not become a fabricated 1 ms syllable.
+        first["words"] =
+            QJsonArray{QJsonObject{{"text", "主"}, {"start_ms", 1000}, {"duration_ms", 0}},
+                       QJsonObject{{"text", "唱"}, {"start_ms", 1000}, {"duration_ms", 5000}}};
+        lines[0] = first;
+        plain["lines"] = lines;
+        QVERIFY(model.replace(plain));
+        const auto timed = model.lineAt(0).value("romanizationWords").toList();
+        QCOMPARE(timed.size(), 1);
+        QCOMPARE(timed[0].toMap().value("text").toString(), QString("chàng"));
+    }
     void retainedRowsSurviveSourceClearAndReplacement()
     {
         LyricModel current(this), retained(this);

@@ -68,6 +68,8 @@ public:
 };
 QString label(const QString &cap)
 {
+    if (cap == "mediaRead")
+        return QObject::tr("读取当前播放的音频文件");
     if (cap == "appearance")
         return QObject::tr("临时调整宿主外观");
     if (cap == "appIcons")
@@ -96,7 +98,7 @@ bool supported(const QString &cap)
 {
     return QStringList{"webSocket",       "tcp",        "webServer",    "windows", "process",
                        "serverIntercept", "navigation", "hostSettings", "cover",   "appearance",
-                       "appIcons",        "kugouAuth"}
+                       "appIcons",        "kugouAuth",  "mediaRead"}
         .contains(cap);
 }
 } // namespace

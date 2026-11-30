@@ -22,6 +22,9 @@ public:
     explicit EchoPluginNetwork(EchoPluginContext &scope);
     ~EchoPluginNetwork() override;
     Q_INVOKABLE EchoMusic::EchoPluginOperation *request(const QVariantMap &options);
+    /// Internal transport after player media authorization; not a public file URL API.
+    void readMedia(EchoPluginOperation *, const QUrl &, qint64 maxBytes, qint64 timeoutMs,
+                   const QVariantMap &metadata);
     EchoPluginTcp *tcp() const
     {
         return m_tcp;

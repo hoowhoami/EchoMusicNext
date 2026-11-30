@@ -1047,6 +1047,13 @@ void PlaybackService::resolve()
                                                                   : QString(),
                      m_sourcePreference, m_audioControls.volumeNormalization());
 }
+QUrl PlaybackService::currentMediaUrl() const
+{
+    if (!hasTrack() || m_loading || m_urlIndex <= 0 || m_urlIndex > m_urls.size())
+        return {};
+    const auto source = m_urls[m_urlIndex - 1];
+    return QFileInfo(source).isAbsolute() ? QUrl::fromLocalFile(source) : QUrl(source);
+}
 QString PlaybackService::loadingSourceKind() const
 {
     return m_pendingSourceIdentity ? m_pendingSourceIdentity->kind : m_sourceKind;

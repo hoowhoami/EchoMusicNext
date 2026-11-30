@@ -16,6 +16,18 @@ public:
         playback.m_track = track;
         emit playback.changed();
     }
+    static void mediaSource(PlaybackService &playback, const QUrl &url)
+    {
+        playback.m_track = {};
+        playback.m_track.id = "media-test";
+        playback.m_track.title = "Captured title";
+        playback.m_track.catalogMetadata["plugin_source"] = "test.runtime/media";
+        playback.m_urls = {url.toString()};
+        playback.m_urlIndex = 1;
+        playback.m_loading = false;
+        ++playback.m_sourceRevision;
+        emit playback.changed();
+    }
 };
 } // namespace EchoMusic
 namespace
@@ -56,6 +68,117 @@ QVariant action(Host &host, ShellActionModel::Role role)
     return {};
 }
 } // namespace
+void PluginRuntimeTest::currentMediaReadAuthorizationLimitsAndCancellation()
+{
+    Host host;
+    const auto path = package(host.temporary.path(), "export function activate(c){}",
+                              {"lifecycle", "playback.media.read"}, {"mediaRead"});
+    host.runtime.importDirectory(path);
+    QTRY_COMPARE(host.runtime.state(host.installation()), PluginRuntime::Active);
+    auto *scope = host.runtime.context(host.installation());
+    QVERIFY(scope);
+    QList<QJSValue> roots;
+    const auto keep = [&](EchoPluginOperation *op) {
+        roots << host.engine.newQObject(op);
+        return op;
+    };
+    auto *store = host.runtime.permissions();
+    QSignalSpy prompts(store, &PluginPermissionStore::confirmationRequested);
+    const auto file = host.temporary.path() + "/media.wav";
+    const QByteArray bytes("RIFF\0\xff\x80 audio", 14);
+    write(file, bytes);
+    PlaybackServiceTestAccess::mediaSource(host.playback, QUrl::fromLocalFile(file));
+    auto *op = keep(scope->player()->readMedia());
+    QTRY_COMPARE(prompts.size(), 1);
+    store->decide(prompts.last()[0].toString(), false);
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Failed);
+    QCOMPARE(op->errorCode(), "PermissionDenied");
+    op = keep(scope->player()->readMedia());
+    QTRY_COMPARE(prompts.size(), 2);
+    store->decide(prompts.last()[0].toString(), true);
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Succeeded);
+    const auto result = op->result().toMap();
+    QCOMPARE(result.value("data").toByteArray(), bytes);
+    QCOMPARE(result.value("byteLength").toInt(), bytes.size());
+    QCOMPARE(result.value("track").toMap().value("title").toString(), "Captured title");
+    QVERIFY(!result.contains("url"));
+    host.engine.globalObject().setProperty("mediaReadResult", host.engine.newQObject(op));
+    QVERIFY(host.engine
+                .evaluate(R"((function(){
+      var r=mediaReadResult.result,b=new Uint8Array(r.data);
+      return r.data instanceof ArrayBuffer&&b.length===14&&b[5]===255&&b[6]===128;
+    })())")
+                .toBool());
+    op = keep(scope->player()->readMedia({{"maxBytes", 3}}));
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Failed);
+    QCOMPARE(op->errorCode(), "ResponseTooLarge");
+    QCOMPARE(scope->player()->readMedia({{"maxBytes", -1}})->errorCode(), "InvalidArgument");
+    QCOMPARE(scope->player()->readMedia({{"revision", "stale"}})->errorCode(), "StaleTrack");
+    // A real HTTP worker reads chunked/unknown-size bodies within the same budget.
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost, 0));
+    const QUrl url("http://127.0.0.1:" + QString::number(server.serverPort()) + "/audio");
+    PlaybackServiceTestAccess::mediaSource(host.playback, url);
+    op = keep(scope->player()->readMedia());
+    QTRY_VERIFY(server.hasPendingConnections());
+    auto *peer = server.nextPendingConnection();
+    QTRY_VERIFY(peer->bytesAvailable() > 0);
+    peer->readAll();
+    peer->write("HTTP/1.1 200 OK\r\nContent-Type: audio/wav\r\nConnection: close\r\n\r\n" + bytes);
+    peer->disconnectFromHost();
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(op->result().toMap().value("data").toByteArray(), bytes);
+    op = keep(scope->player()->readMedia({{"maxBytes", 4}}));
+    QTRY_VERIFY(server.hasPendingConnections());
+    peer = server.nextPendingConnection();
+    peer->write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n12345");
+    peer->disconnectFromHost();
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Failed);
+    QCOMPARE(op->errorCode(), "ResponseTooLarge");
+    op = keep(scope->player()->readMedia());
+    QTRY_VERIFY(server.hasPendingConnections());
+    peer = server.nextPendingConnection();
+    peer->write("HTTP/1.1 200 OK\r\nConnection: close\r\n\r\n#EXTM3U\n");
+    peer->disconnectFromHost();
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Failed);
+    QCOMPARE(op->errorCode(), "UnsupportedMedia");
+    op = keep(scope->player()->readMedia());
+    QTRY_VERIFY(server.hasPendingConnections());
+    peer = server.nextPendingConnection();
+    QVERIFY(host.api.setAccount(42, "media-read-test"));
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Canceled);
+    QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+    PlaybackServiceTestAccess::mediaSource(host.playback, url);
+    // Response headers alone must not end the total-body timeout.
+    op = keep(scope->player()->readMedia({{"timeoutMs", 200}}));
+    QTRY_VERIFY(server.hasPendingConnections());
+    peer = server.nextPendingConnection();
+    peer->write("HTTP/1.1 200 OK\r\nContent-Length: 10000\r\n\r\n");
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Failed);
+    QCOMPARE(op->errorCode(), "Timeout");
+    op = keep(scope->player()->readMedia());
+    QTRY_VERIFY(server.hasPendingConnections());
+    peer = server.nextPendingConnection();
+    PlaybackServiceTestAccess::mediaSource(host.playback, url);
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Canceled);
+    QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+    op = keep(scope->player()->readMedia());
+    QTRY_VERIFY(server.hasPendingConnections());
+    peer = server.nextPendingConnection();
+    QString grant;
+    for (const auto &record : store->records())
+        if (record.toMap().value("capability") == "mediaRead")
+            grant = record.toMap().value("id").toString();
+    QVERIFY(store->revoke(grant));
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Canceled);
+    QTRY_COMPARE(peer->state(), QAbstractSocket::UnconnectedState);
+    PlaybackServiceTestAccess::mediaSource(host.playback, QUrl("https://example.test/live.m3u8"));
+    QCOMPARE(scope->player()->readMedia()->errorCode(), "UnsupportedMedia");
+    PlaybackServiceTestAccess::mediaSource(host.playback, QUrl::fromLocalFile(file));
+    op = keep(scope->player()->readMedia());
+    scope->beginRetire();
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Canceled);
+}
 void PluginRuntimeTest::favoriteProviderPageAndPlayerbarStaySynchronized()
 {
     Host host;

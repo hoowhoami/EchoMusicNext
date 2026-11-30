@@ -60,6 +60,46 @@ QVariantMap lyricDocument(const QString &text)
     return {{"format", "lrc"}, {"content", "[00:01]" + text}, {"source", "Writer"}};
 }
 } // namespace
+void PluginRuntimeTest::lyricRomanizationSnapshotsUseBaseTiming()
+{
+    Host host;
+    auto *scope = lyricsPlugin(host, "lyric-romanization", "");
+    QVERIFY(scope);
+    const QJsonObject document{
+        {"offset_ms", 120},
+        {"lines",
+         QJsonArray{QJsonObject{
+             {"text", "你好"},
+             {"start_ms", 1000},
+             {"duration_ms", 600},
+             {"translation", "Hello"},
+             {"romanization", "ni hao"},
+             {"words",
+              QJsonArray{
+                  QJsonObject{{"text", "你"}, {"start_ms", 1000}, {"duration_ms", 200}},
+                  QJsonObject{{"text", "好"}, {"start_ms", 1200}, {"duration_ms", 400}}}}}}}};
+    QVERIFY(host.playback.lyrics()->replace(document));
+    host.playback.lyrics()->setPosition(1300);
+    host.engine.globalObject().setProperty("lyricContext", host.engine.newQObject(scope));
+    const auto result = host.engine.evaluate(R"((function(){
+      var s=lyricContext.lyrics.snapshot, line=s.lines[0], r=line.romanizationWords;
+      try{r[0].start_ms=9999;}catch(e){}
+      return Array.isArray(r)&&r.length===2&&r[0].text==='ni'&&r[1].text==='hao'&&
+        r[0].start_ms===1000&&r[1].start_ms===1200&&r[1].duration_ms===400&&
+        line.startMs===1120&&s.offsetMs===120&&!('translationWords' in line)&&
+        lyricContext.player.lyricSnapshot().lines===s.lines&&
+        s.currentLine.romanizationWords[0].start_ms===1000;
+    })())");
+    QVERIFY2(!result.isError(), qPrintable(result.toString()));
+    QVERIFY(result.toBool());
+    auto *lease = scope->lyrics()->onSnapshot("romanization", host.engine.evaluate(R"((function(s){
+      lyricContext.ui.setState({text:s.lines[0].romanizationWords[1].text});
+    }))"));
+    QVERIFY(lease);
+    QTRY_COMPARE(scope->ui()->state().value("text").toString(), "hao");
+    scope->beginRetire();
+    QVERIFY(scope->lyrics()->snapshot().property("lines").isUndefined());
+}
 void PluginRuntimeTest::lyricSnapshotsShareDocumentsAcrossLineChanges()
 {
     Host host;

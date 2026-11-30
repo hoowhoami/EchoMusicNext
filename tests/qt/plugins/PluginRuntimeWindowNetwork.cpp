@@ -879,6 +879,10 @@ void PluginRuntimeTest::floatingWindowsNativeStateAuthorizationAndObservation()
     QCOMPARE(badSettings->errorCode(), "InvalidArgument");
     QVERIFY(!host.floating.mini()->alwaysOnTop());
     const auto permission = grantId(host, "windows");
+    QSignalSpy mainRequested(&host.floating, &FloatingPlayerController::mainRequested);
+    QVERIFY(success(keep(api->command("mini", "showMain"))));
+    QCOMPARE(mainRequested.size(), 1);
+    QVERIFY(!host.floating.miniActive());
     QVERIFY(!permission.isEmpty());
     auto *pending = keep(api->command("mini", "settings", {{"alwaysOnTop", true}}));
     QVERIFY(host.runtime.permissions()->revoke(permission));

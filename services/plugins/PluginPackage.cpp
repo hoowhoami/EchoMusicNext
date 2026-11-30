@@ -148,6 +148,7 @@ QStringList PluginPackage::supportedFeatures()
                          "lifecycle",
                          "operations",
                          "playback.controls",
+                         "playback.media.read",
                          "playback.queue",
                          "playback.lyrics",
                          "appearance.read",
@@ -230,32 +231,13 @@ QStringList PluginPackage::supportedFeatures()
 }
 QStringList PluginPackage::supportedCapabilities()
 {
-    return {"graphics",
-            "localFiles",
-            "downloads",
-            "unrestrictedNetwork",
-            "audioSpectrum",
-            "audioSource",
-            "lyrics",
-            "lyricEffects",
-            "kugouApi",
-            "kugouAuth",
-            "kugouVerification",
-            "backups",
-            "sqlite",
-            "theme",
-            "lyricsPage",
-            "tcp",
-            "webServer",
-            "webSocket",
-            "windows",
-            "process",
-            "serverIntercept",
-            "navigation",
-            "hostSettings",
-            "cover",
-            "appearance",
-            "appIcons"};
+    return {"graphics",      "localFiles",      "downloads",  "unrestrictedNetwork",
+            "audioSpectrum", "audioSource",     "mediaRead",  "lyrics",
+            "lyricEffects",  "kugouApi",        "kugouAuth",  "kugouVerification",
+            "backups",       "sqlite",          "theme",      "lyricsPage",
+            "tcp",           "webServer",       "webSocket",  "windows",
+            "process",       "serverIntercept", "navigation", "hostSettings",
+            "cover",         "appearance",      "appIcons"};
 }
 namespace
 {

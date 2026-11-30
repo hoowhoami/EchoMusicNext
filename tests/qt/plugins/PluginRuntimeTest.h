@@ -133,6 +133,8 @@ private slots:
     void marketplaceNetworkFailureClassification();
     void marketplaceNetworkFailureDetailsUi();
     void lyricSnapshotsShareDocumentsAcrossLineChanges();
+    void lyricRomanizationSnapshotsUseBaseTiming();
+    void currentMediaReadAuthorizationLimitsAndCancellation();
     void resourceAuthorizationDoesNotConsumeActivationDeadline();
     void outboundWebSocketDuplexAndClose();
     void outboundWebSocketErrorsAuthorizationAndLimits();

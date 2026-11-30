@@ -92,6 +92,8 @@
 
 `lyrics.snapshot`、`player.lyricSnapshot()`与`lyrics.onSnapshot`在同一歌词文档内复用只读的`lines`及嵌套数据，换行只更新当前行等轻量信息；内容、过滤或偏移变化后使用新行数组。需要改写数据时先复制，避免每次读取/回调都深度遍历整首歌词。直接读取缓存归scope，订阅缓存归各自租约，停用/dispose分别释放宿主引用；调用者显式保留的旧快照保持原值。字段及作者TS调用方式不变，Qt返回原生JS值的元对象契约已通过真实宿主导出同步。
 
+歌词行新增 `romanizationWords`，复用宿主 Ruby 呈现分组及原文字时间，不宣称音译音节有独立测量的时间或精确语义对齐。没有真实字时间或可分组音译时为空数组；翻译继续只提供整行文本。`startMs`已包含`offsetMs`，`words/romanizationWords`的`start_ms`均未包含该偏移，桥接外部时间轴时只叠加一次。
+
 HLS 音频源沿用同一音源解析器返回 HTTP(S) 清单 URL，由宿主负责刷新、分片、解码和播放控制。直播暂停后停止接收，恢复接入当前直播位置；无需插件自带播放器。普通 HLS 音频与加密/DRM 的兼容范围分别验收。
 
 音源解析/转换（playback.audioSource）、自定义曲目收藏（playback.favorites）与多队列（playback.queues）已接入正常播放、预加载及宿主队列目录。作者用法见[音源与队列](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/audio-sources-and-queues.md)。
@@ -105,6 +107,8 @@ HTTP Icecast 广播复用同一音源接口，由宿主根据实际 ICY 响应�
 `ctx.lyrics`支持LRC/KRC/YRC resolver、来源预览、类型化快照与临时写入。手动来源优先，切歌/账号取消，停用撤回写入与来源结果；作者用法见[歌词接口](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/lyrics.md)。
 
 ## 文件、媒体与网络
+
+`ctx.player.readMedia({revision?, maxBytes?, timeoutMs?})`需要`mediaRead`声明与用户授权，feature为`playback.media.read`。它在后台读取当前实际选中的本地文件或HTTP(S)音源，返回`{data: ArrayBuffer, byteLength, mimeType, revision, track}`；曲目信息与音频绑定调用时的同一版本，不公开媒体路径、签名URL或宿主凭证。切歌、音源替换、账号、撤权、取消和停用终止读取。默认上限32MiB，可显式传正安全整数并按实际字节检查；默认30秒总正文超时，可传1–86400000ms。结果为有界完整源文件，仍占用相应内存；不是PCM、播放缓冲或DSP输出，网络源会重新请求。直播与HLS/DASH清单不支持整文件读取，未解析/停止状态返回Unavailable；不承诺DRM解密或HTTP音源之外的专用协议。
 
 `ctx.files`接入原生选择、持久/临时授权及worker文件读写；插件管理页授权入口可重新授权、撤销和移除记录。文件引用绑定安装与授权revision；`openMedia`提供支持Range的可撤销本地HTTP租约，曲目/账号/scope结束时回收。
 

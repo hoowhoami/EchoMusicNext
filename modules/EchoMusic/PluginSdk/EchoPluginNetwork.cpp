@@ -9,6 +9,7 @@
 #include <QSslConfiguration>
 #include <QRegularExpression>
 #include <QTimer>
+#include <QMimeDatabase>
 #include <cmath>
 namespace EchoMusic
 {
@@ -31,6 +32,7 @@ struct Request
     QString responseType;
     qint64 limit, timeout;
     bool verify;
+    QVariantMap mediaInfo;
 };
 } // namespace
 class PluginNetworkWorker final : public QObject
@@ -41,7 +43,9 @@ public:
     {
         if (!network)
             network = new QNetworkAccessManager(this);
-        auto *reply = network->sendCustomRequest(input.request, input.method, input.body);
+        auto *reply = input.mediaInfo.isEmpty()
+                          ? network->sendCustomRequest(input.request, input.method, input.body)
+                          : network->get(input.request);
         replies.insert(id, reply);
         reply->setReadBufferSize(128 * 1024);
         auto bytes = std::make_shared<QByteArray>();
@@ -72,7 +76,8 @@ public:
         connect(reply, &QNetworkReply::readyRead, reply, read);
         connect(
             reply, &QNetworkReply::finished, this,
-            [this, id, reply, bytes, code, read, type = input.responseType] {
+            [this, id, reply, bytes, code, read, type = input.responseType,
+             mediaInfo = input.mediaInfo, source = input.request.url()] {
                 read();
                 const int status =
                     reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -91,6 +96,24 @@ public:
                 if (error.isEmpty() && e != QNetworkReply::NoError && !httpError) {
                     error = "NetworkError";
                     message = reply->errorString();
+                }
+                auto mime = reply->header(QNetworkRequest::ContentTypeHeader).toString();
+                if (!mediaInfo.isEmpty() && error.isEmpty()) {
+                    if (status && (status < 200 || status >= 300)) {
+                        error = "NetworkError";
+                        message = "Media server returned HTTP " + QString::number(status);
+                    } else if (mime.contains("mpegurl", Qt::CaseInsensitive) ||
+                               mime.contains("dash+xml", Qt::CaseInsensitive) ||
+                               bytes->left(4096).trimmed().startsWith("#EXTM3U") ||
+                               bytes->left(4096).contains("<MPD")) {
+                        error = "UnsupportedMedia";
+                        message = "Playlist sources cannot be read as an audio file";
+                    }
+                    if (mime.isEmpty())
+                        mime =
+                            QMimeDatabase()
+                                .mimeTypeForFile(source.fileName(), QMimeDatabase::MatchExtension)
+                                .name();
                 }
                 QVariant data;
                 if (error.isEmpty()) {
@@ -128,12 +151,26 @@ public:
                     {"statusText", reply->attribute(QNetworkRequest::HttpReasonPhraseAttribute)},
                     {"headers", headers},
                     {"data", data}};
+                if (!mediaInfo.isEmpty()) {
+                    response = mediaInfo;
+                    response.insert("data", data);
+                    response.insert("mimeType", mime);
+                    response.insert("byteLength", bytes->size());
+                }
                 replies.remove(id);
                 reply->deleteLater();
-                QMetaObject::invokeMethod(&owner, [target = &owner, id, error, message, response] {
+                QMetaObject::invokeMethod(&owner, [target = &owner, id, error, message, response,
+                                                   source, media = !mediaInfo.isEmpty()] {
                     auto op = target->m_pending.take(id);
                     if (!op || op->finished())
                         return;
+                    if (media && (response.value("revision").toString() !=
+                                      target->m_scope.player()->revision() ||
+                                  source != target->m_scope.host().playback.currentMediaUrl() ||
+                                  target->m_scope.host().playback.live())) {
+                        op->cancel();
+                        return;
+                    }
                     if (error.isEmpty())
                         op->succeed(response);
                     else
@@ -302,11 +339,50 @@ EchoPluginOperation *EchoPluginNetwork::request(const QVariantMap &options)
         });
     QMetaObject::invokeMethod(
         m_worker, [worker = m_worker, id,
-                   input = Request{request, method, body, type, limit, timeout,
-                                   tls.value("rejectUnauthorized", true).toBool()}]() mutable {
+                   input = Request{request,
+                                   method,
+                                   body,
+                                   type,
+                                   limit,
+                                   timeout,
+                                   tls.value("rejectUnauthorized", true).toBool(),
+                                   {}}]() mutable { worker->start(id, std::move(input)); });
+    return op;
+}
+void EchoPluginNetwork::readMedia(EchoPluginOperation *op, const QUrl &source, qint64 limit,
+                                  qint64 timeout, const QVariantMap &metadata)
+{
+    if (m_closed || m_pending.size() >= 16) {
+        op->fail(m_closed ? "ScopeClosed" : "Busy", "Media transport is unavailable");
+        return;
+    }
+    if (!m_thread.isRunning()) {
+        m_worker->moveToThread(&m_thread);
+        m_thread.start();
+    }
+    QNetworkRequest request(source);
+    request.setTransferTimeout(int(timeout));
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::NoLessSafeRedirectPolicy);
+    request.setMaximumRedirectsAllowed(5);
+    request.setAttribute(QNetworkRequest::CookieLoadControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::CookieSaveControlAttribute, QNetworkRequest::Manual);
+    request.setAttribute(QNetworkRequest::AuthenticationReuseAttribute, QNetworkRequest::Manual);
+    const auto id = op->id();
+    m_pending.insert(id, op);
+    // Authorization already put this operation in Running. start() intentionally
+    // only accepts Pending, so observe cancellation rather than losing the hook.
+    connect(op, &EchoPluginOperation::completed, this, [this, id, op] {
+        if (op->state() == EchoPluginOperation::Canceled)
+            QMetaObject::invokeMethod(m_worker, [worker = m_worker, id] { worker->cancel(id); });
+    });
+    QMetaObject::invokeMethod(
+        m_worker,
+        [worker = m_worker, id,
+         input =
+             Request{request, "GET", {}, "arrayBuffer", limit, timeout, true, metadata}]() mutable {
             worker->start(id, std::move(input));
         });
-    return op;
 }
 void EchoPluginNetwork::shutdown()
 {

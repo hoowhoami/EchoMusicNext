@@ -70,6 +70,7 @@ public:
     QVariantMap lyricsInfo() const;
     QString revision() const;
     Q_INVOKABLE QJSValue lyricSnapshot() const;
+    Q_INVOKABLE EchoMusic::EchoPluginOperation *readMedia(const QVariantMap &options = {});
     /// Script-facing snapshots share immutable rows in this context's engine.
     QJSValue lyricSnapshotWithInfo(const QVariantMap &information) const;
     /// Subscription leases own their JS document independently of legacy reads.

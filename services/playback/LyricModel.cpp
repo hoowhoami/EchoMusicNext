@@ -247,6 +247,21 @@ QVariantMap LyricModel::lineAt(int row) const
     const auto roles = roleNames();
     for (auto it = roles.cbegin(); it != roles.cend(); ++it)
         result.insert(QString::fromLatin1(it.value()), data(index(row), it.key()));
+    QVariantList romanizationWords;
+    // Share the presentation's grouping and original base-word timing. These
+    // are not independently measured romanization syllable timestamps.
+    for (const auto &value : rubyAt(row)) {
+        const auto group = value.toMap();
+        const auto baseWords = group.value("words").toList();
+        if (std::none_of(baseWords.cbegin(), baseWords.cend(), [](const QVariant &word) {
+                return word.toMap().value("duration_ms").toLongLong() > 0;
+            }))
+            continue;
+        romanizationWords << QVariantMap{{"text", group.value("ruby")},
+                                         {"start_ms", group.value("start_ms")},
+                                         {"duration_ms", group.value("duration_ms")}};
+    }
+    result.insert("romanizationWords", romanizationWords);
     return result;
 }
 void LyricModel::setFilter(bool enabled, const QString &pattern)

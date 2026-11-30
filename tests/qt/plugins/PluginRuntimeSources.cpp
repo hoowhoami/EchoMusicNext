@@ -199,6 +199,10 @@ void PluginRuntimeTest::audioSourceErrorsCancellationAndValidation()
 void PluginRuntimeTest::pluginQueuesDriveRealPlaybackAndRejectStaleCommands()
 {
     Host host;
+    connect(host.runtime.permissions(), &PluginPermissionStore::confirmationRequested,
+            host.runtime.permissions(), [&host](const QString &id, const QVariantMap &) {
+                host.runtime.permissions()->decide(id, true);
+            });
     // The default transition mode is none, which intentionally never preloads.
     host.playback.transition()->setMode("gapless");
     const auto url = quietWav(host);
@@ -207,7 +211,8 @@ void PluginRuntimeTest::pluginQueuesDriveRealPlaybackAndRejectStaleCommands()
         "c.player.audioSource.registerResolver('file',{resolve:function(v){c.ui.setState({"
         "preloading:v.preloading,forceReload:v.forceReload,sourceId:v.track.sourceId});return " +
             QJsonDocument(QJsonArray{url}).toJson(QJsonDocument::Compact).mid(1).chopped(1) +
-            ";}});");
+            ";}});",
+        {"audioSource", "mediaRead"});
     auto *scope = installSource(host, source);
     QVERIFY(scope);
     QTRY_VERIFY_WITH_TIMEOUT(host.playback.engineReady(), 15000);
@@ -235,6 +240,13 @@ void PluginRuntimeTest::pluginQueuesDriveRealPlaybackAndRejectStaleCommands()
     QTRY_VERIFY_WITH_TIMEOUT(host.playback.playing(), 15000);
     QCOMPARE(host.playback.title(), "One");
     QCOMPARE(host.playback.sourceKind(), "plugin");
+    QCOMPARE(host.playback.currentMediaUrl(), QUrl(url));
+    auto *mediaRead = keep(scope->player()->readMedia());
+    QTRY_COMPARE(mediaRead->state(), EchoPluginOperation::Succeeded);
+    QFile audio(QUrl(url).toLocalFile());
+    QVERIFY(audio.open(QIODevice::ReadOnly));
+    QCOMPARE(mediaRead->result().toMap().value("data").toByteArray(), audio.readAll());
+    QCOMPARE(mediaRead->result().toMap().value("track").toMap().value("title").toString(), "One");
     QTRY_VERIFY(host.playback.positionMs() > 0);
     QVERIFY(scope->ui()->state().value("sourceId").toString().startsWith("test.runtime/station"));
     QTRY_VERIFY_WITH_TIMEOUT(scope->ui()->state().value("preloading").toBool(), 15000);

@@ -3,6 +3,7 @@
 #include "EchoPluginContext.h"
 #include "PlaybackService.h"
 #include "EchoPluginViewContext.h"
+#include "EchoPluginPermissions.h"
 #include <cmath>
 #include <QTimer>
 #include <QMetaMethod>
@@ -290,6 +291,60 @@ QJSValue EchoPluginPlayer::lyricSnapshot() const
     auto information = lyricsInfo();
     information.insert("revision", revision());
     return lyricSnapshotWithInfo(information);
+}
+EchoPluginOperation *EchoPluginPlayer::readMedia(const QVariantMap &options)
+{
+    if (!m_scope.package().capabilities.contains("mediaRead"))
+        return m_scope.rejected("CapabilityDenied", "Declare mediaRead capability");
+    for (auto it = options.cbegin(); it != options.cend(); ++it)
+        if (it.key() != "maxBytes" && it.key() != "timeoutMs" && it.key() != "revision")
+            return m_scope.rejected("InvalidArgument", "Unknown media read option: " + it.key());
+    const auto positiveInteger = [&options](const QString &key, double fallback, double maximum) {
+        bool ok = true;
+        const auto n = options.contains(key) ? options.value(key).toDouble(&ok) : fallback;
+        return ok && std::isfinite(n) && n >= 1 && n <= maximum && std::floor(n) == n ? qint64(n)
+                                                                                      : qint64(0);
+    };
+    const auto limit = positiveInteger("maxBytes", 32 * 1024 * 1024, 9007199254740991.0);
+    const auto timeout = positiveInteger("timeoutMs", 30000, 24 * 60 * 60 * 1000);
+    const auto expectedRevision = options.value("revision", revision()).toString();
+    if (!limit || !timeout ||
+        (options.contains("revision") &&
+         options.value("revision").metaType().id() != QMetaType::QString))
+        return m_scope.rejected("InvalidArgument", "Invalid media read options");
+    if (expectedRevision != revision())
+        return m_scope.rejected("StaleTrack", "Playback track changed");
+    const auto source = m_host.currentMediaUrl();
+    if (source.isEmpty())
+        return m_scope.rejected("Unavailable", "Current media is not resolved");
+    if (m_host.live() || !QStringList{"file", "http", "https"}.contains(source.scheme()) ||
+        source.path().endsWith(".m3u8", Qt::CaseInsensitive) ||
+        source.path().endsWith(".m3u", Qt::CaseInsensitive) ||
+        source.path().endsWith(".mpd", Qt::CaseInsensitive))
+        return m_scope.rejected("UnsupportedMedia", "Current source is not a finite audio file");
+    const QVariantMap metadata{{"revision", expectedRevision},
+                               {"track", snapshot().value("track")}};
+    auto *op = m_scope.permissions()->authorize(
+        "mediaRead", tr("读取当前音频，用于插件处理或向外部服务传输"),
+        [this, source, expectedRevision, limit, timeout, metadata](EchoPluginOperation *operation) {
+            if (expectedRevision != revision() || source != m_host.currentMediaUrl()) {
+                operation->fail("StaleTrack", "Playback source changed");
+                return;
+            }
+            m_scope.net()->readMedia(operation, source, limit, timeout, metadata);
+        });
+    connect(&m_host, &PlaybackService::changed, op, [this, op, source, expectedRevision] {
+        if (!op->finished() &&
+            (expectedRevision != revision() || source != m_host.currentMediaUrl() || m_host.live()))
+            op->cancel();
+    });
+    if (auto *permissions = m_scope.host().permissions)
+        connect(permissions, &PluginPermissionStore::revoked, op,
+                [this, op](const QString &installation, const QString &capability) {
+                    if (installation == m_scope.installationId() && capability == "mediaRead")
+                        op->cancel();
+                });
+    return op;
 }
 QVariantMap EchoPluginPlayer::clock() const
 {
