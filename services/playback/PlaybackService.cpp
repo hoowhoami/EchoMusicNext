@@ -571,6 +571,24 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                 emit changed();
             });
     m_listenTick.start();
+    m_positionSaveTimer.setInterval(10000);
+    connect(&m_positionSaveTimer, &QTimer::timeout, this, &PlaybackService::savePosition);
+    m_checkpointTimer.setSingleShot(true);
+    m_checkpointTimer.setInterval(0);
+    connect(&m_checkpointTimer, &QTimer::timeout, this, &PlaybackService::savePosition);
+    const auto updateCheckpointTimer = [this] {
+        if (!m_closing && m_preferences.rememberProgress() && m_playing && !m_loading &&
+            hasTrack() && seekable() && !live()) {
+            if (!m_positionSaveTimer.isActive())
+                m_positionSaveTimer.start();
+        } else
+            m_positionSaveTimer.stop();
+    };
+    connect(this, &PlaybackService::changed, this, updateCheckpointTimer);
+    connect(&m_preferences, &PlaybackPreferences::changed, this, [this, updateCheckpointTimer] {
+        updateCheckpointTimer();
+        schedulePositionSave();
+    });
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(750);
     connect(&m_saveTimer, &QTimer::timeout, this, &PlaybackService::persist);
@@ -630,7 +648,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         m_listenTogether->attachRepository(*m_repository);
         connect(m_repository.get(), &PlaybackRepository::loaded, this,
                 [this](quint64 account, quint64 revision, const PlaybackQueueStates &states,
-                       const QString &active, const QString &lastLocal) {
+                       const QString &active, const QString &lastLocal, qint64 positionMs) {
                     if (m_closing || !m_queueRestorePending || revision != m_restoreSequence ||
                         account != PlaybackRepository::SharedQueueScope ||
                         m_sequence != m_restoreSequence)
@@ -660,6 +678,14 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                                                        emit changed();
                                                    });
                     }
+                    // Only the exact active queue can own the stored timeline.
+                    // Dynamic queues discarded on startup cannot lend their position.
+                    m_position = m_preferences.rememberProgress() && m_sourceKey == active &&
+                                         hasTrack() && (m_duration <= 0 || positionMs < m_duration)
+                                     ? positionMs
+                                     : 0;
+                    m_resumePosition = m_position;
+                    emit positionChanged();
                     // A restored track never runs startTrack, and the metadata
                     // presentation only reloads the artwork when the cover URL
                     // itself changes, so without this the native surfaces
@@ -704,6 +730,13 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
     }
     connect(&api, &ApiClient::sessionChanged, this, [this] {
         const bool restorePending = m_queueRestorePending && m_sequence == m_restoreSequence;
+        // Startup adopts device/account identity after the queue may already
+        // have restored. Retire account-owned sources without losing the same
+        // unloaded selection's position. Explicit switches after entry reset it.
+        const auto startupTrack = m_startupHeld && !m_loaded && !m_loading && m_resumePosition >= 0
+                                      ? m_track.stableKey()
+                                      : QString();
+        const auto startupPosition = m_resumePosition;
         const auto states = m_catalog.snapshot();
         const auto active = m_catalog.activeKey();
         const auto lastLocal = m_catalog.lastLocalKey();
@@ -731,10 +764,13 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         m_sourceKey = m_catalog.activeKey();
         m_restoring = false;
         m_lyricText.clear();
+        m_resumePosition = -1;
         m_position = m_duration = 0;
         if (const auto *track = queue()->at(queue()->currentIndex())) {
             m_track = *track;
             m_duration = qint64(track->durationMs);
+            if (!startupTrack.isEmpty() && m_track.stableKey() == startupTrack)
+                m_resumePosition = m_position = startupPosition;
         }
         // Re-adopting the queue's track must not leave the native artwork
         // surfaces (taskbar preview, SMTC) on the placeholder: the cleared PNG
@@ -968,6 +1004,12 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
         });
         return;
     }
+    // An unloaded selection has no native decoder to seek yet. Carry its
+    // latest selected position through hydration and the first source load.
+    const auto initialPosition =
+        !m_loaded && m_resumePosition >= 0 && snapshot.stableKey() == m_track.stableKey()
+            ? m_resumePosition
+            : -1;
     auto resolved = snapshot;
     adoptCloudIdentity(resolved);
     m_failure->started(preserveFailureChain);
@@ -1014,8 +1056,8 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     m_effectFallback = false;
     m_appliedEffect = "none";
     m_effectError.clear();
-    m_resumePosition = -1;
-    m_position = 0;
+    m_resumePosition = initialPosition;
+    m_position = qMax<qint64>(0, initialPosition);
     m_duration = qint64(resolved.durationMs);
     m_error.clear();
     m_playing = false;
@@ -1273,6 +1315,7 @@ void PlaybackService::pauseImpl(bool allowFade, bool notify)
     m_startPending = false;
     emit changed();
     m_sleepInhibitor.setRequired(false);
+    schedulePositionSave();
     if (m_cast->remoteMedia()) {
         m_cast->pauseMedia();
         return;
@@ -1292,11 +1335,13 @@ void PlaybackService::stop()
     invalidate(true);
     m_autoplay = false;
     m_playing = m_loading = false;
+    m_resumePosition = -1;
     m_position = 0;
     m_engine.command(AudioEngine::Stop);
     emit changed();
     emit timelineReset();
     emit positionChanged();
+    schedulePositionSave();
 }
 void PlaybackService::seek(qint64 position)
 {
@@ -1308,6 +1353,17 @@ void PlaybackService::seek(qint64 position)
     m_listening.resetPosition();
     if (!hasTrack() || m_loading)
         return;
+    if (!m_loaded && !m_cast->remoteMedia()) {
+        m_resumePosition = m_position = qBound<qint64>(0, position, m_duration);
+        schedulePositionSave();
+        m_lyricText.setPosition(m_position);
+        emit positionChanged();
+        emit timelineReset();
+        emit seekCompleted();
+        return;
+    }
+    m_seekCheckpoint = m_cast->remoteMedia() ? -1 : qBound<qint64>(0, position, m_duration);
+    schedulePositionSave();
     m_clockSeeking = true;
     syncClock(false, "seek");
     m_listenTogether->localSeekRequested(position);
@@ -1675,6 +1731,15 @@ void PlaybackService::removeHistory(const QStringList &keys)
 {
     m_queueController->removeHistory(keys);
 }
+void PlaybackService::removeHistoryRecords(QHash<QString, qint64> records, QObject *consumer,
+                                           std::function<void(QString)> done)
+{
+    if (m_closing || !m_repository) {
+        done(tr("播放历史存储不可用"));
+        return;
+    }
+    m_repository->removeHistoryRecords(m_account, std::move(records), consumer, std::move(done));
+}
 void PlaybackService::clearHistory()
 {
     m_queueController->clearHistory();
@@ -1704,6 +1769,34 @@ void PlaybackService::removeViewedIndex(int index)
 void PlaybackService::publishMedia()
 {
     m_outputController->publishMedia();
+}
+qint64 PlaybackService::checkpointPosition() const
+{
+    return m_seekCheckpoint >= 0   ? m_seekCheckpoint
+           : m_resumePosition >= 0 ? m_resumePosition
+                                   : m_position;
+}
+void PlaybackService::schedulePositionSave()
+{
+    if (!m_closing && !m_restoring && !m_queueRestorePending && m_repository)
+        m_checkpointTimer.start();
+}
+void PlaybackService::savePosition()
+{
+    if (m_closing || m_restoring || m_queueRestorePending || !m_repository)
+        return;
+    if (m_saveTimer.isActive()) {
+        m_saveTimer.stop();
+        persist();
+        return;
+    }
+    const auto *current = queue()->at(queue()->currentIndex());
+    if (!current || current->stableKey() != m_track.stableKey())
+        return;
+    const auto position =
+        m_preferences.rememberProgress() && seekable() && !live() ? checkpointPosition() : 0;
+    m_repository->savePosition(PlaybackRepository::SharedQueueScope, m_catalog.activeKey(),
+                               queue()->currentIndex(), current->key(), position);
 }
 void PlaybackService::persist()
 {

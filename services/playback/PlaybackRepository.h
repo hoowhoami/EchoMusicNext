@@ -18,8 +18,12 @@ public:
     ~PlaybackRepository() override;
     void load(quint64 account, quint64 revision, bool projectionsOnly = false);
     void requestTrack(PlaybackTrack, QObject *, std::function<void(PlaybackTrack, QString)>);
+    /// The active queue/current row and its timeline are saved atomically.
     void save(quint64 account, const PlaybackQueueStates &states, const QString &active,
-              const QString &lastLocal = {});
+              const QString &lastLocal = {}, qint64 positionMs = 0);
+    /// Update only the timeline if the persisted queue/current occurrence still matches.
+    void savePosition(quint64 account, const QString &queueKey, int currentRow,
+                      const QString &trackKey, qint64 positionMs);
     /// Count/promote a successfully loaded occurrence, even before its first tick.
     void record(quint64 account, const PlaybackTrack &track, qint64 listenedMs = 0);
     /// Settle elapsed time without counting, promoting or recreating a deleted row.
@@ -29,12 +33,15 @@ public:
                               std::function<void(QList<QJsonObject>, QString)>);
     void removeHistory(quint64 account, const QStringList &keys);
     void clearHistory(quint64 account);
+    /// Delete only the occurrences captured by the command; later plays survive.
+    void removeHistoryRecords(quint64 account, QHash<QString, qint64>, QObject *,
+                              std::function<void(QString)>);
     void loadRooms(quint64 account, quint64 revision);
     void saveRooms(quint64 account, const QJsonArray &rooms, const QStringList &dissolved);
     void shutdown();
 signals:
     void loaded(quint64 account, quint64 revision, const EchoMusic::PlaybackQueueStates &states,
-                const QString &active, const QString &lastLocal);
+                const QString &active, const QString &lastLocal, qint64 positionMs);
     void historyLoaded(quint64 account, quint64 revision, const QJsonArray &entries,
                        EchoMusic::HistoryPayloadLease lease);
     void saved(const QStringList &payloadKeys, EchoMusic::PlaybackPayloadLease lease);

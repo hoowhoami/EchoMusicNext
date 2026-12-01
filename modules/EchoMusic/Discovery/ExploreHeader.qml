@@ -8,6 +8,7 @@ import EchoMusic.Theme
 Item {
     id: header
     required property ExploreService service
+    property string expandedFilter: ""
     signal pickRequested(string kind)
     implicitHeight: 136
     ColumnLayout {
@@ -24,14 +25,14 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             spacing: 12
-            EchoSoftButton {
+            EchoFilterButton {
                 text: qsTr("性别: %1").arg(header.service.sexFilters.find(option => option.id === header.service.sex)?.label || qsTr("全部"))
-                glyph: "chevron-down"
+                expanded: header.expandedFilter === "sex"
                 onClicked: header.pickRequested("sex")
             }
-            EchoSoftButton {
+            EchoFilterButton {
                 text: qsTr("类型: %1").arg(header.service.typeFilters.find(option => option.id === header.service.artistType)?.label || qsTr("全部"))
-                glyph: "chevron-down"
+                expanded: header.expandedFilter === "artistType"
                 onClicked: header.pickRequested("artistType")
             }
             Item {

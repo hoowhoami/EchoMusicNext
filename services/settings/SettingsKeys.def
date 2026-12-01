@@ -151,6 +151,7 @@ ECHO_SETTING(Playback, AutoNext, "playback/autoNext", Portable)
 ECHO_SETTING(Playback, AutoNextDelaySeconds, "playback/autoNextDelaySeconds", Portable)
 ECHO_SETTING(Playback, AutoNextMaxAttempts, "playback/autoNextMaxAttempts", Portable)
 ECHO_SETTING(Playback, AutoPlayOnLaunch, "playback/autoPlayOnLaunch", Portable)
+ECHO_SETTING(Playback, RememberProgress, "playback/rememberProgress", Portable)
 // Legacy storage key, retained only for removal by PlaybackPreferences.
 ECHO_SETTING(Playback, CompatibilityMode, "playback/compatibilityMode", Portable)
 ECHO_SETTING(Playback, DefaultMvQuality, "playback/defaultMvQuality", Portable)

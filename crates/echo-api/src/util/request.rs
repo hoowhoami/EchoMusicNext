@@ -96,6 +96,7 @@ pub struct ApiClient {
     http: RwLock<Client>,
     timeout_ms: AtomicU64,
     base_url: String,
+    pub(crate) history_writes: tokio::sync::Mutex<()>,
     pub(crate) listen_sessions:
         tokio::sync::Mutex<BTreeMap<String, crate::module::user_listen_report::Session>>,
 }
@@ -116,6 +117,7 @@ pub struct HttpResponse {
 }
 
 pub enum Origin {
+    ListenService,
     DeviceLogout,
     RelationUser,
     Climax,
@@ -288,6 +290,7 @@ impl ApiClient {
             http: RwLock::new(http),
             timeout_ms: AtomicU64::new(0),
             base_url: "https://gateway.kugou.com".into(),
+            history_writes: tokio::sync::Mutex::new(()),
             listen_sessions: tokio::sync::Mutex::new(BTreeMap::new()),
         })
     }
@@ -594,6 +597,7 @@ impl ApiClient {
                     format!(
                         "{}{path}",
                         match origin {
+                            Origin::ListenService => "https://listenservice.kugou.com",
                             Origin::Lyrics => "https://lyrics.kugou.com",
                             Origin::RelationUser => "https://relationuser.kugou.com",
                             Origin::Climax => "https://expendablekmrcdn.kugou.com",
@@ -2253,5 +2257,101 @@ mod metadata_batch_tests {
         assert_eq!(records[0]["id"], "1");
         assert_eq!(records[99]["id"], "100");
         assert_eq!(server.join().unwrap(), (1..=100).collect::<Vec<_>>());
+    }
+    #[tokio::test]
+    async fn deletion_transport_signs_the_exact_tombstone_bytes() {
+        use crate::module::youth_playhistory_upload::{Query, execute};
+        use serde_json::{Value, json};
+        use std::{
+            io::{Read, Write},
+            net::TcpListener,
+            time::Duration,
+        };
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let server = std::thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            socket
+                .set_read_timeout(Some(Duration::from_secs(3)))
+                .unwrap();
+            let mut received = vec![];
+            let mut buffer = [0; 4096];
+            let (end, length) = loop {
+                let count = socket.read(&mut buffer).unwrap();
+                assert!(count > 0);
+                received.extend_from_slice(&buffer[..count]);
+                if let Some(end) = received.windows(4).position(|w| w == b"\r\n\r\n") {
+                    let headers = String::from_utf8_lossy(&received[..end]);
+                    let length = headers
+                        .lines()
+                        .find_map(|line| {
+                            line.to_ascii_lowercase()
+                                .strip_prefix("content-length:")
+                                .map(|v| v.trim().parse::<usize>().unwrap())
+                        })
+                        .unwrap();
+                    break (end + 4, length);
+                }
+            };
+            while received.len() < end + length {
+                let count = socket.read(&mut buffer).unwrap();
+                assert!(count > 0);
+                received.extend_from_slice(&buffer[..count]);
+            }
+            // Transport control envelope; not a real-account deletion capture.
+            let reply = br#"{"status":1,"error_code":0,"data":{"bp":"accepted"}}"#;
+            write!(
+                socket,
+                "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                reply.len()
+            )
+            .unwrap();
+            socket.write_all(reply).unwrap();
+            (
+                String::from_utf8_lossy(&received[..end]).into_owned(),
+                received[end..end + length].to_vec(),
+            )
+        });
+        let mut client = ApiClient::new().unwrap();
+        client.base_url = "http://gateway.kugou.com".into();
+        assert!(client.set_transport_port(port));
+        client.set_timeout_seconds(3.);
+        let identity: Identity = serde_json::from_value(json!({
+            "userid": 12,
+            "token": "isolated-protocol-test",
+            "mid": "test-mid",
+            "dfid": "test-dfid"
+        }))
+        .unwrap();
+        let query: Query = serde_json::from_value(
+            json!({"song_ids":[123,456],"played_at":1700000000,"operation":0}),
+        )
+        .unwrap();
+        let result: Value =
+            serde_json::from_slice(&execute(&client, &identity, query).await.unwrap()).unwrap();
+        assert_eq!(result["accepted"], true);
+        let (headers, body) = server.join().unwrap();
+        let target = headers
+            .lines()
+            .next()
+            .unwrap()
+            .split_whitespace()
+            .nth(1)
+            .unwrap();
+        let url = reqwest::Url::parse(target).unwrap();
+        assert_eq!(url.path(), "/playhistory/youth/v1/upload_songs");
+        let mut params: std::collections::BTreeMap<String, String> = url
+            .query_pairs()
+            .map(|(k, v)| (k.into_owned(), v.into_owned()))
+            .collect();
+        let signature = params.remove("signature").unwrap();
+        assert_eq!(signature, crate::util::signature::android(&params, &body));
+        let body: Value = serde_json::from_slice(&body).unwrap();
+        assert_eq!(
+            body["songs"],
+            json!([{"mxid":123,"ot":1700000000,"pc":1,"op":0},{"mxid":456,"ot":1700000000,"pc":1,"op":0}])
+        );
+        assert_eq!(params["appid"], "3116");
+        assert_eq!(params["uuid"], "-");
     }
 }

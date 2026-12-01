@@ -11,6 +11,8 @@ QtObject {
     readonly property int boldWeight: 700
     readonly property int extraBoldWeight: 800
     readonly property int blackWeight: 900
+    readonly property real detailTabPixelSize: 14
+    readonly property int detailTabWeight: semiboldWeight
     readonly property font bodyFont: store.applicationFont
     // 全局字号/字重：读取 store 属性使依赖注册进绑定，设置变更时全部
     // 字体绑定随 fontChanged 重新求值。

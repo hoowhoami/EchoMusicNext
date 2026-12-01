@@ -65,3 +65,8 @@ required-features = ["local-api-fixtures"]
 name = "personal_fm"
 path = "tests/personal_fm.rs"
 required-features = ["local-api-fixtures"]
+
+[[test]]
+name = "youth_history"
+path = "tests/youth_history.rs"
+required-features = ["local-api-fixtures"]

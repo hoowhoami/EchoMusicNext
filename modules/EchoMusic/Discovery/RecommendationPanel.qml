@@ -20,14 +20,14 @@ Item {
     readonly property bool grouped: card.groups.count > 0 || card.key === "3102" || card.key === "3103"
     readonly property bool singleGroup: grouped && card.groups.count === 1
     property Action singleGroupAction: null
-    readonly property bool hasContent: card.collection.count > 0 || card.groups.count > 0
+    readonly property bool hasContent: card.collection.totalCount > 0 || card.groups.count > 0
     readonly property bool emptyBody: !hasContent && (card.status === 2 || card.status === 3)
     // A section reserves its full preview extent while it is still loading.
     // Retained content keeps its own extent through refresh/error states. The
     // outer ListView only estimates unmeasured delegates, so a section that grew
     // from a short loading body to the loaded body would otherwise shift every
     // section below it and leave blank space at the viewport bottom.
-    readonly property int previewSongs: card.collection.count > 0 ? Math.min(6, card.collection.count) : 6
+    readonly property int previewSongs: card.collection.totalCount > 0 ? Math.min(6, card.collection.totalCount) : 6
     readonly property int songColumns: contentWidth >= 652 ? 2 : 1
     // The sleeve follows the reference aspect ratio; captions have two fixed
     // single-line slots, so upstream paragraph breaks cannot shrink artwork.
@@ -89,22 +89,29 @@ Item {
         if (!card || !service)
             return;
         if (demandKey !== card.key) {
-            if (demandKey.length)
+            if (demandKey.length) {
+                service.recommendationCard(demandKey)?.setPreviewActive(false);
                 service.activateCard(demandKey, false);
+            }
             demandKey = card.key;
             previewIndex = panel.EchoPageState.load("recommendation-preview-" + card.key).index || 0;
         }
+        card.setPreviewActive(resourceActive && !grouped);
         service.activateCard(card.key, resourceActive);
         if (!resourceActive && stylePicker)
             stylePicker.close();
     }
     onResourceActiveChanged: syncDemand()
     onCardChanged: syncDemand()
+    onGroupedChanged: syncDemand()
     Component.onCompleted: {
         previewIndex = panel.EchoPageState.load("recommendation-preview-" + card.key).index || 0;
         syncDemand();
     }
-    Component.onDestruction: service.activateCard(card.key, false)
+    Component.onDestruction: {
+        card.setPreviewActive(false);
+        service.activateCard(card.key, false);
+    }
     ColumnLayout {
         id: contentLayout
         anchors.left: parent.left
@@ -155,7 +162,7 @@ Item {
                                 text: qsTr("播放")
                                 foreground: Theme.accentText
                                 visualContentActive: panel.resourceActive
-                                enabled: panel.card.collection.count > 0
+                                enabled: panel.card.collection.totalCount > 0
                                 background: Rectangle {
                                     radius: width / 2
                                     color: Theme.withAlpha(Theme.accent, headerPlay.hovered ? .18 : .1)
@@ -166,7 +173,7 @@ Item {
                                     if (panel.card.key === "3107")
                                         panel.service.playFeed(3107);
                                     else
-                                        panel.card.actions.play();
+                                        panel.card.previewActions.play();
                                 }
                             }
                         }
@@ -234,14 +241,14 @@ Item {
                 }
             }
         }
-        EchoSoftButton {
+        EchoFilterButton {
             objectName: panel.style ? "styleRecommendationFilters" : ""
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
             width: Math.min(implicitWidth, parent.width)
             visible: panel.style
             text: qsTr("筛选：%1").arg(panel.service.styleSummary)
-            glyph: "chevron-down"
+            expanded: stylePicker.visible
             size: EchoControlSize.Small
             enabled: panel.service.styleGroups.length > 0
             onClicked: stylePicker.open()
@@ -285,7 +292,8 @@ Item {
         required property bool presentationReady
         property int presentationMode: 0
         property bool pooled: false
-        readonly property SongCatalogModel collection: panel.card.collection
+        readonly property SongCatalogModel collection: panel.card.previewCollection
+        property SongCatalogModel presentationCollection: null
         readonly property bool resourceActive: panel.resourceActive && !pooled && (presentationMode !== 0 || index < 6)
         readonly property var entry: ({
                 title: preview.title,
@@ -297,6 +305,19 @@ Item {
                 qualityLabel: preview.qualityLabel,
                 recommendation: preview.recommendation
             })
+        function syncPresentation(): void {
+            if (presentationCollection && presentationCollection !== collection)
+                presentationCollection.clearPresentationWindow(preview);
+            presentationCollection = collection;
+            if (collection)
+                collection.setPresentationWindow(preview, resourceActive ? index : -1, resourceActive ? index : -1);
+        }
+        onCollectionChanged: syncPresentation()
+        onResourceActiveChanged: syncPresentation()
+        onIndexChanged: syncPresentation()
+        Component.onCompleted: syncPresentation()
+        Component.onDestruction: if (presentationCollection)
+            presentationCollection.clearPresentationWindow(preview)
         visible: presentationReady && (presentationMode !== 0 || index < 6)
         GridView.onPooled: pooled = true
         GridView.onReused: pooled = false
@@ -318,7 +339,7 @@ Item {
                 customPlayback: panel.card.key === "3107"
                 onPlayRequested: panel.service.playFeed(3107, "", "", "", 0, 6, preview.index)
                 entry: preview.entry
-                commands: panel.card.actions
+                commands: panel.card.previewActions
                 resourceActive: panel.resourceActive && !preview.pooled
             }
         }
@@ -327,7 +348,7 @@ Item {
             RecommendationVipSong {
                 sleeveHeight: panel.vipSleeveHeight
                 entry: preview.entry
-                commands: panel.card.actions
+                commands: panel.card.previewActions
                 resourceActive: panel.resourceActive && !preview.pooled
             }
         }
@@ -335,7 +356,7 @@ Item {
             id: featureSong
             RecommendationFeatureSong {
                 entry: preview.entry
-                commands: panel.card.actions
+                commands: panel.card.previewActions
                 resourceActive: panel.resourceActive && !preview.pooled
             }
         }
@@ -358,11 +379,11 @@ Item {
                 clip: true
                 cacheBuffer: 0
                 reuseItems: true
-                model: panel.card.collection
+                model: panel.card.previewCollection
                 EchoViewPoolGuard {
                     targetView: previews
                 }
-                visible: panel.card.collection.count > 0
+                visible: panel.card.collection.totalCount > 0
                 delegate: SongPreview {
                     width: previews.cellWidth - 12
                     height: 84
@@ -370,7 +391,7 @@ Item {
             }
             Loader {
                 anchors.fill: parent
-                active: panel.card.collection.count === 0
+                active: panel.card.collection.totalCount === 0
                 sourceComponent: emptyContent
             }
         }
@@ -391,7 +412,7 @@ Item {
                 anchors.fill: parent
                 // Do not enumerate the source while an initial zero-width
                 // slot still awaits its native layout.
-                model: width > 0 && previewWidth > 0 ? panel.card.collection : null
+                model: width > 0 && previewWidth > 0 ? panel.card.previewCollection : null
                 previewWidth: panel.card.key === "3006" ? Math.min(206, Math.floor(width * .48)) : compositionWidth
                 delegate: SongPreview {
                     width: features.previewWidth
@@ -400,7 +421,7 @@ Item {
                 }
                 Loader {
                     anchors.fill: parent
-                    active: panel.card.collection.count === 0
+                    active: panel.card.collection.totalCount === 0
                     sourceComponent: emptyContent
                 }
             }

@@ -11,6 +11,8 @@ EchoActionButton {
     property bool spinning: false
     property bool loading: false
     property string trackId: ""
+    property string tooltipText: ""
+    property bool tooltipEnabled: true
     readonly property bool animateDisc: resourceActive && spinning && visible && Theme.store.motionEnabled && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
     implicitWidth: 176
     implicitHeight: 176
@@ -18,6 +20,12 @@ EchoActionButton {
     hoverEnabled: true
     enabled: !loading
     Accessible.name: text
+    EchoToolTip {
+        objectName: "personalFmTrackToolTip"
+        parent: vinyl
+        text: vinyl.tooltipText
+        requestedVisible: vinyl.tooltipEnabled && vinyl.resourceActive && !vinyl.loading && vinyl.hovered
+    }
     transform: Translate {
         y: vinyl.hovered ? -2 : 0
         Behavior on y {

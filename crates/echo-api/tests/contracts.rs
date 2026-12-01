@@ -1236,6 +1236,40 @@ fn song_identity_duration_empty_and_second_page() {
     assert_eq!(second.items[0].title, "稻香");
 }
 #[test]
+fn mv_search_covers_use_the_sampled_pic_and_keep_missing_pictures_empty() {
+    let bytes = sample("search/mv.json");
+    let SearchResults::Mvs(page) = search::convert(SearchKind::Mv, &bytes).unwrap() else {
+        panic!("wrong kind")
+    };
+    assert_eq!(page.items.len(), 2);
+    assert_eq!(page.items[0].thumbnail_file, "20200620174316264397.jpg");
+    assert_eq!(
+        page.items[0].cover_url,
+        "https://imge.kugou.com/mvhdpic/400/20200620174316264397.jpg"
+    );
+    assert_eq!(
+        page.items[1].cover_url,
+        "https://imge.kugou.com/mvhdpic/400/20231213174015731863.jpg"
+    );
+    let mut wire: Value = serde_json::from_slice(&bytes).unwrap();
+    wire["data"]["lists"][0]["Pic"] = Value::String(String::new());
+    wire["data"]["lists"][1]
+        .as_object_mut()
+        .unwrap()
+        .remove("Pic");
+    let SearchResults::Mvs(missing) =
+        search::convert(SearchKind::Mv, &serde_json::to_vec(&wire).unwrap()).unwrap()
+    else {
+        panic!("wrong kind")
+    };
+    assert_eq!(missing.items.len(), 2);
+    for item in missing.items {
+        assert!(item.thumbnail_file.is_empty());
+        assert!(item.cover_url.is_empty());
+    }
+}
+
+#[test]
 fn all_search_variants_use_their_own_sampled_contract() {
     for (kind, path) in [
         (SearchKind::Album, "album"),

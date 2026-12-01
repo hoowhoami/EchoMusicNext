@@ -363,12 +363,12 @@ private slots:
             worker.close();
         }
         QVERIFY(message.contains("999"));
-        QVERIFY(message.contains("6"));
+        QVERIFY(message.contains(playback ? "7" : "6"));
         QCOMPARE(records.size(), 1);
         QCOMPARE(records.first()["database"].toString(), filename);
         QCOMPARE(records.first()["operation"].toString(), QString("check_user_version"));
         QCOMPARE(records.first()["actual_version"].toInt(), 999);
-        QCOMPARE(records.first()["supported_version"].toInt(), 6);
+        QCOMPARE(records.first()["supported_version"].toInt(), playback ? 7 : 6);
         Database database(path);
         QVERIFY(database.db.open());
         QSqlQuery query(database.db);

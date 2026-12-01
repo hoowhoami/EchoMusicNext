@@ -719,6 +719,48 @@ quint64 ApiClient::userHistory(const QString &cursor)
 {
     return m_library->userHistory(cursor);
 }
+quint64 ApiClient::youthListeningRank(quint32 kind)
+{
+    if (!m_userId || kind > 1)
+        return 0;
+    return submit(
+        {{"operation", "youth_listen_rank"}, {"query", QJsonObject{{"kind", qint64(kind)}}}});
+}
+quint64 ApiClient::youthListeningTotal()
+{
+    if (!m_userId)
+        return 0;
+    return submit({{"operation", "youth_listen_rank_total"}});
+}
+quint64 ApiClient::youthHistory(const QString &cursor)
+{
+    if (!m_userId || cursor.toUtf8().size() > 4096)
+        return 0;
+    return submit({{"operation", "youth_playhistory_get"}, {"query", QJsonObject{{"bp", cursor}}}});
+}
+quint64 ApiClient::uploadYouthHistory(quint64 songId, qint64 playedAt)
+{
+    if (!m_userId || !songId || playedAt <= 0)
+        return 0;
+    return submit({{"operation", "youth_playhistory_upload"},
+                   {"query", QJsonObject{{"song_id", qint64(songId)}, {"played_at", playedAt}}}},
+                  true, {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::deleteYouthHistory(const QList<quint64> &songIds, qint64 operatedAt)
+{
+    if (!m_userId || songIds.isEmpty() || songIds.size() > 100 || operatedAt <= 0)
+        return 0;
+    QJsonArray ids;
+    for (const auto id : songIds) {
+        if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+            return 0;
+        ids.append(qint64(id));
+    }
+    return submit(
+        {{"operation", "youth_playhistory_upload"},
+         {"query", QJsonObject{{"song_ids", ids}, {"played_at", operatedAt}, {"operation", 0}}}},
+        true, {AuthenticationMode::CurrentAccount, false});
+}
 quint64 ApiClient::importPlaylistLink(const QString &text)
 {
     return m_library->importPlaylistLink(text);

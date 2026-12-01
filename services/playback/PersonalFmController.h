@@ -97,7 +97,7 @@ private:
     std::optional<Decision> decision() const;
     PlaybackQueueModel *model() const;
     const PlaybackTrack *displayTrack() const;
-    static QVariantMap presentation(const PlaybackTrack &track);
+    QVariantMap presentation(const PlaybackTrack &track) const;
     void resetPreview(int mode, int pool, ApiClient::FmAction action, bool preserveQueue);
     quint64 request(ApiClient::FmRequest request, Pending pending);
     ApiClient::FmRequest parameters(ApiClient::FmAction action,

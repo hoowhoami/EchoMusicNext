@@ -8,6 +8,10 @@ qt_add_qml_module(
     EchoMusic.Playback
     EchoMusic.Shell
     SOURCES
+    HistoryOnlineSource.h
+    HistoryOnlineSource.cpp
+    HistoryRecentSource.h
+    HistoryRecentSource.cpp
     HistoryService.h
     HistoryService.cpp
     HistoryStatsShare.h

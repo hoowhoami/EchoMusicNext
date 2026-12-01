@@ -20,6 +20,11 @@ QString baseSortText(const QString &text)
 } // namespace
 SongCatalogModel::SongCatalogModel(QObject *parent) : QAbstractListModel(parent)
 {
+    connect(this, &QAbstractItemModel::modelReset, this,
+            &SongCatalogModel::syncPresentationWindows);
+    connect(this, &QAbstractItemModel::rowsInserted, this,
+            &SongCatalogModel::syncPresentationWindows);
+
     m_viewLoad.setSingleShot(true);
     connect(&m_viewLoad, &QTimer::timeout, this, &SongCatalogModel::flushViewReads);
     m_metadataLoad.setSingleShot(true);
@@ -394,6 +399,9 @@ SongCatalogModel::Entry SongCatalogModel::songEntry(const QJsonObject &song)
     if (entry.completionId == entry.id)
         entry.completionId = entry.id;
     entry.incomplete = SongMetadataService::needsCompletion(song);
+    const auto listens = track.catalogMetadata.value("listen_count");
+    if (listens.isDouble())
+        entry.view->extra = QString::number(listens.toInteger()) + tr("次");
     entry.view->title = track.title;
     entry.view->artist = track.artist;
     entry.view->album = track.album;
@@ -730,6 +738,11 @@ void SongCatalogModel::replaceEntries(QList<Entry> entries, bool cards, bool pre
         } else
             m_metadataRefresh.start();
     }
+    // Granular row signals use temporary backing indices while identities are
+    // reconciled. Rebind demand to the published order even if the viewport's
+    // logical first/last rows did not change (so QML sends no new window).
+    if (unique)
+        syncPresentationWindows();
     emit changed();
     if (oldSelection != m_selected)
         emit selectionChanged();

@@ -18,7 +18,6 @@ RoutePage {
     readonly property int partState: service.states[DiscoveryService.DiscoverFlow]
     readonly property bool loading: (page.partState === DiscoveryService.Loading || page.partState === DiscoveryService.Idle) && page.collection.count === 0
     readonly property bool loadingMore: page.partState === DiscoveryService.Loading && page.collection.count > 0 && !page.refreshPending
-    readonly property bool refreshLoading: page.loading || page.refreshPending && page.partState === DiscoveryService.Loading
     readonly property string errorMessage: page.partState === DiscoveryService.Error ? service.errors[DiscoveryService.DiscoverFlow] : ""
     readonly property int activeIndex: Math.max(0, Math.min(m_activeIndex, Math.max(0, page.collection.count - 1)))
     readonly property var currentItem: page.collection.count > 0 ? page.collection.item(page.activeIndex) : null
@@ -208,7 +207,7 @@ RoutePage {
         }
     }
 
-    // Header: title left, "换一批推荐" right.
+    // The shared titlebar owns normal page refresh.
     Item {
         anchors.top: parent.top
         anchors.left: parent.left
@@ -226,34 +225,6 @@ RoutePage {
             verticalAlignment: Text.AlignVCenter
             color: Theme.text
             font: Theme.font(18, Theme.boldWeight)
-        }
-        EchoIconButton {
-            id: refreshButton
-            objectName: "discoverFlowRefresh"
-            anchors.right: parent.right
-            anchors.verticalCenter: parent.verticalCenter
-            implicitWidth: 36
-            implicitHeight: 36
-            padding: 8
-            hoverBackground: false
-            glyph: "refresh-source"
-            text: qsTr("换一批推荐")
-            tooltipText: text
-            foreground: hoverHighlighted || visualFocus ? Theme.text : Theme.secondaryText
-            enabled: !page.refreshLoading
-            onClicked: page.refresh()
-        }
-        RotationAnimator {
-            target: refreshButton.contentItem
-            from: 0
-            to: 360
-            duration: 900
-            loops: Animation.Infinite
-            running: page.resourcesActive && page.refreshLoading && Theme.store.motionEnabled
-            onRunningChanged: {
-                if (!running)
-                    refreshButton.contentItem.rotation = 0;
-            }
         }
     }
 

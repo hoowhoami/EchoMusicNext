@@ -653,11 +653,10 @@ void SearchModel::succeeded(quint64 id, const QByteArray &payload)
             break;
         }
         case Kind::Mv:
-            // The domain retains thumbnail_file as a filename. Do not guess a CDN.
             row = {item.value("title").toString(),
                    artistNames(item),
                    {},
-                   {},
+                   item.value("cover_url").toString(),
                    durationText(item),
                    {},
                    identifier(item.value("id")),

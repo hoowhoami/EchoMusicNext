@@ -18,6 +18,7 @@ RoutePage {
             switcherOwner.close();
             logoutOwner.close();
             gradeOwner.close();
+            growthOwner.close();
             editorOwner.close();
             socialOwner.close();
             devicesOwner.close();
@@ -127,12 +128,7 @@ RoutePage {
                     account: page.account
                     uploadingAvatar: page.profile.uploadingAvatar
                     onAvatarRequested: avatarPickerOwner.open()
-                    onGradeRequested: {
-                        gradeOwner.open({
-                            currentSection: 0
-                        });
-                        page.account.loadGrade();
-                    }
+                    onGradeRequested: gradeOwner.open()
                     onSocialRequested: tab => {
                         page.profile.openSocial(tab);
                         socialOwner.open();
@@ -143,12 +139,7 @@ RoutePage {
                     Layout.fillWidth: true
                     account: page.account
                     uiScale: page.settings.uiScale
-                    onGradeRequested: {
-                        gradeOwner.open({
-                            currentSection: 1
-                        });
-                        page.account.loadGrade();
-                    }
+                    onGrowthRequested: growthOwner.open()
                 }
                 ProfileDetails {
                     id: details
@@ -215,6 +206,17 @@ RoutePage {
         sourceComponent: Component {
             GradeDialog {
                 id: grade
+                account: page.account
+                uiScale: page.settings.uiScale
+            }
+        }
+    }
+    EchoPopupLoader {
+        id: growthOwner
+        objectName: "profileMembershipGrowthDialogOwner"
+        hostItem: page
+        sourceComponent: Component {
+            MembershipGrowthDialog {
                 account: page.account
                 uiScale: page.settings.uiScale
             }

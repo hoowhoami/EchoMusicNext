@@ -195,8 +195,14 @@ void PlaybackQueueController::persist()
         (m_playback.m_queueRestorePending && m_playback.m_sequence == m_playback.m_restoreSequence))
         return;
     const auto states = m_playback.m_catalog.snapshot();
+    const auto *current = m_playback.queue()->at(m_playback.queue()->currentIndex());
+    const auto position = m_playback.m_preferences.rememberProgress() && current &&
+                                  current->stableKey() == m_playback.m_track.stableKey() &&
+                                  m_playback.seekable() && !m_playback.live()
+                              ? m_playback.checkpointPosition()
+                              : 0;
     m_playback.m_repository->save(PlaybackRepository::SharedQueueScope, states,
                                   m_playback.m_catalog.activeKey(),
-                                  m_playback.m_catalog.lastLocalKey());
+                                  m_playback.m_catalog.lastLocalKey(), position);
 }
 } // namespace EchoMusic

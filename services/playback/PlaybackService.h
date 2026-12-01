@@ -489,6 +489,7 @@ public:
                               std::function<void(QList<QJsonObject>, QString)>);
     Q_INVOKABLE void removeHistory(const QStringList &keys);
     Q_INVOKABLE void clearHistory();
+    void removeHistoryRecords(QHash<QString, qint64>, QObject *, std::function<void(QString)>);
     /// Internal request epoch for SDK work targeted at the current source.
     quint64 sourceRevision() const
     {
@@ -584,6 +585,9 @@ private:
     void requestLyrics();
     void requestEmbeddedMetadata();
     void persist();
+    void schedulePositionSave();
+    void savePosition();
+    qint64 checkpointPosition() const;
     void beginHistory();
     void finishHistory();
     void publishMedia();
@@ -632,6 +636,8 @@ private:
     PlaybackQueueCatalog m_catalog;
     std::unique_ptr<PlaybackRepository> m_repository;
     QTimer m_saveTimer;
+    QTimer m_positionSaveTimer;
+    QTimer m_checkpointTimer;
     QElapsedTimer m_listenTick;
     qint64 m_listenedMs = 0;
     bool m_historyRecorded = false;
@@ -676,6 +682,8 @@ private:
     double m_localVolume = DefaultVolume, m_localUnmutedVolume = DefaultVolume;
     bool m_remoteVolume = false;
     qint64 m_resumePosition = -1;
+    /// Latest user seek intent until native acknowledgement, separate from the real clock.
+    qint64 m_seekCheckpoint = -1;
     int m_urlIndex = 0;
     quint64 m_audioSequence = 0, m_audioSerial = 0, m_sourceRevision = 0;
     quint64 m_castRefreshSequence = 0;

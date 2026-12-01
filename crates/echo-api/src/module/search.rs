@@ -620,6 +620,12 @@ pub fn convert(kind: SearchKind, bytes: &[u8]) -> Result<SearchResults, ApiError
                 title: m.title,
                 artists: artists(m.singers),
                 duration_ms: milliseconds(m.duration),
+                // Search Pic is a filename in the provider's MV image namespace.
+                cover_url: if m.thumbnail.is_empty() {
+                    String::new()
+                } else {
+                    format!("https://imge.kugou.com/mvhdpic/400/{}", m.thumbnail)
+                },
                 thumbnail_file: m.thumbnail,
             })
         })?),

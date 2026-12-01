@@ -908,44 +908,26 @@ void DesktopPagesTest::productionProfileSettingsAndSidebarOverlays()
             if (zoomed)
                 session.shell.zoomIn();
             QTRY_VERIFY(([&] {
-                auto *owner = profilePage->findChild<QObject *>("profileGradeDialogOwner");
+                auto *owner =
+                    profilePage->findChild<QObject *>("profileMembershipGrowthDialogOwner");
                 return owner && owner->property("available").toBool();
             })());
-            gradeDialog =
-                session.openOwnedPopup("profileGradeDialogOwner", {{"currentSection", 1}});
+            gradeDialog = session.openOwnedPopup("profileMembershipGrowthDialogOwner");
             QVERIFY(gradeDialog);
             QTRY_VERIFY(gradeDialog->property("opened").toBool());
-            QQuickItem *card = nullptr, *outline = nullptr, *planet = nullptr, *track = nullptr,
-                       *refresh = nullptr, *close = nullptr;
-            // The route and its nested popup can still be incubating when an
-            // early named child first appears. Check the completed production
-            // controls, rather than relying on that child's creation order.
-            QTRY_VERIFY2(
-                ([&] {
-                    card = visual(session.window->contentItem(), "profileGradeCard");
-                    outline = visual(session.window->contentItem(), "profileGradeCardOutline");
-                    planet = visual(session.window->contentItem(), "profileGradePlanet");
-                    track = visual(session.window->contentItem(), "profileGradeTrack");
-                    refresh = visual(session.window->contentItem(), "profileGradeRefresh");
-                    close = gradeDialog->property("closeButton").value<QQuickItem *>();
-                    return card && outline && planet && track && refresh && close;
-                })(),
-                qPrintable(QString("card=%1 outline=%2 planet=%3 track=%4 refresh=%5 close=%6")
-                               .arg(bool(card))
-                               .arg(bool(outline))
-                               .arg(bool(planet))
-                               .arg(bool(track))
-                               .arg(bool(refresh))
-                               .arg(bool(close))));
-            QTRY_VERIFY(card->height() >= 176);
-            QCOMPARE(outline->size(), card->size());
-            // The outline paints through the pixel-snapped frame now; assert
-            // its solid stroke and themed translucent color instead of the
-            // Rectangle border the frame replaced.
-            QCOMPARE(outline->property("solid").toBool(), true);
-            const auto border = outline->property("strokeColor").value<QColor>();
-            QVERIFY(qAbs(border.alphaF() - 0.72) < 0.01);
-            QTRY_COMPARE(track->height(), 5.0);
+            QQuickItem *summary = nullptr, *score = nullptr, *refresh = nullptr, *close = nullptr;
+            QTRY_VERIFY(([&] {
+                summary = visual(session.window->contentItem(), "profileMembershipGrowthSummary");
+                score = visual(session.window->contentItem(), "profileMembershipGrowthScore");
+                refresh = visual(session.window->contentItem(), "profileMembershipGrowthRefresh");
+                close = gradeDialog->property("closeButton").value<QQuickItem *>();
+                return summary && score && refresh && close;
+            })());
+            QVERIFY(score->height() > 0);
+            QVERIFY(summary->height() > score->height());
+            QVERIFY(!visual(session.window->contentItem(), "profileGradeCard"));
+            QVERIFY(!visual(session.window->contentItem(), "profileGradePlanet"));
+            QVERIFY(!visual(session.window->contentItem(), "profileGradeTrack"));
             const auto refreshBackground = refresh->property("background").value<QQuickItem *>();
             QVERIFY(refreshBackground);
             QCOMPARE(QQmlProperty(refreshBackground, "border.width").read().toReal(), 0.0);
@@ -957,7 +939,6 @@ void DesktopPagesTest::productionProfileSettingsAndSidebarOverlays()
                         1);
             QVERIFY(qAbs(edge.y() - (gradeDialog->property("y").toReal() +
                                      gradeDialog->property("topPadding").toReal() * scale)) < 1);
-            QTRY_VERIFY(qAbs(planet->x() + planet->width() - planet->parentItem()->width()) < 1);
             const auto captureDir = qEnvironmentVariable("ECHO_DESKTOP_PAGES_CAPTURE_DIR");
             if (!captureDir.isEmpty()) {
                 QVERIFY(QDir().mkpath(captureDir));
@@ -1031,7 +1012,8 @@ void DesktopPagesTest::productionProfileSettingsAndSidebarOverlays()
     // must not keep image work active or leak the first row into reused rows.
     int activeRows = 0;
     for (auto *row : visualAll(list, "profileSocialRow")) {
-        auto *reusedAvatar = visual(row, "socialAccountAvatar");
+        // Inspect pooled rows too: visual() intentionally skips those subtrees.
+        auto *reusedAvatar = row->findChild<QQuickItem *>("socialAccountAvatar");
         QVERIFY(reusedAvatar);
         auto *mark = reusedAvatar->findChild<QQuickItem *>("avatarIdentityMark");
         QVERIFY(mark);
@@ -1211,14 +1193,11 @@ void DesktopPagesTest::productionProfileSettingsAndSidebarOverlays()
         // QObject owner belongs to the route loader rather than Main.qml.
         auto *profilePage = visual(session.window->contentItem(), "profilePage");
         QVERIFY(profilePage);
-        gradeDialog = session.openOwnedPopup("profileGradeDialogOwner", {{"currentSection", 1}});
+        gradeDialog = session.openOwnedPopup("profileMembershipGrowthDialogOwner");
         QVERIFY(gradeDialog);
         QTRY_VERIFY(gradeDialog->property("opened").toBool());
-        auto *planet = visual(session.window->contentItem(), "profileGradePlanet");
-        QVERIFY(planet);
-        // The hero uses space-between; SVG intrinsic dimensions must not
-        // leave the illustration beside the level label.
-        QTRY_VERIFY(qAbs(planet->x() + planet->width() - planet->parentItem()->width()) < 1);
+        QVERIFY(visual(session.window->contentItem(), "profileMembershipGrowthScore"));
+        QVERIFY(!visual(session.window->contentItem(), "profileGradePlanet"));
         QTest::qWait(100);
         QVERIFY(session.window->grabWindow().save(directory + "/grade-dark.png"));
         QVERIFY(QMetaObject::invokeMethod(gradeDialog, "close"));

@@ -169,3 +169,8 @@ pub mod user_avatar_upload;
 pub mod discovery_card_recommend;
 pub mod discovery_card_single;
 pub mod discovery_card_tag;
+
+pub mod youth_listen_rank;
+pub mod youth_listen_rank_total;
+pub mod youth_playhistory_get;
+pub mod youth_playhistory_upload;

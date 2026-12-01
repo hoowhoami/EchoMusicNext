@@ -157,6 +157,21 @@ pub enum Request {
         query: module::user_playlist::Query,
         identity: Identity,
     },
+    YouthListenRank {
+        query: module::youth_listen_rank::Query,
+        identity: Identity,
+    },
+    YouthListenRankTotal {
+        identity: Identity,
+    },
+    YouthPlayhistoryGet {
+        query: module::youth_playhistory_get::Query,
+        identity: Identity,
+    },
+    YouthPlayhistoryUpload {
+        query: module::youth_playhistory_upload::Query,
+        identity: Identity,
+    },
     UserHistory {
         query: module::user_history::Query,
         identity: Identity,
@@ -629,6 +644,10 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
                 "/user/vip/detail",
                 "/user/grade/info",
                 "/user/listen/report",
+                "/youth/listen/rank",
+                "/youth/listen/rank/total",
+                "/youth/playhistory/get",
+                "/youth/playhistory/upload",
                 "/search/suggest",
                 "/album/detail",
                 "/album/songs",
@@ -677,6 +696,18 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         Request::SearchHot { identity } => module::search_hot::execute(client, &identity).await,
         Request::UserPlaylist { query, identity } => {
             module::user_playlist::execute(client, &identity, query).await
+        }
+        Request::YouthListenRank { query, identity } => {
+            module::youth_listen_rank::execute(client, &identity, query).await
+        }
+        Request::YouthListenRankTotal { identity } => {
+            module::youth_listen_rank_total::execute(client, &identity).await
+        }
+        Request::YouthPlayhistoryGet { query, identity } => {
+            module::youth_playhistory_get::execute(client, &identity, query).await
+        }
+        Request::YouthPlayhistoryUpload { query, identity } => {
+            module::youth_playhistory_upload::execute(client, &identity, query).await
         }
         Request::UserHistory { query, identity } => {
             module::user_history::execute(client, &identity, query).await

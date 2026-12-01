@@ -52,6 +52,7 @@ private slots:
     void sourceControlRolesKeepOrdinaryActionsAndLargeFormsDistinct();
     void selectProjectionKeepsTypedValuesAndTracksModelChanges();
     void selectPublishesPopupAfterConstruction();
+    void filterTriggersShareSelectStyle();
     void selectSearchMultiKeyboardPlacementAndVirtualization();
     void backdropSourceIsWindowLocalAndReleasedWhenHidden();
     void backdropSamplerTracksBothItemTrees();

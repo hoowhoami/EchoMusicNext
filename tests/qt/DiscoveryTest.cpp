@@ -1771,6 +1771,10 @@ ApplicationWindow {
         QTRY_VERIFY(
             (selector = findVisualOwnerObject(window->contentItem(), "discoveryRankSelector")));
         QTRY_VERIFY(selector->property("opened").toBool());
+        QTRY_VERIFY(choose->property("expanded").toBool());
+        auto *filterIndicator = findVisual(choose, "filterIndicator");
+        QVERIFY(filterIndicator);
+        QTRY_COMPARE(filterIndicator->rotation(), 180.);
         auto *options = findVisual(window->contentItem(), "discoveryRankOptions");
         QVERIFY(options);
         QCOMPARE(selector->property("activeTab").toInt(), 0);
@@ -1789,7 +1793,15 @@ ApplicationWindow {
         capture("recommended");
         auto *groups = findVisual(window->contentItem(), "discoveryRankGroups");
         QVERIFY(groups);
-        QVERIFY(QMetaObject::invokeMethod(groups, "picked", Q_ARG(int, 1)));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          groups->mapToScene(groups->boundingRect().center()).toPoint());
+        QTRY_VERIFY(groups->property("popupActive").toBool());
+        QQuickItem *allGroup = nullptr;
+        QTRY_VERIFY((allGroup = findVisual(window->contentItem(), "selectOption-1")));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          allGroup->mapToScene(allGroup->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!groups->property("popupActive").toBool());
+        QVERIFY(selector->property("opened").toBool());
         QTRY_COMPARE(selector->property("activeTab").toInt(), 1);
         QTRY_VERIFY(options->property("count").toInt() > 1);
         capture("all");
@@ -1821,10 +1833,41 @@ ApplicationWindow {
         })());
         QVERIFY(QMetaObject::invokeMethod(last, "clicked"));
         QTRY_VERIFY(selector.isNull());
+        QTRY_VERIFY(!choose->property("expanded").toBool());
+        QTRY_COMPARE(filterIndicator->rotation(), 0.);
         QTRY_COMPARE(pending["rank_audio"].size(), 1);
         QCOMPARE(service.selectedRank()["id"].toInt(), 56);
         QCOMPARE(requests.last()["query"].toObject()["rank_id"].toInt(), 56);
-        deliver("rank_audio", QJsonObject{{"songs", QJsonArray{domainSong(56)}}, {"total", 10}});
+        QJsonArray rankRows;
+        for (int i = 1; i <= 40; ++i)
+            rankRows.append(domainSong(i));
+        deliver("rank_audio", QJsonObject{{"songs", rankRows}, {"total", 100}});
+        capture("selected");
+        // Exercise the actual coordinator, including the collapsed toolbar flow.
+        auto *catalogView = findVisual(window->contentItem(), "songCatalogView");
+        QVERIFY(catalogView);
+        auto *container = catalogView->property("pageContainer").value<QObject *>();
+        QVERIFY(container);
+        auto *scrollView = container->property("scrollView").value<QObject *>();
+        QVERIFY(scrollView);
+        // Source delivery precedes ListView's measured extent. Scroll only
+        // after the real rows can accommodate it, as a user-visible frame does.
+        QTRY_VERIFY(scrollView->property("contentHeight").toReal() >
+                    scrollView->property("height").toReal() + 300.);
+        QVERIFY(QMetaObject::invokeMethod(container, "scrollTo", Q_ARG(double, 200.)));
+        QTRY_VERIFY(header->property("scrollTop").toReal() >= 120.);
+        auto *compactFilter = findVisual(window->contentItem(), "catalogRankFilter");
+        QTRY_VERIFY(compactFilter && compactFilter->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(compactFilter, "clicked"));
+        QTRY_VERIFY(
+            (selector = findVisualOwnerObject(window->contentItem(), "discoveryRankSelector")));
+        QTRY_VERIFY(selector->property("opened").toBool());
+        QTRY_VERIFY(compactFilter->property("expanded").toBool());
+        QVERIFY(QMetaObject::invokeMethod(selector, "close"));
+        QTRY_VERIFY(selector.isNull());
+        QTRY_VERIFY(!compactFilter->property("expanded").toBool());
+        capture("collapsed");
+
         int directories = 0, recommendations = 0;
         for (const auto &request : requests) {
             directories += request["operation"] == "rank_list";
@@ -2355,7 +2398,7 @@ ApplicationWindow {
         QTRY_VERIFY(
             (features = findVisual(window->contentItem(), "recommendationFeatureCarousel-3006")));
         QCOMPARE(features->property("model").value<SongCatalogModel *>(),
-                 service.recommendationCard("3006")->collection());
+                 service.recommendationCard("3006")->previewCollection());
         QCOMPARE(features->x(), 0.);
         QCOMPARE(features->width(), features->parentItem()->width());
         QQuickItem *vipSleeve = nullptr, *vipCaption = nullptr, *vipArtwork = nullptr;
@@ -2819,6 +2862,89 @@ ApplicationWindow {
         QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
         api.shutdown();
     }
+    void titlebarRefreshReloadsRecommendationSources_data()
+    {
+        QTest::addColumn<QString>("route");
+        QTest::addColumn<QString>("resource");
+        QTest::addColumn<bool>("stream");
+        for (const auto &key :
+             {"daily", "style", "new", "3001", "3014", "3005", "3004", "3006", "3101", "3102"})
+            QTest::newRow(key) << QString("recommendation-detail") << QString(key) << false;
+        QTest::newRow("style-stream")
+            << QString("recommendation-detail") << QString("3103") << true;
+        QTest::newRow("ai-stream") << QString("recommendation-detail") << QString("3107") << true;
+        for (const auto &name : {"recommend-songs", "free-listen", "discover-flow"})
+            QTest::newRow(name) << QString(name) << QString{} << false;
+    }
+    void titlebarRefreshReloadsRecommendationSources()
+    {
+        QFETCH(QString, route);
+        QFETCH(QString, resource);
+        QFETCH(bool, stream);
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QList<QJsonObject> requests;
+        const auto interceptor = api.addInterceptor(
+            1, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                requests.append(request);
+                const auto song = domainSong(requests.size(), "fresh recommendation");
+                const QJsonObject payload{
+                    {"songs", QJsonArray{song}},
+                    {"items", QJsonArray{QJsonObject{{"item_id", song["id"]}, {"song", song}}}}};
+                QTimer::singleShot(0, &api, [done = std::move(done), payload] {
+                    done({0, QJsonDocument(payload).toJson()});
+                });
+                return std::function<void()>{};
+            });
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        DiscoveryService service(api, playback, account);
+        RouteController router;
+        DiscoveryRouteCoordinator routes(service, router, true);
+        QVariantMap query;
+        if (resource == "3103")
+            query = {{"tag", "9"}, {"label", "摇滚"}, {"group", "0"}};
+        else if (resource == "3102")
+            query = {{"group", "0"}};
+        QVERIFY(router.navigate(route, query, resource));
+        auto *feed = stream ? service.recommendationFeed(router.current()) : nullptr;
+        auto *card = service.recommendationCard(resource);
+        auto *collection = feed                         ? feed->collection()
+                           : card                       ? card->collection()
+                           : route == "recommend-songs" ? service.dailySongs()
+                           : route == "free-listen"     ? service.freeListen()
+                                                        : service.discoverFlow();
+        QTRY_COMPARE(collection->totalCount(), 1);
+        QCOMPARE(requests.size(), 1);
+        collection->setQuery("__no_match__");
+        QTRY_COMPARE(collection->count(), 0);
+        QVERIFY(router.navigate(route, query, resource));
+        QTest::qWait(20);
+        QCOMPARE(requests.size(), 1); // Cached activation does not refetch.
+        const auto firstInstance = router.current()->instanceId();
+        router.refresh();
+        QVERIFY(firstInstance != router.current()->instanceId());
+        QTRY_COMPARE(requests.size(), 2);
+        QTRY_COMPARE(collection->count(), 1);
+        QCOMPARE(collection->query(), QString{});
+        QTRY_COMPARE(
+            collection->data(collection->index(0), SongCatalogModel::ResourceId).toString(),
+            QString("2"));
+        if (feed) {
+            QCOMPARE(service.recommendationFeed(router.current()), feed);
+            QCOMPARE(requests.last()["query"].toObject()["page"].toInt(), 1);
+            QCOMPARE(requests.last()["query"].toObject()["tagid"],
+                     requests.first()["query"].toObject()["tagid"]);
+        }
+        service.shutdown();
+        api.removeInterceptor(interceptor);
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE(drained.size(), 1);
+        api.shutdown();
+    }
+
     void recommendationDetailsFollowEachMoreButton()
     {
         if (QGuiApplication::platformName() != "offscreen")
@@ -2828,12 +2954,20 @@ ApplicationWindow {
         ApiClient api(DeviceIdentity::temporary());
         AccountService account(api);
         PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        SessionDatabase database(dir.filePath("session"));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        playback.attachMetadata(metadata);
         ThemeStore theme(prefs);
         theme.setMotionEnabled(false);
         ShellSettings settings(prefs);
         settings.acceptUserAgreement();
         RouteController router;
         DiscoveryService service(api, playback, account);
+        const QStringList keys{"daily", "style", "3001", "new", "3014",
+                               "3005",  "3004",  "3006", "3101"};
+        prefs.setValue("discovery/cards", keys);
+        prefs.setValue("discovery/cardsDefaultsVersion", 1);
         service.setPreferences(&prefs);
         DiscoveryRouteCoordinator routes(service, router, false);
         QQmlEngine engine;
@@ -2865,13 +2999,24 @@ ApplicationWindow { id:host; required property RouteController router; required 
         DiscoveryServiceTestAccess::complete(
             service, DiscoveryService::Style,
             QJsonObject{{"songs", QJsonArray{domainSong(2, "style song")}}});
-        service.recommendationCards()->find("3001")->accept(
-            {{"songs", QJsonArray{domainSong(3, "3001 song")}}});
-        service.recommendationCards()->find("new")->accept(
-            {{"songs", QJsonArray{domainSong(4, "new song")}}});
+        for (const auto &key : keys)
+            if (key != "daily" && key != "style")
+                service.recommendationCard(key)->accept(
+                    {{"songs", QJsonArray{domainSong(3, key + " song")}}});
         QSet<QString> identities;
-        for (const auto &key :
-             {QString("daily"), QString("style"), QString("3001"), QString("new")}) {
+        for (const auto &key : keys) {
+            QQuickItem *cards = nullptr;
+            QTRY_VERIFY((cards = findVisual(window->contentItem(), "recommendationCardsView")));
+            int cardIndex = -1;
+            for (int i = 0; i < service.recommendationCards()->count(); ++i)
+                if (service.recommendationCards()->at(i)->key() == key)
+                    cardIndex = i;
+            QVERIFY(cardIndex >= 0);
+            // Home sections are virtualized; bring each real module into the
+            // viewport before querying and clicking its More action.
+            QVERIFY(QMetaObject::invokeMethod(cards, "forceLayout"));
+            QVERIFY(QMetaObject::invokeMethod(cards, "positionViewAtIndex", Q_ARG(int, cardIndex),
+                                              Q_ARG(int, 1)));
             QQuickItem *panel = nullptr;
             QTRY_VERIFY((panel = findVisual(window->contentItem(), "recommendationPanel-" + key)));
             auto *more = findVisual(panel, "recommendationViewAll");
@@ -2888,15 +3033,56 @@ ApplicationWindow { id:host; required property RouteController router; required 
             QTRY_COMPARE(detail->property("card").value<RecommendationCard *>(), expected);
             QCOMPARE(detail->property("collection").value<SongCatalogModel *>(),
                      expected->collection());
-            QCOMPARE(expected->collection()
-                         ->data(expected->collection()->index(0), SongCatalogModel::Title)
-                         .toString(),
-                     key + " song");
-            router.back();
-            QTRY_VERIFY(findVisual(window->contentItem(), "homePage"));
+            QTRY_COMPARE(expected->collection()
+                             ->data(expected->collection()->index(0), SongCatalogModel::Title)
+                             .toString(),
+                         key + " song");
+            QVERIFY(!findVisual(detail, "freeListenRefresh"));
+            // Returning must render actual rows even after the detail withdrew
+            // its presentation window. Query state stays with the cached detail.
+            for (bool filtered : {false, true}) {
+                if (filtered) {
+                    expected->collection()->setQuery("__no_match__");
+                    QTRY_COMPARE(expected->collection()->count(), 0);
+                }
+                router.back();
+                QTRY_VERIFY(findVisual(window->contentItem(), "homePage"));
+                QQuickItem *returned = nullptr;
+                QTRY_VERIFY(
+                    (returned = findVisual(window->contentItem(), "recommendationPanel-" + key)));
+                QQuickItem *preview = nullptr;
+                QTRY_VERIFY((preview = findVisual(returned, "homeSongCard")) &&
+                            preview->isVisible() &&
+                            preview->property("presentationReady").toBool());
+                QTRY_COMPARE(preview->property("title").toString(), key + " song");
+                QCOMPARE(expected->previewCollection()->count(), 1);
+                QCOMPARE(expected->previewCollection()->query(), QString{});
+                if (filtered) {
+                    bool completed = false;
+                    const auto songId = preview->property("resourceId").toString();
+                    QObject commandOwner;
+                    expected->previewCollection()->requestTrack(
+                        songId, &commandOwner,
+                        [&](PlaybackTrack track) { completed = track.id == songId; });
+                    expected->setPreviewActive(false);
+                    QTRY_VERIFY(completed); // Hiding cannot cancel an accepted song action.
+                    expected->setPreviewActive(true);
+                }
+                const auto artifacts = qEnvironmentVariable("ECHO_RECOMMENDATION_RETURN_ARTIFACTS");
+                if (!artifacts.isEmpty()) {
+                    QVERIFY(QDir().mkpath(artifacts));
+                    QVERIFY(window->grabWindow().save(artifacts + "/return-" + key +
+                                                      (filtered ? "-filtered.png" : ".png")));
+                }
+                if (!filtered) {
+                    router.forward();
+                    QTRY_VERIFY(findVisual(window->contentItem(), "freeListenPage"));
+                }
+            }
         }
-        QCOMPARE(identities.size(), 4);
-        // A card that has never entered the viewport must request its own data.
+        QCOMPARE(identities.size(), keys.size());
+        // Retire its earlier payload to exercise a cold detail request.
+        service.recommendationCard("3004")->clear();
         QVERIFY(router.navigate("recommendation-detail", {}, "3004"));
         service.setPage("recommendation-detail", router.current()->instanceId(), true);
         auto *cold = service.recommendationCards()->find("3004");
@@ -2910,10 +3096,10 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QTRY_VERIFY((detail = findVisual(window->contentItem(), "freeListenPage")));
         QTRY_COMPARE(detail->property("card").value<RecommendationCard *>(), cold);
         QCOMPARE(cold->status(), int(DiscoveryService::Ready));
-        QCOMPARE(cold->collection()
-                     ->data(cold->collection()->index(0), SongCatalogModel::Title)
-                     .toString(),
-                 "fresh card result");
+        QTRY_COMPARE(cold->collection()
+                         ->data(cold->collection()->index(0), SongCatalogModel::Title)
+                         .toString(),
+                     "fresh card result");
         // A cold group route waits for its canonical parent, never showing the
         // unrelated free-listening source while its group metadata arrives.
         QVERIFY(router.navigate("recommendation-detail", {{"group", QString("0")}}, "3103"));
@@ -3466,7 +3652,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
                      dailyPanel->mapToItem(view, QPointF()).y() - dailyPanel->height(),
                  32.);
         QVERIFY(countVisual("homeSongCard") <= 40);
-        QVERIFY(countVisual("homeSongCard") > 0);
+        QTRY_VERIFY(countVisual("homeSongCard") > 0);
         QTRY_COMPARE(previewPresentationError(window->contentItem()), QString());
         auto *songRow = findVisual(window->contentItem(), "homeSongCard");
         auto *songTitle = findVisual(songRow, "recommendationSongTitle");
@@ -5054,12 +5240,20 @@ Window {id:host;required property RouteController router;required property Shell
                 capture + QString("/playlist-heading-w%1-zoom%2.png").arg(routeWidth).arg(zoom)));
         }
         const auto filterBounds = filter->mapRectToItem(recommended, filter->boundingRect());
-        QVERIFY(filterBounds.top() >= 16 && filterBounds.bottom() <= 52);
+        QVERIFY(filterBounds.top() >= 16 - .01 && filterBounds.bottom() <= 52 + .01);
         QVERIFY(filterBounds.right() >= recommended->width() - 17);
-        QVERIFY(QMetaObject::invokeMethod(filter, "picked", Q_ARG(int, 1)));
-        QCOMPARE(discovery.category(), QString("11292"));
-        QVERIFY(QMetaObject::invokeMethod(filter, "picked", Q_ARG(int, 0)));
-        QCOMPARE(discovery.category(), QString("0"));
+        QVERIFY(Test::prepareNativeInput(window));
+        for (int index : {1, 0}) {
+            QVERIFY(QMetaObject::invokeMethod(filter, "openPopup"));
+            QTRY_VERIFY(filter->property("popupActive").toBool());
+            QQuickItem *choice = nullptr;
+            QTRY_VERIFY((
+                choice = findVisual(window->contentItem(), QString("selectOption-%1").arg(index))));
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              choice->mapToScene(choice->boundingRect().center()).toPoint());
+            QTRY_VERIFY(!filter->property("popupActive").toBool());
+            QCOMPARE(discovery.category(), index ? QString("11292") : QString("0"));
+        }
         QVERIFY(!findVisual(window->contentItem(), "playlistCategoryPickerButton"));
         auto *entry = findVisual(window->contentItem(), "playlistCategoriesEntry");
         QVERIFY(entry);

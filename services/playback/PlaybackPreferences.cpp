@@ -30,6 +30,7 @@ PlaybackPreferences::PlaybackPreferences(EchoMusic::SettingsStore &settings, QOb
         m_mvQuality = mvQuality;
     m_autoPlay =
         settings.value(EchoMusic::SettingsKeys::Playback::AutoPlayOnLaunch, false).toBool();
+    m_rememberProgress = settings.value(SettingsKeys::Playback::RememberProgress, false).toBool();
     m_fade = settings.value(EchoMusic::SettingsKeys::Playback::VolumeFade, false).toBool();
     m_fadeMs = qBound(
         0, settings.value(EchoMusic::SettingsKeys::Playback::VolumeFadeMs, m_fadeMs).toInt(), 3000);
@@ -83,6 +84,14 @@ void PlaybackPreferences::setAutoPlayOnLaunch(bool enabled)
         return;
     m_autoPlay = enabled;
     m_settings.setValue(EchoMusic::SettingsKeys::Playback::AutoPlayOnLaunch, enabled);
+    emit changed();
+}
+void PlaybackPreferences::setRememberProgress(bool enabled)
+{
+    if (enabled == m_rememberProgress)
+        return;
+    m_rememberProgress = enabled;
+    m_settings.setValue(SettingsKeys::Playback::RememberProgress, enabled);
     emit changed();
 }
 void PlaybackPreferences::setVolumeFade(bool enabled)

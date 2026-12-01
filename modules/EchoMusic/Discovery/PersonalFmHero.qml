@@ -41,6 +41,8 @@ Item {
         visible: hero.hasTrack || hero.initialLoading
         artwork: hero.track.cover || ""
         text: (hero.fm.currentPlaying ? qsTr("暂停 %1") : qsTr("播放 %1")).arg(hero.track.title || "")
+        tooltipText: hero.hasTrack ? [hero.track.title || "", hero.track.artist || ""].filter(part => part.length > 0).join(" - ") : ""
+        tooltipEnabled: !hero.track.played
         trackId: hero.track.id || ""
         spinning: hero.fm.currentPlaying
         resourceActive: hero.resourcesActive && visible
@@ -76,6 +78,8 @@ Item {
                         objectName: "personalFmSideDisc-" + sideSlot.index
                         artwork: sideSlot.entry.cover || ""
                         text: qsTr("播放 %1 · %2").arg(sideSlot.entry.title || "").arg(sideSlot.entry.artist || "")
+                        tooltipText: [sideSlot.entry.title || "", sideSlot.entry.artist || ""].filter(part => part.length > 0).join(" - ")
+                        tooltipEnabled: !sideSlot.entry.played
                         resourceActive: hero.resourcesActive
                         loading: hero.initialLoading
                         onClicked: hero.fm.play(String(sideSlot.entry.id || ""))

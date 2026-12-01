@@ -150,6 +150,18 @@ public:
                               {"seq", qint64(p.m_audioSequence)},
                               {"track_seq", qint64(p.m_audioSequence)}});
     }
+    static void prepareHistoryStart(PlaybackService &p, const PlaybackTrack &track,
+                                    const QString &kind, bool autoplay)
+    {
+        p.finishHistory();
+        p.m_track = track;
+        p.m_sourceKind = kind;
+        p.m_loaded = p.m_playing = false;
+        p.m_loading = true;
+        p.m_startPending = false;
+        p.m_autoplay = autoplay;
+        p.m_audioSequence += 2;
+    }
     static void failSource(PlaybackService &p)
     {
         emit p.m_source.failed(QStringLiteral("fixture source failure"));
@@ -273,6 +285,14 @@ public:
 class ListeningReporterTestAccess
 {
 public:
+    static QSet<quint64> uploads(const ListeningReporter &r)
+    {
+        return r.m_historyRequests;
+    }
+    static bool historyCommitted(const ListeningReporter &r)
+    {
+        return r.m_historyCommitted;
+    }
     static void tick(ListeningReporter &r, qint64 now, qint64 position, double speed = 1,
                      bool advancing = true, const QString &track = "catalog/1", quint64 song = 1,
                      bool eligible = true)
@@ -382,6 +402,182 @@ class PlaybackTest : public QObject
         return -1;
     }
 private slots:
+    void startupProgressAndUnloadedSeek_data()
+    {
+        QTest::addColumn<bool>("remember");
+        QTest::addColumn<bool>("autoplay");
+        QTest::addColumn<bool>("manualSeek");
+        QTest::addColumn<qint64>("savedPosition");
+        QTest::addColumn<bool>("stopBeforePlay");
+        QTest::newRow("default-paused") << false << false << false << qint64(3200) << false;
+        QTest::newRow("remember-paused") << true << false << false << qint64(3200) << false;
+        QTest::newRow("manual-default") << false << false << true << qint64(3200) << false;
+        QTest::newRow("manual-overrides-remembered")
+            << true << false << true << qint64(3200) << false;
+        QTest::newRow("autoplay-from-start") << false << true << false << qint64(3200) << false;
+        QTest::newRow("autoplay-remembered") << true << true << false << qint64(3200) << false;
+        QTest::newRow("completed-song") << true << false << false << qint64(30000) << false;
+        QTest::newRow("out-of-range") << true << false << false << qint64(50000) << false;
+        QTest::newRow("stop-retires-position") << true << false << true << qint64(3200) << true;
+    }
+    void startupProgressAndUnloadedSeek()
+    {
+        QFETCH(bool, remember);
+        QFETCH(bool, autoplay);
+        QFETCH(bool, manualSeek);
+        QFETCH(qint64, savedPosition);
+        QFETCH(bool, stopBeforePlay);
+        QTemporaryDir dir;
+        const auto path = dir.filePath("silence.wav");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QDataStream stream(&file);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        constexpr quint32 bytes = 48000 * 30 * 4;
+        stream.writeRawData("RIFF", 4);
+        stream << quint32(36 + bytes);
+        stream.writeRawData("WAVEfmt ", 8);
+        stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000)
+               << quint16(4) << quint16(16);
+        stream.writeRawData("data", 4);
+        stream << bytes;
+        stream.writeRawData(QByteArray(bytes, 0).constData(), int(bytes));
+        file.close();
+        auto song = track(1);
+        song.localPath = path;
+        song.durationMs = 30000;
+        const auto database = dir.filePath("queue.sqlite");
+        {
+            PlaybackRepository repository(database);
+            QSignalSpy failed(&repository, &PlaybackRepository::failed);
+            QSignalSpy closed(&repository, &PlaybackRepository::closed);
+            repository.save(PlaybackRepository::SharedQueueScope,
+                            {{"default", "Queue", {song}, 0, {}}}, "default", "default",
+                            savedPosition);
+            repository.shutdown();
+            QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 5000);
+            QVERIFY(failed.isEmpty());
+        }
+        SettingsStore settings(dir.filePath("settings.ini"));
+        {
+            PlaybackPreferences preferences(settings);
+            QVERIFY(!preferences.rememberProgress());
+            preferences.setRememberProgress(remember);
+            preferences.setAutoPlayOnLaunch(autoplay);
+        }
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+            return std::function<void()>([] {});
+        });
+        PlaybackService playback(api, settings, nullptr, database);
+        playback.setVolume(0);
+        playback.preferences()->setAutoNext(false);
+        QCOMPARE(playback.preferences()->rememberProgress(), remember);
+        QTRY_VERIFY_WITH_TIMEOUT(PlaybackServiceTestAccess::ready(playback) && playback.hasTrack(),
+                                 15000);
+        const qint64 initial = remember && savedPosition < 30000 ? savedPosition : 0;
+        if (!autoplay) {
+            QVERIFY(!playback.playing());
+            QVERIFY(!PlaybackServiceTestAccess::loaded(std::as_const(playback)));
+            QCOMPARE(playback.positionMs(), initial);
+            QCOMPARE(playback.clock().value("positionMs").toLongLong(), initial);
+            if (manualSeek) {
+                playback.seek(6100);
+                playback.seek(7300); // Latest edit wins before any decoder exists.
+                QCOMPARE(playback.positionMs(), 7300);
+                QCOMPARE(playback.clock().value("positionMs").toLongLong(), 7300);
+                QVERIFY(playback.clock().value("displayState") != "seeking");
+                QVERIFY(!playback.playing());
+            }
+            if (stopBeforePlay) {
+                playback.stop();
+                QCOMPARE(playback.positionMs(), 0);
+            }
+            playback.play();
+        }
+        const qint64 target = stopBeforePlay ? 0 : manualSeek ? 7300 : initial;
+        QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading() &&
+                                     playback.positionMs() >= target + 50,
+                                 15000);
+        QVERIFY2(playback.positionMs() < target + 2000, "First play lost the selected timeline");
+        playback.pause();
+        QTRY_VERIFY_WITH_TIMEOUT(!PlaybackServiceTestAccess::nativePlaying(playback), 5000);
+        const auto finalPosition = playback.positionMs();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        {
+            PlaybackRepository repository(database);
+            QSignalSpy loaded(&repository, &PlaybackRepository::loaded);
+            repository.load(PlaybackRepository::SharedQueueScope, 10);
+            QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 5000);
+            QCOMPARE(loaded.first()[5].toLongLong(), remember ? finalPosition : 0);
+        }
+        api.shutdown();
+    }
+    void positionCheckpointsAreGuardedAndDoNotRewriteQueues()
+    {
+        QTemporaryDir directory;
+        PlaybackRepository repository(directory.filePath("playback.sqlite"));
+        QSignalSpy loaded(&repository, &PlaybackRepository::loaded);
+        QSignalSpy saved(&repository, &PlaybackRepository::saved);
+        QSignalSpy failed(&repository, &PlaybackRepository::failed);
+        PlaybackQueueStates states{{"default", "Queue", {track(1), track(2)}, 0, {}}};
+        repository.save(0, states, "default", "default", 2000);
+        repository.load(0, 1);
+        QTRY_COMPARE(loaded.size(), 1);
+        repository.savePosition(0, "default", 0, track(1).key(), 3100);
+        repository.load(0, 2);
+        QTRY_COMPARE(loaded.size(), 2);
+        QCOMPARE(loaded.last()[5].toLongLong(), 3100);
+        // An old row/key or a different queue cannot update the current occurrence.
+        repository.savePosition(0, "default", 1, track(2).key(), 3500);
+        repository.savePosition(0, "default", 0, track(2).key(), 3500);
+        repository.savePosition(0, "other", 0, track(1).key(), 3500);
+        repository.load(0, 3);
+        QTRY_COMPARE(loaded.size(), 3);
+        QCOMPARE(loaded.last()[5].toLongLong(), 3100);
+        QCOMPARE(saved.size(), 1); // Checkpoints do not rewrite or retire queue payloads.
+        const auto restored = qvariant_cast<PlaybackQueueStates>(loaded.last()[2]);
+        QCOMPARE(restored.first().tracks.size(), 2);
+        QCOMPARE(restored.first().current, 0);
+        QVERIFY(failed.isEmpty());
+    }
+    void playbackPositionUpgradesVersionSix()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("queue.sqlite");
+        {
+            PlaybackRepository repository(path);
+            QSignalSpy closed(&repository, &PlaybackRepository::closed);
+            repository.save(0, {{"default", "Queue", {track(1)}, 0, {}}}, "default");
+            repository.shutdown();
+            QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 5000);
+        }
+        const auto name = QStringLiteral("playback-position-upgrade");
+        {
+            auto db = QSqlDatabase::addDatabase("QSQLITE", name);
+            db.setDatabaseName(path);
+            QVERIFY(db.open());
+            QSqlQuery query(db);
+            QVERIFY(query.exec("ALTER TABLE playback_accounts DROP COLUMN position_ms"));
+            QVERIFY(query.exec("PRAGMA user_version=6"));
+        }
+        QSqlDatabase::removeDatabase(name);
+        PlaybackRepository repository(path);
+        QSignalSpy failed(&repository, &PlaybackRepository::failed);
+        QSignalSpy loaded(&repository, &PlaybackRepository::loaded);
+        repository.load(0, 1);
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 5000);
+        QVERIFY(failed.isEmpty());
+        QCOMPARE(loaded.first()[5].toLongLong(), 0);
+        QCOMPARE(qvariant_cast<PlaybackQueueStates>(loaded.first()[2]).first().tracks.first().id,
+                 track(1).id);
+        repository.save(0, {{"default", "Queue", {track(1)}, 0, {}}}, "default", "default", 1500);
+        repository.load(0, 2);
+        QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 2, 5000);
+        QCOMPARE(loaded.last()[5].toLongLong(), 1500);
+    }
     void liveCapabilitiesGateSeekAndResumeWithoutReplacingQueueItem()
     {
         using A = PlaybackServiceTestAccess;
@@ -829,6 +1025,165 @@ private slots:
         QTRY_COMPARE(closed.size(), 1);
         player.openLocalFiles();
         QVERIFY(!visibleDialog());
+        api.shutdown();
+    }
+    void conceptHistoryUploadAtPlaybackStartAndNoReplay()
+    {
+        QTcpServer transport;
+        QVERIFY(transport.listen(QHostAddress::LocalHost));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(transport.serverPort()));
+        QVERIFY(api.setAccount(900001, "protocol-test-only"));
+        ListeningReporter report(api);
+        using A = ListeningReporterTestAccess;
+        report.observeHistory("one", 123, false, false);
+        QVERIFY(A::uploads(report).isEmpty());
+        report.observeHistory("one", 123, true, false);
+        QVERIFY(A::uploads(report).isEmpty());
+        report.observeHistory("one", 123, false, true);
+        QVERIFY(A::uploads(report).isEmpty());
+        report.observeHistory("one", 123, true, true);
+        QCOMPARE(A::uploads(report).size(), 1);
+        auto id = *A::uploads(report).cbegin();
+        QCOMPARE(ApiClientTestAccess::query(api, id).value("song_id").toInteger(), 123);
+        QVERIFY(!ApiClientTestAccess::replayable(api, id));
+        A::fail(report, id, "transport");
+        QVERIFY(A::uploads(report).isEmpty());
+        report.observeHistory("one", 123, true, true);
+        QVERIFY(A::uploads(report).isEmpty());
+        report.flush(); // a new occurrence, including repeating the same song
+        report.observeHistory("one", 123, true, true);
+        QCOMPARE(A::uploads(report).size(), 1);
+        id = *A::uploads(report).cbegin();
+        QSignalSpy uploaded(&report, &ListeningReporter::historyUploaded);
+        QVERIFY(api.setAccount(900002, "next-protocol-test"));
+        QVERIFY(A::uploads(report).isEmpty());
+        A::finish(report, id, {{"accepted", true}});
+        QCOMPARE(uploaded.size(), 0);
+        report.observeHistory("short", 456, true, true);
+        QCOMPARE(A::uploads(report).size(), 1);
+        id = *A::uploads(report).cbegin();
+        QSignalSpy drained(&report, &ListeningReporter::drained);
+        report.shutdown();
+        QCOMPARE(drained.size(), 0);
+        A::finish(report, id, {{"accepted", true}});
+        QCOMPARE(uploaded.size(), 1);
+        QCOMPARE(drained.size(), 1);
+        api.shutdown();
+    }
+    void historyAndDurationReportsAreIndependent()
+    {
+        QTcpServer transport;
+        QVERIFY(transport.listen(QHostAddress::LocalHost));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(transport.serverPort()));
+        QVERIFY(api.setAccount(900001, "protocol-test-only"));
+        ListeningReporter report(api);
+        using A = ListeningReporterTestAccess;
+        // Three settled minutes and the CSCC start/end path cannot upload history.
+        for (int second = 0; second <= 180; ++second) {
+            A::tick(report, second * 1000, second * 1000);
+            if (const auto baseline = A::gradeRequest(report)) {
+                A::finish(report, baseline, {{"listening_seconds", 1000}});
+                const auto write = A::gradeRequest(report);
+                QVERIFY(write);
+                QCOMPARE(
+                    ApiClientTestAccess::query(api, write).value("increment_seconds").toInteger(),
+                    60);
+                A::finish(report, write, {{"accepted", true}});
+            }
+        }
+        QCOMPARE(A::ledger(report), quint64(1180));
+        QCOMPARE(A::pending(report), 0);
+        QVERIFY(A::uploads(report).isEmpty());
+        QVERIFY(!A::historyCommitted(report));
+        report.flush();
+        report.observeHistory("catalog/1", 1, true, true);
+        QCOMPARE(A::uploads(report).size(), 1);
+        QCOMPARE(A::pending(report), 0); // History never adds listened seconds.
+        // The first duration tick opens its own ledger after the history write.
+        A::tick(report, 181000, 0);
+        QVERIFY(A::historyCommitted(report));
+        A::tick(report, 182000, 1000);
+        QCOMPARE(A::duration(report), 1000);
+        QCOMPARE(A::pending(report), 1000);
+        // Ending/reopening a CSCC segment (e.g. source kind) is not a new play.
+        A::tick(report, 183000, 2000, 1, true, "catalog/1", 1, false);
+        QVERIFY(A::historyCommitted(report));
+        report.observeHistory("catalog/1", 1, true, true);
+        QCOMPARE(A::uploads(report).size(), 1);
+    }
+    void cloudHistoryStartsOnNativePlaybackConfirmation_data()
+    {
+        QTest::addColumn<bool>("playingFirst");
+        QTest::addColumn<qint64>("duration");
+        QTest::addColumn<QString>("sourceKind");
+        QTest::addColumn<bool>("autoplay");
+        for (bool first : {false, true})
+            for (qint64 duration : {qint64(0), qint64(5000), qint64(240000)})
+                QTest::newRow(qPrintable(
+                    QString("%1-%2").arg(first ? "playing-first" : "loaded-first").arg(duration)))
+                    << first << duration << QString("catalog") << true;
+        QTest::newRow("paused-load") << false << qint64(240000) << QString("catalog") << false;
+        for (const auto &kind : {QString("cloud"), QString("mv"), QString("local")})
+            QTest::newRow(qPrintable(kind)) << false << qint64(240000) << kind << true;
+    }
+    void cloudHistoryStartsOnNativePlaybackConfirmation()
+    {
+        QFETCH(bool, playingFirst);
+        QFETCH(qint64, duration);
+        QFETCH(QString, sourceKind);
+        QFETCH(bool, autoplay);
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("prefs.ini"));
+        settings.setValue("playback/volume", 0.);
+        QTcpServer transport;
+        QVERIFY(transport.listen(QHostAddress::LocalHost));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(transport.serverPort()));
+        QVERIFY(api.setAccount(900001, "protocol-test-only"));
+        PlaybackService playback(api, settings, nullptr, dir.filePath("playback.sqlite"));
+        QTRY_VERIFY(PlaybackServiceTestAccess::ready(playback));
+        PlaybackServiceTestAccess::holdNativeEvents(playback);
+        PlaybackTrack song;
+        song.id = "123";
+        song.songId = 123;
+        song.hash = QString(32, 'a');
+        song.durationMs = duration;
+        PlaybackServiceTestAccess::prepareHistoryStart(playback, song, sourceKind, autoplay);
+        auto &report = PlaybackServiceTestAccess::listening(playback);
+        using A = ListeningReporterTestAccess;
+        const auto oldSequence = PlaybackServiceTestAccess::audioSequence(playback) - 1;
+        PlaybackServiceTestAccess::acknowledge(playback, true, oldSequence);
+        QVERIFY(A::uploads(report).isEmpty());
+        if (playingFirst)
+            PlaybackServiceTestAccess::acknowledge(playback, true);
+        else
+            PlaybackServiceTestAccess::loaded(playback);
+        QVERIFY(A::uploads(report).isEmpty());
+        if (playingFirst)
+            PlaybackServiceTestAccess::loaded(playback);
+        else
+            PlaybackServiceTestAccess::acknowledge(playback, true);
+        QCOMPARE(playback.positionMs(), 0); // No time-update or EOF is needed.
+        QCOMPARE(A::uploads(report).size(), sourceKind == "catalog" ? 1 : 0);
+        if (sourceKind == "catalog") {
+            const auto id = *A::uploads(report).cbegin();
+            QCOMPARE(ApiClientTestAccess::query(api, id).value("song_id").toInteger(), 123);
+            A::finish(report, id, {{"accepted", true}});
+            PlaybackServiceTestAccess::acknowledge(playback, false);
+            PlaybackServiceTestAccess::acknowledge(playback, true);
+            PlaybackServiceTestAccess::outputEvent(playback, {{"event", "source-switched"}});
+            QVERIFY(A::uploads(report).isEmpty());
+            PlaybackServiceTestAccess::prepareHistoryStart(playback, song, sourceKind, true);
+            PlaybackServiceTestAccess::loaded(playback);
+            PlaybackServiceTestAccess::acknowledge(playback, true);
+            QCOMPARE(A::uploads(report).size(), 1); // A real repeat is a new occurrence.
+            A::finish(report, *A::uploads(report).cbegin(), {{"accepted", true}});
+        }
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
     void listeningEventsCountOnlyAdvancingAudioAndNeverReplayAcrossAccounts()

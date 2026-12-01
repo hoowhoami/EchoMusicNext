@@ -81,6 +81,37 @@ public:
         model.endResetModel();
         emit model.changed();
     }
+    static void acceptMvPage(SearchModel &model, ApiClient &api, const QString &cover)
+    {
+        model.cancelRequests();
+        model.beginResetModel();
+        model.m_kind = SearchModel::Kind::Mv;
+        model.m_keyword = QStringLiteral("列表验证");
+        auto &bucket = model.active();
+        bucket = {};
+        bucket.revision = api.sessionRevision();
+        bucket.pendingPage = 1;
+        bucket.state = SearchModel::State::Loading;
+        bucket.request = api.capabilities();
+        model.endResetModel();
+        model.succeeded(
+            bucket.request,
+            QJsonDocument(
+                QJsonObject{
+                    {"kind", "mvs"},
+                    {"page",
+                     QJsonObject{{"page", 1},
+                                 {"total", 1},
+                                 {"items", QJsonArray{QJsonObject{
+                                               {"id", 117613},
+                                               {"title", "晴天"},
+                                               {"artists", QJsonArray{QJsonObject{
+                                                               {"id", 3520}, {"name", "周杰伦"}}}},
+                                               {"duration_ms", 317000},
+                                               {"thumbnail_file", "20200620174316264397.jpg"},
+                                               {"cover_url", cover}}}}}}})
+                .toJson(QJsonDocument::Compact));
+    }
     static void originalFirst(SearchModel &model)
     {
         model.active().rows[0].original = true;
@@ -227,6 +258,56 @@ class SearchUiTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void mvCanonicalCoverRendersInProductionGrid()
+    {
+        Session session;
+        const auto file = session.directory.filePath("mv-cover.png");
+        QImage image(400, 225, QImage::Format_RGB32);
+        image.fill(QColor("#dc3545"));
+        QVERIFY(image.save(file));
+        const auto url = QUrl::fromLocalFile(file);
+        SearchModelTestAccess::acceptMvPage(session.search, session.api, url.toString());
+        QVERIFY(session.create());
+        QQuickItem *grid = nullptr;
+        QTRY_VERIFY((grid = session.item("searchResultGrid")));
+        QQuickItem *cover = nullptr;
+        QTRY_VERIFY((cover = findVisual(grid, "coverImage")));
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QCOMPARE(cover->property("source").toUrl(), url);
+        QImage frame;
+        const auto coverPainted = [&] {
+            frame = session.window->grabWindow();
+            if (frame.isNull())
+                return false;
+            const auto center = cover->mapToScene(QPointF(cover->width() / 2, cover->height() / 2));
+            const qreal imageScale = qreal(frame.width()) / session.window->width();
+            const auto pixel =
+                frame.pixelColor(qRound(center.x() * imageScale), qRound(center.y() * imageScale));
+            return pixel.red() > 150 && pixel.green() < 100 && pixel.blue() < 120;
+        };
+        // The shared rounded cover uses ShaderEffect, which the software
+        // scene graph cannot draw. Still exercise decode and placeholder there;
+        // supported RHI runs additionally verify the composited image pixels.
+        if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software)
+            QTRY_VERIFY(coverPainted());
+        else
+            frame = session.window->grabWindow();
+        QVERIFY(!frame.isNull());
+        const auto artifacts = qEnvironmentVariable("ECHO_SEARCH_MV_ARTIFACTS");
+        if (!artifacts.isEmpty())
+            QVERIFY(frame.save(artifacts + "/search-mv-cover.png"));
+        SearchModelTestAccess::acceptMvPage(session.search, session.api, {});
+        QQuickItem *glyph = nullptr;
+        QTRY_VERIFY((glyph = findVisual(grid, "coverPlaceholderGlyph")));
+        QTRY_VERIFY(glyph->isVisible());
+        QCOMPARE(glyph->property("name").toString(), QString("brand-youtube"));
+        QTRY_VERIFY(visibleIconsReady(glyph));
+        if (!artifacts.isEmpty())
+            QVERIFY(session.window->grabWindow().save(artifacts + "/search-mv-placeholder.png"));
+        QPointer<QQuickItem> retired = grid;
+        session.routes.navigate("themes");
+        QTRY_VERIFY(retired.isNull());
+    }
     void searchReadErrorUsesSharedRecoveryAndReleasesWhenHidden()
     {
         Session session;
@@ -1428,6 +1509,20 @@ Window {
                         auto *tabRow = session.item("searchSongTabRow");
                         auto *tabDivider = session.item("searchSongTabDivider");
                         QTRY_VERIFY(rule && tab && label && divider && tabRow && tabDivider);
+                        const auto captionFont = label->property("font").value<QFont>();
+                        QCOMPARE(captionFont.pixelSize(), 14);
+                        QCOMPARE(captionFont.weight(), QFont::DemiBold);
+                        QQuickItem *categories = nullptr;
+                        QTRY_VERIFY((categories = session.item("searchTypeTabs")));
+                        for (int n = 0; n < 6; ++n) {
+                            QQuickItem *category = nullptr;
+                            QTRY_VERIFY(
+                                (category = findVisual(categories, QString("tabLabel-%1").arg(n))));
+                            QCOMPARE(category->property("font").value<QFont>().pixelSize(),
+                                     captionFont.pixelSize());
+                            QCOMPARE(category->property("font").value<QFont>().weight(),
+                                     captionFont.weight());
+                        }
                         QTRY_VERIFY(rule->width() > 30);
                         QTRY_COMPARE(tab->height(), 36.);
                         QCOMPARE(label->y() + label->height(), 30.);

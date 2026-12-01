@@ -13,6 +13,7 @@ namespace EchoMusic
 void PlaybackSessionController::invalidate(bool preserveLyrics)
 {
     m_playback.cancelPauseFade();
+    m_playback.m_seekCheckpoint = -1;
     m_playback.m_startPending = false;
     m_playback.m_climax.clear();
     m_playback.m_progress.reset();
@@ -85,6 +86,8 @@ void PlaybackSessionController::shutdown()
     m_playback.m_listening.shutdown();
     m_playback.persist();
     m_playback.m_saveTimer.stop();
+    m_playback.m_positionSaveTimer.stop();
+    m_playback.m_checkpointTimer.stop();
     m_playback.m_playbackFacts.clear();
     m_playback.m_spectrum.stop();
     m_playback.m_mediaTimer.stop();
@@ -105,6 +108,13 @@ void PlaybackSessionController::shutdown()
 
 void PlaybackSessionController::beginHistory()
 {
+    // Local paused loads can be recorded below, but cloud history starts only
+    // after actual playback. Repeated confirmations belong to one occurrence.
+    m_playback.m_listening.observeHistory(m_playback.m_track.key(), m_playback.m_track.songId,
+                                          m_playback.m_loaded && !m_playback.m_loading &&
+                                              m_playback.m_track.playable() &&
+                                              m_playback.m_sourceKind == "catalog",
+                                          m_playback.m_playing);
     if (!m_playback.m_repository || m_playback.m_historyRecorded || !m_playback.m_track.playable())
         return;
     // One occurrence spans pause/resume, quality changes and source recovery.

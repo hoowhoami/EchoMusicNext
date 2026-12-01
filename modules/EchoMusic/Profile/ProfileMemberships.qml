@@ -13,7 +13,7 @@ ColumnLayout {
     property real uiScale: 1
     property Item expiryAnchor: null
     property var expiryMembership: null
-    signal gradeRequested
+    signal growthRequested
     spacing: 12
     function closePopups(): void {
         expiryClose.stop();
@@ -40,7 +40,7 @@ ColumnLayout {
             padding: 0
             horizontalPadding: 0
             text: qsTr("概念版成长 %1 · %2 成长值").arg(memberships.account.membershipGrade >= 0 ? "Lv." + memberships.account.membershipGrade : "—").arg(memberships.account.membershipScore >= 0 ? memberships.account.membershipScore.toLocaleString(Qt.locale(), 'f', 0) : "—")
-            onClicked: memberships.gradeRequested()
+            onClicked: memberships.growthRequested()
             background: Item {}
             contentItem: EchoButtonContent {
                 text: growth.text

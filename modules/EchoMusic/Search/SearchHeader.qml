@@ -33,6 +33,8 @@ Item {
         y: header.pinned ? 6 : heading.y + heading.height + 24
         width: parent.width - Theme.pageHorizontalInset * 2
         labels: header.labels
+        labelPixelSize: Theme.detailTabPixelSize
+        labelWeight: Theme.detailTabWeight
         accessibleName: qsTr("搜索类型")
         currentIndex: header.kinds.indexOf(header.service.kind)
         visible: header.service.keyword.length > 0

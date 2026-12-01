@@ -1,5 +1,6 @@
 #include "ListeningReporter.h"
 #include <QJsonDocument>
+#include <QDateTime>
 #include <cmath>
 #include <utility>
 namespace EchoMusic
@@ -31,6 +32,10 @@ void ListeningReporter::reset()
     for (auto *id : {&m_eventRequest, &m_gradeRequest})
         if (auto request = std::exchange(*id, 0))
             m_api.cancel(request);
+    for (const auto request : std::exchange(m_historyRequests, {}))
+        m_api.cancel(request);
+    m_historyTrack.clear();
+    m_historyCommitted = false;
     m_events.clear();
     m_track.clear();
     m_song = 0;
@@ -43,6 +48,24 @@ void ListeningReporter::reset()
     m_lastGrade = m_clock.elapsed();
     if (m_closing)
         finishDrain();
+}
+void ListeningReporter::observeHistory(const QString &track, quint64 songId, bool eligible,
+                                       bool playing)
+{
+    if (m_closing || !eligible || !playing || !songId || track.isEmpty() ||
+        !m_api.currentAccountUserId())
+        return;
+    if (track != m_historyTrack) {
+        m_historyTrack = track;
+        m_historyCommitted = false;
+    }
+    if (m_historyCommitted || m_historyRequests.size() >= 8)
+        return;
+    // Commit before submission, including immediate failure: uncertain writes
+    // must never be repeated on subsequent telemetry or a quality switch.
+    m_historyCommitted = true;
+    if (const auto id = m_api.uploadYouthHistory(songId, QDateTime::currentSecsSinceEpoch()))
+        m_historyRequests.insert(id);
 }
 void ListeningReporter::resetPosition()
 {
@@ -59,11 +82,11 @@ void ListeningReporter::tickAt(const QString &track, quint64 songId, bool eligib
     if (m_closing)
         return;
     if (!eligible || !songId || !m_api.currentAccountUserId() || track.isEmpty()) {
-        flush();
+        flushEvents();
         return;
     }
     if (track != m_track || songId != m_song)
-        flush();
+        flushEvents();
     if (!advancing) {
         resetPosition();
         return;
@@ -98,6 +121,14 @@ void ListeningReporter::tickAt(const QString &track, quint64 songId, bool eligib
 }
 void ListeningReporter::flush(bool completed)
 {
+    m_historyTrack.clear();
+    m_historyCommitted = false;
+    flushEvents(completed);
+}
+void ListeningReporter::flushEvents(bool completed)
+{
+    // A duration segment can close/reopen within the same playback occurrence.
+    // Keep its cloud-history guard until the occurrence itself is retired.
     if (!m_track.isEmpty())
         m_events.enqueue({ApiClient::ListeningEvent::End, m_song, m_duration, completed});
     m_track.clear();
@@ -133,6 +164,11 @@ void ListeningReporter::succeed(quint64 id, const QByteArray &bytes)
 {
     if (m_revision != m_api.sessionRevision())
         return;
+    if (id && m_historyRequests.remove(id)) {
+        emit historyUploaded();
+        finishDrain();
+        return;
+    }
     if (id && id == m_eventRequest) {
         m_eventRequest = 0;
         sendNext();
@@ -159,6 +195,11 @@ void ListeningReporter::succeed(quint64 id, const QByteArray &bytes)
 }
 void ListeningReporter::fail(quint64 id, const QByteArray &bytes)
 {
+    if (id && m_historyRequests.remove(id)) {
+        qWarning("Cloud listening history upload failed; no automatic replay");
+        finishDrain();
+        return;
+    }
     if (id && id == m_eventRequest) {
         m_eventRequest = 0;
         qWarning("Listening event failed; no automatic replay");
@@ -198,7 +239,8 @@ void ListeningReporter::shutdown()
 }
 void ListeningReporter::finishDrain()
 {
-    if (!m_closing || m_drained || m_eventRequest || m_gradeRequest || !m_events.isEmpty())
+    if (!m_closing || m_drained || m_eventRequest || m_gradeRequest || !m_events.isEmpty() ||
+        !m_historyRequests.isEmpty())
         return;
     m_deadline.stop();
     m_drained = true;

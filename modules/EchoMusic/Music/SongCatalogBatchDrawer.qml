@@ -25,6 +25,30 @@ EchoDrawer {
     readonly property bool compactViewport: parent && parent.width / uiScale <= 420
     signal removeConfirmed(var ids)
     onAboutToShow: collection.clearSelection()
+    function updatePresentationWindow(): void {
+        if (!collection || !songs)
+            return;
+        if (!visible || songs.height <= 0 || collection.totalCount <= 0) {
+            collection.setPresentationWindow(drawer, -1, -1, true);
+            return;
+        }
+        const first = Math.max(0, Math.floor((songs.contentY - songs.originY - songs.cacheBuffer) / 64));
+        const last = Math.min(collection.totalCount - 1, Math.floor((songs.contentY - songs.originY + songs.height + songs.cacheBuffer) / 64));
+        collection.setPresentationWindow(drawer, first, last, true);
+    }
+    onVisibleChanged: updatePresentationWindow()
+    Component.onDestruction: collection.clearPresentationWindow(drawer)
+    Connections {
+        target: drawer.collection
+        function onChanged(): void {
+            presentationUpdate.restart();
+        }
+    }
+    Timer {
+        id: presentationUpdate
+        interval: 0
+        onTriggered: drawer.updatePresentationWindow()
+    }
     contentItem: ColumnLayout {
         spacing: 0
         EchoDrawerHeader {
@@ -97,6 +121,8 @@ EchoDrawer {
             EchoViewPoolGuard {
                 targetView: songs
             }
+            onContentYChanged: presentationUpdate.restart()
+            onHeightChanged: presentationUpdate.restart()
             cacheBuffer: 140
             model: drawer.collection.totalCount
             EchoListInsertMotion {

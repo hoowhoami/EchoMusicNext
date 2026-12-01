@@ -119,3 +119,62 @@ void ControlsUiTest::selectPublishesPopupAfterConstruction()
             errors << error.toString();
     QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
 }
+
+void ControlsUiTest::filterTriggersShareSelectStyle()
+{
+    ControlsSession session;
+    session.theme.attachToEngine(session.engine);
+    session.theme.setMotionEnabled(false);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QQmlComponent host(&session.engine);
+    host.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+Window {
+ width:400; height:240; visible:true
+ EchoFilterButton { objectName:"filter"; x:20; y:20; width:160; text:"最近7天" }
+ EchoSelect { objectName:"select"; x:200; y:20; width:160; model:["最近7天","全部时间"]; currentIndex:0 }
+})",
+                 QUrl());
+    session.root.reset(host.create());
+    QVERIFY2(session.root, qPrintable(host.errorString()));
+    session.window = qobject_cast<QQuickWindow *>(session.root.data());
+    QVERIFY(session.window && Test::prepareNativeInput(session.window));
+    auto *filter = session.item("filter");
+    auto *select = session.item("select");
+    QVERIFY(filter && select);
+    auto *label = findVisual(filter, "filterLabel");
+    auto *indicator = findVisual(filter, "filterIndicator");
+    QVERIFY(label && indicator);
+    auto *selectIndicator = findVisual(select, "selectIndicatorAction");
+    QVERIFY(selectIndicator);
+    const auto backgroundColor = [](QQuickItem *item) {
+        return item->property("background")
+            .value<QQuickItem *>()
+            ->property("color")
+            .value<QColor>();
+    };
+    for (auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        for (int size : {0, 2}) {
+            filter->setProperty("size", size);
+            select->setProperty("size", size);
+            QTRY_COMPARE(filter->height(), select->height());
+            QTRY_COMPARE(indicator->width(), selectIndicator->width());
+            QTRY_COMPARE(indicator->x() + filter->property("leftPadding").toReal(),
+                         selectIndicator->x());
+            QVERIFY(label->x() + label->width() <= indicator->x());
+            QTRY_COMPARE(backgroundColor(filter), backgroundColor(select));
+            filter->setProperty("expanded", true);
+            QVERIFY(QMetaObject::invokeMethod(select, "openPopup"));
+            QTRY_VERIFY(select->property("popupActive").toBool());
+            QTRY_COMPARE(indicator->rotation(), 180.);
+            QTRY_COMPARE(backgroundColor(filter), backgroundColor(select));
+            filter->setProperty("expanded", false);
+            QVERIFY(QMetaObject::invokeMethod(select, "closePopup"));
+            QTRY_COMPARE(indicator->rotation(), 0.);
+            QTRY_VERIFY(!select->property("popup").value<QObject *>());
+        }
+    }
+    QVERIFY(warnings.isEmpty());
+}

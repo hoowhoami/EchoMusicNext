@@ -9,6 +9,8 @@ Item {
     id: header
     objectName: "songListHeader"
     required property SongListGeometry geometry
+    property string trailingLabel: qsTr("时长")
+    property bool trailingSortable: true
     property bool lyricColumn: false
     property bool showAlbum: true
     property int sortField: 0
@@ -32,7 +34,7 @@ Item {
             iconColor: choice.hovered || header.sortField === choice.field ? Theme.accentText : Theme.iconMain
             glyphSize: 14
             glyphAfterText: true
-            glyph: header.sortField === choice.field ? header.sortDirection === 2 ? "arrow-narrow-down" : "arrow-narrow-up" : "switch-vertical"
+            glyph: !choice.enabled ? "" : header.sortField === choice.field ? header.sortDirection === 2 ? "arrow-narrow-down" : "arrow-narrow-up" : "switch-vertical"
             font: Theme.font(12, Theme.boldWeight)
         }
         background: null
@@ -102,7 +104,8 @@ Item {
                 x: 8
                 anchors.verticalCenter: parent.verticalCenter
                 field: 5
-                label: qsTr("时长")
+                enabled: header.trailingSortable
+                label: header.trailingLabel
                 owner: header
             }
         }

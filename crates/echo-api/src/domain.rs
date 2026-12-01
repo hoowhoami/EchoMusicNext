@@ -92,6 +92,7 @@ pub struct MvSummary {
     pub artists: Vec<ArtistRef>,
     pub duration_ms: Option<u64>,
     pub thumbnail_file: String,
+    pub cover_url: String,
 }
 
 /// Song-search-specific display facts. Unrelated endpoints keep their own field models.

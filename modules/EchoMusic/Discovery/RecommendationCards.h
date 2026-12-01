@@ -53,7 +53,8 @@ private:
     int m_count = 0;
     bool m_readFailed = false;
 };
-/// One canonical, windowed song source per card; previews and details borrow it.
+/// One canonical song source per card. Preview views borrow its SQL records in
+/// provider order, independently of detail filtering and presentation windows.
 class RecommendationCard final : public QObject
 {
     Q_OBJECT
@@ -67,6 +68,8 @@ class RecommendationCard final : public QObject
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(EchoMusic::SongCatalogModel *collection READ collection CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
+    Q_PROPERTY(EchoMusic::SongCatalogModel *previewCollection READ previewCollection CONSTANT)
+    Q_PROPERTY(EchoMusic::SongCatalogActions *previewActions READ previewActions CONSTANT)
     Q_PROPERTY(EchoMusic::RecommendationItemsModel *groups READ groups CONSTANT)
 public:
     RecommendationCard(QString key, QString title, PlaybackService &,
@@ -100,6 +103,15 @@ public:
     {
         return m_actions;
     }
+    SongCatalogModel *previewCollection()
+    {
+        return &m_preview;
+    }
+    SongCatalogActions *previewActions()
+    {
+        return &m_previewActions;
+    }
+    Q_INVOKABLE void setPreviewActive(bool active);
     RecommendationItemsModel *groups()
     {
         return &m_groups;
@@ -119,6 +131,7 @@ signals:
     void groupPlaybackChanged();
 
 private:
+    void syncPreview();
     void syncGroup();
     void cancelGroupPlay();
     PlaybackService &m_playback;
@@ -133,6 +146,9 @@ private:
     std::unique_ptr<SongCatalogActions> m_ownedActions;
     SongCatalogModel *m_collection;
     SongCatalogActions *m_actions;
+    SongCatalogModel m_preview;
+    SongCatalogActions m_previewActions;
+    bool m_previewActive = false;
 };
 /// Owns only bounded card configuration. Payloads belong to the cards' models.
 class RecommendationCards final : public QAbstractListModel

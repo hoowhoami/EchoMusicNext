@@ -155,6 +155,7 @@ qt_add_qml_module(
     EchoCover.qml
     EchoRoundedImage.qml
     EchoArtistLinks.qml
+    EchoFilterButton.qml
     EchoSelect.qml
     EchoSelectOption.qml
     EchoColorPicker.qml

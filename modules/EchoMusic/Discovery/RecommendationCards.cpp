@@ -117,7 +117,7 @@ RecommendationCard::RecommendationCard(QString key, QString title, PlaybackServi
                                        SongCatalogModel *borrowed, SongCatalogActions *actions,
                                        QObject *parent)
     : QObject(parent), m_playback(playback), m_key(std::move(key)), m_title(std::move(title)),
-      m_collection(borrowed), m_actions(actions)
+      m_collection(borrowed), m_actions(actions), m_previewActions(m_preview, playback, this)
 {
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
     QQmlEngine::setObjectOwnership(&m_groups, QQmlEngine::CppOwnership);
@@ -141,6 +141,27 @@ RecommendationCard::RecommendationCard(QString key, QString title, PlaybackServi
     m_actions->setQueueContext(m_title, "queue:recommendation:" + m_key);
     connect(&m_groups, &QAbstractItemModel::modelReset, this, &RecommendationCard::cancelGroupPlay);
     connect(m_collection, &SongCatalogModel::readFailed, this, [this] { cancelGroupPlay(); });
+    connect(m_collection, &SongCatalogModel::changed, this, &RecommendationCard::syncPreview);
+    connect(m_collection, &SongCatalogModel::storageReadyChanged, this,
+            &RecommendationCard::syncPreview);
+    connect(this, &RecommendationCard::changed, this, &RecommendationCard::syncPreview);
+    m_preview.setMetadataActive(false); // Network supplementation belongs to the source owner.
+    m_previewActions.copyQueueContext(*m_actions);
+}
+void RecommendationCard::setPreviewActive(bool active)
+{
+    m_previewActive = active;
+    if (active)
+        syncPreview();
+}
+void RecommendationCard::syncPreview()
+{
+    if ((!m_previewActive && !m_preview.totalCount()) || !m_collection->storageReady())
+        return;
+    // Share immutable SQL records in provider order. Detail query/sort/selection
+    // belongs to the canonical catalog's view, never to the home preview.
+    m_preview.replaceSourceRange(*m_collection, 0, m_collection->totalCount());
+    m_previewActions.copyQueueContext(*m_actions);
 }
 QString RecommendationCard::groupQueueKey(int index) const
 {

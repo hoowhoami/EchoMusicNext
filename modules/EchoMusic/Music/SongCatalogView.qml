@@ -158,7 +158,7 @@ Item {
                             // The two toolbar variants use distinct label-to-underline spacing.
                             anchors.bottomMargin: songTabSlot.exploreTab ? 6 : 4
                             text: page.songTabLabel
-                            font: songTabSlot.exploreTab ? Theme.font(14, Theme.semiboldWeight) : Theme.font(15, Theme.boldWeight)
+                            font: Theme.font(Theme.detailTabPixelSize, Theme.detailTabWeight)
                             // The song tab is the active tab on every page.
                             color: Theme.text
                             spacing: 4

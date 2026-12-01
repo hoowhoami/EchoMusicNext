@@ -311,6 +311,14 @@ public:
     /// Recent listening history for the current account. The empty cursor starts
     /// from the newest row; pass a returned `bp` back to page further.
     quint64 userHistory(const QString &cursor = {});
+    /// Concept song ranks: 0=recent seven days, 1=all time.
+    quint64 youthListeningRank(quint32 kind);
+    quint64 youthListeningTotal();
+    quint64 youthHistory(const QString &cursor = {});
+    /// One occurrence, seconds timestamp. Writes never auto-verify or replay.
+    quint64 uploadYouthHistory(quint64 songId, qint64 playedAt);
+    quint64 deleteYouthHistory(const QList<quint64> &songIds, qint64 operatedAt);
+
     /// Cloud drive listing/deletion. kv_id is the only deletion identity the
     /// upstream accepts (albumAudioId defaults to 0); a successful delete ack
     /// does not prove removal, so callers re-read the list.

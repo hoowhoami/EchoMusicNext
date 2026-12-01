@@ -74,13 +74,13 @@ RoutePage {
                     heading: qsTr("推荐歌单")
                     stateKey: "recommended-" + page.discovery.category
                     headingActions: Component {
-                        EchoTabBar {
+                        EchoSelect {
                             objectName: "playlistRecommendationFilter"
-                            compact: true
-                            width: 180
-                            labels: [qsTr("推荐"), "Hi-Res"]
+                            implicitWidth: 108
+                            Accessible.name: qsTr("推荐歌单类型")
+                            model: [qsTr("推荐"), "Hi-Res"]
                             currentIndex: page.discovery.category === "11292" ? 1 : 0
-                            onPicked: index => page.discovery.selectCategory(index === 1 ? "11292" : "0")
+                            onActivated: index => page.discovery.selectCategory(index === 1 ? "11292" : "0")
                         }
                     }
                     collection: page.discovery.playlists
@@ -110,7 +110,7 @@ RoutePage {
                     heading: qsTr("新碟上架")
                     stateKey: "albums-" + page.service.region
                     headingActions: Component {
-                        EchoSoftButton {
+                        EchoFilterButton {
                             text: ({
                                     all: qsTr("全部"),
                                     chn: qsTr("华语"),
@@ -118,7 +118,7 @@ RoutePage {
                                     jpn: qsTr("日本"),
                                     kor: qsTr("韩国")
                                 })[page.service.region]
-                            glyph: "chevron-down"
+                            expanded: regionOwner.item?.visible ?? false
                             onClicked: regionOwner.open()
                         }
                     }

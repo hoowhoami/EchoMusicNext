@@ -31,6 +31,7 @@ Item {
                 root.recoveryPending = false;
         }
     }
+    property bool listenCountColumn: false
     property real contentInset: Theme.pageHorizontalInset
     property real topMargin: 0
     property real bottomMargin: 48
@@ -65,6 +66,7 @@ Item {
     onHasMoreChanged: schedulePreload()
     onLoadingMoreChanged: schedulePreload()
     onResourceActiveChanged: {
+        updatePresentationWindow();
         if (!resourceActive)
             initialInsert.stop();
         schedulePreload();
@@ -105,6 +107,9 @@ Item {
     Connections {
         target: root.pageContainer
         enabled: root.resourceActive && songs.visible && root.pageContainer.scrollView === songs
+        function onOcclusionHeightChanged(): void {
+            root.schedulePreload();
+        }
         function onCaptureAnchorRequested(): void {
             root.pageContainer.capturedAnchor = root.captureScrollAnchor();
         }
@@ -112,6 +117,29 @@ Item {
             root.pageContainer.anchorRestored = root.restoreScrollAnchor(anchor);
         }
     }
+    property SongCatalogModel presentationCollection: null
+    function updatePresentationWindow(): void {
+        if (presentationCollection && presentationCollection !== collection)
+            presentationCollection.clearPresentationWindow(root);
+        presentationCollection = collection;
+        if (!collection || !songs || !pageContainer)
+            return;
+        if (!resourceActive || !visible || !songs.visible || songs.width <= 0 || songs.height <= 0 || collection.count <= 0) {
+            collection.setPresentationWindow(root, -1, -1);
+            return;
+        }
+        const rowHeight = songs.geometry.rowHeight;
+        const first = Math.max(0, Math.floor((songs.contentY - songs.originY + pageContainer.occlusionHeight) / rowHeight));
+        const last = Math.max(first, Math.floor((songs.contentY - songs.originY + songs.height - 1) / rowHeight));
+        const prefetch = Math.ceil(songs.cacheBuffer / rowHeight);
+        collection.setPresentationWindow(root, Math.max(0, first - prefetch), Math.min(collection.count - 1, last + prefetch));
+    }
+    onCollectionChanged: updatePresentationWindow()
+    onVisibleChanged: updatePresentationWindow()
+    onWidthChanged: schedulePreload()
+    Component.onCompleted: updatePresentationWindow()
+    Component.onDestruction: if (presentationCollection)
+        presentationCollection.clearPresentationWindow(root)
     function schedulePreload(): void {
         if (root.resourceActive && root.visible && !preloadTimer.running)
             preloadTimer.start();
@@ -120,7 +148,10 @@ Item {
         id: preloadTimer
         interval: 0
         repeat: false
-        onTriggered: root.checkLoadMore()
+        onTriggered: {
+            root.updatePresentationWindow();
+            root.checkLoadMore();
+        }
     }
     function checkLoadMore(): void {
         if (!root.resourceActive || !root.hasMore || root.loadingMore || root.loading || root.errorMessage.length > 0 || !songs.visible || songs.height <= 0)
@@ -163,6 +194,8 @@ Item {
         onContentYChanged: root.schedulePreload()
         onContentHeightChanged: root.schedulePreload()
         onHeightChanged: root.schedulePreload()
+        // Loading can change visibility inside a model-count binding.
+        // Coalesce this window update after that binding has settled.
         onVisibleChanged: root.schedulePreload()
         ScrollBar.vertical: EchoPageScrollBar {
             view: songs
@@ -191,6 +224,7 @@ Item {
                 required property bool presentationReady
                 property bool pooled: false
                 width: songs.width
+                trailingText: root.listenCountColumn ? row.extraText : row.durationText
                 geometry: songs.geometry
                 active: resourceId.length > 0 && root.activeTrackId === resourceId
                 playing: root.actions.playing

@@ -90,6 +90,7 @@ RoutePage {
                 }
                 day: page.service.dailyDate.length ? String(Number(page.service.dailyDate.slice(-2))) : page.service.todayLabel
                 ranking: page.ranking
+                selectionExpanded: selectorOwner.visible
                 scrollTop: catalog.scrollTop
                 playable: page.collection.count > 0
                 resourceActive: catalog.resourceActive
@@ -142,11 +143,11 @@ RoutePage {
     }
     Component {
         id: chooseRank
-        EchoSoftButton {
+        EchoFilterButton {
             objectName: "discoveryChooseRank"
             text: page.service.selectedRank.title || qsTr("排行榜选择")
             enabled: page.service.ranks.length > 0
-            glyph: "chevron-down"
+            expanded: selectorOwner.item?.visible ?? false
             onClicked: selectorOwner.open()
         }
     }
@@ -182,12 +183,14 @@ RoutePage {
                     ColumnLayout {
                         width: parent.width
                         spacing: 12
-                        EchoTabBar {
+                        EchoSelect {
                             objectName: "discoveryRankGroups"
-                            Layout.fillWidth: true
-                            labels: [qsTr("推荐"), qsTr("全部")]
+                            Layout.preferredWidth: 108
+                            colors: Theme.floating
+                            Accessible.name: qsTr("榜单分类")
+                            model: [qsTr("推荐"), qsTr("全部")]
                             currentIndex: selector.activeTab
-                            onPicked: index => selector.activeTab = index
+                            onActivated: index => selector.activeTab = index
                         }
                         ListView {
                             id: ranks

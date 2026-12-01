@@ -120,6 +120,11 @@ public:
     }
     void setSort(int field, int direction);
     QVariant sourceData(int source, int role) const;
+    /// View-owned presentation demand, including the view's bounded prefetch.
+    /// Last consumer withdrawal releases hot presentations, not source leases.
+    Q_INVOKABLE void setPresentationWindow(QObject *consumer, int first, int last,
+                                           bool sourceOrder = false);
+    Q_INVOKABLE void clearPresentationWindow(QObject *consumer);
     int sourceIndexOf(const QString &id) const
     {
         return m_indices.value(id, -1);
@@ -257,6 +262,17 @@ private:
     void flushMetadata();
     void loadViews(QList<int>, QObject *, std::function<void(QList<Entry>)>);
     void notifyViewRows(const QSet<int> &);
+    struct PresentationWindow
+    {
+        int first = 0, last = -1;
+        bool sourceOrder = false;
+        QMetaObject::Connection destroyed;
+    };
+    QHash<QObject *, PresentationWindow> m_presentationWindows;
+    QSet<int> m_presentedSources;
+    bool m_viewportManaged = false;
+    void syncPresentationWindows();
+    bool presentationWanted(int source) const;
     mutable ValueCache<int, ViewPtr> m_hotViews{256, 4 * 1024 * 1024};
     mutable ValueCache<int, bool> m_viewDemand{256};
     QTimer m_viewLoad, m_metadataLoad;

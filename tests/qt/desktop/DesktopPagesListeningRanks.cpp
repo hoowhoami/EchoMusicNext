@@ -240,16 +240,8 @@ void DesktopPagesTest::profileListeningRanksAreScopedAndVirtualized()
                              ->property("text")
                              .toString(),
                          QStringLiteral("1"));
-            auto *sections = visual(session.window->contentItem(), "profileGradeSections");
-            QVERIFY(sections);
-            QPointer<QQuickItem> retiredList = list;
-            QVERIFY(QMetaObject::invokeMethod(sections, "picked", Q_ARG(int, 1)));
-            QTRY_VERIFY(retiredList.isNull());
-            QTRY_VERIFY(visual(session.window->contentItem(), "profileGradeScrollView"));
-            QVERIFY(QMetaObject::invokeMethod(sections, "picked", Q_ARG(int, 0)));
-            QTRY_VERIFY(
-                (list = visual(session.window->contentItem(), "profileListeningRankList")) &&
-                list->height() > 0);
+            QVERIFY(!visual(session.window->contentItem(), "profileGradeSections"));
+            QVERIFY(!visual(session.window->contentItem(), "profileMembershipGrowthScore"));
             list->setProperty(
                 "contentY", qMax(0., list->property("contentHeight").toDouble() - list->height()));
             QTest::qWait(50);
@@ -261,6 +253,18 @@ void DesktopPagesTest::profileListeningRanksAreScopedAndVirtualized()
             QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
             QTRY_VERIFY(dialog.isNull());
             QVERIFY(!ListeningRankTestAccess::pending(s));
+            QTRY_VERIFY(!visual(session.window->contentItem(), "profileListeningRankList"));
+            QVERIFY(session.clickItem("profileMembershipGrowthTag"));
+            QPointer<QObject> growthDialog;
+            QTRY_VERIFY((growthDialog =
+                             profilePage->findChild<QObject *>("profileMembershipGrowthDialog")) &&
+                        growthDialog->property("opened").toBool());
+            QTRY_VERIFY(visual(session.window->contentItem(), "profileMembershipGrowthScore"));
+            QVERIFY(!visual(session.window->contentItem(), "profileListeningRankList"));
+            QVERIFY(!visual(session.window->contentItem(), "profileGradeCard"));
+            QVERIFY(!ListeningRankTestAccess::pending(s));
+            QVERIFY(QMetaObject::invokeMethod(growthDialog, "close"));
+            QTRY_VERIFY(growthDialog.isNull());
         }
     }
     QCOMPARE(warnings.size(), 0);

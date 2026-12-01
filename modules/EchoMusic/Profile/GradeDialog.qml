@@ -10,7 +10,6 @@ EchoDialog {
     id: dialog
     objectName: "profileGradeDialog"
     required property AccountService account
-    property int currentSection: 0
     readonly property ListeningRankService ranks: account.listeningRank
     heading: qsTr("听歌等级")
     headingPixelSize: 16
@@ -20,58 +19,18 @@ EchoDialog {
     topPadding: 24
     bottomPadding: 24
     flushBody: true
-    onAboutToShow: if (currentSection === 0)
-        ranks.activate()
+    onAboutToShow: ranks.activate()
     onAboutToHide: ranks.deactivate()
-    onCurrentSectionChanged: if (visible) {
-        if (currentSection === 0)
-            ranks.activate();
-        else
-            ranks.deactivate();
-    }
     Connections {
         target: dialog.account
         function onSessionAdopted(): void {
             dialog.close();
         }
     }
-    body: ColumnLayout {
-        spacing: 16
-        EchoTabBar {
-            objectName: "profileGradeSections"
-            Layout.fillWidth: true
-            Layout.rightMargin: 24
-            compact: true
-            colors: Theme.floating
-            labels: [qsTr("概念版听歌"), qsTr("主站与会员")]
-            currentIndex: dialog.currentSection
-            accessibleName: qsTr("听歌成长体系")
-            onPicked: index => dialog.currentSection = index
-        }
-        Loader {
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.minimumHeight: 0
-            Layout.preferredHeight: dialog.currentSection === 0 || !item ? 520 : (item as Item).implicitHeight
-            active: dialog.visible
-            sourceComponent: dialog.currentSection === 0 ? concept : facts
-        }
-        Component {
-            id: concept
-            ProfileListeningRanks {
-                service: dialog.ranks
-                surface: dialog
-                resourceActive: dialog.visible && dialog.currentSection === 0
-            }
-        }
-        Component {
-            id: facts
-            ProfileGradeFacts {
-                account: dialog.account
-                surface: dialog
-                resourceActive: dialog.visible && dialog.currentSection === 1
-            }
-        }
+    body: ProfileListeningRanks {
+        service: dialog.ranks
+        surface: dialog
+        resourceActive: dialog.visible
     }
     footerContent: RowLayout {
         spacing: 12
@@ -79,14 +38,13 @@ EchoDialog {
             objectName: "profileGradeRefresh"
             text: qsTr("刷新")
             colors: Theme.floating
-            enabled: dialog.currentSection === 0 ? !dialog.ranks.loading : !dialog.account.gradeLoading
-            onClicked: dialog.currentSection === 0 ? dialog.ranks.refresh() : dialog.account.loadGrade()
+            enabled: !dialog.ranks.loading
+            onClicked: dialog.ranks.refresh()
         }
         Item {
             Layout.fillWidth: true
         }
         RowLayout {
-            visible: dialog.currentSection === 0
             spacing: 8
             EchoIconButton {
                 objectName: "profileListeningRankPrevious"

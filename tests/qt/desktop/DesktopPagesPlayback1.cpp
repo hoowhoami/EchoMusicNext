@@ -514,6 +514,24 @@ void DesktopPagesTest::playbackFallbackControlsUseProductionUi()
             QTRY_VERIFY(toggle->width() > 0 && toggle->isVisible());
             auto *viewport = visual(session.window->contentItem(), "settingsContentViewport");
             QVERIFY(viewport);
+            auto *remember = visual(session.window->contentItem(), "settingsRememberProgress");
+            QVERIFY(remember && remember->isVisible());
+            QVERIFY(!remember->property("checked").toBool());
+            QTest::mouseClick(
+                session.window, Qt::LeftButton, Qt::NoModifier,
+                remember->mapToScene({remember->width() / 2, remember->height() / 2}).toPoint());
+            QTRY_VERIFY(playback.preferences()->rememberProgress());
+            QVERIFY(!playback.preferences()->autoPlayOnLaunch());
+            QVERIFY(session.preferences.value("playback/rememberProgress").toBool());
+            if (!captures.isEmpty()) {
+                Test::FrameSpy frame(session.window);
+                session.window->update();
+                QTRY_VERIFY(!frame.isEmpty());
+                QVERIFY(session.window->grabWindow().save(
+                    captures + QString("/remember-progress-%1-%2.png").arg(int(mode)).arg(zoom)));
+            }
+            playback.preferences()->setRememberProgress(false);
+            QTRY_VERIFY(!remember->property("checked").toBool());
             auto *fade = visual(session.window->contentItem(), "playbackVolumeFadeSwitch");
             auto *fadeDuration =
                 visual(session.window->contentItem(), "playbackVolumeFadeDuration");

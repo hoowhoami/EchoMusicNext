@@ -49,6 +49,8 @@ Rectangle {
     property string markerDescription: qsTr("当前项位于%1")
     property int currentIndex: 0
     property bool compact: false
+    property real labelPixelSize: compact ? 12 : 13
+    property int labelWeight: Theme.semiboldWeight
     // Keep a 7px icon-to-label gap.
     property real contentSpacing: 7
     // Tab labels use natural letter spacing.
@@ -146,7 +148,7 @@ Rectangle {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         text: tab.text
-                        font: Theme.spacedFont(tabs.compact ? 12 : 13, Theme.semiboldWeight, tabs.labelLetterSpacing)
+                        font: Theme.spacedFont(tabs.labelPixelSize, tabs.labelWeight, tabs.labelLetterSpacing)
                         color: tab.index === tabs.shownIndex ? tabs.selectionTextColor : tab.hovered ? tabs.colors.text : tabs.colors.secondaryText
                         spacing: tabs.contentSpacing
                         wrapTags: false

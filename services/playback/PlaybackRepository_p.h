@@ -19,7 +19,10 @@ public:
     std::pair<PlaybackTrack, QString> hydrate(PlaybackTrack);
     void collectPayloads();
     void save(quint64 account, const PlaybackQueueStates &states, const QString &active,
-              const QString &lastLocal = {});
+              const QString &lastLocal = {}, qint64 positionMs = 0);
+    /// Update only the timeline if the persisted queue/current occurrence still matches.
+    void savePosition(quint64 account, const QString &queueKey, int currentRow,
+                      const QString &trackKey, qint64 positionMs);
     void record(quint64 account, const PlaybackTrack &track, qint64 listenedMs);
     void addHistoryTime(quint64 account, const PlaybackTrack &track, qint64 listenedMs);
     void loadHistory(quint64 account, quint64 revision, bool projectionsOnly = false);
@@ -28,12 +31,13 @@ public:
     QString historyKey(const PlaybackTrack &track);
     void removeHistory(quint64 account, const QStringList &keys);
     void clearHistory(quint64 account);
+    QString removeHistoryRecords(quint64 account, const QHash<QString, qint64> &);
     void loadRooms(quint64 account, quint64 revision);
     void saveRooms(quint64 account, const QJsonArray &rooms, const QStringList &dissolved);
     void close();
 signals:
     void loaded(quint64 account, quint64 revision, const EchoMusic::PlaybackQueueStates &states,
-                const QString &active, const QString &lastLocal);
+                const QString &active, const QString &lastLocal, qint64 positionMs);
     void historyLoaded(quint64 account, quint64 revision, const QJsonArray &entries,
                        EchoMusic::HistoryPayloadLease lease);
     void saved(const QStringList &payloadKeys, EchoMusic::PlaybackPayloadLease lease);

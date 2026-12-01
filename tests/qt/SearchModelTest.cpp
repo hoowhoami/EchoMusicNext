@@ -129,6 +129,44 @@ class SearchModelTest : public QObject
             QVERIFY(closed.wait(5000));
     }
 private slots:
+    void mvCoversReachResultsAndMissingCoversStayEmpty()
+    {
+        ApiClient api(DeviceIdentity::temporary());
+        {
+            SearchModel model(api);
+            const auto request =
+                SearchModelTestAccess::prepare(model, api, 1, SearchModel::Kind::Mv);
+            const QJsonObject covered{
+                {"id", 117613},
+                {"title", "晴天"},
+                {"hash", "mv-a"},
+                {"artists", QJsonArray{QJsonObject{{"id", 3520}, {"name", "周杰伦"}}}},
+                {"duration_ms", 317000},
+                {"thumbnail_file", "20200620174316264397.jpg"},
+                {"cover_url", "https://imge.kugou.com/mvhdpic/400/20200620174316264397.jpg"}};
+            const QJsonObject missing{
+                {"id", 117614}, {"title", "缺少封面"}, {"thumbnail_file", ""}, {"cover_url", ""}};
+            SearchModelTestAccess::succeed(
+                model, request,
+                QJsonDocument(
+                    QJsonObject{{"kind", "mvs"},
+                                {"page", QJsonObject{{"page", 1},
+                                                     {"total", 2},
+                                                     {"items", QJsonArray{covered, missing}}}}})
+                    .toJson());
+            QCOMPARE(model.count(), 2);
+            QCOMPARE(model.data(model.index(0), SearchModel::CoverUrl).toString(),
+                     QString("https://imge.kugou.com/mvhdpic/400/20200620174316264397.jpg"));
+            QCOMPARE(model.results()
+                         ->data(model.results()->index(0, 0), SearchModel::CoverUrl)
+                         .toString(),
+                     model.data(model.index(0), SearchModel::CoverUrl).toString());
+            QVERIFY(model.data(model.index(1), SearchModel::CoverUrl).toString().isEmpty());
+            QCOMPARE(model.data(model.index(0), SearchModel::DurationText).toString(),
+                     QString("5:17"));
+        }
+        drain(api);
+    }
     void totalLossRefetchesPreviouslyAcceptedSearchPagesAndKeepsPresentationControls()
     {
         QTemporaryDir directory;

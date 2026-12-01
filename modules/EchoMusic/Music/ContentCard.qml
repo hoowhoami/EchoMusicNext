@@ -78,6 +78,7 @@ ItemDelegate {
                 width: card.artist ? Math.min(parent.width * 0.82, 180) : parent.width
                 height: card.artist ? width : parent.height
                 source: card.coverUrl
+                placeholderGlyph: card.video ? "brand-youtube" : "music"
                 circular: card.artist
                 resourceActive: card.resourceActive
             }

@@ -40,5 +40,25 @@ DiscoveryRouteCoordinator::DiscoveryRouteCoordinator(DiscoveryService &service,
                                               : context->resourceId());
                 service.setPage(context->name(), context->instanceId(), networkEnabled);
             });
+    connect(&router, &RouteController::pageRefreshed, this, [&service](RouteContext *context) {
+        if (context->name() == "discover-flow") {
+            service.loadDiscoverFlow(false);
+        } else if (context->name() == "recommendation-detail") {
+            auto *feed = context->resourceId() == "3107" || context->query().contains("tag")
+                             ? service.recommendationFeed(context)
+                             : nullptr;
+            auto *card = service.recommendationCard(context->resourceId());
+            auto *collection = feed ? feed->collection() : card ? card->collection() : nullptr;
+            if (collection) {
+                collection->setQuery({});
+                collection->clearSort();
+                collection->clearSelection();
+            }
+            if (feed)
+                feed->refresh();
+            else if (card)
+                service.refreshCard(card->key());
+        }
+    });
 }
 } // namespace EchoMusic

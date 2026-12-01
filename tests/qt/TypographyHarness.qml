@@ -54,5 +54,9 @@ Window {
             font: Theme.decoratedFont(13, Theme.semiboldWeight, 0.5, true, true)
             color: Theme.text
         }
+        EchoDetailTabs {
+            labels: ["歌曲 Songs", "专辑 Albums"]
+            counts: ["12", ""]
+        }
     }
 }

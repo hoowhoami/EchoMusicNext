@@ -20,6 +20,11 @@ class SongCatalogActions final : public QObject
 public:
     SongCatalogActions(SongCatalogModel &, PlaybackService &, QObject *parent = nullptr);
     void setQueueContext(const QString &title, const QString &key);
+    /// A source-order view keeps the original catalog's playback identity.
+    void copyQueueContext(const SongCatalogActions &source)
+    {
+        setQueueContext(source.m_title, source.m_key);
+    }
     /// Standalone detail/recognition entries play one song in the active queue.
     void setPlayInCurrentQueue(bool enabled)
     {

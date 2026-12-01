@@ -42,6 +42,16 @@ SettingsSection {
     }
     SettingsDivider {}
     SettingsRow {
+        heading: qsTr("记住播放进度")
+        description: qsTr("下次启动时恢复上次歌曲的播放位置")
+        EchoSwitch {
+            objectName: "settingsRememberProgress"
+            checked: section.preferences.rememberProgress
+            onToggled: section.preferences.rememberProgress = checked
+        }
+    }
+    SettingsDivider {}
+    SettingsRow {
         heading: qsTr("默认音质")
         description: qsTr("歌曲默认使用此音质，当前歌曲单独选择的音质保持不变")
         EchoSelect {

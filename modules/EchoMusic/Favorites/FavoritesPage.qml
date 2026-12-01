@@ -144,9 +144,6 @@ RoutePage {
                     spacing: 8
                     EchoDetailTabs {
                         Layout.preferredHeight: 56
-                        // 此页使用 14px/600；其它详情页沿用默认 15px/700。
-                        labelPixelSize: 14
-                        labelWeight: Theme.semiboldWeight
                         labels: [qsTr("歌曲"), qsTr("歌手"), qsTr("用户"), qsTr("专辑"), qsTr("视频")]
                         // Always show the song count; other badges appear once their models have rows.
                         counts: [String(page.service.songs.totalCount), page.service.singers.count > 0 ? String(page.service.singers.count) : "", page.service.users.count > 0 ? String(page.service.users.count) : "", page.service.albums.count > 0 ? String(page.service.albums.count) : "", page.service.videos.count > 0 ? String(page.service.videos.count) : ""]

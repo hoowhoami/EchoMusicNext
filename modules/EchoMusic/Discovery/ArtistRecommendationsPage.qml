@@ -10,6 +10,7 @@ import EchoMusic.Theme
 RoutePage {
     id: page
     objectName: "artistRecommendationsPage"
+    property string filterKind: "sex"
     required property ExploreService service
     EchoPageScrollContainer {
         id: viewport
@@ -82,9 +83,13 @@ RoutePage {
             ExploreHeader {
                 anchors.fill: parent
                 service: page.service
-                onPickRequested: kind => picker.open({
+                expandedFilter: picker.item?.visible ? page.filterKind : ""
+                onPickRequested: kind => {
+                    page.filterKind = kind;
+                    picker.open({
                         kind: kind
-                    })
+                    });
+                }
             }
         }
     }

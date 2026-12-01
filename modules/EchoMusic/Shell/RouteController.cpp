@@ -412,6 +412,7 @@ void RouteController::refresh()
     QScopedValueRollback<bool> mutation(m_changing, true);
     ++m_revisions[canonical(m_history[m_cursor])];
     present(m_history[m_cursor]);
+    emit pageRefreshed(m_current);
 }
 void RouteController::setCachePolicy(bool enabled, int maximum)
 {

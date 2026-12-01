@@ -19,6 +19,7 @@ Item {
     property font descriptionFont: Theme.font(uniformMetadataRows ? 11 : 12, Theme.regularWeight)
     property string day: ""
     property bool ranking: false
+    property bool selectionExpanded: false
     property bool playable: false
     property bool resourceActive: true
     property bool coverRound: false
@@ -316,10 +317,12 @@ Item {
         RowLayout {
             visible: header.progress >= .72
             spacing: 8
-            EchoIconButton {
+            EchoFilterButton {
+                objectName: "catalogRankFilter"
                 visible: header.ranking
-                glyph: "chevron-down"
-                text: qsTr("选择排行榜")
+                expanded: header.selectionExpanded
+                text: qsTr("榜单")
+                Accessible.name: qsTr("选择排行榜")
                 onClicked: header.selectRequested()
             }
             EchoIconButton {

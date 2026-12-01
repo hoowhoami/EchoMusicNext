@@ -849,6 +849,28 @@ Window {
     QTRY_VERIFY(slider->width() > 100);
     auto *handle = slider->property("handle").value<QQuickItem *>();
     QVERIFY(handle);
+    // Stopping retains the selection but removes its decoder, as on startup.
+    // Exercise the actual shared slider before the first load of that selection.
+    session.playback.stop();
+    const auto coldStart =
+        handle->mapToScene({handle->width() / 2, handle->height() / 2}).toPoint();
+    const auto coldEnd = slider->mapToScene({slider->width() * .4, slider->height() / 2}).toPoint();
+    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, coldStart);
+    QTest::mouseMove(session.window, coldEnd, 20);
+    const auto coldTarget = slider->property("value").toDouble();
+    QVERIFY(coldTarget > 10000);
+    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, coldEnd);
+    QCOMPARE(session.playback.positionMs(), qRound64(coldTarget));
+    QVERIFY(!session.playback.playing());
+    QVERIFY(session.playback.clock().value("displayState") != "seeking");
+    session.playback.play();
+    QTRY_VERIFY(session.playback.playing() && !session.playback.loading() &&
+                session.playback.positionMs() >= coldTarget);
+    QVERIFY(session.playback.positionMs() < coldTarget + 2000);
+    session.playback.pause();
+    QTRY_VERIFY(!session.playback.playing());
+    session.playback.seek(oldPosition);
+    QTRY_VERIFY(qAbs(session.playback.positionMs() - oldPosition) < 100);
     // Delay delivery, not execution: all confirmations below come from the real
     // decoder/output. This exposes even a one-tick release-to-old-position jump.
     auto *engine = PlaybackServiceTestAccess::engine(session.playback);

@@ -52,6 +52,34 @@ public:
                 rows.insert(i);
         return rows.size();
     }
+    static bool onlyWantedViews(const SongCatalogModel &model)
+    {
+        for (const auto source : model.m_hotViews.keys())
+            if (!model.m_presentedSources.contains(source))
+                return false;
+        for (int source = 0; source < model.m_entries.size(); ++source)
+            if (model.m_entries[source].view && !model.m_presentedSources.contains(source))
+                return false;
+        return true;
+    }
+    static bool reading(const SongCatalogModel &model)
+    {
+        return model.m_loadingViews;
+    }
+    static bool windowsMatchCurrentOrder(const SongCatalogModel &model)
+    {
+        QSet<int> expected;
+        for (const auto &window : model.m_presentationWindows) {
+            const int size = window.sourceOrder ? int(model.m_entries.size()) : model.count();
+            for (int row = window.first; row <= std::min(window.last, size - 1); ++row)
+                expected.insert(window.sourceOrder ? row : model.m_order[row]);
+        }
+        return model.m_presentedSources == expected;
+    }
+    static void consumeReadyReadDemand(SongCatalogModel &model)
+    {
+        model.flushViewReads();
+    }
     static void evictViews(SongCatalogModel &model)
     {
         model.m_hotViews.clear();
@@ -83,6 +111,152 @@ class SongCatalogStorageTest : public QObject
         QTRY_COMPARE(closed.size(), 1);
     }
 private slots:
+    void aCommittedVisibleRowIsOwnedByTheWindowNotTheReadQueue()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        {
+            SongCatalogModel model;
+            model.enableSessionStorage(database);
+            auto gate = std::make_shared<QSemaphore>();
+            struct Release
+            {
+                std::shared_ptr<QSemaphore> gate;
+                ~Release()
+                {
+                    gate->release();
+                }
+            } release{gate};
+            QVERIFY(database.submit(
+                this, [gate](QSqlDatabase &, const QString &) { return gate->tryAcquire(1, 5000); },
+                [](bool) {}));
+            QObject consumer;
+            model.setPresentationWindow(&consumer, 0, 19);
+            QJsonArray rows;
+            for (int i = 1; i <= 100; ++i)
+                rows.append(song(i));
+            model.replaceSongs(rows);
+            // Ready rows need no SQL read. Consuming that scheduling demand
+            // must not withdraw the view's ownership when its source commits.
+            SongCatalogStorageTestAccess::consumeReadyReadDemand(model);
+            gate->release();
+            QTRY_VERIFY(SongCatalogStorageTestAccess::stored(model));
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QVERIFY(SongCatalogStorageTestAccess::onlyWantedViews(model));
+            model.clearPresentationWindow(&consumer);
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
+        }
+        close(database);
+    }
+    void replacementRebindsAnUnmovedPresentationWindow()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        {
+            SongSourceCache source(database);
+            QJsonArray first, second;
+            for (int i = 1; i <= 100; ++i) {
+                first.append(song(i));
+                second.append(song(i + 100));
+            }
+            std::optional<QList<SongDatasetStore::CachedRow>> a, b;
+            source.cache(first, this, [&](auto rows, auto error) {
+                QVERIFY2(error.isEmpty(), qPrintable(error));
+                a = std::move(rows);
+            });
+            source.cache(second, this, [&](auto rows, auto error) {
+                QVERIFY2(error.isEmpty(), qPrintable(error));
+                b = std::move(rows);
+            });
+            QTRY_VERIFY(a && b);
+            SongCatalogModel model;
+            model.enableSessionStorage(database);
+            QObject consumer;
+            model.setPresentationWindow(&consumer, 0, 19);
+            model.replaceCachedRows(*a);
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            model.replaceCachedRows(*b);
+            // Check before an asynchronous read can index the retired backing order.
+            QVERIFY(SongCatalogStorageTestAccess::windowsMatchCurrentOrder(model));
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QCOMPARE(model.data(model.index(0), SongCatalogModel::Title).toString(),
+                     QString("Song 101"));
+            model.clearPresentationWindow(&consumer);
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
+        }
+        close(database);
+    }
+    void viewportDemandReleasesOldRowsAndRejectsLateReads()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        {
+            SongCatalogModel model;
+            model.enableSessionStorage(database);
+            QJsonArray rows;
+            for (int i = 1; i <= 1000; ++i)
+                rows.append(song(i));
+            model.replaceSongs(rows);
+            rows = {};
+            QTRY_VERIFY(SongCatalogStorageTestAccess::stored(model));
+            QObject first;
+            model.setPresentationWindow(&first, 0, 19);
+            QTRY_COMPARE(model.data(model.index(19), SongCatalogModel::Title).toString(),
+                         QString("Song 20"));
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QVERIFY(SongCatalogStorageTestAccess::onlyWantedViews(model));
+            model.setPresentationWindow(&first, 700, 719);
+            QTRY_COMPARE(model.data(model.index(719), SongCatalogModel::Title).toString(),
+                         QString("Song 720"));
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QVERIFY(SongCatalogStorageTestAccess::onlyWantedViews(model));
+            QCOMPARE(model.data(model.index(0), SongCatalogModel::ResourceId).toString(),
+                     QString("1"));
+            QVERIFY(model.data(model.index(0), SongCatalogModel::Title).toString().isEmpty());
+            {
+                QObject second;
+                model.setPresentationWindow(&second, 10, 14, true);
+                QTRY_COMPARE(model.data(model.index(14), SongCatalogModel::Title).toString(),
+                             QString("Song 15"));
+                QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 25);
+                model.clearPresentationWindow(&first);
+                QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 5);
+            }
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
+            // A hidden list can still execute a command from the full SQL source.
+            const auto tracks = readCatalogTracks(&model);
+            QCOMPARE(tracks.size(), 1000);
+            QCOMPARE(tracks.last()
+                         .catalogMetadata.value("opaque")
+                         .toObject()
+                         .value("data")
+                         .toString()
+                         .size(),
+                     4000);
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
+            auto gate = std::make_shared<QSemaphore>();
+            struct Release
+            {
+                std::shared_ptr<QSemaphore> gate;
+                ~Release()
+                {
+                    gate->release();
+                }
+            } release{gate};
+            QVERIFY(database.submit(
+                this, [gate](QSqlDatabase &, const QString &) { return gate->tryAcquire(1, 5000); },
+                [](bool) {}));
+            model.setPresentationWindow(&first, 900, 919);
+            QTRY_VERIFY(SongCatalogStorageTestAccess::reading(model));
+            model.clearPresentationWindow(&first);
+            gate->release();
+            QTRY_VERIFY(!SongCatalogStorageTestAccess::reading(model));
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
+            QVERIFY(SongCatalogStorageTestAccess::richPayloadRetired(model));
+            QCOMPARE(model.totalCount(), 1000);
+        }
+        close(database);
+    }
     void sharedSourcesServeMultipleWindowsWithoutDuplicatingPayloads()
     {
         QTemporaryDir directory;

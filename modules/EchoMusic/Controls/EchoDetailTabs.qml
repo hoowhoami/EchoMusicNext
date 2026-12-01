@@ -46,9 +46,9 @@ Item {
     property list<string> objectNames: []
     property int currentIndex: 0
     property string accessibleName: qsTr("详情选项卡")
-    // Pages may override typography; defaults are 15px/700.
-    property real labelPixelSize: 15
-    property int labelWeight: Theme.boldWeight
+    // Detail pages share the same label typography, including single-song tabs.
+    property real labelPixelSize: Theme.detailTabPixelSize
+    property int labelWeight: Theme.detailTabWeight
     implicitHeight: 56
     implicitWidth: tabRow.implicitWidth
     signal picked(int index)

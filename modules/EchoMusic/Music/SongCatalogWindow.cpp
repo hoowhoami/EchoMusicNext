@@ -12,9 +12,77 @@ namespace
 constexpr auto cacheLifetime = std::numeric_limits<qint64>::max();
 constexpr quint64 viewBudget = 4 * 1024 * 1024;
 } // namespace
+void SongCatalogModel::setPresentationWindow(QObject *consumer, int first, int last,
+                                             bool sourceOrder)
+{
+    if (!consumer)
+        return;
+    m_viewportManaged = true;
+    if (first < 0 || last < first) {
+        clearPresentationWindow(consumer);
+        return;
+    }
+    auto it = m_presentationWindows.find(consumer);
+    if (it != m_presentationWindows.end() && it->first == first && it->last == last &&
+        it->sourceOrder == sourceOrder)
+        return;
+    if (it == m_presentationWindows.end()) {
+        PresentationWindow window;
+        window.destroyed = connect(consumer, &QObject::destroyed, this,
+                                   [this, consumer] { clearPresentationWindow(consumer); });
+        it = m_presentationWindows.insert(consumer, window);
+    }
+    it->first = first;
+    it->last = last;
+    it->sourceOrder = sourceOrder;
+    syncPresentationWindows();
+}
+void SongCatalogModel::clearPresentationWindow(QObject *consumer)
+{
+    const auto it = m_presentationWindows.find(consumer);
+    if (it != m_presentationWindows.end()) {
+        disconnect(it->destroyed);
+        m_presentationWindows.erase(it);
+    }
+    syncPresentationWindows();
+}
+bool SongCatalogModel::presentationWanted(int source) const
+{
+    return !m_viewportManaged || m_presentedSources.contains(source);
+}
+void SongCatalogModel::syncPresentationWindows()
+{
+    if (!m_viewportManaged)
+        return;
+    QSet<int> wanted;
+    for (const auto &window : m_presentationWindows) {
+        const auto size = window.sourceOrder ? int(m_entries.size()) : count();
+        const auto last = std::min(window.last, size - 1);
+        for (int row = std::max(0, window.first); row <= last; ++row)
+            wanted.insert(window.sourceOrder ? row : m_order[row]);
+    }
+    auto changed = m_presentedSources;
+    changed.unite(wanted);
+    for (const auto source : m_presentedSources)
+        if (wanted.contains(source))
+            changed.remove(source);
+    m_presentedSources = std::move(wanted);
+    for (const auto source : m_hotViews.keys())
+        if (!m_presentedSources.contains(source))
+            m_hotViews.remove(source);
+    m_viewDemand.clear();
+    for (const auto source : m_presentedSources)
+        if (source < m_entries.size() && !m_entries[source].view && !m_hotViews.peek(source))
+            m_viewDemand.insert(source, true, cacheLifetime);
+    if (!m_viewDemand.size())
+        m_viewLoad.stop();
+    else
+        m_viewLoad.start();
+    notifyViewRows(changed);
+}
 SongCatalogModel::ViewPtr SongCatalogModel::viewFor(int source) const
 {
-    if (m_cacheStale)
+    if (m_cacheStale || !presentationWanted(source))
         return {};
     const auto &entry = m_entries[source];
     if (entry.view) {
@@ -27,7 +95,9 @@ SongCatalogModel::ViewPtr SongCatalogModel::viewFor(int source) const
     // Demand is bounded and coalesced. A fast jump retires old, unadmitted
     // windows rather than queuing a read for every row passed along the way.
     const int visible = source < m_viewRows.size() ? m_viewRows[source] : -1;
-    if (visible >= 0)
+    if (m_viewportManaged)
+        m_viewDemand.insert(source, true, cacheLifetime);
+    else if (visible >= 0)
         for (int row = std::max(0, visible - 24); row < std::min(count(), visible + 49); ++row)
             m_viewDemand.insert(m_order[row], true, cacheLifetime);
     else
@@ -54,7 +124,10 @@ void SongCatalogModel::retireViews(const QSet<int> &sources)
         auto &entry = m_entries[source];
         if (!entry.record || !entry.view || m_dirtyPresentations.contains(source))
             continue;
-        if (m_viewDemand.lookup(source) || m_hotViews.lookup(source)) {
+        // Explicit windows remain owners after a ready row leaves the read
+        // queue. Source/metadata commits must not drop its visible projection.
+        if (presentationWanted(source) &&
+            (m_viewportManaged || m_viewDemand.lookup(source) || m_hotViews.lookup(source))) {
             auto view = entry.view;
             view.detach();
             // Public plugin data is read for the menu/action, never retained

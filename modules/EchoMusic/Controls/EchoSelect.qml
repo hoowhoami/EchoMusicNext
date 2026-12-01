@@ -302,7 +302,7 @@ Control {
         width: control.showClear ? 16 : control.size === EchoControlSize.Small ? 18 : 20
         height: width
         padding: control.showClear ? 2 : 0
-        Accessible.name: control.showClear ? qsTr("清空选择") : qsTr("展开选项")
+        Accessible.name: control.showClear ? qsTr("清空选择") : control.popupActive ? qsTr("收起选项") : qsTr("展开选项")
         onClicked: control.showClear ? control.clearSelection() : control.popupActive ? control.closePopup() : control.openPopup()
         background: Rectangle {
             visible: control.showClear

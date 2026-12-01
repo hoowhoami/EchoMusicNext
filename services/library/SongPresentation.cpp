@@ -14,7 +14,8 @@ QJsonObject projection(const QJsonObject &song)
     const auto original = song.value("metadata").toObject();
     // Recommendation context belongs to this source row, not the shared
     // metadata observation cache for the audio identity.
-    for (const auto *key : {"history_key", "recommendation"})
+    for (const auto *key : {"history_key", "recommendation", "listen_count", "played_at",
+                            "play_count", "cloud_operation"})
         if (original.contains(key))
             metadata.insert(key, original.value(key));
     result.insert("metadata", metadata);
@@ -23,14 +24,19 @@ QJsonObject projection(const QJsonObject &song)
 QJsonObject value(const QJsonObject &song)
 {
     const auto track = PlaybackTrack::fromDomain(song);
-    return {{"song", projection(song)},
-            {"badges", QJsonArray::fromVariantList(songPrivilegeTags(track))},
-            {"quality", songQualityLabel(track)},
-            {"quality_tags", QJsonArray::fromVariantList(songQualityTags(track))},
-            {"playable", track.catalogPrivilege != 40 && !songCopyrightRestricted(track)},
-            {"track_playable", track.playable()},
-            {"original", track.catalogMetadata.value("originality_code").toInt() > 0},
-            {"extra", ""}};
+    return {
+        {"song", projection(song)},
+        {"badges", QJsonArray::fromVariantList(songPrivilegeTags(track))},
+        {"quality", songQualityLabel(track)},
+        {"quality_tags", QJsonArray::fromVariantList(songQualityTags(track))},
+        {"playable", track.catalogPrivilege != 40 && !songCopyrightRestricted(track)},
+        {"track_playable", track.playable()},
+        {"original", track.catalogMetadata.value("originality_code").toInt() > 0},
+        {"extra", song.value("metadata").toObject().value("listen_count").isDouble()
+                      ? QString::number(
+                            song.value("metadata").toObject().value("listen_count").toInteger()) +
+                            QObject::tr("次")
+                      : QString()}};
 }
 SongDatasetStore::Row row(const QJsonObject &song, qint64 ordinal, const QString &viewId)
 {

@@ -103,9 +103,9 @@ void PlaybackStorageWorker::initialize(const QString &path)
     }
     const auto schemaVersion = q.value(0).toInt();
     q.finish();
-    if (schemaVersion > 6) {
-        SqlDiagnostics::unsupportedVersion(m_database, schemaVersion, 6);
-        emit failed(tr("播放数据库版本不受支持（实际版本 %1，当前支持至 6）").arg(schemaVersion));
+    if (schemaVersion > 7) {
+        SqlDiagnostics::unsupportedVersion(m_database, schemaVersion, 7);
+        emit failed(tr("播放数据库版本不受支持（实际版本 %1，当前支持至 7）").arg(schemaVersion));
         return;
     }
     if (!m_database.transaction()) {
@@ -299,6 +299,15 @@ void PlaybackStorageWorker::initialize(const QString &path)
             return;
         }
     }
+    if (schemaVersion < 7 &&
+        (!q.exec(
+             "ALTER TABLE playback_accounts ADD COLUMN position_ms INTEGER NOT NULL DEFAULT 0") ||
+         !q.exec("PRAGMA user_version=7"))) {
+        const auto error = q.lastError();
+        m_database.rollback();
+        emit failed(SqlDiagnostics::failure(m_database, "initialize.playback_position", error));
+        return;
+    }
     if (!m_database.commit()) {
         emit failed(
             SqlDiagnostics::failure(m_database, "initialize.commit", m_database.lastError()));
@@ -325,8 +334,10 @@ void PlaybackStorageWorker::load(quint64 account, quint64 revision, bool project
     const QString user = QString::number(account);
     PlaybackQueueStates states;
     QString active, lastLocal = "default";
+    qint64 positionMs = 0;
     QSqlQuery q(m_database);
-    q.prepare("SELECT active_queue,last_local_queue FROM playback_accounts WHERE account_id=?");
+    q.prepare("SELECT active_queue,last_local_queue,position_ms FROM playback_accounts WHERE "
+              "account_id=?");
     q.addBindValue(user);
     if (!q.exec()) {
         emit failed(SqlDiagnostics::failure(m_database, "load_queues", q.lastError()));
@@ -335,6 +346,7 @@ void PlaybackStorageWorker::load(quint64 account, quint64 revision, bool project
     if (q.next()) {
         active = q.value(0).toString();
         lastLocal = q.value(1).toString();
+        positionMs = qMax<qint64>(0, q.value(2).toLongLong());
     }
     if (q.lastError().isValid()) {
         emit failed(SqlDiagnostics::failure(m_database, "load_queues.fetch_active", q.lastError()));
@@ -426,10 +438,34 @@ void PlaybackStorageWorker::load(quint64 account, quint64 revision, bool project
                 if (!track.payloadLoaded)
                     track.payloadLease = lease;
     }
-    emit loaded(account, revision, states, active, lastLocal);
+    emit loaded(account, revision, states, active, lastLocal, positionMs);
 }
+void PlaybackStorageWorker::savePosition(quint64 account, const QString &queueKey, int currentRow,
+                                         const QString &trackKey, qint64 positionMs)
+{
+    if (!m_valid)
+        return;
+    QSqlQuery query(m_database);
+    query.prepare(
+        "UPDATE playback_accounts SET position_ms=? WHERE account_id=? AND "
+        "active_queue=? AND position_ms<>? AND EXISTS(SELECT 1 FROM playback_queues q "
+        "JOIN playback_tracks t ON t.account_id=q.account_id AND t.queue_key=q.queue_key "
+        "AND t.ordinal=q.current_row WHERE q.account_id=playback_accounts.account_id "
+        "AND q.queue_key=playback_accounts.active_queue AND q.current_row=? AND "
+        "CASE WHEN t.local_path<>'' THEN t.local_path ELSE t.catalog_id||'/'||t.hash END=?)");
+    const auto position = qMax<qint64>(0, positionMs);
+    query.addBindValue(position);
+    query.addBindValue(QString::number(account));
+    query.addBindValue(queueKey);
+    query.addBindValue(position);
+    query.addBindValue(currentRow);
+    query.addBindValue(trackKey);
+    if (!query.exec())
+        emit failed(SqlDiagnostics::failure(m_database, "save_position", query.lastError()));
+}
+
 void PlaybackStorageWorker::save(quint64 account, const PlaybackQueueStates &states,
-                                 const QString &active, const QString &lastLocal)
+                                 const QString &active, const QString &lastLocal, qint64 positionMs)
 {
     if (!m_valid || states.size() > 4)
         return;
@@ -530,14 +566,17 @@ void PlaybackStorageWorker::save(quint64 account, const PlaybackQueueStates &sta
         }
     }
     if (ok) {
-        q.prepare("INSERT INTO playback_accounts(account_id,active_queue,last_local_queue) "
-                  "VALUES(?,?,?) ON CONFLICT(account_id) DO UPDATE SET "
-                  "active_queue=excluded.active_queue,last_local_queue=excluded.last_local_queue");
+        q.prepare(
+            "INSERT INTO playback_accounts(account_id,active_queue,last_local_queue,position_ms) "
+            "VALUES(?,?,?,?) ON CONFLICT(account_id) DO UPDATE SET "
+            "active_queue=excluded.active_queue,last_local_queue=excluded.last_local_queue,"
+            "position_ms=excluded.position_ms");
         q.addBindValue(user);
         q.addBindValue(active);
         q.addBindValue(lastLocal.isEmpty()
                            ? (active.startsWith("fm/") ? QString("default") : active)
                            : lastLocal);
+        q.addBindValue(qMax<qint64>(0, positionMs));
         ok = q.exec();
         if (!ok) {
             writeError = q.lastError();
@@ -1003,6 +1042,37 @@ void PlaybackStorageWorker::removeHistory(quint64 account, const QStringList &ke
     scheduleHistoryCollection();
     emit historyChanged(account);
 }
+QString PlaybackStorageWorker::removeHistoryRecords(quint64 account,
+                                                    const QHash<QString, qint64> &records)
+{
+    if (!m_valid)
+        return tr("本机播放历史暂不可用");
+    if (!m_database.transaction())
+        return SqlDiagnostics::failure(m_database, "remove_history", m_database.lastError());
+    QSqlQuery query(m_database);
+    query.prepare(
+        "DELETE FROM playback_history WHERE account_id=? AND track_key=? AND played_at<=?");
+    for (auto it = records.cbegin(); it != records.cend(); ++it) {
+        query.bindValue(0, QString::number(account));
+        query.bindValue(1, it.key());
+        query.bindValue(2, it.value());
+        if (!query.exec()) {
+            const auto error =
+                SqlDiagnostics::failure(m_database, "remove_history", query.lastError());
+            m_database.rollback();
+            return error;
+        }
+    }
+    if (!m_database.commit()) {
+        const auto error =
+            SqlDiagnostics::failure(m_database, "remove_history", m_database.lastError());
+        m_database.rollback();
+        return error;
+    }
+    scheduleHistoryCollection();
+    emit historyChanged(account);
+    return {};
+}
 void PlaybackStorageWorker::clearHistory(quint64 account)
 {
     if (!m_valid)
@@ -1180,13 +1250,23 @@ void PlaybackRepository::requestTrack(PlaybackTrack track, QObject *consumer,
     });
 }
 void PlaybackRepository::save(quint64 a, const PlaybackQueueStates &s, const QString &key,
-                              const QString &lastLocal)
+                              const QString &lastLocal, qint64 positionMs)
 {
     if (!m_closing)
-        QMetaObject::invokeMethod(m_worker, [worker = m_worker, a, s, key, lastLocal] {
-            worker->save(a, s, key, lastLocal);
+        QMetaObject::invokeMethod(m_worker, [worker = m_worker, a, s, key, lastLocal, positionMs] {
+            worker->save(a, s, key, lastLocal, positionMs);
         });
 }
+void PlaybackRepository::savePosition(quint64 account, const QString &queueKey, int currentRow,
+                                      const QString &trackKey, qint64 positionMs)
+{
+    if (!m_closing)
+        QMetaObject::invokeMethod(
+            m_worker, [worker = m_worker, account, queueKey, currentRow, trackKey, positionMs] {
+                worker->savePosition(account, queueKey, currentRow, trackKey, positionMs);
+            });
+}
+
 void PlaybackRepository::record(quint64 a, const PlaybackTrack &t, qint64 ms)
 {
     if (!m_closing)
@@ -1227,6 +1307,23 @@ void PlaybackRepository::removeHistory(quint64 a, const QStringList &keys)
     if (!m_closing)
         QMetaObject::invokeMethod(m_worker,
                                   [worker = m_worker, a, keys] { worker->removeHistory(a, keys); });
+}
+void PlaybackRepository::removeHistoryRecords(quint64 account, QHash<QString, qint64> records,
+                                              QObject *consumer, std::function<void(QString)> done)
+{
+    if (m_closing || !consumer)
+        return;
+    const QPointer<QObject> guard(consumer);
+    QMetaObject::invokeMethod(m_worker, [this, worker = m_worker, account,
+                                         records = std::move(records), guard,
+                                         done = std::move(done)]() mutable {
+        auto error = worker->removeHistoryRecords(account, records);
+        QMetaObject::invokeMethod(
+            this, [guard, error = std::move(error), done = std::move(done)]() mutable {
+                if (guard)
+                    done(std::move(error));
+            });
+    });
 }
 void PlaybackRepository::clearHistory(quint64 a)
 {

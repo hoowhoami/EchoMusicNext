@@ -1,5 +1,7 @@
 #pragma once
 #include "ApiClient.h"
+#include "HistoryOnlineSource.h"
+#include "HistoryRecentSource.h"
 #include "HistoryStatsShare.h"
 #include "HistoryPayloadLease.h"
 #include "RouteController.h"
@@ -9,8 +11,8 @@
 #include "SongSourceCache.h"
 namespace EchoMusic
 {
-/// Local playback history page service. Reads and writes go through
-/// PlaybackService's storage worker; this object only owns presentation state.
+/// History page composition. Durable local history/ledger stay in PlaybackService's
+/// storage worker; account-scoped online sources never write local statistics.
 class HistoryService final : public QObject
 {
     Q_OBJECT
@@ -19,6 +21,10 @@ class HistoryService final : public QObject
     Q_PROPERTY(EchoMusic::SongCatalogModel *songs READ songs CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
     Q_PROPERTY(EchoMusic::HistoryStatsShare *statsShare READ statsShare CONSTANT)
+    Q_PROPERTY(EchoMusic::HistoryRecentSource *recent READ recent CONSTANT)
+    Q_PROPERTY(EchoMusic::HistoryOnlineSource *cloudHistory READ cloudHistory CONSTANT)
+    Q_PROPERTY(EchoMusic::HistoryOnlineSource *weekRank READ weekRank CONSTANT)
+    Q_PROPERTY(EchoMusic::HistoryOnlineSource *allRank READ allRank CONSTANT)
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY changed)
@@ -28,6 +34,22 @@ public:
     HistoryService(ApiClient &, PlaybackService &, SongMetadataService &, RouteController &,
                    bool networkEnabled, QObject *parent = nullptr);
     ~HistoryService() override;
+    HistoryRecentSource *recent()
+    {
+        return &m_recent;
+    }
+    HistoryOnlineSource *cloudHistory()
+    {
+        return &m_cloudHistory;
+    }
+    HistoryOnlineSource *weekRank()
+    {
+        return &m_weekRank;
+    }
+    HistoryOnlineSource *allRank()
+    {
+        return &m_allRank;
+    }
     SongCatalogModel *songs()
     {
         return &m_songs;
@@ -56,7 +78,6 @@ public:
     Q_INVOKABLE void remove(const QString &id);
     /// Resolve catalog IDs to this account's stable history keys before writing.
     Q_INVOKABLE void removeMany(const QStringList &ids);
-    Q_INVOKABLE void clear();
     void shutdown();
 signals:
     void changed();
@@ -81,6 +102,8 @@ private:
     ApiClient &m_api;
     PlaybackService &m_playback;
     SongMetadataService &m_metadata;
+    HistoryOnlineSource m_cloudHistory, m_weekRank, m_allRank;
+    HistoryRecentSource m_recent;
     SongCatalogModel m_songs;
     SongCatalogActions m_actions;
     HistoryStatsShare m_statsShare;
@@ -91,7 +114,7 @@ private:
     QHash<quint64, quint64> m_metadataRequests;
     quint64 m_metadataGeneration = 0, m_metadataSession = 0;
     bool m_loading = false, m_closed = false, m_active = false, m_network = false;
-    QString m_error;
+    QString m_error, m_routeInstance;
     QVariantMap m_stats;
 };
 } // namespace EchoMusic

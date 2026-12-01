@@ -410,7 +410,7 @@ add_test(
         imageDensityTracksScaleWithoutTrackingScroll
         imageRequestsCoalesceLayoutAndRetireSynchronously coverRequestsUseSettledBoundedDimensions
         selectProjectionKeepsTypedValuesAndTracksModelChanges selectPublishesPopupAfterConstruction
-        selectSearchMultiKeyboardPlacementAndVirtualization
+        filterTriggersShareSelectStyle selectSearchMultiKeyboardPlacementAndVirtualization
         numberInputCommitsAndClampsAcrossAllInputPaths textEditorsShareFocusCaretAndSurfaces
         textEditingMenusShareStyleActionsAndLifetime caretsStayOnTheWindowDevicePixelGrid
 )

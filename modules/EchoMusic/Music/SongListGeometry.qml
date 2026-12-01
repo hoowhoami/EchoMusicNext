@@ -7,6 +7,7 @@ QtObject {
     property QtObject uiColumnAdapter: null
     readonly property list<string> uiColumnKeys: ["index", "title", "album", "duration"]
     property int rowCount: 0
+    readonly property real rowHeight: 60
     readonly property real albumWidth: 142
     readonly property real lyricWidth: 260
     readonly property real durationWidth: 68

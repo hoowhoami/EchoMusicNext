@@ -111,7 +111,7 @@ Rectangle {
                 Layout.bottomMargin: 8
                 text: toolbar.service.kind === SearchModel.Lyric ? qsTr("搜索歌词") : qsTr("搜索单曲")
                 color: Theme.text
-                font: Theme.font(15, Theme.semiboldWeight)
+                font: Theme.font(Theme.detailTabPixelSize, Theme.detailTabWeight)
             }
             Item {
                 Layout.fillWidth: true
@@ -161,7 +161,7 @@ Rectangle {
                     spacing: 4
                     wrapTags: false
                     color: Theme.text
-                    font: Theme.font(14, Theme.semiboldWeight)
+                    font: Theme.font(Theme.detailTabPixelSize, Theme.detailTabWeight)
                     EchoBadge {
                         id: badge
                         objectName: "searchSongCountBadge"

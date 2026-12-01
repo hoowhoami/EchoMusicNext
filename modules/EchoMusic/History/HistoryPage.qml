@@ -10,9 +10,15 @@ import EchoMusic.Theme
 RoutePage {
     id: page
     required property HistoryService service
-    readonly property string activeTab: context.query.tab === "stats" ? "stats" : "songs"
+    readonly property string activeTab: context.query.tab === "stats" ? "stats" : context.query.tab === "rank" ? "rank" : "songs"
+    readonly property bool allTimeSelected: context.query.period === "all"
+    readonly property bool onlineSelected: activeTab === "rank"
+    readonly property HistoryOnlineSource onlineSource: allTimeSelected ? service.allRank : service.weekRank
+    readonly property SongCatalogModel currentSongs: onlineSelected ? onlineSource.songs : activeTab === "stats" ? service.songs : service.recent.songs
+    readonly property SongCatalogActions currentActions: onlineSelected ? onlineSource.actions : activeTab === "stats" ? service.actions : service.recent.actions
+    readonly property CatalogSongList activeSongList: activeTab === "rank" ? allTimeSelected ? allRankList : weekRankList : songList
     readonly property real expandedHeaderHeight: 176
-    readonly property real toolbarHeight: 56 + (page.activeTab === "songs" ? 44 : 0)
+    readonly property real toolbarHeight: 56 + (page.activeTab !== "stats" ? 44 : 0)
     readonly property var stats: service.stats
     // The window width is also supplied to image export; chart columns adapt
     // to their actual available width, including sidebar and application zoom.
@@ -21,6 +27,11 @@ RoutePage {
     function selectTab(tab: string): void {
         const query = Object.assign({}, page.context.query);
         query.tab = tab;
+        page.router.replaceQuery(query);
+    }
+    function selectFilter(value: string): void {
+        const query = Object.assign({}, page.context.query);
+        query.period = value;
         page.router.replaceQuery(query);
     }
     // Open at the pointer or keyboard-reported row edge in scene coordinates.
@@ -35,17 +46,21 @@ RoutePage {
         });
     }
     onPageActiveChanged: {
-        if (page.pageActive)
-            page.service.refresh();
-        else {
+        if (!page.pageActive) {
             page.service.statsShare.cancel();
-            clearOwner.close();
+            removeOwner.close();
             songMenuOwner.close();
         }
     }
     onActiveTabChanged: {
         songMenuOwner.close();
+        batchOwner.close();
+        removeOwner.close();
         page.service.statsShare.cancel();
+    }
+    onCurrentSongsChanged: {
+        songMenuOwner.close();
+        batchOwner.close();
     }
     Connections {
         target: page.service
@@ -57,25 +72,47 @@ RoutePage {
         id: viewport
         anchors.fill: parent
         pageActive: page.pageActive
-        scrollView: page.activeTab === "stats" ? statsView : songList.listView
-        coordinatedViews: [songList.listView, statsView]
+        scrollView: page.activeTab === "stats" ? statsView : page.activeSongList.listView
+        coordinatedViews: [songList.listView, weekRankList.listView, allRankList.listView, statsView]
         stickyHeaders: [header, toolbar]
         CatalogSongList {
             id: songList
             anchors.fill: parent
             visible: page.activeTab === "songs"
-            collection: page.service.songs
-            actions: page.service.actions
+            collection: page.service.recent.songs
+            actions: page.service.recent.actions
             pageContainer: viewport
             contentInset: Theme.pageHorizontalInset
             // Tab changes do not change this view's normal-flow extent.
             topMargin: page.expandedHeaderHeight + 56 + 44
-            loading: page.service.loading && !page.service.songs.totalCount
-            errorMessage: page.service.errorMessage
+            loading: (page.service.loading || page.service.cloudHistory.loading) && !collection.totalCount
+            loadingMore: page.service.cloudHistory.loading && collection.totalCount > 0
+            errorMessage: page.service.recent.deletionError || page.service.errorMessage || page.service.cloudHistory.errorMessage
             menuSongId: page.menuSongId
             resourceActive: page.pageActive && visible
-            onRetryRequested: page.service.refresh()
+            onRetryRequested: {
+                if (page.service.recent.retryAvailable)
+                    page.service.recent.retryDeletion();
+                else {
+                    page.service.refresh();
+                    page.service.cloudHistory.retry();
+                }
+            }
             onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
+        }
+        OnlineList {
+            id: weekRankList
+            objectName: "historyWeekRankList"
+            anchors.fill: parent
+            visible: page.activeTab === "rank" && !page.allTimeSelected
+            historySource: page.service.weekRank
+        }
+        OnlineList {
+            id: allRankList
+            objectName: "historyAllRankList"
+            anchors.fill: parent
+            visible: page.activeTab === "rank" && page.allTimeSelected
+            historySource: page.service.allRank
         }
         EchoEnter {
             target: songList
@@ -93,7 +130,7 @@ RoutePage {
             height: parent.height
             visible: page.activeTab === "stats"
             // Content padding scrolls with the page body.
-            topMargin: 56 + 56 + 20
+            topMargin: page.expandedHeaderHeight + 56 + 20
             bottomMargin: 48
             interactive: true
             boundsBehavior: Flickable.StopAtBounds
@@ -130,14 +167,16 @@ RoutePage {
                 sourceComponent: Component {
                     HistoryHeader {
                         service: page.service
-                        scrollTop: page.activeTab === "stats" ? page.expandedHeaderHeight - 56 : viewport.scrollTop
+                        scrollTop: viewport.scrollTop
                         resourceActive: page.pageActive
-                        showPlaybackActions: page.activeTab === "songs"
-                        showClear: page.activeTab === "songs"
+                        collection: page.currentSongs
+                        showPlaybackActions: page.activeTab !== "stats"
+                        showStatsShare: page.activeTab === "stats"
+                        heading: page.activeTab === "rank" ? qsTr("我的听歌排行") : qsTr("播放历史")
+                        descriptionText: page.activeTab === "rank" ? (page.onlineSource.summary.listen_total !== undefined && page.onlineSource.summary.listen_total !== null ? qsTr("%1 首歌曲 · 云端累计听歌 %2 次，最多展示 120 首。").arg(page.currentSongs.totalCount).arg(page.onlineSource.summary.listen_total) : qsTr("酷狗云端听歌排行，最多展示 120 首歌曲。")) : page.activeTab === "stats" ? qsTr("统计仅包含本机记录的播放次数与收听时长。") : page.service.recent.deleting ? qsTr("正在移除播放历史…") : page.service.cloudHistory.loading ? qsTr("正在合并云端记录 · 本机播放会即时显示") : qsTr("本机与云端记录合并，按最近播放时间展示。")
                         onShareRequested: page.service.statsShare.share(page)
-                        onPlayRequested: page.service.actions.play()
+                        onPlayRequested: page.currentActions.play()
                         onBatchRequested: batchOwner.open()
-                        onClearRequested: clearOwner.open()
                     }
                 }
             }
@@ -145,7 +184,7 @@ RoutePage {
         EchoPageStickyHeader {
             id: toolbar
             container: viewport
-            flowPosition: page.activeTab === "stats" ? 56 : page.expandedHeaderHeight
+            flowPosition: page.expandedHeaderHeight
             stickyTop: header.height
             height: page.toolbarHeight
             EchoDivider {
@@ -170,32 +209,41 @@ RoutePage {
                     spacing: 8
                     EchoDetailTabs {
                         Layout.preferredHeight: 56
-                        labels: [qsTr("歌曲"), qsTr("统计")]
-                        counts: [page.service.songs.totalCount, ""]
-                        objectNames: ["historyTabSongs", "historyTabStats"]
-                        currentIndex: page.activeTab === "songs" ? 0 : 1
-                        onPicked: index => page.selectTab(index === 0 ? "songs" : "stats")
+                        labels: [qsTr("最近播放"), qsTr("听歌排行"), qsTr("本机统计")]
+                        counts: ["", "", ""]
+                        objectNames: ["historyTabSongs", "historyTabRank", "historyTabStats"]
+                        currentIndex: page.activeTab === "songs" ? 0 : page.activeTab === "rank" ? 1 : 2
+                        onPicked: index => page.selectTab(index === 0 ? "songs" : index === 1 ? "rank" : "stats")
                     }
                     Item {
                         Layout.fillWidth: true
                     }
+                    EchoSelect {
+                        objectName: "historySourceFilter"
+                        visible: page.activeTab === "rank"
+                        Layout.preferredWidth: 108
+                        model: [qsTr("最近7天"), qsTr("全部时间")]
+                        currentIndex: page.allTimeSelected ? 1 : 0
+                        Accessible.name: qsTr("排行时间")
+                        onActivated: index => page.selectFilter(index === 0 ? "week" : "all")
+                    }
                     EchoTextField {
                         objectName: "historySongFilter"
-                        visible: page.activeTab === "songs"
+                        visible: page.activeTab !== "stats"
                         Layout.preferredWidth: 160
                         Layout.minimumWidth: 80
                         placeholderText: qsTr("搜索歌曲...")
-                        text: page.service.songs.query
+                        text: page.currentSongs.query
                         clearable: true
-                        onTextEdited: page.service.songs.query = text
+                        onTextEdited: page.currentSongs.query = text
                     }
                     SongLocateButton {
                         objectName: "historyLocate"
-                        visible: page.activeTab === "songs"
+                        visible: page.activeTab !== "stats"
                         onClicked: {
-                            const index = page.service.songs.indexOf(page.service.actions.currentTrackId);
+                            const index = page.currentSongs.indexOf(page.currentActions.currentTrackId);
                             if (index >= 0)
-                                EchoListPositioning.positionIfNeeded(songList.listView, index, ListView.Center, songList.pageContainer);
+                                EchoListPositioning.positionIfNeeded(page.activeSongList.listView, index, ListView.Center, viewport);
                         }
                     }
                     RowLayout {
@@ -216,14 +264,53 @@ RoutePage {
                     }
                 }
                 SongListHeader {
-                    visible: page.activeTab === "songs"
+                    visible: page.activeTab !== "stats"
                     Layout.fillWidth: true
                     Layout.leftMargin: Theme.pageHorizontalInset
                     Layout.rightMargin: Theme.pageHorizontalInset
-                    geometry: songList.geometry
-                    sortField: page.service.songs.sortField
-                    sortDirection: page.service.songs.sortDirection
-                    onSortPicked: field => page.service.songs.toggleSort(field)
+                    geometry: page.activeSongList.geometry
+                    sortField: page.currentSongs.sortField
+                    sortDirection: page.currentSongs.sortDirection
+                    trailingLabel: page.activeTab === "rank" ? qsTr("听歌次数") : qsTr("时长")
+                    trailingSortable: page.activeTab !== "rank"
+                    onSortPicked: field => page.currentSongs.toggleSort(field)
+                }
+            }
+        }
+    }
+    component OnlineList: CatalogSongList {
+        id: onlineView
+        required property HistoryOnlineSource historySource
+        collection: historySource.songs
+        actions: historySource.actions
+        pageContainer: viewport
+        contentInset: Theme.pageHorizontalInset
+        topMargin: page.expandedHeaderHeight + 56 + 44
+        resourceActive: page.pageActive && visible
+        loading: historySource.loading && collection.totalCount === 0
+        loadingMore: historySource.loading && collection.totalCount > 0
+        hasMore: historySource.hasMore
+        errorMessage: historySource.errorMessage
+        listenCountColumn: true
+        menuSongId: page.menuSongId
+        onResourceActiveChanged: if (historySource)
+            historySource.setActive(resourceActive)
+        Component.onCompleted: historySource.setActive(resourceActive)
+        Component.onDestruction: historySource.setActive(false)
+        onLoadMoreRequested: historySource.loadMore()
+        onRetryRequested: historySource.retry()
+        onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
+        emptyComponent: Component {
+            Item {
+                implicitHeight: 156
+                Text {
+                    anchors.centerIn: parent
+                    width: Math.max(0, parent.width - 48)
+                    horizontalAlignment: Text.AlignHCenter
+                    wrapMode: Text.WordWrap
+                    text: !onlineView.historySource.authenticated ? qsTr("登录后查看云端听歌记录") : qsTr("这个时间范围还没有听歌排行")
+                    color: Theme.secondaryText
+                    font: Theme.font(13, Theme.regularWeight)
                 }
             }
         }
@@ -235,31 +322,47 @@ RoutePage {
         sourceComponent: Component {
             SongCatalogBatchDrawer {
                 id: batch
-                actions: page.service.actions
-                collection: page.service.songs
+                actions: page.currentActions
+                collection: page.currentSongs
                 uiScale: page.settings.uiScale
-                enableRemove: true
+                property bool submitted: false
+                enableRemove: page.activeTab === "songs"
+                removeBusy: page.service.recent.deleting
                 removeDialogTitle: qsTr("从播放历史移除")
-                removeDialogDescription: qsTr("确认从播放历史移除选中的 %1 首歌曲？此操作无法撤销。").arg(collection.selectedCount)
+                removeDialogDescription: submitted && page.service.recent.deletionError ? page.service.recent.deletionError : qsTr("确认从本机及当前账号的云端历史移除选中的 %1 首歌曲？云端记录也会从其他设备移除，此操作无法撤销。").arg(collection.selectedCount)
                 removeConfirmLabel: qsTr("确认移除")
                 onRemoveConfirmed: ids => {
-                    page.service.removeMany(ids);
-                    batch.close();
+                    if (batch.submitted && page.service.recent.retryAvailable)
+                        page.service.recent.retryDeletion();
+                    else {
+                        batch.submitted = true;
+                        page.service.recent.removeMany(ids);
+                    }
                 }
             }
         }
     }
+    Connections {
+        target: page.service.recent
+        function onRemoved(): void {
+            batchOwner.close();
+            removeOwner.close();
+        }
+    }
     EchoPopupLoader {
-        id: clearOwner
-        objectName: "historyClearDialogOwner"
+        id: removeOwner
+        objectName: "historyRemoveDialogOwner"
         hostItem: page
         sourceComponent: Component {
             EchoDialog {
-                id: clearDialog
-                heading: qsTr("清空播放历史")
-                description: qsTr("将删除当前账号的全部本地播放历史，此操作无法撤销。")
+                id: removeDialog
+                property string historyId: ""
+                property bool submitted: false
+                heading: qsTr("移除播放历史")
+                description: submitted && page.service.recent.deletionError ? page.service.recent.deletionError : qsTr("从本机及当前账号的云端历史移除这首歌曲？其他设备的云端记录也会移除，此操作无法撤销。")
                 preferredWidth: 440
                 uiScale: page.settings.uiScale
+                closable: !page.service.recent.deleting
                 footerContent: Component {
                     RowLayout {
                         spacing: 8
@@ -267,17 +370,23 @@ RoutePage {
                             Layout.fillWidth: true
                         }
                         EchoSoftButton {
-                            objectName: "historyClearCancel"
                             text: qsTr("取消")
-                            onClicked: clearOwner.close()
+                            enabled: !page.service.recent.deleting
+                            onClicked: removeOwner.close()
                         }
                         EchoSoftButton {
-                            objectName: "historyClearConfirm"
-                            text: qsTr("清空")
-                            enabled: page.service.songs.count > 0
+                            objectName: "historyRemoveConfirm"
+                            text: qsTr("确认移除")
+                            danger: true
+                            loading: page.service.recent.deleting
+                            enabled: !page.service.recent.deleting
                             onClicked: {
-                                page.service.clear();
-                                clearOwner.close();
+                                if (removeDialog.submitted && page.service.recent.retryAvailable)
+                                    page.service.recent.retryDeletion();
+                                else {
+                                    removeDialog.submitted = true;
+                                    page.service.recent.remove(removeDialog.historyId);
+                                }
                             }
                         }
                     }
@@ -294,11 +403,13 @@ RoutePage {
                 id: songMenu
                 parent: Overlay.overlay
                 uiScale: page.settings.uiScale
-                commands: page.service.actions
-                removeVisible: true
+                commands: page.currentActions
+                removeVisible: page.activeTab === "songs"
                 removeAfterExtensions: true
                 removeLabel: qsTr("从播放历史中移除")
-                onRemoveTriggered: page.service.remove(songMenu.songId)
+                onRemoveTriggered: removeOwner.open({
+                    historyId: songMenu.songId
+                })
                 onClosed: page.menuSongId = ""
             }
         }

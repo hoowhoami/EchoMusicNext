@@ -88,8 +88,13 @@ const PlaybackTrack *PersonalFmController::displayTrack() const
     }
     return m_buffer.isEmpty() ? nullptr : &m_buffer.first();
 }
-QVariantMap PersonalFmController::presentation(const PlaybackTrack &track)
+QVariantMap PersonalFmController::presentation(const PlaybackTrack &track) const
 {
+    const auto *history = model();
+    const bool played = history && std::any_of(history->tracks().cbegin(), history->tracks().cend(),
+                                               [&](const auto &entry) {
+                                                   return identity(entry) == identity(track);
+                                               });
     const auto metadata = track.catalogMetadata;
     const auto fm = metadata.value("personal_fm").toObject();
     QString quality;
@@ -104,6 +109,7 @@ QVariantMap PersonalFmController::presentation(const PlaybackTrack &track)
     }
     return {
         {"id", track.id},
+        {"played", played},
         {"title", track.title},
         {"artist", track.artist},
         {"album", track.album},

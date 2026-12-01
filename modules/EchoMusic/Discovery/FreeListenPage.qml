@@ -100,15 +100,6 @@ RoutePage {
                     }
                 }
             }
-            additionalActions: Component {
-                EchoSoftButton {
-                    objectName: "freeListenRefresh"
-                    text: qsTr("刷新")
-                    glyph: page.loading ? "" : "refresh"
-                    loading: page.loading
-                    onClicked: page.refresh()
-                }
-            }
             onPlayRequested: page.actions.play()
             onBatchRequested: batchOwner.open()
         }
@@ -174,8 +165,8 @@ RoutePage {
                 EchoSoftButton {
                     Layout.alignment: Qt.AlignHCenter
                     Layout.topMargin: 20
-                    visible: !page.searching && !page.card
-                    text: qsTr("刷新")
+                    visible: !page.searching && !page.card && page.errorMessage.length > 0
+                    text: qsTr("重试")
                     glyph: "refresh"
                     onClicked: page.refresh()
                 }

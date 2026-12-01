@@ -274,8 +274,10 @@ private slots:
 import QtQuick
 import EchoMusic.Discovery
 import EchoMusic.Shell
+import EchoMusic.Theme
 Window {
  id: host; visible: true; width: testWidth; height: 900
+ color: Theme.main
  required property int testWidth
  required property RouteController router
  required property ShellSettings settings
@@ -312,6 +314,51 @@ Window {
         auto *more = visual(window->contentItem(), "recommendationFmMore");
         QVERIFY(more);
         QVERIFY(QTest::qWaitForWindowExposed(window));
+        const auto verifyTrackHint = [&](const QString &discName, const QString &expected,
+                                         bool adopt = false) {
+            auto *target = visual(window->contentItem(), discName);
+            QVERIFY(target);
+            auto *hint = target->findChild<QObject *>("personalFmTrackToolTip");
+            QVERIFY(hint);
+            QCOMPARE(hint->property("text").toString(), expected);
+            QVERIFY(!hint->property("popup").value<QObject *>());
+            // The poster overlaps the current disc's left half.
+            QTest::mouseMove(
+                window,
+                target->mapToScene(QPointF(target->width() - 24, target->height() / 2)).toPoint());
+            QTRY_VERIFY(hint->property("requestedVisible").toBool());
+            QPointer<QObject> popup;
+            QTRY_VERIFY((popup = hint->property("popup").value<QObject *>()));
+            QTRY_VERIFY(popup->property("visible").toBool());
+            QCOMPARE(popup->property("text").toString(), expected);
+            if (adopt) {
+                // Publish playback-owned history without opening an audio source.
+                f.playback->queueCatalog()->activate(
+                    PersonalFmController::queueKey(), f.fm().title(),
+                    {PlaybackTrack::fromDomain(songs().first().toObject())}, 0);
+                emit f.fm().changed();
+                QTRY_VERIFY(f.fm().current().value("played").toBool());
+                QTRY_VERIFY(popup.isNull());
+                QVERIFY(!hint->property("requestedVisible").toBool());
+                QVERIFY(!target->property("tooltipEnabled").toBool());
+            }
+            const auto output = qEnvironmentVariable("ECHO_FM_BLOCK_ARTIFACTS");
+            if (!output.isEmpty()) {
+                QVERIFY(QDir().mkpath(output));
+                QSignalSpy frames(window, &QQuickWindow::frameSwapped);
+                window->requestUpdate();
+                QTRY_VERIFY(!frames.isEmpty());
+                QVERIFY(
+                    window->grabWindow().save(output + QString("/hint-%1-%2-%3.png")
+                                                           .arg(router.current()->name(), discName)
+                                                           .arg(testWidth)));
+            }
+            QTest::mouseMove(window, QPoint(window->width() - 2, window->height() - 2));
+            QTRY_VERIFY(popup.isNull());
+        };
+        verifyTrackHint("personalFmCurrentDisc", "私人 FM 曲目 1 - 领域测试歌手");
+        if (testWidth > 1000)
+            verifyTrackHint("personalFmSideDisc-0", "私人 FM 曲目 2 - 领域测试歌手");
         for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
             theme.setMode(mode);
             QTest::mouseMove(window, QPoint(window->width() - 2, window->height() - 2));
@@ -330,6 +377,7 @@ Window {
                           more->mapToScene(more->boundingRect().center()).toPoint());
         QTRY_COMPARE(router.current()->name(), QString("personal-fm"));
         QTRY_VERIFY(visual(window->contentItem(), "personalFmPage"));
+        verifyTrackHint("personalFmCurrentDisc", "私人 FM 曲目 1 - 领域测试歌手");
         auto *independentPool = visual(window->contentItem(), "personalFmPoolSwitch");
         QVERIFY(independentPool);
         QCOMPARE(independentPool->property("currentIndex").toInt(), 2);
@@ -347,6 +395,7 @@ Window {
                  1);
         QCOMPARE(f.fm().current(), current);
         QCOMPARE(PersonalFmControllerTestAccess::bufferCount(f.fm()), buffered);
+        verifyTrackHint("personalFmCurrentDisc", "私人 FM 曲目 1 - 领域测试歌手", true);
         QCOMPARE(warnings.size(), 0);
         const auto output = qEnvironmentVariable("ECHO_FM_BLOCK_ARTIFACTS");
         if (!output.isEmpty()) {

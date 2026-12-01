@@ -75,6 +75,7 @@ ItemDelegate {
     required property string artistText
     required property string albumText
     required property string coverUrl
+    property string trailingText: durationText
     required property string durationText
     required property string extraText
     required property string resourceId
@@ -120,7 +121,7 @@ ItemDelegate {
         foreground: hoverHighlighted || visualFocus ? Theme.accentText : Theme.secondaryText
         scaleFeedback: true
     }
-    height: 60
+    height: geometry.rowHeight
     padding: 0
     hoverEnabled: true
     highlighted: active
@@ -335,7 +336,7 @@ ItemDelegate {
             objectName: "songDurationText"
             Layout.preferredWidth: row.geometry.durationWidth
             leftPadding: 8
-            text: row.durationText
+            text: row.trailingText
             color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
             font: publicRow.styledFont(Theme.font(12, Theme.regularWeight))
         }

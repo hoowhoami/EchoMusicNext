@@ -181,14 +181,28 @@ void DesktopPagesTest::productionPopupsFollowRequestOwnership()
     QQuickItem anchor(session.window->contentItem());
     anchor.setSize({32, 32});
     anchor.setPosition({600, 500});
-    const QStringList cases{
-        "settingsDialog",        "taskCenterDialog",           "playbackPage",
-        "playbackQueueDrawer",   "playbackEffectPopup",        "sleepTimerPopup",
-        "playbackOptionsPopup",  "playerbarMorePopup",         "sidebarLayoutPopup",
-        "sidebarAccountPopover", "accountSwitcherDialog",      "logoutConfirmation",
-        "playlistCreateDialog",  "playlistOrderDialog",        "playlistImportDialog",
-        "profileEditorDialog",   "profileGradeDialog",         "profileSocialDrawer",
-        "profileDeviceDialog",   "listeningPreferencesDialog", "contentBlacklistDialog"};
+    const QStringList cases{"settingsDialog",
+                            "taskCenterDialog",
+                            "playbackPage",
+                            "playbackQueueDrawer",
+                            "playbackEffectPopup",
+                            "sleepTimerPopup",
+                            "playbackOptionsPopup",
+                            "playerbarMorePopup",
+                            "sidebarLayoutPopup",
+                            "sidebarAccountPopover",
+                            "accountSwitcherDialog",
+                            "logoutConfirmation",
+                            "playlistCreateDialog",
+                            "playlistOrderDialog",
+                            "playlistImportDialog",
+                            "profileMembershipGrowthDialog",
+                            "profileEditorDialog",
+                            "profileGradeDialog",
+                            "profileSocialDrawer",
+                            "profileDeviceDialog",
+                            "listeningPreferencesDialog",
+                            "contentBlacklistDialog"};
     for (const auto &name : cases) {
         auto *owner = session.root->findChild<QObject *>(name + "Owner");
         if (!owner) {

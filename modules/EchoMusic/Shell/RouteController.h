@@ -200,6 +200,8 @@ signals:
     void dismissOverlays();
     void navigationRejected(const QString &name);
     void pageActivated(EchoMusic::RouteContext *page);
+    /// Explicit titlebar refresh, after the replacement route is activated.
+    void pageRefreshed(EchoMusic::RouteContext *page);
 
 private:
     QString homeResourceId() const;

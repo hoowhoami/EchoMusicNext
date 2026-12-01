@@ -14,10 +14,10 @@ qt_add_qml_module(
     ProfileActionButton.qml
     ProfileDetails.qml
     GradeDialog.qml
-    ProfileGradeFacts.qml
+    MembershipGrowthDialog.qml
+    ProfileMembershipGrowth.qml
     ProfileListeningRanks.qml
     ProfileListeningRankRow.qml
-    GradePlanet.qml
     ProfileEditorDialog.qml
     SocialDrawer.qml
     SocialChatPanel.qml

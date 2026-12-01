@@ -1328,11 +1328,10 @@ void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccount
             }
             auto *profilePage = visual(session.window->contentItem(), "profilePage");
             QVERIFY(profilePage);
-            QTRY_VERIFY(profilePage->findChild<QObject *>("profileGradeDialogOwner")
+            QTRY_VERIFY(profilePage->findChild<QObject *>("profileMembershipGrowthDialogOwner")
                             ->property("available")
                             .toBool());
-            QPointer<QObject> dialog =
-                session.openOwnedPopup("profileGradeDialogOwner", {{"currentSection", 1}});
+            QPointer<QObject> dialog = session.openOwnedPopup("profileMembershipGrowthDialogOwner");
             QVERIFY(dialog);
             QTRY_VERIFY(dialog->property("opened").toBool());
             if (!captures.isEmpty()) {
@@ -1343,17 +1342,28 @@ void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccount
                                    .arg(zoomed ? "125" : "100")));
             }
             QQuickItem *gradeView = nullptr;
-            QTRY_VERIFY(
-                (gradeView = visual(session.window->contentItem(), "profileGradeScrollView")) &&
-                gradeView->height() > 0);
+            QTRY_VERIFY((gradeView = visual(session.window->contentItem(),
+                                            "profileMembershipGrowthScrollView")) &&
+                        gradeView->height() > 0);
             if (!zoomed) {
                 QTRY_VERIFY2(gradeView->property("contentHeight").toDouble() <= gradeView->height(),
                              qPrintable(QString("content=%1 viewport=%2")
                                             .arg(gradeView->property("contentHeight").toDouble())
                                             .arg(gradeView->height())));
-            } else {
-                QTRY_VERIFY(gradeView->property("contentHeight").toDouble() > gradeView->height());
             }
+            QCOMPARE(visual(session.window->contentItem(), "profileMembershipGrowthScore")
+                         ->property("text")
+                         .toString(),
+                     QStringLiteral("11,238"));
+            QCOMPARE(visual(session.window->contentItem(), "profileMembershipGrowthLevel")
+                         ->property("text")
+                         .toString(),
+                     QStringLiteral("Lv.4"));
+            QVERIFY(!visual(session.window->contentItem(), "profileGradeCard"));
+            QVERIFY(!visual(session.window->contentItem(), "profileGradeSections"));
+            // A short viewport still exposes the complete membership details by scrolling.
+            session.window->resize(800, 360);
+            QTRY_VERIFY(gradeView->property("contentHeight").toDouble() > gradeView->height());
             gradeView->setProperty(
                 "contentY",
                 qMax(0., gradeView->property("contentHeight").toDouble() - gradeView->height()));
@@ -1366,6 +1376,7 @@ void DesktopPagesTest::profileGrowthSeparatesMembershipAndListeningAcrossAccount
                                    .arg(zoomed ? "125" : "100")));
             QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
             QTRY_VERIFY(dialog.isNull());
+            session.window->resize(1150, 800);
         }
     }
     const auto failedRefresh = AccountServiceTestAccess::vipRequest(owner, session.api);

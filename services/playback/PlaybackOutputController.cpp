@@ -130,6 +130,13 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         const auto capabilities = event.value("capabilities").toObject();
         m_playback.m_timelineKind = capabilities.value("timelineKind").toString("unknown");
         m_playback.m_seekable = capabilities.value("seekable").toBool(true);
+        if (!m_playback.seekable())
+            m_playback.m_seekCheckpoint = -1;
+        if (!m_playback.seekable() && m_playback.m_resumePosition >= 0) {
+            m_playback.m_resumePosition = -1;
+            m_playback.m_position = 0;
+            emit m_playback.positionChanged();
+        }
         if (m_playback.live()) {
             m_playback.m_duration = 0;
             m_playback.m_resumePosition = -1;
@@ -156,6 +163,8 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         m_playback.m_audioControls.setTrackLoudness(m_playback.m_pendingLoudness);
         m_playback.m_loading = false;
         m_playback.m_loaded = true;
+        if (m_playback.m_playing)
+            m_playback.beginHistory();
         m_playback.m_appliedEffect = m_playback.m_sourceEffect;
         m_playback.m_seamless = false;
         m_playback.m_position = qint64(event.value("time").toDouble() * 1000);
@@ -186,6 +195,9 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         m_playback.m_error.clear();
         publishMedia();
         if (m_playback.m_resumePosition >= 0) {
+            if (!m_playback.m_cast->remoteMedia())
+                m_playback.m_seekCheckpoint =
+                    qBound<qint64>(0, m_playback.m_resumePosition, m_playback.m_duration);
             if (m_playback.m_cast->remoteMedia())
                 m_playback.m_cast->seek(
                     qBound<qint64>(0, m_playback.m_resumePosition, m_playback.m_duration));
@@ -238,6 +250,10 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_listenTogether->nativeSeekCompleted();
         m_playback.m_lyricText.setPosition(m_playback.m_position);
         if (kind == "seeked") {
+            if (m_playback.m_seekCheckpoint >= 0 &&
+                qAbs(m_playback.m_seekCheckpoint - position) <= 250)
+                m_playback.m_seekCheckpoint = -1;
+            m_playback.schedulePositionSave();
             emit m_playback.timelineReset();
             emit m_playback.seekCompleted();
         }
@@ -252,6 +268,7 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_engine.command(AudioEngine::Pause);
             return;
         }
+        const bool wasPlaying = m_playback.m_playing;
         m_playback.m_playing = s.value("playing").toBool() && !s.value("paused").toBool();
         if (m_playback.m_playing) {
             m_playback.m_startPending = false;
@@ -273,6 +290,8 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_engine.beginSourceChange();
             m_playback.m_engine.command(AudioEngine::Pause);
         }
+        if (wasPlaying && !m_playback.m_playing)
+            m_playback.schedulePositionSave();
         if (!m_playback.m_playing)
             m_playback.completePauseFade(quint64(event.value("fade_request_id").toInteger()));
     } else if (kind == "playback-end") {
@@ -305,6 +324,7 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             emit m_playback.engineInitializationChanged();
         }
         m_playback.m_progress.reset();
+        m_playback.m_seekCheckpoint = -1;
         m_playback.m_error = event.value("message").toString();
         if (!m_playback.m_seamless)
             m_playback.m_playing = false;

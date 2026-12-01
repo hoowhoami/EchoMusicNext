@@ -10,12 +10,13 @@ import EchoMusic.Music
 SongDetailHeader {
     id: header
     required property HistoryService service
-    property bool showClear: true
+    property bool showStatsShare: false
+    property string descriptionText: qsTr("记录过往播放轨迹，快速回溯曾听过的歌曲与内容。")
+    property SongCatalogModel collection: service.songs
     signal shareRequested
-    signal clearRequested
     heading: qsTr("播放历史")
     typeLabel: "HISTORY"
-    playable: header.service.songs.count > 0
+    playable: header.collection.count > 0
     coverComponent: Component {
         ThemedIconCover {
             cornerRadius: Theme.mediaRadius / header.coverScale
@@ -27,7 +28,7 @@ SongDetailHeader {
     detailsComponent: Component {
         EchoTextTagRow {
             objectName: "historyDescription"
-            text: qsTr("记录过往播放轨迹，快速回溯曾听过的歌曲与内容。")
+            text: header.descriptionText
             color: Theme.secondaryText
             font: Theme.font(13, Theme.semiboldWeight)
             fillTextWidth: true
@@ -36,7 +37,7 @@ SongDetailHeader {
     secondaryDetailsComponent: Component {
         EchoTextTagRow {
             objectName: "historySongCount"
-            text: qsTr("%1 首歌曲").arg(header.service.songs.totalCount)
+            text: qsTr("%1 首歌曲").arg(header.collection.totalCount)
             color: Theme.secondaryText
             font: Theme.font(11, Theme.semiboldWeight)
             fillTextWidth: true
@@ -45,16 +46,8 @@ SongDetailHeader {
     additionalActions: Component {
         RowLayout {
             EchoSoftButton {
-                objectName: "historyClearAction"
-                visible: header.showClear
-                text: qsTr("清空历史")
-                glyph: "trash"
-                enabled: header.service.songs.count > 0
-                onClicked: header.clearRequested()
-            }
-            EchoSoftButton {
                 objectName: "historyStatsShareAction"
-                visible: !header.showClear
+                visible: header.showStatsShare
                 text: qsTr("分享")
                 glyph: "share"
                 enabled: !header.service.statsShare.busy
@@ -65,16 +58,8 @@ SongDetailHeader {
     collapsedActions: Component {
         RowLayout {
             EchoIconButton {
-                objectName: "historyClearCollapsed"
-                visible: header.showClear
-                glyph: "trash"
-                text: qsTr("清空播放历史")
-                enabled: header.service.songs.count > 0
-                onClicked: header.clearRequested()
-            }
-            EchoIconButton {
                 objectName: "historyStatsShareCollapsed"
-                visible: !header.showClear
+                visible: header.showStatsShare
                 glyph: "share"
                 text: qsTr("分享")
                 enabled: !header.service.statsShare.busy

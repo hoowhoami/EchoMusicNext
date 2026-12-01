@@ -74,10 +74,10 @@ RoutePage {
                         color: Theme.secondaryText
                         font: Theme.font(12, Theme.regularWeight)
                     }
-                    EchoSoftButton {
+                    EchoFilterButton {
                         objectName: "playlistCategoryPickerButton"
                         text: page.service.categoryLabel
-                        glyph: "chevron-down"
+                        expanded: categoryOwner.item?.visible ?? false
                         enabled: page.service.categories.length > 0
                         onClicked: categoryOwner.open()
                     }

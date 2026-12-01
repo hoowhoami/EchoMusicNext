@@ -306,6 +306,10 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
                                SongMetadataService &metadata, RouteController &router, bool network,
                                QObject *parent)
     : QObject(parent), m_api(api), m_playback(playback), m_metadata(metadata),
+      m_cloudHistory(api, playback, metadata, -1, network, this),
+      m_weekRank(api, playback, metadata, 0, network, this),
+      m_allRank(api, playback, metadata, 1, network, this),
+      m_recent(api, playback, metadata, m_cloudHistory, network, this),
       m_actions(m_songs, playback, this), m_statsShare(*this, playback, this), m_network(network)
 {
     m_songs.attachMetadata(&metadata);
@@ -328,6 +332,10 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
                 &HistoryService::refreshStatsPresentations);
     }
     m_songs.setMetadataActive(false);
+    m_songs.setPresentationWindow(&m_recent, -1, -1);
+    connect(&m_recent, &HistoryRecentSource::refreshRequested, this, &HistoryService::refresh);
+    connect(&m_recent, &HistoryRecentSource::notice, this, &HistoryService::notice);
+    connect(m_recent.songs(), &SongCatalogModel::storageFailed, this, &HistoryService::fail);
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
     connect(&api, &ApiClient::sessionChanged, &m_statsShare, &HistoryStatsShare::cancel);
     m_actions.setQueueContext(tr("播放历史"), "queue:history");
@@ -338,22 +346,51 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
             &HistoryService::applyPlaybackFacts);
     connect(&api, &ApiClient::sessionChanged, this, [this] {
         m_songs.finishCacheRecovery();
+        ++m_sourceEpoch;
         cancelMetadata();
+        m_entries = {};
+        m_historyKeys.clear();
+        m_songs.clear();
+        m_stats.clear();
+        m_loading = false;
+        if (m_active)
+            refresh();
     });
     connect(&api, &ApiClient::closed, this, &HistoryService::shutdown);
     connect(&router, &RouteController::pageActivated, this, [this](RouteContext *context) {
         if (m_closed)
             return;
-        const bool active = context && context->name() == "history";
+        if (context && context->name() == "history") {
+            const bool replaced =
+                !m_routeInstance.isEmpty() && m_routeInstance != context->instanceId();
+            m_routeInstance = context->instanceId();
+            if (replaced) {
+                const auto query = context->query();
+                if (query.value("tab").toString() == "rank")
+                    (query.value("period").toString() == "all" ? m_allRank : m_weekRank).refresh();
+                else {
+                    refresh();
+                    if (query.value("tab").toString() != "stats")
+                        m_cloudHistory.refresh();
+                }
+            }
+        }
+        const bool active = context && context->name() == "history" &&
+                            context->query().value("tab").toString() != "rank";
+        m_recent.setActive(active && context->query().value("tab").toString() != "stats");
         m_songs.setMetadataActive(active && m_network);
         if (!active || context->query().value("tab").toString() != "stats")
             m_statsShare.cancel();
         if (m_active == active)
             return;
         m_active = active;
-        if (active)
+        if (active) {
+            // An accepted (even empty) local snapshot has a statistics map.
+            // Reuse it on ordinary navigation; explicit refresh rereads above.
+            if (m_stats.isEmpty())
+                refresh();
             completeSongs();
-        else
+        } else
             cancelMetadata();
     });
 }
@@ -403,14 +440,6 @@ void HistoryService::removeMany(const QStringList &ids)
     m_playback.removeHistory(keys);
     emit notice(keys.size() == 1 ? tr("已从播放历史移除")
                                  : tr("已从播放历史移除 %1 首").arg(keys.size()));
-}
-void HistoryService::clear()
-{
-    if (m_closed)
-        return;
-    cancelMetadata();
-    m_playback.clearHistory();
-    emit notice(tr("播放历史已清空"));
 }
 void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease)
 {
@@ -493,6 +522,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
                 }
                 m_stats = buildStats(m_entries);
                 m_songs.replaceCachedRows(rows, true);
+                m_recent.setLocal(rows, statistics);
                 m_loading = false;
                 m_error.clear();
                 reapplyPlaybackFacts();
@@ -520,6 +550,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
     }
     m_stats = buildStats(m_entries);
     m_songs.replaceSongs(songs, true);
+    m_recent.setLocal({}, m_entries, songs);
     m_loading = false;
     m_error.clear();
     // A page load may arrive after its facts: replay session corrections
@@ -576,6 +607,7 @@ void HistoryService::acceptMetadata(quint64 ticket, const QJsonArray &values)
         changed = true;
     }
     m_songs.applyPresentations(values);
+    m_recent.applyPresentations(values);
     if (changed) {
         // Presentation-only snapshot: never call record/remove or write SQL,
         // so completion cannot count a play, change dates or promote a row.
@@ -668,6 +700,7 @@ void HistoryService::applyPlaybackFacts(const QJsonObject &facts)
     if (projected.isEmpty())
         return;
     m_songs.applyPresentations(projected);
+    m_recent.applyPresentations(projected);
     if (touched) {
         m_stats = buildStats(m_entries);
         emit this->changed();
@@ -694,6 +727,7 @@ void HistoryService::reapplyPlaybackFacts()
     if (projected.isEmpty())
         return;
     m_songs.applyPresentations(projected);
+    m_recent.applyPresentations(projected);
     if (touched) {
         m_stats = buildStats(m_entries);
         emit this->changed();
@@ -713,6 +747,10 @@ void HistoryService::shutdown()
     if (m_closed)
         return;
     m_closed = true;
+    m_recent.shutdown();
+    m_cloudHistory.shutdown();
+    m_weekRank.shutdown();
+    m_allRank.shutdown();
     ++m_sourceEpoch;
     m_statsShare.cancel();
     cancelMetadata();
@@ -728,7 +766,7 @@ void HistoryService::registerRoutes(RouteController &router)
     router.registerPage({"history",
                          "/main/history",
                          QUrl("qrc:/qt/qml/EchoMusic/History/HistoryPage.qml"),
-                         {"tab"},
+                         {"tab", "source", "period"},
                          true,
                          true,
                          false,
