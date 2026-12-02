@@ -308,13 +308,15 @@ ItemDelegate {
                         EchoArtistLinks {
                             id: artistNames
                             objectName: "songArtistRow"
-                            visible: row.artistLinks.length > 0
+                            // Removed/rebound native delegates can briefly lose
+                            // their var role before the next row is assigned.
+                            visible: (row.artistLinks || []).length > 0
                             availableWidth: contextLabel.visible ? secondaryFrame.width * 0.4 : secondaryFrame.width
                             Layout.preferredWidth: Math.ceil(contentWidth)
                             Layout.maximumWidth: Math.ceil(contentWidth)
                             Layout.minimumWidth: 0
                             textObjectName: "songArtistText"
-                            artists: row.artistLinks
+                            artists: row.artistLinks || []
                             highlightedArtists: row.searchPresentation.artists || []
                             resourceActive: row.resourceActive
                             onArtistRequested: id => row.artistRequested(id)

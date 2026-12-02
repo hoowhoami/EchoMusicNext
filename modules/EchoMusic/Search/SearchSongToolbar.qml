@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import QtQuick.Shapes
 import EchoMusic.Theme
 import EchoMusic.Controls
 import EchoMusic.Music
@@ -12,7 +11,12 @@ Rectangle {
     required property SearchModel service
     required property SongListGeometry geometry
     property bool showAlbum: true
-    implicitHeight: 140
+    property bool showSongHeader: true
+    readonly property bool songs: service.kind === SearchModel.Song || service.kind === SearchModel.Lyric
+    readonly property list<int> kinds: [SearchModel.Song, SearchModel.Playlist, SearchModel.Album, SearchModel.Artist, SearchModel.Lyric, SearchModel.Mv]
+    signal kindPicked(int kind)
+    signal locateRequested
+    implicitHeight: 56 + (showSongHeader && songs ? 44 : 0)
     // The sticky toolbar inherits the main panel background.
     // EchoPageScrollContainer clips list content below its separate header.
     color: "transparent"
@@ -20,170 +24,45 @@ Rectangle {
         anchors.fill: parent
         spacing: 0
         RowLayout {
+            id: actionsRow
+            objectName: "searchSongActionsRow"
             Layout.fillHeight: false
             Layout.fillWidth: true
-            Layout.preferredHeight: 44
-            Layout.minimumHeight: 44
-            Layout.maximumHeight: 44
-            Layout.bottomMargin: 0
-            spacing: 10
-            Rectangle {
-                id: badgeSurface
-                Layout.preferredWidth: 32
-                Layout.preferredHeight: 32
-                Layout.bottomMargin: 8
-                radius: Theme.controlRadius
-                color: "transparent"
-                // CSS 135deg: upper-left to lower-right, including the original
-                // 92% accent / 8% white start rather than a horizontal gradient.
-                Shape {
-                    anchors.fill: parent
-                    ShapePath {
-                        strokeWidth: -1
-                        fillGradient: LinearGradient {
-                            x1: 0
-                            y1: 0
-                            x2: badgeSurface.width
-                            y2: badgeSurface.height
-                            GradientStop {
-                                position: 0
-                                color: Qt.rgba(Theme.accent.r * 0.92 + 0.08, Theme.accent.g * 0.92 + 0.08, Theme.accent.b * 0.92 + 0.08, 1)
-                            }
-                            GradientStop {
-                                position: 1
-                                color: Theme.secondaryAccent
-                            }
-                        }
-                        startX: Theme.controlRadius
-                        startY: 0
-                        PathLine {
-                            x: badgeSurface.width - Theme.controlRadius
-                            y: 0
-                        }
-                        PathArc {
-                            x: badgeSurface.width
-                            y: Theme.controlRadius
-                            radiusX: Theme.controlRadius
-                            radiusY: Theme.controlRadius
-                        }
-                        PathLine {
-                            x: badgeSurface.width
-                            y: badgeSurface.height - Theme.controlRadius
-                        }
-                        PathArc {
-                            x: badgeSurface.width - Theme.controlRadius
-                            y: badgeSurface.height
-                            radiusX: Theme.controlRadius
-                            radiusY: Theme.controlRadius
-                        }
-                        PathLine {
-                            x: Theme.controlRadius
-                            y: badgeSurface.height
-                        }
-                        PathArc {
-                            x: 0
-                            y: badgeSurface.height - Theme.controlRadius
-                            radiusX: Theme.controlRadius
-                            radiusY: Theme.controlRadius
-                        }
-                        PathLine {
-                            x: 0
-                            y: Theme.controlRadius
-                        }
-                        PathArc {
-                            x: Theme.controlRadius
-                            y: 0
-                            radiusX: Theme.controlRadius
-                            radiusY: Theme.controlRadius
-                        }
-                    }
-                }
-                // Use the Tabler star glyph for this action.
-                EchoIcon {
-                    anchors.centerIn: parent
-                    width: 16
-                    height: 16
-                    name: "star"
-                    color: "black"
-                }
-            }
-            EchoTextTagRow {
-                Layout.bottomMargin: 8
-                text: toolbar.service.kind === SearchModel.Lyric ? qsTr("搜索歌词") : qsTr("搜索单曲")
-                color: Theme.text
-                font: Theme.font(Theme.detailTabPixelSize, Theme.detailTabWeight)
+            Layout.preferredHeight: 56
+            Layout.minimumHeight: 56
+            Layout.maximumHeight: 56
+            spacing: 8
+            EchoDetailTabs {
+                id: typeTabs
+                objectName: "searchTypeTabs"
+                Layout.preferredWidth: implicitWidth
+                Layout.minimumWidth: implicitWidth
+                Layout.preferredHeight: 56
+                labels: [qsTr("单曲"), qsTr("歌单"), qsTr("专辑"), qsTr("歌手"), qsTr("歌词"), qsTr("MV")]
+                counts: toolbar.kinds.map(kind => kind === toolbar.service.kind && (toolbar.service.count > 0 || toolbar.service.state === SearchModel.Ready) ? String(toolbar.service.count) : "")
+                currentIndex: toolbar.kinds.indexOf(toolbar.service.kind)
+                // Keep the full category set beside the actions at narrow desktop widths.
+                spacing: toolbar.width < 680 ? 16 : 32
+                accessibleName: qsTr("搜索类型")
+                onPicked: index => toolbar.kindPicked(toolbar.kinds[index])
             }
             Item {
                 Layout.fillWidth: true
             }
-            // Playback resolves through the shared Qt authority. Batch selection
-            // remains separate from replacing the current playback queue.
             EchoSoftButton {
-                Layout.bottomMargin: 8
+                id: playButton
+                objectName: "searchPlayAll"
+                visible: toolbar.songs
                 text: qsTr("播放")
                 glyph: "play"
                 accent: true
                 enabled: toolbar.service.results.count > 0
                 onClicked: toolbar.service.playAll()
             }
-            EchoSoftButton {
-                Layout.bottomMargin: 8
-                text: qsTr("批量")
-                glyph: "list"
-                enabled: false
-            }
-        }
-        RowLayout {
-            id: songTabRow
-            objectName: "searchSongTabRow"
-            Layout.fillHeight: false
-            Layout.fillWidth: true
-            Layout.preferredHeight: 52
-            Layout.minimumHeight: 52
-            Layout.maximumHeight: 52
-            spacing: 8
-            Item {
-                objectName: "searchSongTabSlot"
-                implicitWidth: songLabel.implicitWidth
-                Layout.minimumWidth: implicitWidth
-                Layout.preferredWidth: implicitWidth
-                Layout.maximumWidth: implicitWidth
-                Layout.preferredHeight: 36
-                Layout.fillHeight: false
-                EchoTextTagRow {
-                    id: songLabel
-                    objectName: "searchSongCountRow"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    anchors.bottomMargin: 6
-                    text: qsTr("歌曲")
-                    spacing: 4
-                    wrapTags: false
-                    color: Theme.text
-                    font: Theme.font(Theme.detailTabPixelSize, Theme.detailTabWeight)
-                    EchoBadge {
-                        id: badge
-                        objectName: "searchSongCountBadge"
-                        tone: EchoBadge.Neutral
-                        count: toolbar.service.results.query.trim().length ? toolbar.service.results.count + " / " + toolbar.service.count : toolbar.service.count
-                    }
-                }
-                Rectangle {
-                    objectName: "searchSongTabIndicator"
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.bottom: parent.bottom
-                    height: 2
-                    radius: 1
-                    color: Theme.withAlpha(Theme.accent, 0.7)
-                }
-            }
-            Item {
-                Layout.fillWidth: true
-            }
             EchoInputBackground {
-                Layout.preferredWidth: 180
+                visible: toolbar.songs
+                Layout.preferredWidth: Math.min(180, Math.max(112, toolbar.width - typeTabs.implicitWidth - playButton.implicitWidth - 36 - actionsRow.spacing * 4))
+                Layout.minimumWidth: 112
                 Layout.preferredHeight: 36
                 radius: Theme.controlRadius
                 focused: filter.activeFocus
@@ -232,10 +111,14 @@ Rectangle {
                 }
             }
             SongLocateButton {
-                enabled: false
+                objectName: "searchLocate"
+                visible: toolbar.songs
+                enabled: toolbar.service.currentTrackId.length > 0 && toolbar.service.results.count > 0
+                onClicked: toolbar.locateRequested()
             }
         }
         SongListHeader {
+            visible: toolbar.showSongHeader && toolbar.songs
             geometry: toolbar.geometry
             Layout.fillWidth: true
             Layout.preferredHeight: 44
@@ -248,13 +131,11 @@ Rectangle {
             onSortPicked: field => toolbar.service.results.toggleSort(field)
         }
     }
-    // Separate the song-count/filter row from the sortable column header,
-    // independently of the short active underline and the header's own rule.
     EchoDivider {
-        objectName: "searchSongTabDivider"
+        objectName: "searchSongActionsDivider"
         anchors.left: parent.left
         anchors.right: parent.right
-        y: songTabRow.y + songTabRow.height - height
+        y: actionsRow.y + actionsRow.height - height
         lineColor: Theme.subtleBorder
     }
 }

@@ -97,10 +97,7 @@ public:
             m_library.coverFor(m_detail["global_id"].toString(), value["cover_url"].toString());
         return value;
     }
-    bool loading() const
-    {
-        return !m_requests.isEmpty() || m_resolving || m_storingPage;
-    }
+    bool loading() const;
     bool complete() const
     {
         return m_complete;
@@ -163,6 +160,8 @@ private:
     void cancelPageRequests();
     void activate();
     void resolveSource();
+    bool usesFavoriteSongs() const;
+    void syncFavoriteSongs();
     void requestPage(quint32 page);
     void accept(quint64 id, const QByteArray &bytes);
     void fail(quint64 id, const QByteArray &bytes);
@@ -183,6 +182,7 @@ private:
     quint64 m_snapshotCloudId = 0;
     QJsonArray m_refreshSongs;
     bool m_reconcilingTracks = false;
+    bool m_refreshFavoriteSongs = true;
     quint64 m_removeSession = 0;
     void completePage(const QJsonArray &songs);
     void publishCover();

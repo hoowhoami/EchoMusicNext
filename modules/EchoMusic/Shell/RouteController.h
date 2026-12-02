@@ -21,6 +21,8 @@ class RouteContext final : public QObject
     Q_PROPERTY(QString instanceId READ instanceId CONSTANT)
     Q_PROPERTY(QString resourceId READ resourceId CONSTANT)
     Q_PROPERTY(QUrl component READ component CONSTANT)
+    Q_PROPERTY(QUrl loadingComponent READ loadingComponent CONSTANT)
+    Q_PROPERTY(QVariantMap loadingProperties READ loadingProperties CONSTANT)
     Q_PROPERTY(QVariantMap query READ query NOTIFY queryChanged)
     Q_PROPERTY(QVariantMap initialProperties READ initialProperties CONSTANT)
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
@@ -51,6 +53,14 @@ public:
     QUrl component() const
     {
         return m_component;
+    }
+    QUrl loadingComponent() const
+    {
+        return m_loadingComponent;
+    }
+    QVariantMap loadingProperties() const
+    {
+        return m_loadingProperties;
     }
     QVariantMap initialProperties() const
     {
@@ -92,8 +102,11 @@ private:
         // Deactivation can synchronously clear models/change view geometry.
         // Freeze snapshots before notifying any visual or business subscriber.
         m_viewState->setWritable(presented());
-        emit activeChanged();
+        // Withdraw presentation windows/models while their items still exist.
+        // RouteHost retires the complete visual tree on activeChanged; doing
+        // that first can strand native delegates inside a dying QML context.
         emit presentationChanged();
+        emit activeChanged();
     }
     void setPresentationActive(bool active)
     {
@@ -105,8 +118,8 @@ private:
     }
     EchoPageStateStore *const m_viewState;
     QString m_name, m_key, m_instance, m_canonical, m_resource;
-    QUrl m_component;
-    QVariantMap m_query, m_initialProperties;
+    QUrl m_component, m_loadingComponent;
+    QVariantMap m_query, m_initialProperties, m_loadingProperties;
     bool m_active = false, m_pluginOwned = false, m_presentationActive = true;
     quint64 m_used = 0;
 };
@@ -134,6 +147,10 @@ public:
         // Trusted page-specific QObject dependencies; no global context properties.
         QVariantMap initialProperties;
         bool pluginOwned = false;
+        // Domain-owned lightweight presentation, available before the real
+        // asynchronous page exists. It must not fetch or own business data.
+        QUrl loadingComponent = {};
+        QVariantMap loadingProperties = {};
     };
     explicit RouteController(QObject *parent = nullptr);
     int rowCount(const QModelIndex &parent = {}) const override;

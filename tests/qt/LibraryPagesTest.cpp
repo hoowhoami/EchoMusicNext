@@ -2,6 +2,7 @@
 #include "SessionCacheLoss.h"
 #include "CatalogRead.h"
 #include "FavoriteSongIndex.h"
+#include "PlaylistDetailContext.h"
 #include "CloudService.h"
 #include "FavoritesService.h"
 #include "NativeWindow.h"
@@ -23,6 +24,7 @@
 #include "RenderedInk.h"
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlIncubationController>
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QProcess>
@@ -51,6 +53,22 @@
 using namespace EchoMusic;
 namespace EchoMusic
 {
+class PlaylistDetailContextTestAccess
+{
+public:
+    static void liked(PlaylistDetailContext &context)
+    {
+        context.m_detail = {{"global_id", "collection"}, {"title", "我喜欢的音乐"}};
+        context.m_network = true;
+        context.resolveSource();
+        context.m_network = false;
+        context.m_songs.setMetadataActive(false);
+    }
+    static bool hasTrackRequests(const PlaylistDetailContext &context)
+    {
+        return !context.m_requests.isEmpty();
+    }
+};
 class FavoriteSongIndexTestAccess
 {
 public:
@@ -693,6 +711,56 @@ class LibraryPagesTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void favoriteFastAcknowledgementSharesPendingIngestion()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.filePath("session"));
+        {
+            ApiClient api(DeviceIdentity::temporary());
+            QVERIFY(api.setAccount(100, "offline-domain-fixture"));
+            UserPlaylistModel library(api);
+            UserPlaylistModelTestAccess::seed(library, api, "我喜欢的音乐", 1, 0, 7);
+            auto *source = library.favoriteSongs();
+            source->enableSessionStorage(database);
+            QObject callbacks;
+            QSemaphore entered, release;
+            QVERIFY(database.submit(
+                &callbacks,
+                [&](QSqlDatabase &, const QString &) {
+                    entered.release();
+                    release.acquire();
+                    return true;
+                },
+                [](bool) {}));
+            const auto unblock = qScopeGuard([&] { release.release(); });
+            QTRY_VERIFY(entered.available() > 0);
+            const QJsonObject song{{"id", "1"}, {"hash", QString(32, 'a')}, {"title", "Song"}};
+            const auto identity = FavoriteSongIndex::identity(song);
+            source->beginPending(identity, song, true);
+            QCoreApplication::processEvents();
+            const auto jobs = database.pendingJobs();
+            QVERIFY(jobs >= 2);
+            source->add({QJsonObject{{"song", song}, {"file_id", 91}}}, {identity});
+            source->finishPending();
+            QCoreApplication::processEvents();
+            QCOMPARE(database.pendingJobs(), jobs);
+            release.release();
+            QVERIFY(source->committedContains(identity));
+            QCOMPARE(source->fileId(identity), quint64(91));
+            QTRY_VERIFY(source->cached());
+            QCOMPARE(source->fileId(identity), quint64(91));
+            SongCatalogModel model;
+            model.enableSessionStorage(database);
+            model.replaceCachedRows(source->cachedRows());
+            const auto tracks = readCatalogTracks(&model);
+            QCOMPARE(tracks.size(), 1);
+            QCOMPARE(tracks.first().title, QString("Song"));
+            api.shutdown();
+        }
+        QSignalSpy closed(&database, &SessionDatabase::closed);
+        database.shutdown();
+        QTRY_COMPARE(closed.size(), 1);
+    }
     void totalLossRefetchesFavoritePagesPreservingFilterSortAndSelection()
     {
         QTemporaryDir directory;
@@ -1692,19 +1760,29 @@ Window {
     {
         QTest::addColumn<bool>("initiallyLiked");
         QTest::addColumn<QString>("result");
-        for (bool liked : {false, true})
-            for (const auto &result : {QString("ok"), QString("failure"), QString("account")})
-                QTest::newRow(qPrintable((liked ? "remove-" : "add-") + result)) << liked << result;
-        QTest::newRow("resource-rejected") << false << QString("resource");
+        QTest::addColumn<bool>("sql");
+        for (bool sql : {false, true}) {
+            const QString prefix = sql ? "sql-" : "memory-";
+            for (bool liked : {false, true})
+                for (const auto &result : {QString("ok"), QString("failure"), QString("account")})
+                    QTest::newRow(qPrintable(prefix + (liked ? "remove-" : "add-") + result))
+                        << liked << result << sql;
+            QTest::newRow(qPrintable(prefix + "resource-rejected"))
+                << false << QString("resource") << sql;
+        }
     }
     void favoriteOptimisticRefreshAndRollback()
     {
         QFETCH(bool, initiallyLiked);
         QFETCH(QString, result);
+        QFETCH(bool, sql);
         QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
         SettingsStore prefs(dir.filePath("prefs.ini"));
         ApiClient api(DeviceIdentity::temporary());
-        QVERIFY(api.setNetworkTransport(1));
+        QTcpServer transport;
+        QVERIFY(transport.listen(QHostAddress::LocalHost));
+        QVERIFY(api.setNetworkTransport(transport.serverPort()));
         QVERIFY(api.setAccount(100, "offline-domain-fixture"));
         PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
         UserPlaylistModel library(api);
@@ -1713,14 +1791,19 @@ Window {
         PlaylistMutationService mutations(api);
         playback.attachLibrary(library, mutations);
         auto *actions = playback.libraryActions();
-        PlaybackLibraryActionsTestAccess::ready(*actions, api);
         PlaylistOrderModel order(api, mutations);
         SongMetadataService metadata(api);
+        if (sql)
+            metadata.enableSqlIndex(database);
         RouteController router;
         FavoritesService favorites(api, playback, library, order, metadata, router, false);
         favorites.attachPlaylistMutations(mutations);
         favorites.registerRoutes(router);
         QVERIFY(router.navigate("favorites"));
+        PlaylistDetailContext likedPage(api, playback, library, mutations, metadata, "collection",
+                                        false, nullptr);
+        PlaylistDetailContextTestAccess::liked(likedPage);
+        QVERIFY(!PlaylistDetailContextTestAccess::hasTrackRequests(likedPage));
         const QJsonObject row{
             {"song", QJsonObject{{"id", "1"}, {"title", "Song"}, {"hash", QString(32, 'a')}}},
             {"file_id", 91}};
@@ -1730,12 +1813,83 @@ Window {
         auto *index = library.favoriteSongs();
         FavoriteSongIndexTestAccess::page(*index, initiallyLiked ? QJsonArray{row} : QJsonArray{},
                                           initiallyLiked ? 1 : 0);
+        QTRY_VERIFY(index->complete());
+        std::unique_ptr<ThemeStore> theme;
+        std::unique_ptr<QQmlEngine> engine;
+        QScopedPointer<QObject> rendered;
+        if (sql && result == "ok") {
+            theme = std::make_unique<ThemeStore>(prefs);
+            theme->setMotionEnabled(false);
+            engine = std::make_unique<QQmlEngine>();
+            theme->attachToEngine(*engine);
+            QQmlComponent component(engine.get());
+            component.setData(R"(
+import QtQuick
+import EchoMusic.Music
+Window {
+    required property SongCatalogModel favorites
+    required property SongCatalogActions favoriteActions
+    required property SongCatalogModel liked
+    required property SongCatalogActions likedActions
+    visible: true; width: 1000; height: 500
+    SongCatalogView {
+        width: 500; height: 500
+        collection: favorites; actions: favoriteActions
+        headerComponent: Component { Item {} }
+    }
+    SongCatalogView {
+        x: 500; width: 500; height: 500
+        collection: liked; actions: likedActions
+        headerComponent: Component { Item {} }
+    }
+})",
+                              QUrl("qrc:/favorite-sync-window.qml"));
+            rendered.reset(component.createWithInitialProperties(
+                {{"favorites", QVariant::fromValue(favorites.songs())},
+                 {"favoriteActions", QVariant::fromValue(favorites.actions())},
+                 {"liked", QVariant::fromValue(likedPage.songs())},
+                 {"likedActions", QVariant::fromValue(likedPage.actions())}}));
+            QVERIFY2(rendered, qPrintable(component.errorString()));
+            QVERIFY(QTest::qWaitForWindowExposed(qobject_cast<QQuickWindow *>(rendered.data())));
+        }
+        const auto heartsMatch = [&](bool present) {
+            if (!rendered)
+                return true;
+            int count = 0;
+            bool matching = true;
+            std::function<void(QQuickItem *)> visit = [&](QQuickItem *item) {
+                if (item->objectName() == "songFavoriteAction") {
+                    auto *row = item->parentItem();
+                    while (row && !row->property("resourceId").isValid())
+                        row = row->parentItem();
+                    if (row && row->property("resourceId").toString() == "1") {
+                        matching &= item->property("glyph").toString() ==
+                                    (present ? "heart-filled" : "heart");
+                        ++count;
+                    }
+                }
+                for (auto *child : item->childItems())
+                    visit(child);
+            };
+            visit(qobject_cast<QQuickWindow *>(rendered.data())->contentItem());
+            if (!matching)
+                return false;
+            // Removed delegates may remain in the native reuse pool. Their
+            // hearts must still follow membership; model counts assert removal.
+            return !present || count == 2;
+        };
+        QTRY_VERIFY(heartsMatch(initiallyLiked));
         const auto track = PlaybackTrack::fromDomain(row["song"].toObject());
         QSignalSpy feedback(actions, &PlaybackLibraryActions::favoriteWritten);
         actions->toggleFavoriteTrack(track);
         QVERIFY(actions->busy());
         QCOMPARE(actions->favoriteTrack(track), !initiallyLiked);
-        QCOMPARE(favorites.songs()->totalCount(), initiallyLiked ? 0 : 1);
+        QTRY_COMPARE(favorites.songs()->totalCount(), initiallyLiked ? 0 : 1);
+        QTRY_COMPARE(likedPage.songs()->totalCount(), initiallyLiked ? 0 : 1);
+        QTRY_VERIFY(heartsMatch(!initiallyLiked));
+        if (sql)
+            QVERIFY(index->cached());
+        const auto optimisticRows = index->cachedRows();
         QVERIFY(feedback.isEmpty()); // Optimistic UI never reports a successful FM action.
         const auto write = PlaylistMutationServiceTestAccess::request(mutations);
         index->refresh();
@@ -1744,6 +1898,7 @@ Window {
         if (initiallyLiked)
             incoming.append(row);
         FavoriteSongIndexTestAccess::page(*index, incoming, incoming.size());
+        QTRY_VERIFY(index->complete());
         QCOMPARE(actions->favoriteTrack(track), !initiallyLiked);
         if (result == "account") {
             QVERIFY(api.setAccount(200, "other-offline-domain-fixture"));
@@ -1754,6 +1909,7 @@ Window {
                  {"page", QJsonObject{{"items", incoming}, {"total", incoming.size()}}}});
             QVERIFY(!actions->favoriteTrack(track));
             QCOMPARE(favorites.songs()->totalCount(), 0);
+            QCOMPARE(likedPage.songs()->totalCount(), 0);
             QVERIFY(feedback.isEmpty());
         } else {
             if (result == "failure")
@@ -1768,6 +1924,13 @@ Window {
             QCOMPARE(actions->favoriteTrack(track), liked);
             QVERIFY(!actions->busy());
             QCOMPARE(favorites.songs()->totalCount(), liked ? 2 : 1);
+            QCOMPARE(likedPage.songs()->totalCount(), liked ? 2 : 1);
+            QTRY_VERIFY(heartsMatch(liked));
+            if (sql && result == "ok" && !initiallyLiked) {
+                QVERIFY(index->cached());
+                QCOMPARE(index->cachedRows().first().reference.record,
+                         optimisticRows.first().reference.record);
+            }
             QVERIFY(index->contains(
                 {"2", QString(32, 'b'), 2})); // Unrelated new server state survives rollback.
             QCOMPARE(feedback.size(), result == "ok" ? 1 : 0);
@@ -1781,8 +1944,13 @@ Window {
                                                                    {"total", incoming.size()}}}})
                         .toJson());
                 QCOMPARE(actions->favoriteTrack(track), liked);
+                QTRY_VERIFY(index->complete());
+                QCOMPARE(favorites.songs()->totalCount(), liked ? 2 : 1);
+                QCOMPARE(likedPage.songs()->totalCount(), liked ? 2 : 1);
             }
         }
+        rendered.reset();
+        likedPage.shutdown();
         favorites.shutdown();
         metadata.shutdown();
         router.shutdown();
@@ -1790,6 +1958,9 @@ Window {
         playback.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
+        QSignalSpy databaseClosed(&database, &SessionDatabase::closed);
+        database.shutdown();
+        QTRY_COMPARE(databaseClosed.size(), 1);
     }
     void favoriteMissingRemovalIdentityResolvesOnce_data()
     {
@@ -3845,6 +4016,159 @@ ApplicationWindow {
         QSignalSpy drain(&playback, &PlaybackService::closed);
         playback.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
+        api.shutdown();
+    }
+    void pendingLibraryReadsKeepHeadersAndSharedSkeletonsVisible_data()
+    {
+        QTest::addColumn<QString>("route");
+        QTest::addColumn<QString>("tab");
+        for (const auto &tab : {"songs", "singers", "users", "albums", "videos"})
+            QTest::newRow(qPrintable(QString("favorites-") + tab))
+                << QString("favorites") << QString(tab);
+        QTest::newRow("cloud-songs") << QString("cloud") << QString("songs");
+        QTest::newRow("purchased-songs") << QString("purchased") << QString("songs");
+        QTest::newRow("purchased-albums") << QString("purchased") << QString("albums");
+    }
+    void pendingLibraryReadsKeepHeadersAndSharedSkeletonsVisible()
+    {
+        QFETCH(QString, route);
+        QFETCH(QString, tab);
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        prefs.setValue("ui/motionEnabled", false);
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "offline-loading-fixture"));
+        int reads = 0;
+        const auto interceptor =
+            api.addInterceptor(1, [&](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+                ++reads;
+                return std::function<void()>{};
+            });
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        UserPlaylistModel library(api);
+        UserPlaylistModelTestAccess::seed(library, api, "我喜欢的音乐", 1, 0, 7);
+        if (route != "favorites" || tab != "albums")
+            UserPlaylistModelTestAccess::ready(library);
+        PlaylistMutationService mutations(api);
+        PlaylistOrderModel order(api, mutations);
+        RouteController router;
+        SongMetadataService metadata(api);
+        FavoritesService favorites(api, playback, library, order, metadata, router, true);
+        CloudService cloud(api, playback, metadata, router, true);
+        PurchasedService purchased(api, playback, router, true);
+        favorites.registerRoutes(router);
+        cloud.registerRoutes(router);
+        purchased.registerRoutes(router);
+        ThemeStore theme(prefs);
+        ShellSettings shell(prefs);
+        QQmlEngine engine;
+        QQmlIncubationController incubation;
+        engine.setIncubationController(&incubation);
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window {
+ id: window
+ required property RouteController router
+ required property ShellSettings settings
+ visible: true; width: 1150; height: 800
+ Rectangle { anchors.fill: parent; color: Theme.main }
+ RouteHost { anchors.fill: parent; router: window.router; settings: window.settings }
+})",
+                          QUrl("qrc:/pending-library-loading.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"router", QVariant::fromValue(&router)}, {"settings", QVariant::fromValue(&shell)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        std::function<QQuickItem *(QQuickItem *, const QString &)> find =
+            [&](QQuickItem *item, const QString &name) -> QQuickItem * {
+            if (item->objectName() == name)
+                return item;
+            for (auto *child : item->childItems())
+                if (auto *match = find(child, name))
+                    return match;
+            return nullptr;
+        };
+        QVERIFY(router.navigate(route, {{"tab", tab}}));
+        QQuickItem *page = nullptr;
+        QQuickItem *construction = nullptr;
+        QTRY_VERIFY((construction = find(window->contentItem(), "routeLoadingSurface")));
+        QVERIFY(construction->isVisible());
+        QVERIFY(!find(window->contentItem(), route + "Page"));
+        QCOMPARE(construction->property("cards").toBool(), tab != "songs");
+        QCOMPARE(construction->property("artistCards").toBool(),
+                 tab == "singers" || tab == "users");
+        QCOMPARE(construction->property("videoCards").toBool(), tab == "videos");
+        Test::FrameSpy constructionPaint(window);
+        window->update();
+        QTRY_VERIFY_WITH_TIMEOUT(!constructionPaint.isEmpty(), 2000);
+        auto *cover = find(construction, "songDetailInitialCoverSkeleton");
+        QVERIFY(cover && cover->width() > 0 && cover->height() > 0);
+        const auto constructionFrame = window->grabWindow();
+        QVERIFY(!constructionFrame.isNull());
+        const auto artifactsBeforePage = qEnvironmentVariable("ECHO_LIBRARY_TAB_ARTIFACTS");
+        if (!artifactsBeforePage.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifactsBeforePage));
+            QVERIFY(constructionFrame.save(artifactsBeforePage + "/construct-" +
+                                           QTest::currentDataTag() + ".png"));
+        }
+        QPointer<QQuickItem> retiredConstruction = construction;
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return (page = find(window->contentItem(), route + "Page"));
+        })());
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return !retiredConstruction;
+        })());
+        const auto presented = [page] {
+            qreal opacity = 1.;
+            for (auto *item = page; item; item = item->parentItem())
+                opacity *= item->isVisible() ? item->opacity() : 0.;
+            return opacity > .99;
+        };
+        QTRY_VERIFY(presented());
+        QTRY_VERIFY(reads > 0);
+        QVERIFY(find(page, "songDetailHeader"));
+        if (tab == "songs") {
+            auto *body = find(page, "catalogLoadingSongs");
+            QVERIFY(body && body->isVisible());
+            QCOMPARE(body->property("count").toInt(), 8);
+        } else {
+            const auto name = route == "purchased" ? QString("purchasedAlbumsGrid")
+                              : tab == "singers"   ? QString("favoritesSingersGrid")
+                              : tab == "users"     ? QString("favoritesUsersGrid")
+                              : tab == "albums"    ? QString("favoritesAlbumsGrid")
+                                                   : QString("favoritesVideosGrid");
+            auto *body = find(page, name);
+            QVERIFY(body && body->isVisible());
+            QVERIFY(body->property("initialLoading").toBool());
+            QCOMPARE(body->property("count").toInt(), body->property("columns").toInt() * 2);
+        }
+        const auto frame = window->grabWindow();
+        QVERIFY(!frame.isNull());
+        const auto artifacts = qEnvironmentVariable("ECHO_LIBRARY_TAB_ARTIFACTS");
+        if (!artifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifacts));
+            QVERIFY(frame.save(artifacts + "/pending-" + QTest::currentDataTag() + ".png"));
+        }
+        QCOMPARE(warnings.count(), 0);
+        root.reset();
+        favorites.shutdown();
+        cloud.shutdown();
+        purchased.shutdown();
+        metadata.shutdown();
+        router.shutdown();
+        api.removeInterceptor(interceptor);
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
     void nativeLibraryTabRulesAndRows()

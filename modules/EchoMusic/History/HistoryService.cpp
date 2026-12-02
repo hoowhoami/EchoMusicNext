@@ -780,6 +780,8 @@ void HistoryService::registerRoutes(RouteController &router)
                          true,
                          true,
                          false,
-                         {{"service", QVariant::fromValue(this)}}});
+                         {{"service", QVariant::fromValue(this)}},
+                         false,
+                         QUrl("qrc:/qt/qml/EchoMusic/History/HistoryRouteLoading.qml")});
 }
 } // namespace EchoMusic

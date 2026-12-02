@@ -17,6 +17,9 @@ Item {
     Binding {
         target: root.pageContainer
         property: "dataRecovering"
+        // Several tabs can borrow one viewport; only its current visible body
+        // may hold data recovery. Hidden sources must not block another tab.
+        when: root.resourceActive && root.visible && root.pageContainer !== null && root.pageContainer.scrollView === root.listView
         value: root.collection.cacheRecovering || (root.collection.querying && root.recoveryPending)
     }
     property bool recoveryPending: false

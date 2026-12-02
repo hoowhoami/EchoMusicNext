@@ -9,7 +9,7 @@ QtObject {
     id: owner
     required property Item hostItem
     required property Component sourceComponent
-    property Item popupParent: hostItem ? hostItem.Overlay.overlay : null
+    property Item popupParent: hostItem?.Overlay?.overlay ?? null
     property bool requestedVisible: false
     // A minimize is not a dismissal. Owners that opt in keep the surface (and
     // its open intent) so it is still there when the window comes back; window
@@ -19,9 +19,9 @@ QtObject {
     property T.Popup item: null
     readonly property bool visible: item !== null && item.visible
     readonly property bool opened: item !== null && item.opened
-    readonly property var hostWindow: hostItem ? hostItem.Window.window : null
+    readonly property var hostWindow: hostItem?.Window?.window ?? null
     readonly property bool hostAlive: hostItem !== null && hostItem.visible && hostWindow !== null && hostWindow.visible && hostWindow.visibility !== Window.Minimized
-    readonly property bool available: hostAlive && hostItem.enabled
+    readonly property bool available: hostAlive && hostItem !== null && hostItem.enabled
     property int revision: 0
 
     function create(properties: var): T.Popup {
@@ -54,9 +54,10 @@ QtObject {
             menu.popup(anchor, x, y);
     }
     function close(): void {
-        if (item) {
-            item.close();
-            if (!item.visible)
+        const surface = item;
+        if (surface) {
+            surface.close();
+            if (owner && owner.item === surface && !surface.visible)
                 releaseAfterClose();
         }
     }
@@ -87,8 +88,11 @@ QtObject {
     }
     Component.onCompleted: if (requestedVisible)
         open()
-    Component.onDestruction: if (item)
-        item.close()
+    Component.onDestruction: {
+        const surface = item;
+        if (surface)
+            surface.close();
+    }
     property Connections surfaceEvents: Connections {
         target: owner.item
         function onClosed(): void {

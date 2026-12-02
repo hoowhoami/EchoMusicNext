@@ -15,6 +15,7 @@ qt_add_qml_module(
     FavoritesService.cpp
     QML_FILES
     FavoritesPage.qml
+    FavoritesRouteLoading.qml
     FavoriteUserCard.qml
     FavoriteUserGrid.qml
 )

@@ -13,6 +13,7 @@ qt_add_qml_module(
     PurchasedService.cpp
     QML_FILES
     PurchasedPage.qml
+    PurchasedRouteLoading.qml
 )
 target_link_libraries(
     echo_purchased

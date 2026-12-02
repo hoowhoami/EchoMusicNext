@@ -39,7 +39,7 @@ public:
     void enrichIdentity(const Identity &);
     void beginPending(const Identity &, const QJsonObject &song, bool liked);
     void finishPending();
-    void add(const QJsonArray &entries, const QList<Identity> &identities = {});
+    void add(QJsonArray entries, const QList<Identity> &identities = {});
     void acceptReadback(const QJsonObject &, quint64 session);
     const QJsonArray &rows() const
     {
@@ -107,6 +107,7 @@ private:
     void pruneRecords();
     void fail(const QString &);
     void publish();
+    void applyAdds(const QJsonArray &, const QList<Identity> &, quint64 sequence = 0);
     void removeFiles(quint64 listId, const QList<quint64> &, quint64 session);
     QJsonArray applyChanges(QJsonArray rows) const;
     QStringList rowKeys(const QJsonObject &) const;

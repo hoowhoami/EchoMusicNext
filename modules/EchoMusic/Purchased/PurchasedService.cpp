@@ -420,6 +420,8 @@ void PurchasedService::registerRoutes(RouteController &router)
                          true,
                          true,
                          false,
-                         {{"service", QVariant::fromValue(this)}}});
+                         {{"service", QVariant::fromValue(this)}},
+                         false,
+                         QUrl("qrc:/qt/qml/EchoMusic/Purchased/PurchasedRouteLoading.qml")});
 }
 } // namespace EchoMusic

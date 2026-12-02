@@ -201,6 +201,9 @@ void PlaylistDetailService::registerRoutes(RouteController &router)
                          true,
                          true,
                          false,
-                         {{"service", QVariant::fromValue(this)}}});
+                         {{"service", QVariant::fromValue(this)}},
+                         false,
+                         QUrl("qrc:/qt/qml/EchoMusic/Music/SongDetailSkeleton.qml"),
+                         {}});
 }
 } // namespace EchoMusic

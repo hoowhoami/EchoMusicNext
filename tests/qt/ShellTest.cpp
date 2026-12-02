@@ -21,6 +21,7 @@
 #include <QScopeGuard>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlIncubationController>
 #include <QQuickItem>
 #include <QQuickStyle>
 #include <QSignalSpy>
@@ -1563,6 +1564,132 @@ QtObject {
         routes.shutdown();
         drain();
         api.shutdown();
+    }
+    void routeConstructionSurfaceRetiresWithItsPage()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        ShellSettings shell(prefs);
+        RouteController routes;
+        auto first = definition("first");
+        QFile loadingQml(dir.filePath("Loading.qml"));
+        QVERIFY(loadingQml.open(QIODevice::WriteOnly));
+        loadingQml.write("import QtQuick\nimport EchoMusic.Controls\n"
+                         "EchoSkeleton { required property var routeQuery; animate: false }");
+        loadingQml.close();
+        first.loadingComponent = QUrl::fromLocalFile(loadingQml.fileName());
+        auto second = first;
+        second.name = "second";
+        second.path = "/second/:id";
+        QVERIFY(routes.registerPage(first));
+        QVERIFY(routes.registerPage(second));
+        QQmlEngine engine;
+        QQmlIncubationController incubation;
+        engine.setIncubationController(&incubation);
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine, QUrl("qrc:/qt/qml/EchoMusic/ShellTests/ShellHarness.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"router", QVariant::fromValue(&routes)}, {"settings", QVariant::fromValue(&shell)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *item = qobject_cast<QQuickItem *>(root.data());
+        QVERIFY(item);
+        QVERIFY(routes.navigate("first", {}, "one"));
+        QPointer<QQuickItem> loading;
+        QTRY_VERIFY((loading = findVisual(item, "routeLoadingSurface")));
+        QVERIFY(loading->isVisible());
+        QVERIFY(!probe(root.data(), routes.current()));
+        // Leaving during incubation destroys the old decorative surface and
+        // cancels its unfinished visual tree, rather than retaining a cache.
+        QVERIFY(routes.navigate("second", {}, "two"));
+        QTRY_VERIFY(!loading);
+        QTRY_VERIFY((loading = findVisual(item, "routeLoadingSurface")));
+        QVERIFY(loading->isVisible());
+        QVERIFY(!probe(root.data(), routes.current()));
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return probe(root.data(), routes.current());
+        })());
+        QTRY_VERIFY(!loading);
+        QPointer<QObject> retired = probe(root.data(), routes.current());
+        // A normal cached return restores the original route state. No
+        // construction surface remains after the new view is presented.
+        routes.back();
+        QTRY_VERIFY(!retired);
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return probe(root.data(), routes.current());
+        })());
+        QTRY_VERIFY(!findVisual(item, "routeLoadingSurface"));
+        QCOMPARE(warnings.count(), 0);
+        root.reset();
+        routes.shutdown();
+    }
+    void initialLoadingPresentationDoesNotWaitForData_data()
+    {
+        QTest::addColumn<bool>("cached");
+        QTest::newRow("fresh") << false;
+        QTest::newRow("cached-position") << true;
+    }
+    void initialLoadingPresentationDoesNotWaitForData()
+    {
+        QFETCH(bool, cached);
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        EchoPageStateStore state;
+        if (cached)
+            QVERIFY(state.save("scroll:page-scroll", {{"group", 413.}, {"independent", 413.}}));
+        EchoPagePresentation presentation;
+        presentation.begin(true);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+Window {
+ id: window
+ required property var stateStore
+ required property EchoPagePresentation readiness
+ visible: true; width: 600; height: 400
+ Item {
+  anchors.fill: parent
+  EchoPageState.scope: window.stateStore
+  EchoPageState.presentation: window.readiness
+  EchoPageScrollContainer {
+   objectName: "loadingViewport"
+   publicScrollKey: "page-scroll"
+   anchors.fill: parent
+   dataRecovering: true
+   scrollView: body
+   Flickable {
+    id: body; objectName: "loadingBody"
+    anchors.fill: parent; contentWidth: width; contentHeight: 2000
+   }
+  }
+ }
+})",
+                          QUrl("qrc:/initial-loading-presentation.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"stateStore", QVariant::fromValue(&state)},
+             {"readiness", QVariant::fromValue(&presentation)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *viewport = root->findChild<QQuickItem *>("loadingViewport");
+        auto *body = root->findChild<QQuickItem *>("loadingBody");
+        QVERIFY(viewport && body);
+        presentation.finishLoading();
+        if (cached) {
+            QVERIFY(!presentation.ready());
+            QCOMPARE(body->property("contentY").toDouble(), 0.);
+        } else
+            QTRY_VERIFY_WITH_TIMEOUT(presentation.ready(), 500);
+        QVERIFY(viewport->property("dataRecovering").toBool());
+        viewport->setProperty("dataRecovering", false);
+        QTRY_VERIFY(presentation.ready());
+        QTRY_COMPARE(body->property("contentY").toDouble(), cached ? 413. : 0.);
     }
     void restoredRouteWaitsForLayoutBeforeEntry()
     {

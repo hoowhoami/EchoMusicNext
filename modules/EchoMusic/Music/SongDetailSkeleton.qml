@@ -10,13 +10,19 @@ import EchoMusic.Theme
 Item {
     id: skeleton
     objectName: "songDetailSkeleton"
+    property var routeQuery: ({})
     property string typeLabel: ""
+    property string heading: ""
+    property bool showCover: true
+    property bool cards: false
+    property bool artistCards: false
+    property bool videoCards: false
     property bool coverRound: false
     property real expandedHeight: 176
     property real coverSize: expandedHeight - 26
     property bool resourceActive: true
     readonly property real inset: Theme.pageHorizontalInset
-    readonly property real infoWidth: Math.max(0, body.width - inset * 2 - (width < 768 ? 0 : coverSize + 20))
+    readonly property real infoWidth: Math.max(0, body.width - inset * 2 - (!showCover || width < 768 ? 0 : coverSize + 20))
     SongListGeometry {
         id: skeletonGeometry
     }
@@ -46,10 +52,11 @@ Item {
                     Layout.fillWidth: true
                     Layout.topMargin: 10
                     Layout.minimumHeight: skeleton.expandedHeight - 56
-                    columns: skeleton.width < 768 ? 1 : 2
+                    columns: !skeleton.showCover || skeleton.width < 768 ? 1 : 2
                     columnSpacing: 20
                     rowSpacing: 16
                     Item {
+                        visible: skeleton.showCover
                         Layout.preferredWidth: skeleton.coverSize
                         Layout.preferredHeight: skeleton.coverSize
                         Layout.alignment: Qt.AlignLeft | Qt.AlignTop
@@ -83,7 +90,17 @@ Item {
                             Layout.fillWidth: true
                             Layout.fillHeight: false
                             spacing: 12
+                            Label {
+                                visible: skeleton.heading.length > 0
+                                text: skeleton.heading
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                elide: Text.ElideRight
+                                color: Theme.text
+                                font: Theme.font(24, Theme.boldWeight)
+                            }
                             EchoSkeleton {
+                                visible: skeleton.heading.length === 0
                                 variant: EchoSkeleton.Text
                                 Layout.preferredWidth: Math.min(420, skeleton.infoWidth * .72)
                                 Layout.preferredHeight: 28
@@ -202,13 +219,25 @@ Item {
                     Layout.preferredHeight: 1
                     color: Theme.subtleBorder
                 }
+                ContentGrid {
+                    visible: skeleton.cards
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: (cardHeight + 20) * 2
+                    Layout.topMargin: 16
+                    loading: skeleton.cards
+                    artist: skeleton.artistCards
+                    video: skeleton.videoCards
+                    pageActive: skeleton.resourceActive
+                    interactive: false
+                }
                 ColumnLayout {
+                    visible: !skeleton.cards
                     Layout.fillWidth: true
                     Layout.topMargin: 4
                     Layout.bottomMargin: 16
                     spacing: 0
                     Repeater {
-                        model: 8
+                        model: skeleton.cards ? 0 : 8
                         SongSkeletonRow {
                             Layout.fillWidth: true
                             Layout.preferredHeight: 60

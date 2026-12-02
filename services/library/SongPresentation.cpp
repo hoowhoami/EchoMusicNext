@@ -32,7 +32,8 @@ QJsonObject value(const QJsonObject &song)
         {"badges", QJsonArray::fromVariantList(songPrivilegeTags(track))},
         {"quality", songQualityLabel(track)},
         {"quality_tags", QJsonArray::fromVariantList(songQualityTags(track))},
-        {"playable", track.catalogPrivilege != 40 && !songCopyrightRestricted(track)},
+        // Copyright labels do not decide whether authorization can be attempted.
+        {"playable", track.catalogPrivilege != 40},
         {"track_playable", track.playable()},
         {"original", track.catalogMetadata.value("originality_code").toInt() > 0},
         {"extra", song.value("metadata").toObject().value("listen_count").isDouble()
@@ -61,7 +62,7 @@ SongDatasetStore::CachedRow reference(const QJsonObject &song,
     SongDatasetStore::Identity identity{
         track.id,         track.hash,
         track.localPath,  SongMetadataService::completionId(song),
-        track.songId,     track.catalogPrivilege != 40 && !songCopyrightRestricted(track),
+        track.songId,     track.catalogPrivilege != 40,
         track.playable(), SongMetadataService::needsCompletion(song)};
     return {std::move(generation), std::move(reference), std::move(identity)};
 }

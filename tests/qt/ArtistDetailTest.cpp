@@ -596,10 +596,13 @@ Window {
         QVERIFY(!introOwner->property("item").value<QObject *>());
         ArtistDetailContextTestAccess::pending(*context, 4001, 0);
         emit context->changed();
-        QTRY_VERIFY(artistVisual(window->contentItem(), "songDetailSkeleton"));
-        auto *initialCover = artistVisual(window->contentItem(), "songDetailInitialCoverSkeleton");
-        auto *headerCover = artistVisual(window->contentItem(), "songDetailCoverSkeleton");
-        auto *initialPage = artistVisual(window->contentItem(), "songDetailSkeleton");
+        QTRY_VERIFY(artistVisual(pageItem, "songDetailSkeleton"));
+        // The route's short-lived construction surface uses the same shared
+        // skin. Probe this page's own sustained loading state, never a sibling
+        // whose owner is entitled to destroy it during the entry transition.
+        auto *initialCover = artistVisual(pageItem, "songDetailInitialCoverSkeleton");
+        auto *headerCover = artistVisual(pageItem, "songDetailCoverSkeleton");
+        auto *initialPage = artistVisual(pageItem, "songDetailSkeleton");
         auto *detailViewport = artistVisual(window->contentItem(), "artistDetailViewport");
         QVERIFY(initialCover && headerCover && initialPage && detailViewport);
         QCOMPARE(initialCover->size(), QSizeF(150, 150));

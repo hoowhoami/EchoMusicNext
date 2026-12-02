@@ -416,7 +416,7 @@ SongCatalogModel::Entry SongCatalogModel::songEntry(const QJsonObject &song)
     entry.view->badges = songPrivilegeTags(track);
     entry.view->quality = songQualityLabel(track);
     entry.view->qualityTags = songQualityTags(track);
-    entry.playable = track.catalogPrivilege != 40 && !songCopyrightRestricted(track);
+    entry.playable = track.catalogPrivilege != 40;
     return entry;
 }
 void SongCatalogModel::applyEntryPresentation(Entry &entry, const QJsonObject &song)

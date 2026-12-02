@@ -637,8 +637,15 @@ private slots:
             model.results(), QAbstractItemModelTester::FailureReportingMode::QtTest);
         auto id = SearchModelTestAccess::prepare(model, api, 1);
         SearchModelTestAccess::succeed(model, id, songs(1, 30, 60));
+        const auto firstId = model.results()->index(0, 0).data(SearchModel::ResourceId).toString();
+        const auto lastId = model.results()->index(29, 0).data(SearchModel::ResourceId).toString();
+        QCOMPARE(model.results()->indexOf(lastId), 29);
+        QCOMPARE(model.results()->indexOf(QString{}), -1);
+        QCOMPARE(model.results()->indexOf(QStringLiteral("missing")), -1);
         model.results()->setQuery(QStringLiteral("歌曲 29"));
         QCOMPARE(model.results()->rowCount(), 1);
+        QCOMPARE(model.results()->indexOf(lastId), 0);
+        QCOMPARE(model.results()->indexOf(firstId), -1);
         model.results()->toggleSort(SearchResultModel::Title);
         SearchModelTestAccess::pending(model, api, SearchModel::Kind::Album);
         model.setKind(SearchModel::Kind::Album);
@@ -652,6 +659,11 @@ private slots:
         QCOMPARE(model.results()->sortDirection(), SearchResultModel::Ascending);
         model.results()->toggleSort(SearchResultModel::Title);
         QCOMPARE(model.results()->sortDirection(), SearchResultModel::Descending);
+        QCOMPARE(model.results()->indexOf(lastId), 0);
+        model.results()->setQuery({});
+        QCOMPARE(model.results()->indexOf(
+                     model.results()->index(0, 0).data(SearchModel::ResourceId).toString()),
+                 0);
         model.results()->toggleSort(SearchResultModel::Title);
         QCOMPARE(model.results()->sortField(), SearchResultModel::Unsorted);
         model.showDiscovery();

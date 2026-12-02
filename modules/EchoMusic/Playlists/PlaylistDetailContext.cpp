@@ -1,5 +1,6 @@
 #include <QQmlEngine>
 #include "PlaylistDetailContext.h"
+#include "FavoriteSongIndex.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QUrl>
@@ -44,7 +45,9 @@ PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &pl
       m_network(networkEnabled)
 {
     m_songs.attachMetadata(&metadata);
+    m_library.favoriteSongs()->attachMutations(mutations);
     if (auto *database = metadata.sessionDatabase()) {
+        m_library.favoriteSongs()->enableSessionStorage(*database);
         m_sourceCache = std::make_unique<SongSourceCache>(*database, this);
         m_songs.enableSessionStorage(*database);
         connect(&m_songs, &SongCatalogModel::storageFailed, this, [this](const QString &error) {
@@ -194,11 +197,22 @@ PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &pl
     });
     connect(&mutations, &PlaylistMutationService::trackPageReconciled, this,
             &PlaylistDetailContext::applyTrackReadback);
+    connect(m_library.favoriteSongs(), &FavoriteSongIndex::snapshotChanged, this,
+            &PlaylistDetailContext::syncFavoriteSongs);
+    connect(m_library.favoriteSongs(), &FavoriteSongIndex::changed, this, [this] {
+        if (usesFavoriteSongs()) {
+            m_complete = m_library.favoriteSongs()->complete();
+            m_error = m_library.favoriteSongs()->errorMessage();
+            emit changed();
+        }
+    });
     connect(&mutations, &PlaylistMutationService::trackFilesRemoved, this,
             &PlaylistDetailContext::removeAcknowledgedFiles);
     connect(&mutations, &PlaylistMutationService::tracksReconciled, this,
             [this](quint64 list, quint64 revision, qint64 count, quint64 session) {
                 if (session == m_api.sessionRevision() && list == m_snapshotCloudId) {
+                    if (usesFavoriteSongs())
+                        return;
                     m_publication.confirmRemovalVersion(revision);
                     if (count >= 0) {
                         m_total = quint64(count);
@@ -280,6 +294,11 @@ void PlaylistDetailContext::activate()
         reload();
         return;
     }
+    if (usesFavoriteSongs()) {
+        m_library.favoriteSongs()->ensureLoaded();
+        syncFavoriteSongs();
+        return;
+    }
     if (!m_pendingTrackReadback.isEmpty()) {
         const auto snapshot = std::exchange(m_pendingTrackReadback, {});
         applyTrackReadback(snapshot, m_api.sessionRevision());
@@ -318,6 +337,7 @@ void PlaylistDetailContext::reload()
         m_snapshotCloudId = 0;
     }
     clearStoredRows();
+    m_refreshFavoriteSongs = true;
     m_refreshSongs = {};
     m_pendingTrackReadback = {};
     m_reconcilingTracks = keep;
@@ -350,6 +370,10 @@ void PlaylistDetailContext::reload()
 }
 void PlaylistDetailContext::applyTrackReadback(const QJsonObject &snapshot, quint64 session)
 {
+    // The account index owns the liked playlist's journal, paging and readback.
+    // Reading the same ACK independently here would bypass pending/committed likes.
+    if (usesFavoriteSongs())
+        return;
     const auto revision = snapshot["revision"].isDouble()
                               ? std::optional<quint64>(quint64(snapshot["revision"].toInteger()))
                               : std::nullopt;
@@ -454,7 +478,98 @@ void PlaylistDetailContext::resolveSource()
     if (m_cloud)
         m_snapshotCloudId = m_cloud->value;
     m_actions.setQueueContext(detail().value("title").toString(), "queue:playlist:" + global);
+    if (usesFavoriteSongs()) {
+        auto *favorites = m_library.favoriteSongs();
+        favorites->ensureLoaded(std::exchange(m_refreshFavoriteSongs, false));
+        syncFavoriteSongs();
+        emit changed();
+        return;
+    }
     requestPage(m_nextPage);
+    emit changed();
+}
+bool PlaylistDetailContext::usesFavoriteSongs() const
+{
+    const auto liked = m_library.cloudIdAt(m_library.likedRow());
+    return !m_closed && m_cloud && liked && m_cloud->value == liked->value;
+}
+bool PlaylistDetailContext::loading() const
+{
+    return !m_requests.isEmpty() || m_resolving || m_storingPage ||
+           (usesFavoriteSongs() && m_library.favoriteSongs()->loading());
+}
+void PlaylistDetailContext::syncFavoriteSongs()
+{
+    auto *favorites = m_library.favoriteSongs();
+    if (!usesFavoriteSongs() || !active() || favorites->listId() != m_cloud->value)
+        return;
+    m_error = favorites->errorMessage();
+    m_complete = favorites->complete();
+    m_revision = favorites->revision();
+    m_revisionsKnown = favorites->coverConsistent() && m_revision.has_value();
+    m_received = favorites->received();
+    // Reuse the account's immutable records. No independent page requests or
+    // payload copies may override its optimistic projection and ACK journal.
+    if (m_sourceCache && !favorites->cached()) {
+        emit changed();
+        return;
+    }
+    m_cloudEntries.clear();
+    m_cloudEntryRows.clear();
+    m_cloudEntryIds.clear();
+    m_fileRows.clear();
+    m_sourceRows.clear();
+    m_sparseIds.clear();
+    m_cachedRows.clear();
+    m_recordFiles.clear();
+    m_filteredInvalidCount = 0;
+    const auto cached =
+        m_sourceCache ? favorites->cachedRows() : QList<SongDatasetStore::CachedRow>{};
+    QJsonArray songs;
+    for (qsizetype i = 0; i < favorites->rows().size(); ++i) {
+        const auto entry = favorites->rows()[i].toObject();
+        auto song = entry.value("song").toObject();
+        if (song.value("hash").toString().trimmed().isEmpty()) {
+            ++m_filteredInvalidCount;
+            continue;
+        }
+        const auto id = m_sourceCache ? cached[i].reference.id : song.value("id").toString();
+        m_cloudEntryRows.insert(id, m_cloudEntries.size());
+        m_cloudEntryIds.insert(id);
+        m_cloudEntries.append(entry);
+        const auto file = quint64(qMax<qint64>(0, entry.value("file_id").toInteger()));
+        if (file)
+            m_fileRows.insert(file, id);
+        if (m_sourceCache) {
+            m_cachedRows.append(cached[i]);
+            m_sourceRows.insert(id, cached[i]);
+            m_recordFiles.insert(cached[i].reference.record, file);
+            if (cached[i].identity.incomplete)
+                m_sparseIds.insert(id);
+        } else {
+            song.insert("metadata", entry.value("metadata"));
+            songs.append(song);
+        }
+    }
+    m_total = quint64(favorites->rows().size());
+    m_hintAttempted.intersect(m_sparseIds);
+    m_detail.insert("song_count", qint64(m_total));
+    m_reconcilingTracks = false;
+    const QPointer<PlaylistDetailContext> guard(this);
+    if (m_sourceCache)
+        m_songs.replaceCachedRows(m_cachedRows, true);
+    else
+        m_songs.replaceSongs(songs, true);
+    if (!guard)
+        return;
+    if (m_complete)
+        publishCover();
+    if (m_sourceCache) {
+        if (m_network && !m_sparseIds.isEmpty() && !m_playback.cloudSources()->complete())
+            m_playback.cloudSources()->ensure();
+        enrichStoredEntries();
+    } else
+        completePage(songs);
     emit changed();
 }
 void PlaylistDetailContext::requestPage(quint32 page)
@@ -850,6 +965,8 @@ void PlaylistDetailContext::acceptMembershipRows()
 void PlaylistDetailContext::removeAcknowledgedFiles(quint64 list, const QList<quint64> &files,
                                                     quint64 session)
 {
+    if (usesFavoriteSongs())
+        return;
     if (m_closed || session != m_api.sessionRevision() || !list || list != m_snapshotCloudId)
         return;
     QStringList ids;

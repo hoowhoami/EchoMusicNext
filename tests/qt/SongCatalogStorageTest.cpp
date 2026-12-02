@@ -111,6 +111,81 @@ class SongCatalogStorageTest : public QObject
         QTRY_COMPARE(closed.size(), 1);
     }
 private slots:
+    void copyrightPlaylistFileSurvivesCatalogStorage_data()
+    {
+        QTest::addColumn<int>("payment");
+        QTest::addColumn<int>("failure");
+        QTest::addColumn<int>("privilege");
+        QTest::addColumn<bool>("playable");
+        QTest::newRow("free-cloud-file") << 0 << 0 << 5 << true;
+        QTest::newRow("unknown-payment") << -1 << 0 << 5 << true;
+        QTest::newRow("unknown-failure") << 0 << -1 << 5 << true;
+        QTest::newRow("paid-file") << 3 << 0 << 5 << true;
+        QTest::newRow("rejected-file") << 0 << 1 << 5 << true;
+        QTest::newRow("no-source") << 0 << 0 << 40 << false;
+    }
+    void copyrightPlaylistFileSurvivesCatalogStorage()
+    {
+        QFETCH(int, payment);
+        QFETCH(int, failure);
+        QFETCH(int, privilege);
+        QFETCH(bool, playable);
+        // Current-account playlist response for 王宇《借山间二两风》:
+        // media_privilege=5, media_old_cpy=0, media_pay_type=0,
+        // media_fail_process=0, and no per-file price or resource_privileges.
+        auto row = song(993289560);
+        row["hash"] = "807E7325BFBA472C811CB977BFB6DCA1";
+        row["title"] = QStringLiteral("借山间二两风");
+        row["privilege"] = privilege;
+        const QJsonObject metadata{
+            {"source_file_name", QStringLiteral("王宇 - 借山间二两风.mp3")},
+            {"old_copyright_code", 0},
+            {"payment_type", payment < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(payment)},
+            {"failure_code", failure < 0 ? QJsonValue(QJsonValue::Null) : QJsonValue(failure)}};
+        row["metadata"] = metadata;
+        SongCatalogModel direct;
+        direct.replaceSongs({row});
+        QCOMPARE(direct.catalogPlayable("993289560"), playable);
+        QCOMPARE(direct.index(0).data(SongCatalogModel::PrivilegeTags).toList().isEmpty(), false);
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        {
+            SongSourceCache source(database);
+            SongCatalogModel model;
+            model.enableSessionStorage(database);
+            QObject consumer;
+            model.setPresentationWindow(&consumer, 0, 0);
+            std::optional<QList<SongDatasetStore::CachedRow>> records;
+            QString error;
+            source.cache({row}, &consumer, [&](auto rows, auto failure) {
+                records = std::move(rows);
+                error = failure;
+            });
+            QTRY_VERIFY(records.has_value());
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            model.replaceCachedRows(*records);
+            QTRY_VERIFY(model.index(0).data(SongCatalogModel::PresentationReady).toBool());
+            QCOMPARE(model.catalogPlayable("993289560"), playable);
+            QCOMPARE(model.index(0).data(SongCatalogModel::CatalogPlayable).toBool(), playable);
+            QCOMPARE(model.index(0).data(SongCatalogModel::PrivilegeTags).toList().isEmpty(),
+                     false);
+            PlaybackTracks tracks;
+            bool delivered = false;
+            model.requestTracks(false, &consumer, [&](auto values) {
+                tracks = std::move(values);
+                delivered = true;
+            });
+            QTRY_VERIFY(delivered);
+            QCOMPARE(tracks.size(), playable ? 1 : 0);
+            if (playable) {
+                QCOMPARE(tracks.first().hash, row.value("hash").toString());
+                QCOMPARE(tracks.first().catalogPrivilege, 5U);
+                QCOMPARE(tracks.first().catalogMetadata.value("old_copyright_code").toInt(), 0);
+                QVERIFY(!tracks.first().catalogMetadata.contains("resource_privileges"));
+            }
+        }
+        close(database);
+    }
     void aCommittedVisibleRowIsOwnedByTheWindowNotTheReadQueue()
     {
         QTemporaryDir directory;

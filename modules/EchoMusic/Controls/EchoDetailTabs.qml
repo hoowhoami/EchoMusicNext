@@ -44,6 +44,7 @@ Item {
     // Numeric counts include zero. An empty string hides the badge.
     property list<var> counts: []
     property list<string> objectNames: []
+    property real spacing: 32
     property int currentIndex: 0
     property string accessibleName: qsTr("详情选项卡")
     // Detail pages share the same label typography, including single-song tabs.
@@ -103,7 +104,7 @@ Item {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: implicitWidth
-        spacing: 32
+        spacing: root.spacing
         Repeater {
             id: tabs
             model: root.shownLabels

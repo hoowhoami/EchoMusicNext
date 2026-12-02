@@ -8,6 +8,7 @@ import EchoMusic.Music
 Item {
     id: skeleton
     property bool songs: true
+    property bool showToolbar: true
     property bool video: false
     property bool pageActive: true
     property bool lyricColumn: false
@@ -21,21 +22,14 @@ Item {
         visible: skeleton.songs
         spacing: 0
         RowLayout {
+            visible: skeleton.showToolbar
             Layout.fillHeight: false
             Layout.fillWidth: true
-            Layout.preferredHeight: 36
-            Layout.bottomMargin: 8
-            spacing: 10
-            EchoSkeleton {
-                variant: EchoSkeleton.Circle
-                Layout.preferredWidth: 32
-                Layout.preferredHeight: 32
-                animate: skeleton.pageActive
-            }
+            Layout.preferredHeight: 56
             EchoSkeleton {
                 variant: EchoSkeleton.Text
-                Layout.preferredWidth: 92
-                Layout.preferredHeight: 15
+                Layout.preferredWidth: 96
+                Layout.preferredHeight: 36
                 animate: skeleton.pageActive
             }
             Item {
@@ -43,38 +37,14 @@ Item {
             }
             EchoSkeleton {
                 variant: EchoSkeleton.Text
-                Layout.preferredWidth: 88
-                Layout.preferredHeight: 36
-                animate: skeleton.pageActive
-            }
-            EchoSkeleton {
-                variant: EchoSkeleton.Text
-                Layout.preferredWidth: 76
+                Layout.preferredWidth: 180
                 Layout.preferredHeight: 36
                 animate: skeleton.pageActive
             }
         }
-        RowLayout {
-            Layout.fillHeight: false
-            spacing: 12
+        Item {
             Layout.fillWidth: true
-            // 36px field + 8px top/bottom padding; border follows below.
-            Layout.preferredHeight: 52
-            EchoSkeleton {
-                variant: EchoSkeleton.Text
-                Layout.preferredWidth: 96
-                Layout.preferredHeight: 13
-                animate: skeleton.pageActive
-            }
-            Item {
-                Layout.fillWidth: true
-            }
-            EchoSkeleton {
-                variant: EchoSkeleton.Text
-                Layout.preferredWidth: 164
-                Layout.preferredHeight: 36
-                animate: skeleton.pageActive
-            }
+            Layout.preferredHeight: 44
         }
         Rectangle {
             Layout.fillWidth: true

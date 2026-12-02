@@ -575,6 +575,7 @@ set_tests_properties(shell-actions PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offsc
 echo_copy_rust_runtime(echo-shell-test)
 
 qt_add_executable(echo-library-pages-test LibraryPagesTest.cpp)
+target_link_libraries(echo-library-pages-test PRIVATE echo_playlists)
 target_link_libraries(
     echo-library-pages-test
     PRIVATE echo_theme

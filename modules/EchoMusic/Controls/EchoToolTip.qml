@@ -32,7 +32,8 @@ QtObject {
     }
     onDelayChanged: delayElapsed = false
     // Stop the creation chain before window/overlay teardown changes bindings.
-    Component.onDestruction: requests.active = false
+    Component.onDestruction: if (requests)
+        requests.active = false
     property Instantiator requests: Instantiator {
         model: 1
         active: tip.requestedVisible && tip.parent !== null && tip.parent.visible && tip.parent.enabled && (tip.description.length > 0 || tip.text.length > 0)

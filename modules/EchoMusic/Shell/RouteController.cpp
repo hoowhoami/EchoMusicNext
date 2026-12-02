@@ -332,6 +332,8 @@ void RouteController::present(const Location &location)
         next->m_canonical = branch;
         next->m_resource = location.resource;
         next->m_component = m_definitions.value(location.name).component;
+        next->m_loadingComponent = m_definitions.value(location.name).loadingComponent;
+        next->m_loadingProperties = m_definitions.value(location.name).loadingProperties;
         next->m_pluginOwned = m_definitions.value(location.name).pluginOwned;
         next->m_initialProperties = m_definitions.value(location.name).initialProperties;
         next->m_instance = QString::number(++m_instance);

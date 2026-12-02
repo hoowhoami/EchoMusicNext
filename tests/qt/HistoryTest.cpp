@@ -15,6 +15,7 @@
 #include <QJsonDocument>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlIncubationController>
 #include <QQuickItem>
 #include <QQuickItemGrabResult>
 #include <QQuickWindow>
@@ -66,6 +67,11 @@ public:
 class SongCatalogStorageTestAccess
 {
 public:
+    static void recovering(SongCatalogModel &model, bool value)
+    {
+        model.m_cacheRecovering = value;
+        emit model.cacheRecoveryChanged();
+    }
     static int residentViews(const SongCatalogModel &model)
     {
         QSet<int> sources;
@@ -1878,6 +1884,204 @@ Window {
         }
         QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
         root.reset();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+    void slowHistoryShowsHeaderAndSkeletonBeforeData_data()
+    {
+        QTest::addColumn<QString>("tab");
+        QTest::addColumn<QString>("period");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<bool>("zoomed");
+        QTest::addColumn<bool>("animate");
+        for (const auto &tab : {QString("songs"), QString("week"), QString("all")})
+            for (bool dark : {false, true})
+                for (bool zoomed : {false, true})
+                    QTest::newRow(
+                        qPrintable(tab + (dark ? "-dark" : "-light") + (zoomed ? "-125" : "-100")))
+                        << (tab == "songs" ? QString("songs") : QString("rank"))
+                        << (tab == "all" ? QString("all") : QString("week")) << dark << zoomed
+                        << false;
+        QTest::newRow("songs-entry-motion")
+            << QString("songs") << QString("week") << false << false << true;
+        QTest::newRow("rank-entry-motion-dark")
+            << QString("rank") << QString("week") << true << false << true;
+    }
+    void slowHistoryShowsHeaderAndSkeletonBeforeData()
+    {
+        QFETCH(QString, tab);
+        QFETCH(QString, period);
+        QFETCH(bool, dark);
+        QFETCH(bool, zoomed);
+        QFETCH(bool, animate);
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        prefs.setValue("ui/motionEnabled", animate);
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "offline-loading-fixture"));
+        int reads = 0;
+        const auto interceptor =
+            api.addInterceptor(1, [&](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+                ++reads; // Deliberately keep every network read unresolved.
+                return std::function<void()>{};
+            });
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        SongMetadataService metadata(api);
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, true);
+        service.registerRoutes(router);
+        const bool recent = tab == "songs";
+        auto *source = recent            ? service.cloudHistory()
+                       : period == "all" ? service.allRank()
+                                         : service.weekRank();
+        auto *model = recent ? service.recent()->songs() : source->songs();
+        for (auto *catalog :
+             {service.recent()->songs(), service.weekRank()->songs(), service.allRank()->songs()})
+            SongCatalogStorageTestAccess::recovering(*catalog, true);
+        ThemeStore theme(prefs);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        ShellSettings shell(prefs);
+        if (zoomed)
+            for (int step = 0; step < 5; ++step)
+                shell.zoomIn();
+        QQmlEngine engine;
+        QQmlIncubationController incubation;
+        engine.setIncubationController(&incubation);
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window {
+ id: window
+ required property RouteController router
+ required property ShellSettings settings
+ visible: true; width: 1150; height: 800
+ Rectangle { anchors.fill: parent; color: Theme.main }
+ Item {
+  width: parent.width / window.settings.uiScale
+  height: parent.height / window.settings.uiScale
+  scale: window.settings.uiScale; transformOrigin: Item.TopLeft
+  RouteHost { anchors.fill: parent; router: window.router; settings: window.settings }
+ }
+})",
+                          QUrl("qrc:/slow-history-first-frame.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"router", QVariant::fromValue(&router)}, {"settings", QVariant::fromValue(&shell)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        QVERIFY(router.navigate("history", {{"tab", tab}, {"period", period}}));
+        QQuickItem *page = nullptr;
+        // Hold native asynchronous object creation, independently of the HTTP
+        // reads below. The route must paint while its real page does not exist.
+        QQuickItem *construction = nullptr;
+        QTRY_VERIFY((construction = historyVisual(window->contentItem(), "routeLoadingSurface")) &&
+                    construction->isVisible());
+        QVERIFY(!historyVisual(window->contentItem(), "historyPage"));
+        QVERIFY(historyVisual(construction, "songDetailInitialCoverSkeleton"));
+        Test::FrameSpy constructionPaint(window);
+        window->update();
+        QTRY_VERIFY_WITH_TIMEOUT(!constructionPaint.isEmpty(), 2000);
+        auto *constructionCover = historyVisual(construction, "songDetailInitialCoverSkeleton");
+        QVERIFY(constructionCover && constructionCover->width() > 0 &&
+                constructionCover->height() > 0);
+        const auto constructionFrame = window->grabWindow();
+        QVERIFY(!constructionFrame.isNull());
+        const auto coverCenter = constructionCover->mapToScene(
+            QPointF(constructionCover->width() / 2, constructionCover->height() / 2));
+        const auto pixel = (coverCenter * window->devicePixelRatio()).toPoint();
+        QVERIFY(constructionFrame.rect().contains(pixel));
+        QVERIFY(constructionFrame.pixelColor(pixel) !=
+                constructionFrame.pixelColor(constructionFrame.width() - 1,
+                                             constructionFrame.height() - 1));
+        const auto constructionArtifacts = qEnvironmentVariable("ECHO_HISTORY_ARTIFACTS");
+        if (!constructionArtifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(constructionArtifacts));
+            QVERIFY(constructionFrame.save(constructionArtifacts + "/construct-history-" +
+                                           QTest::currentDataTag() + ".png"));
+        }
+        QPointer<QQuickItem> retiredConstruction = construction;
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return (page = historyVisual(window->contentItem(), "historyPage"));
+        })());
+        const auto opacity = [](QQuickItem *item) {
+            qreal value = 1.;
+            for (; item; item = item->parentItem())
+                value *= item->isVisible() ? item->opacity() : 0.;
+            return value;
+        };
+        // The loading surface remains under the normal entry fade. Releasing
+        // it when Loader.Ready fires would expose the blank background again.
+        QVERIFY(opacity(page) + (retiredConstruction ? opacity(retiredConstruction) : 0) > .99);
+        QTRY_VERIFY_WITH_TIMEOUT(([&] {
+                                     incubation.incubateFor(10);
+                                     return opacity(page) > .99;
+                                 })(),
+                                 2000);
+        QTRY_VERIFY(!retiredConstruction);
+        QVERIFY(reads > 0);
+        QVERIFY(source->loading());
+        QVERIFY(HistoryOnlineSourceTestAccess::pending(*source));
+        QCOMPARE(model->totalCount(), 0);
+        auto *header = historyVisual(page, "songDetailHeader");
+        const auto listName = recent            ? QString("catalogSongList")
+                              : period == "all" ? QString("historyAllRankList")
+                                                : QString("historyWeekRankList");
+        auto *list = historyVisual(page, listName);
+        auto *loading = list ? historyVisual(list, "catalogLoadingSongs") : nullptr;
+        QVERIFY(header && opacity(header) > .99 && loading && loading->isVisible());
+        QCOMPARE(loading->property("count").toInt(), 8);
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = historyVisual(loading, "songSkeletonRow")));
+        QVERIFY(opacity(row) > .99);
+        const auto frame = window->grabWindow();
+        QVERIFY(!frame.isNull());
+        const auto artifacts = qEnvironmentVariable("ECHO_HISTORY_ARTIFACTS");
+        if (!artifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifacts));
+            QVERIFY(frame.save(artifacts + "/slow-history-" + QTest::currentDataTag() + ".png"));
+        }
+        // A failed read exits skeletons. An inactive tab's recovery must not
+        // keep the visible viewport waiting or prevent its position capture.
+        HistoryOnlineSourceTestAccess::fail(*source,
+                                            HistoryOnlineSourceTestAccess::pending(*source));
+        SongCatalogStorageTestAccess::recovering(*model, false);
+        QTRY_VERIFY(!loading->isVisible());
+        QVERIFY(!list->property("errorMessage").toString().isEmpty());
+        auto *viewport = list->property("pageContainer").value<QQuickItem *>();
+        QVERIFY(viewport);
+        QTRY_VERIFY(!viewport->property("dataRecovering").toBool());
+        const QJsonArray songs{
+            QJsonObject{{"id", "1"}, {"hash", QString(32, 'a')}, {"title", "Loaded song"}},
+            QJsonObject{{"id", "2"}, {"hash", QString(32, 'b')}, {"title", "Second song"}}};
+        HistoryOnlineSourceTestAccess::finish(*source, {{"items", songs}, {"has_more", false}});
+        QTRY_COMPARE(model->totalCount(), 2);
+        QVERIFY(!loading->isVisible());
+        QPointer<QQuickItem> retired = page;
+        router.refresh();
+        QTRY_VERIFY(!retired);
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return (page = historyVisual(window->contentItem(), "historyPage"));
+        })());
+        QTRY_VERIFY(opacity(page) > .99);
+        QCOMPARE(model->totalCount(), 2);
+        QVERIFY(source->loading());
+        auto *warmList = historyVisual(page, listName);
+        QVERIFY(warmList);
+        QVERIFY(!historyVisual(warmList, "catalogLoadingSongs")->isVisible());
+        QCOMPARE(warnings.count(), 0);
+        root.reset();
+        service.shutdown();
+        router.shutdown();
+        api.removeInterceptor(interceptor);
         QSignalSpy closed(&playback, &PlaybackService::closed);
         playback.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);

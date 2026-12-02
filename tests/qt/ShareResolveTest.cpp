@@ -327,7 +327,7 @@ private slots:
         qInfo() << "Live share/detail command native playback" << quality << "->"
                 << playback.resolvedQuality() << "position" << playback.clockPosition();
     }
-    void sharedLegacySongReachesPlaybackOnlyWithMatchingFreeFacts_data()
+    void sharedCopyrightSongAttemptsNormalPlayback_data()
     {
         QTest::addColumn<QString>("action");
         QTest::addColumn<QString>("facts");
@@ -337,9 +337,9 @@ private slots:
         QTest::newRow("menu-play-now") << "now" << "free" << true;
         for (const auto &facts : {"missing-payment", "missing-price", "null-price", "paid",
                                   "priced", "another-resource", "no-source"})
-            QTest::newRow(facts) << "play" << facts << false;
+            QTest::newRow(facts) << "play" << facts << (QString(facts) != "no-source");
     }
-    void sharedLegacySongReachesPlaybackOnlyWithMatchingFreeFacts()
+    void sharedCopyrightSongAttemptsNormalPlayback()
     {
         QFETCH(QString, action);
         QFETCH(QString, facts);
@@ -383,8 +383,8 @@ private slots:
             f.shares, ShareResolveServiceTestAccess::request(f.shares), {catalog});
         auto *detail = f.details.songFor(f.router.current());
         QVERIFY(detail);
-        // Stale rights for another hash must not unlock this track. The real
-        // share path normally keeps these equal; exercise the shared model too.
+        // Mismatching per-file facts keep the copyright tag. Catalog playback
+        // still proceeds to the resolver for the current audio identity.
         if (facts == "another-resource") {
             auto row = detail->songs()->trackProjection("410300671")->toDomain();
             row["hash"] = hash;
@@ -398,7 +398,7 @@ private slots:
         QCOMPARE(track->catalogPrivilege, facts == "no-source" ? 40U : 5U);
         QCOMPARE(
             detail->songs()->index(0, 0).data(SongCatalogModel::PrivilegeTags).toList().isEmpty(),
-            playable);
+            facts == "free");
         if (action == "now")
             detail->actions()->playNow("410300671");
         else if (action == "row")

@@ -19,6 +19,9 @@ Item {
     property bool linksEnabled: true
     property bool requireCompleteName: false
     property bool resourceActive: true
+    property bool componentReady: false
+    Component.onCompleted: componentReady = true
+    Component.onDestruction: componentReady = false
     // A caller may budget names independently of the compact rendered width.
     property real availableWidth: width
     readonly property var fitted: EchoTextPresentation.fitArtists(artists, font, availableWidth, separatorSpacing)
@@ -36,7 +39,7 @@ Item {
         return links.linksEnabled && Number(artist.id) > 0 && String(artist.name).trim().length > 0;
     }
     function toggleOverflow(): void {
-        if (!links.resourceActive)
+        if (!links.componentReady || !links.resourceActive)
             return;
         if (overflowOwner.visible) {
             overflowOwner.close();
@@ -53,8 +56,9 @@ Item {
         if (menu)
             menu.popup(overflowButton, 0, overflowButton.height);
     }
-    onArtistsChanged: overflowOwner.close()
-    onResourceActiveChanged: if (!resourceActive)
+    onArtistsChanged: if (componentReady)
+        overflowOwner.close()
+    onResourceActiveChanged: if (componentReady && !resourceActive)
         overflowOwner.close()
     Row {
         id: names

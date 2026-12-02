@@ -18,6 +18,7 @@ qt_add_qml_module(
     HistoryStatsShare.cpp
     QML_FILES
     HistoryPage.qml
+    HistoryRouteLoading.qml
     HistoryHeader.qml
     HistoryStatsContent.qml
     HistoryStatsCapture.qml

@@ -35,7 +35,13 @@ EchoPageScrollContainer {
     // Use the real initial-load completion for the same grouped insertion;
     // a cached page whose data is already present does not replay this path.
     onInitialLoadingChanged: if (!initialLoading && pageActive && showResults && songs)
-        Qt.callLater(songList.animateInsertion)
+        initialInsert.restart()
+    Timer {
+        id: initialInsert
+        interval: 0
+        onTriggered: if (page.pageActive && page.showResults && page.songs)
+            songList.animateInsertion()
+    }
     readonly property bool initialError: hasQuery && service.state === SearchModel.Error && service.count === 0
     readonly property bool showResults: hasQuery && !initialLoading && !initialError
     readonly property bool emptyResultsReady: service.results.count === 0 && !service.hasMore && service.state === SearchModel.Ready && !service.cacheRecovering
@@ -43,20 +49,20 @@ EchoPageScrollContainer {
     scrollView: showResults ? (songs ? songList : grid) : staticScroll
     coordinatedViews: [songList, grid]
     resetViews: [staticScroll]
-    stickyHeaders: [regularHeader, toolbar, pinnedHeader]
-    property bool pinned: false
-    onScrollTopChanged: Qt.callLater(updatePinned)
-    onScrolled: schedulePreload()
-    function updatePinned() {
-        const next = hasQuery && service.kind !== SearchModel.Song && scrollTop > 80;
-        if (pinned === next)
-            return;
-        preservePosition(() => {
-            pinned = next;
-        });
+    stickyHeaders: [regularHeader, toolbar]
+    readonly property bool pinned: hasQuery && scrollTop >= headerHeight
+    Timer {
+        id: preloadTask
+        interval: 0
+        onTriggered: page.checkPreload()
     }
+    onPageActiveChanged: if (!pageActive) {
+        initialInsert.stop();
+        preloadTask.stop();
+    }
+    onScrolled: schedulePreload()
     readonly property real headerHeight: regularHeader.implicitHeight
-    readonly property real resultStart: headerHeight + 16
+    readonly property real resultStart: headerHeight + toolbar.height + (songs ? 0 : 16)
     property string lastKeyword: ""
     property real modelResetOffset: 0
     onPositionCommitted: modelRestoreTask.stop()
@@ -96,7 +102,8 @@ EchoPageScrollContainer {
             service.loadMore();
     }
     function schedulePreload() {
-        Qt.callLater(checkPreload);
+        if (pageActive)
+            preloadTask.restart();
     }
     Connections {
         target: page.service
@@ -117,7 +124,6 @@ EchoPageScrollContainer {
                 page.modelResetOffset = 0;
                 page.resetPosition();
             }
-            Qt.callLater(page.updatePinned);
             page.schedulePreload();
         }
     }
@@ -138,12 +144,6 @@ EchoPageScrollContainer {
             id: staticContent
             width: staticScroll.width
             height: page.hasQuery ? page.resultStart + (page.initialLoading ? skeleton.implicitHeight : 320) : page.headerHeight
-            SearchHeader {
-                width: parent.width
-                height: implicitHeight
-                service: page.service
-                onKindPicked: kind => page.kindPicked(kind)
-            }
             SearchResultsSkeleton {
                 id: skeleton
                 x: Theme.pageHorizontalInset
@@ -151,6 +151,7 @@ EchoPageScrollContainer {
                 width: Math.max(0, parent.width - x * 2)
                 visible: page.initialLoading
                 songs: page.songs
+                showToolbar: false
                 video: page.service.kind === SearchModel.Mv
                 geometry: songList.geometry
                 showAlbum: page.showAlbum
@@ -206,7 +207,7 @@ EchoPageScrollContainer {
         onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
         lyricColumn: page.service.kind === SearchModel.Lyric
         showAlbum: page.showAlbum
-        topMargin: (page.pinned ? 72 : page.resultStart) + toolbar.height
+        topMargin: page.resultStart
         footer: Item {
             width: songList.width
             height: (page.service.results.count === 0 ? 180 : 0) + status.implicitHeight
@@ -256,7 +257,7 @@ EchoPageScrollContainer {
         loadingMore: page.service.state === SearchModel.LoadingMore
         navigationAvailable: page.resultNavigationAvailable
         onOpenRequested: id => page.resultOpenRequested(id)
-        topMargin: page.pinned ? 72 : page.resultStart
+        topMargin: page.resultStart
         footer: Item {
             width: grid.width - 20
             height: (page.service.results.count === 0 ? 320 : 0) + gridStatus.implicitHeight
@@ -287,12 +288,11 @@ EchoPageScrollContainer {
         sticky: false
         implicitHeight: inlineHeading.implicitHeight
         height: implicitHeight
-        visible: page.showResults && !page.pinned
+        visible: true
         SearchHeader {
             id: inlineHeading
             anchors.fill: parent
             service: page.service
-            onKindPicked: kind => page.kindPicked(kind)
         }
     }
     EchoPageStickyHeader {
@@ -302,44 +302,24 @@ EchoPageScrollContainer {
         leftInset: Theme.pageHorizontalInset
         rightInset: Theme.pageHorizontalInset
         height: songToolbar.implicitHeight
-        flowPosition: page.pinned ? 72 : page.resultStart
-        stickyTop: page.pinned ? 50 : 0
-        visible: page.showResults && page.songs
+        flowPosition: page.headerHeight
+        stickyTop: 0
+        visible: page.hasQuery
         SearchSongToolbar {
             id: songToolbar
             anchors.fill: parent
             service: page.service
+            showSongHeader: page.showResults
+            onKindPicked: kind => page.kindPicked(kind)
+            onLocateRequested: {
+                const index = page.service.results.indexOf(page.service.currentTrackId);
+                if (index >= 0)
+                    EchoListPositioning.positionIfNeeded(songList, index, ListView.Center, page);
+            }
             showAlbum: page.showAlbum
             geometry: songList.geometry
         }
     }
-    EchoPageStickyHeader {
-        id: pinnedHeader
-        container: page
-        visible: page.pinned
-        height: 56
-        Rectangle {
-            anchors.fill: parent
-            color: "transparent"
-            SearchHeader {
-                anchors.fill: parent
-                service: page.service
-                pinned: true
-                onKindPicked: kind => page.kindPicked(kind)
-            }
-            Rectangle {
-                anchors.bottom: parent.bottom
-                // Align the divider with the tabs, rather than the full-page backdrop.
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.leftMargin: Theme.pageHorizontalInset
-                anchors.rightMargin: Theme.pageHorizontalInset
-                height: 0.5
-                color: Theme.subtleBorder
-            }
-        }
-    }
-
     EchoPopupLoader {
         id: songMenuOwner
         objectName: "searchSongMenuOwner"

@@ -7,7 +7,7 @@
 
 namespace EchoMusic
 {
-bool songCopyrightRestricted(const PlaybackTrack &track)
+bool songShowsCopyrightTag(const PlaybackTrack &track)
 {
     if (track.catalogPrivilege != 5 ||
         track.catalogMetadata.value("old_copyright_code").toInt() == 1)
@@ -30,7 +30,7 @@ QVariantList songPrivilegeTags(const PlaybackTrack &track)
         add(QObject::tr("付费"), "#EF4444");
     if (track.catalogPrivilege == 10 && payment == 3)
         add("VIP", "#F59E0B");
-    if (songCopyrightRestricted(track))
+    if (songShowsCopyrightTag(track))
         add(QObject::tr("版权"), "#8B5CF6");
     if (track.catalogPrivilege == 40)
         add(QObject::tr("音源"), "#6B7280");

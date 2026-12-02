@@ -668,10 +668,30 @@ void FavoriteSongIndex::beginPending(const Identity &song, const QJsonObject &do
         cacheRows(
             change.adds,
             [this, sequence](QJsonArray rows) {
-                if (!m_pending || m_pending->sequence != sequence)
-                    return;
-                m_pending->adds = std::move(rows);
-                publish();
+                bool updated = false;
+                if (m_pending && m_pending->sequence == sequence) {
+                    m_pending->adds = rows;
+                    updated = true;
+                }
+                // A fast ACK can finish before SQLite delivers this lease.
+                // Complete that same ingestion against the committed journal.
+                for (auto &change : m_changes) {
+                    if (change.sequence != sequence || change.adds.size() != rows.size())
+                        continue;
+                    for (qsizetype i = 0; i < rows.size(); ++i) {
+                        auto cached = rows[i].toObject();
+                        const auto committed = change.adds[i].toObject();
+                        for (const auto *field : {"file_id", "sort_index"})
+                            if (committed.contains(field))
+                                cached.insert(field, committed.value(field));
+                        change.adds[i] = cached;
+                    }
+                    m_base = applyChanges(m_base);
+                    updated = true;
+                    break;
+                }
+                if (updated)
+                    publish();
             },
             false);
         emit changed();
@@ -685,16 +705,44 @@ void FavoriteSongIndex::finishPending()
     m_pending.reset();
     publish();
 }
-void FavoriteSongIndex::add(const QJsonArray &entries, const QList<Identity> &identities)
+void FavoriteSongIndex::add(QJsonArray entries, const QList<Identity> &identities)
 {
     if (m_cache) {
+        if (m_pending && m_pending->sequence && m_pending->adds.size() == 1 &&
+            entries.size() == 1 && !m_pending->adds.first().toObject().contains("cache_record") &&
+            intersects(rowKeys(entries.first().toObject()), m_pending->keys)) {
+            applyAdds(entries, identities, m_pending->sequence);
+            return;
+        }
+        // An ACK changes membership, not the song payload. Reuse the pending
+        // lease so completing a heart never falls back to an uncached row.
+        for (qsizetype i = 0; i < entries.size(); ++i) {
+            auto row = entries[i].toObject();
+            if (row.contains("cache_record"))
+                continue;
+            const auto identities = rowKeys(row);
+            const auto reuse = [&](const QJsonArray &known) {
+                for (const auto &value : known) {
+                    auto cached = value.toObject();
+                    const auto keys = rowKeys(cached);
+                    if (!m_records.contains(cached.value("cache_record").toInteger()) ||
+                        !intersects(keys, QSet<QString>(identities.begin(), identities.end())))
+                        continue;
+                    if (row.value("file_id").toInteger() > 0)
+                        cached.insert("file_id", row.value("file_id"));
+                    entries[i] = cached;
+                    return true;
+                }
+                return false;
+            };
+            if (!m_pending || !reuse(m_pending->adds))
+                reuse(m_base);
+        }
         bool stored = true;
         for (const auto &row : entries)
             stored &= row.toObject().contains("cache_record");
         if (!stored) {
-            auto cache = std::move(m_cache);
-            add(entries, identities);
-            m_cache = std::move(cache);
+            applyAdds(entries, identities);
             QHash<QString, quint64> sequences;
             for (const auto &row : entries) {
                 const auto key = rowKeys(row.toObject()).value(0);
@@ -720,6 +768,11 @@ void FavoriteSongIndex::add(const QJsonArray &entries, const QList<Identity> &id
             return;
         }
     }
+    applyAdds(entries, identities);
+}
+void FavoriteSongIndex::applyAdds(const QJsonArray &entries, const QList<Identity> &identities,
+                                  quint64 sequence)
+{
     for (const auto &song : identities)
         if (song.songId && !song.hash.trimmed().isEmpty())
             m_aliases[song.hash.trimmed().toLower()].insert(song.songId);
@@ -743,7 +796,8 @@ void FavoriteSongIndex::add(const QJsonArray &entries, const QList<Identity> &id
         }
         for (const auto &key : keySet)
             m_changes.remove(key);
-        m_changes.insert(keys.first(), Change{{row}, {}, {}, ++m_changeSequence});
+        m_changes.insert(keys.first(),
+                         Change{{row}, {}, {}, sequence ? sequence : ++m_changeSequence});
     }
     m_base = applyChanges(m_base);
     m_hasSnapshot = true;

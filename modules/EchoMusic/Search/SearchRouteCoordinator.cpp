@@ -15,7 +15,9 @@ SearchRouteCoordinator::SearchRouteCoordinator(SearchModel &search, RouteControl
                          false,
                          false,
                          false,
-                         {{"searchService", QVariant::fromValue(&search)}}});
+                         {{"searchService", QVariant::fromValue(&search)}},
+                         false,
+                         QUrl("qrc:/qt/qml/EchoMusic/Search/SearchRouteLoading.qml")});
     connect(&router, &RouteController::pageActivated, this,
             [this, &search, &router, networkEnabled](RouteContext *page) {
                 const bool active = page->name() == "search";

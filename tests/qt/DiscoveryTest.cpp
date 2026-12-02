@@ -30,6 +30,7 @@
 #include <QJSValue>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlIncubationController>
 #include <QQmlContext>
 #include <QQmlProperty>
 #include <QQuickWindow>
@@ -5006,6 +5007,127 @@ ApplicationWindow { id:host; required property RouteController router; required 
         api.shutdown();
     }
 
+    void artistDirectoryUsesSharedLoadingCards_data()
+    {
+        QTest::addColumn<bool>("compact");
+        QTest::newRow("light-wide") << false;
+        QTest::newRow("dark-125-narrow") << true;
+    }
+    void artistDirectoryUsesSharedLoadingCards()
+    {
+        QFETCH(bool, compact);
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        prefs.setValue("ui/motionEnabled", false);
+        ApiClient api(DeviceIdentity::temporary());
+        int reads = 0;
+        const auto interceptor =
+            api.addInterceptor(1, [&](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+                ++reads;
+                return std::function<void()>{};
+            });
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        RouteController router;
+        DiscoveryService discovery(api, playback, account);
+        DiscoveryRouteCoordinator routes(discovery, router, true);
+        ExploreService service(api, playback, router, true);
+        service.setDiscovery(&discovery);
+        service.registerRoutes(router);
+        ThemeStore theme(prefs);
+        theme.setMode(compact ? ThemeStore::Dark : ThemeStore::Light);
+        ShellSettings shell(prefs);
+        if (compact)
+            for (int step = 0; step < 5; ++step)
+                shell.zoomIn();
+        QQmlEngine engine;
+        QQmlIncubationController incubation;
+        engine.setIncubationController(&incubation);
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window {
+ id: window
+ required property RouteController router
+ required property ShellSettings settings
+ visible: true; width: 1150; height: 800
+ Rectangle { anchors.fill: parent; color: Theme.main }
+ Item {
+  width: parent.width/window.settings.uiScale; height: parent.height/window.settings.uiScale
+  scale: window.settings.uiScale; transformOrigin: Item.TopLeft
+  RouteHost { anchors.fill: parent; router: window.router; settings: window.settings }
+ }
+})",
+                          QUrl("qrc:/artist-loading-cards.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"router", QVariant::fromValue(&router)}, {"settings", QVariant::fromValue(&shell)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        if (compact)
+            window->setWidth(850);
+        QVERIFY(router.navigate("artist-recommendations"));
+        QQuickItem *loading = nullptr;
+        QQuickItem *construction = nullptr;
+        QTRY_VERIFY((construction = findVisual(window->contentItem(), "routeLoadingSurface")));
+        QVERIFY(construction->isVisible());
+        QVERIFY(!findVisual(window->contentItem(), "artistRecommendationsPage"));
+        QVERIFY(construction->property("cards").toBool());
+        QVERIFY(construction->property("artistCards").toBool());
+        QPointer<QQuickItem> retiredConstruction = construction;
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return (loading = findVisual(window->contentItem(), "exploreArtistLoading"));
+        })());
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return !retiredConstruction;
+        })());
+        QTRY_VERIFY(reads > 0 && service.loading());
+        QVERIFY(loading->isVisible());
+        QCOMPARE(loading->property("count").toInt(), loading->property("columns").toInt() * 2);
+        QVERIFY(loading->property("artist").toBool());
+        const auto presented = [loading] {
+            qreal opacity = 1.;
+            for (auto *item = loading; item; item = item->parentItem())
+                opacity *= item->isVisible() ? item->opacity() : 0.;
+            return opacity > .99;
+        };
+        QTRY_VERIFY(presented());
+        const auto frame = window->grabWindow();
+        QVERIFY(!frame.isNull());
+        const auto artifacts = qEnvironmentVariable("ECHO_DISCOVERY_ARTIFACTS");
+        if (!artifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifacts));
+            QVERIFY(frame.save(artifacts + "/artist-loading-" + QTest::currentDataTag() + ".png"));
+        }
+        ExploreServiceTestAccess::complete(
+            service, ExploreService::Artists,
+            QJsonObject{
+                {"groups",
+                 QJsonArray{QJsonObject{
+                     {"label", "热门"},
+                     {"artists", QJsonArray{QJsonObject{{"id", "20"}, {"title", "Artist"}}}}}}}});
+        QTRY_VERIFY(!loading->isVisible());
+        QTRY_COMPARE(loading->property("count").toInt(), 0);
+        QCOMPARE(service.artists()->count(), 1);
+        service.retry();
+        QVERIFY(service.loading());
+        QVERIFY(!loading->isVisible()); // Existing cards survive a warm read.
+        QCOMPARE(warnings.count(), 0);
+        root.reset();
+        service.shutdown();
+        discovery.shutdown();
+        api.removeInterceptor(interceptor);
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void exploreProjectionsTabIdentityAndRetiredRequests()
     {
         QTemporaryDir dir;

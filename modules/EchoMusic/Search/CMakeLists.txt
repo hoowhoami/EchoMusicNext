@@ -17,6 +17,7 @@ qt_add_qml_module(
     QML_FILES
     SearchPage.qml
     SearchRoutePage.qml
+    SearchRouteLoading.qml
     SearchStatus.qml
     SearchHeader.qml
     SearchSongToolbar.qml

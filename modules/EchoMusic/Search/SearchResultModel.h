@@ -44,6 +44,8 @@ public:
     SortDirection sortDirection() const;
     void setQuery(const QString &query);
     Q_INVOKABLE void toggleSort(SortField field);
+    /// Row in the current filtered/sorted presentation, or -1 when absent.
+    Q_INVOKABLE int indexOf(const QString &id) const;
     void resetPresentation();
 signals:
     void changed();

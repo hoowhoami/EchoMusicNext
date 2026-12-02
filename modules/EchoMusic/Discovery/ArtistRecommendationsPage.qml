@@ -12,16 +12,18 @@ RoutePage {
     objectName: "artistRecommendationsPage"
     property string filterKind: "sex"
     required property ExploreService service
+    readonly property bool initialLoading: service.loading && service.artists.totalCount === 0 && service.errorMessage.length === 0
     EchoPageScrollContainer {
         id: viewport
         anchors.fill: parent
         pageActive: page.pageActive
         dataRecovering: page.service.artists.cacheRecovering
-        scrollView: directory
+        scrollView: page.initialLoading ? loadingArtists : directory
         stickyHeaders: [heading]
         ArtistDirectory {
             id: directory
             objectName: "exploreArtistDirectory"
+            visible: !page.initialLoading
             x: Theme.pageHorizontalInset
             width: Math.max(0, parent.width - Theme.pageHorizontalInset * 2 + 20)
             height: parent.height
@@ -74,6 +76,20 @@ RoutePage {
                     }
                 }
             }
+        }
+        ContentGrid {
+            id: loadingArtists
+            objectName: "exploreArtistLoading"
+            visible: page.initialLoading
+            x: directory.x
+            width: directory.width
+            height: parent.height
+            topMargin: directory.topMargin
+            bottomMargin: directory.bottomMargin
+            artist: true
+            pageActive: page.pageActive
+            pageContainer: viewport
+            loading: page.initialLoading
         }
         EchoPageStickyHeader {
             id: heading

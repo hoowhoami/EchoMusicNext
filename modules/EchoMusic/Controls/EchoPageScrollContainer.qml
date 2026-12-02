@@ -18,7 +18,7 @@ EchoWheelForwarder {
     signal captureAnchorRequested
     signal restoreAnchorRequested(var anchor)
     function waitForPresentation(): void {
-        if (state.completed && state.recovering && pageActive && !state.suspended && !state.waitingPresentation) {
+        if (state.completed && state.hasPositionSnapshot && state.recovering && pageActive && !state.suspended && !state.waitingPresentation) {
             if (state.presentation)
                 state.waitingPresentation = state.presentation.waitFor(page);
         }
@@ -30,7 +30,8 @@ EchoWheelForwarder {
     }
     function loadPositionSnapshot(): void {
         const saved = EchoPageState.load(savedScrollKey);
-        if (saved.group !== undefined && saved.independent !== undefined) {
+        state.hasPositionSnapshot = saved.group !== undefined && saved.independent !== undefined;
+        if (state.hasPositionSnapshot) {
             state.groupOffset = saved.group;
             state.independentOffset = saved.independent;
             state.pendingAnchor = saved.anchor || null;
@@ -360,6 +361,9 @@ EchoWheelForwarder {
             id: state
             property bool completed: false
             property bool suspended: false
+            // Fresh views can paint their header/loading presentation while
+            // data arrives. Only a real saved position gates the first frame.
+            property bool hasPositionSnapshot: false
             property bool recovering: false
             property EchoPagePresentation presentation: null
             property bool waitingPresentation: false

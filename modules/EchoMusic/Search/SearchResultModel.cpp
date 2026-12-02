@@ -69,6 +69,17 @@ void SearchResultModel::toggleSort(SortField field)
     apply();
     emit changed();
 }
+int SearchResultModel::indexOf(const QString &id) const
+{
+    if (id.isEmpty())
+        return -1;
+    if (auto *catalog = m_search.catalog()) {
+        const auto row = catalog->indexOf(id);
+        return row < 0 ? -1 : mapFromSource(catalog->index(row, 0)).row();
+    }
+    const auto matches = match(index(0, 0), SearchModel::ResourceId, id, 1, Qt::MatchExactly);
+    return matches.isEmpty() ? -1 : matches.first().row();
+}
 void SearchResultModel::resetPresentation()
 {
     m_categories = {};

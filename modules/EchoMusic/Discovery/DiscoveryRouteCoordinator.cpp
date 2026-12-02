@@ -15,21 +15,27 @@ DiscoveryRouteCoordinator::DiscoveryRouteCoordinator(DiscoveryService &service,
           std::pair{"discover-flow", "DiscoverFlowPage"},
           std::pair{"personal-fm", "PersonalFmPage"}}) {
         const auto name = QString::fromLatin1(entry.first);
-        router.registerPage(
-            {name,
-             name == "recommendation-detail" ? "/main/recommendation-detail/:id"
-             : name == "home"                ? "/main/home"
-             : name == "ranking"             ? "/main/ranking"
-             : name == "free-listen"         ? "/main/free-listen"
-             : name == "personal-fm"         ? "/main/personal-fm"
-             : name == "discover-flow"       ? "/main/discover-flow"
-                                             : "/main/recommend",
-             QUrl("qrc:/qt/qml/EchoMusic/Discovery/" + QString::fromLatin1(entry.second) + ".qml"),
-             {},
-             true,
-             true,
-             false,
-             {{"service", QVariant::fromValue(&service)}}});
+        RouteController::Definition definition{
+            name,
+            name == "recommendation-detail" ? "/main/recommendation-detail/:id"
+            : name == "home"                ? "/main/home"
+            : name == "ranking"             ? "/main/ranking"
+            : name == "free-listen"         ? "/main/free-listen"
+            : name == "personal-fm"         ? "/main/personal-fm"
+            : name == "discover-flow"       ? "/main/discover-flow"
+                                            : "/main/recommend",
+            QUrl("qrc:/qt/qml/EchoMusic/Discovery/" + QString::fromLatin1(entry.second) + ".qml"),
+            {},
+            true,
+            true,
+            false,
+            {{"service", QVariant::fromValue(&service)}}};
+        if (name == "ranking" || name == "free-listen" || name == "recommend-songs" ||
+            name == "recommendation-detail" || name == "discover-flow") {
+            definition.loadingComponent =
+                QUrl("qrc:/qt/qml/EchoMusic/Music/SongDetailSkeleton.qml");
+        }
+        router.registerPage(std::move(definition));
     }
     connect(&router, &RouteController::pageActivated, this,
             [&service, networkEnabled](RouteContext *context) {
