@@ -1328,6 +1328,114 @@ elif sys.argv[1] == 'dispatch':
         QCOMPARE(GetWindowLongPtrW(handle, GWL_EXSTYLE), style);
 #endif
     }
+    void windowsTaskbarToggleSurvivesEveryBuild()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("Requires Windows native window styles");
+#else
+        if (QGuiApplication::platformName() != "windows")
+            QSKIP("Requires native Windows QPA");
+        // The shell only toggles a window from its taskbar button when the
+        // native style carries WS_MINIMIZEBOX; a click on a visible window
+        // otherwise just activates it. Qt's frameless branch takes the WS_POPUP
+        // shortcut and skips every button bit, and only the Win11 flag set
+        // carries WindowSystemMenuHint - so the Win10 HWND used to come up as a
+        // bare WS_POPUP and could never be minimized from the taskbar.
+        const auto flags = WindowBackdrop::mainWindowFlags();
+        // The premise the bug rested on, asserted deterministically: Qt only
+        // sets WS_MINIMIZEBOX for Qt::WindowMinimizeButtonHint, which the main
+        // window flags never carry on any build.
+        QVERIFY(!flags.testFlag(Qt::WindowMinimizeButtonHint));
+        QQuickWindow window;
+        auto format = window.format();
+        format.setAlphaBufferSize(8);
+        window.setFormat(format);
+        window.setFlags(flags);
+        window.setColor(Qt::transparent);
+        window.resize(480, 320);
+        const auto handle = reinterpret_cast<HWND>(window.winId());
+        WindowsWindowBackdrop backdrop;
+        backdrop.attach(&window);
+        window.show();
+        QVERIFY(Test::prepareNativeInput(&window));
+        QCoreApplication::processEvents();
+        const auto minimizeBox = [&] {
+            return GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZEBOX;
+        };
+        QTRY_VERIFY(minimizeBox());
+        // Winuser.h requires WS_SYSMENU alongside the button bits.
+        QVERIFY(GetWindowLongPtrW(handle, GWL_STYLE) & WS_SYSMENU);
+        // No native caption: the QML one stays the sole painter, so the bits
+        // never surface as native buttons (and never bleed through translucency).
+        QVERIFY(!(GetWindowLongPtrW(handle, GWL_STYLE) & WS_CAPTION));
+        // Qt re-derives the native style on state transitions; the policy has to
+        // re-assert the bits after each one, or the taskbar toggle regresses
+        // silently once the user has maximized or minimized once.
+        window.showMaximized();
+        QTRY_VERIFY(window.windowStates().testFlag(Qt::WindowMaximized));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(minimizeBox());
+        window.showMinimized();
+        QTRY_VERIFY(window.windowStates().testFlag(Qt::WindowMinimized));
+        window.showNormal();
+        QTRY_COMPARE(window.windowStates(), Qt::WindowStates(Qt::WindowNoState));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(minimizeBox());
+        QVERIFY(!(GetWindowLongPtrW(handle, GWL_STYLE) & WS_CAPTION));
+        // A style wiped behind the policy's back - the shape of the original bug
+        // - has to be repaired by the queued repair pass, not only at creation.
+        SetWindowLongPtrW(handle, GWL_STYLE,
+                          GetWindowLongPtrW(handle, GWL_STYLE) &
+                              ~LONG_PTR(WS_SYSMENU | WS_MINIMIZEBOX));
+        SendMessageW(handle, WM_THEMECHANGED, 0, 0);
+        QTRY_VERIFY(minimizeBox());
+        QVERIFY(GetWindowLongPtrW(handle, GWL_STYLE) & WS_SYSMENU);
+        // Fullscreen rebuilds the style from scratch and restores it on exit;
+        // the bits must be absent there (no taskbar button at all) and back
+        // afterwards.
+        window.showFullScreen();
+        QTRY_VERIFY(window.windowStates().testFlag(Qt::WindowFullScreen));
+        QCoreApplication::processEvents();
+        QVERIFY(!minimizeBox());
+        window.showNormal();
+        QTRY_COMPARE(window.windowStates(), Qt::WindowStates(Qt::WindowNoState));
+        QCoreApplication::processEvents();
+        QTRY_VERIFY(minimizeBox());
+        QVERIFY(!(GetWindowLongPtrW(handle, GWL_STYLE) & WS_CAPTION));
+#endif
+    }
+    void windowsTaskbarToggleOnLegacyBuildFlags()
+    {
+#ifndef Q_OS_WIN
+        QSKIP("Requires Windows native window styles");
+#else
+        if (QGuiApplication::platformName() != "windows")
+            QSKIP("Requires native Windows QPA");
+        // The main window on Windows 10 is created with the legacy flag set -
+        // plain frameless, no WindowSystemMenuHint - so Qt's WS_POPUP shortcut
+        // leaves the taskbar-toggle bits out entirely. This exercises that
+        // exact path on any machine: the policy has to supply them on top of
+        // Qt's creation style, which is what the bug fix guarantees.
+        QQuickWindow window;
+        auto format = window.format();
+        format.setAlphaBufferSize(8);
+        window.setFormat(format);
+        window.setFlags(WindowsWindowBackdrop::windowFlags(19045));
+        window.setColor(Qt::transparent);
+        window.resize(480, 320);
+        const auto handle = reinterpret_cast<HWND>(window.winId());
+        QVERIFY(!(GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZEBOX));
+        QVERIFY(!(GetWindowLongPtrW(handle, GWL_STYLE) & WS_SYSMENU));
+        WindowsWindowBackdrop backdrop;
+        backdrop.attach(&window);
+        window.show();
+        QVERIFY(Test::prepareNativeInput(&window));
+        QCoreApplication::processEvents();
+        QVERIFY(GetWindowLongPtrW(handle, GWL_STYLE) & WS_MINIMIZEBOX);
+        QVERIFY(GetWindowLongPtrW(handle, GWL_STYLE) & WS_SYSMENU);
+        QVERIFY(!(GetWindowLongPtrW(handle, GWL_STYLE) & WS_CAPTION));
+#endif
+    }
     void windowsFullscreenCoversMonitorAcrossNativeTransitions()
     {
 #ifndef Q_OS_WIN

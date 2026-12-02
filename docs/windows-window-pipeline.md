@@ -99,7 +99,7 @@ L6/T0/R7/B7 物理像素）：窗口的**客户区 ≠ 外框**，而几何持�
 
 | 状态 | 无边框 | 样式位 | Accent (19) | 边框色 (34) |
 | --- | --- | --- | --- | --- |
-| 毛玻璃开 | ✓ | POPUP+THICKFRAME，无 CAPTION | `ACCENT_ENABLE_ACRYLICBLURBEHIND`(4)，tint 0x01000000 | - |
+| 毛玻璃开 | ✓ | POPUP+THICKFRAME，无 CAPTION（Win10：POPUP+SYSMENU+MINIMIZEBOX） | `ACCENT_ENABLE_ACRYLICBLURBEHIND`(4)，tint 0x01000000 | - |
 | 毛玻璃关、透明度>0 | ✓ | 同上 | `ACCENT_DISABLED`(0) | - |
 | 不透明 | ✓ | 同上（2026-11-05 起不再补回 CAPTION，见 §4b） | `ACCENT_DISABLED`(0) | 默认 |
 
@@ -116,6 +116,14 @@ L6/T0/R7/B7 物理像素）：窗口的**客户区 ≠ 外框**，而几何持�
   例外（见下文转场管线）。
 - 系统 backdrop（38）从不写入；clear 时对所有构建统一复位边框色、
   DWM_BB 与扩展框架，防御 Qt 在 initialize 期间的回置。
+- **任务栏最小化不变量（全构建）**：`applyWindowPolicy` 在非全屏时补
+  `WS_SYSMENU | WS_MINIMIZEBOX`，只改原生样式、不回写 Qt flags（QML 标题栏仍是
+  唯一绘制者，且无 CAPTION 承载原生按钮）。Shell 只有在 `WS_MINIMIZEBOX` 存在时
+  才允许点击任务栏按钮最小化；Win10 的裸 frameless 分支（`WS_POPUP`）不会由 Qt
+  生成按钮位，而 Win11 的 `WindowSystemMenuHint`/门控本就带这两位，因此该块在
+  Win11 为幂等空操作。全屏豁免：Qt 全屏从零重建样式时不带这两位，退出时按保存
+  的样式恢复；repair 会在样式被外部抹掉后补回。Win10 实机（2026-12-02）验证：
+  任务栏单击可最小化/还原，标题栏未出现原生按钮。
 
 ### 4b. 最大化几何与转场管线（2026-11-05 第三版：动画先行、落地收缩）
 

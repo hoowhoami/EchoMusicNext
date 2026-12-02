@@ -371,6 +371,34 @@ void WindowsWindowBackdrop::applyWindowPolicy()
             }
         }
     }
+    // The shell toggles a window from its taskbar button only when the native
+    // style carries WS_MINIMIZEBOX - without it a click merely restores an
+    // already minimized window and never minimizes a visible one. Winuser.h
+    // pairs the bit with WS_SYSMENU, so both go in together.
+    //
+    // Qt derives the native style from windowFlags(), and FramelessWindowHint
+    // takes its WS_POPUP shortcut, which skips every button bit; only
+    // WindowMinimizeButtonHint / WindowSystemMenuHint add them back. The Win11
+    // flags carry WindowSystemMenuHint (and the policy above supplies
+    // WS_MINIMIZEBOX), but the Win10 flags are plain frameless - so that HWND
+    // stayed a bare WS_POPUP and the taskbar click never minimized it. The bits
+    // are a presentation invariant on every build, set on the native window
+    // only and never handed to Qt: the QML caption stays the sole painter, so
+    // no native caption buttons appear (there is no WS_CAPTION to host them).
+    // Fullscreen is exempt - Qt rebuilds that style from scratch and its exit
+    // restores the saved bits, which now include these.
+    if (!fullscreen()) {
+        const LONG_PTR style = GetWindowLongPtrW(m_handle, GWL_STYLE);
+        const LONG_PTR withToggle = style | WS_SYSMENU | WS_MINIMIZEBOX;
+        if (style != withToggle) {
+            SetWindowLongPtrW(m_handle, GWL_STYLE, withToggle);
+            // The changed frame bits reach the window manager only after a
+            // recalculation; without it the taskbar keeps reading the old style.
+            SetWindowPos(m_handle, nullptr, 0, 0, 0, 0,
+                         SWP_FRAMECHANGED | SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER |
+                             SWP_NOACTIVATE);
+        }
+    }
     applyFullscreenGeometry();
     // Frameless Qt windows do not qualify for DWM's automatic heuristics.
     // This documented opt-in is independent of the user's Acrylic preference;
