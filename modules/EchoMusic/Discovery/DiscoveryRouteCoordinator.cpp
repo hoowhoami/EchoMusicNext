@@ -33,8 +33,23 @@ DiscoveryRouteCoordinator::DiscoveryRouteCoordinator(DiscoveryService &service,
         if (name == "ranking" || name == "free-listen" || name == "recommend-songs" ||
             name == "recommendation-detail" || name == "discover-flow") {
             definition.loadingComponent =
-                QUrl("qrc:/qt/qml/EchoMusic/Music/SongDetailSkeleton.qml");
+                QUrl("qrc:/qt/qml/EchoMusic/Discovery/DiscoveryRouteLoading.qml");
+            if (name == "ranking")
+                definition.loadingProperties = {{"heading", tr("排行榜")}, {"typeLabel", "RANK"}};
+            else if (name == "recommend-songs")
+                definition.loadingProperties = {{"heading", tr("每日推荐")},
+                                                {"typeLabel", "RECOMMEND"}};
+            else if (name == "free-listen")
+                definition.loadingProperties = {{"heading", tr("免费听")}, {"typeLabel", "FREE"}};
+            else if (name == "discover-flow")
+                definition.loadingProperties = {{"heading", tr("刷歌")},
+                                                {"showCover", false},
+                                                {"tabLabels", QStringList{}},
+                                                {"spinnerContent", true},
+                                                {"loadingText", tr("正在获取推荐")}};
         }
+        if (!definition.loadingComponent.isEmpty())
+            definition.loadingProperties.insert("pageName", name);
         router.registerPage(std::move(definition));
     }
     connect(&router, &RouteController::pageActivated, this,

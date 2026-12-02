@@ -18,6 +18,8 @@ def build_app(
     no_tests=False,
     no_ffi_check=False,
     icu_root=None,
+    *,
+    targets=None,
 ):
     require_python()
     prefix = Path(qt_prefix) if qt_prefix else preferred_prefix()
@@ -50,6 +52,8 @@ def build_app(
             "--parallel",
             str(jobs or min(os.cpu_count() or 2, 6)),
         ]
+        if targets:
+            command.extend(["--target", *targets])
         print("+ " + " ".join(command), flush=True)
         subprocess.run(command, cwd=ROOT, check=True)
     return build

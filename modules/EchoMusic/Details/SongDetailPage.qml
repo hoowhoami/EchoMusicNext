@@ -91,49 +91,85 @@ RoutePage {
                     }
                 }
                 detailsComponent: Component {
-                    RowLayout {
-                        spacing: 8
-                        EchoArtistLinks {
-                            objectName: "songArtistLink"
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            // RowLayout rounds allocations; reserve enough room
-                            // for a complete name before enabling its link.
-                            Layout.preferredWidth: Math.ceil(implicitWidth)
-                            Layout.maximumWidth: Math.ceil(implicitWidth)
-                            artists: page.detail.artistLinks
-                            font: Theme.font(13, Theme.semiboldWeight)
-                            color: Theme.accentText
-                            lineHeight: 20
-                            requireCompleteName: true
-                            onArtistRequested: id => page.router.navigate("artist-detail", {}, id)
+                    Item {
+                        id: identityFrame
+                        implicitWidth: artistNames.implicitWidth + (albumLink.visible ? Math.ceil(albumLink.implicitWidth) + (identitySeparator.visible ? identitySeparator.implicitWidth + 16 : 0) : 0)
+                        implicitHeight: Math.max(artistNames.implicitHeight, albumLink.implicitHeight)
+                        // Album readability is independent of the number of artists.
+                        // Short names fit fully; long albums keep their own bounded slot.
+                        readonly property real albumBudget: albumLink.visible ? Math.min(Math.ceil(albumLink.implicitWidth), Math.max(Math.ceil(singleAlbumMetrics.advanceWidth + albumLink.leftPadding + albumLink.rightPadding), width / 3)) : 0
+                        readonly property real artistBudget: Math.max(0, width - albumBudget - (identitySeparator.visible ? identitySeparator.implicitWidth + 16 : 0))
+                        TextMetrics {
+                            id: singleAlbumMetrics
+                            font: albumLink.font
+                            text: qsTr("单曲")
                         }
-                        EchoTextTagRow {
-                            visible: page.music
-                            text: "•"
-                            font: Theme.font(13, Theme.semiboldWeight)
-                            lineHeight: 20
-                            color: Theme.secondaryText
-                        }
-                        EchoSoftButton {
-                            objectName: "songAlbumLink"
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.maximumWidth: implicitWidth
-                            visible: page.music
-                            text: page.detail.detail.album || qsTr("单曲")
-                            plain: true
-                            leftPadding: 0
-                            rightPadding: 0
-                            implicitHeight: 20
-                            font: Theme.font(13, Theme.semiboldWeight)
-                            foreground: enabled ? Theme.accentText : Theme.secondaryText
-                            enabled: page.detail.albumNavigationId.length > 0
-                            onClicked: page.router.navigate("album-detail", {}, page.detail.albumNavigationId)
-                        }
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
+                        RowLayout {
+                            anchors.fill: parent
+                            spacing: 0
+                            EchoArtistLinks {
+                                id: artistNames
+                                objectName: "songArtistLink"
+                                visible: artists.length > 0
+                                availableWidth: identityFrame.artistBudget
+                                Layout.preferredWidth: Math.ceil(contentWidth)
+                                Layout.maximumWidth: Math.ceil(contentWidth)
+                                Layout.minimumWidth: 0
+                                artists: page.detail.artistLinks
+                                font: Theme.font(13, Theme.semiboldWeight)
+                                color: Theme.accentText
+                                lineHeight: 20
+                                requireCompleteName: true
+                                resourceActive: page.pageActive
+                                onArtistRequested: id => page.router.navigate("artist-detail", {}, id)
+                            }
+                            EchoTextTagRow {
+                                id: identitySeparator
+                                visible: page.music && artistNames.visible
+                                Layout.leftMargin: 8
+                                text: "•"
+                                font: Theme.font(13, Theme.semiboldWeight)
+                                lineHeight: 20
+                                color: Theme.secondaryText
+                            }
+                            Item {
+                                id: albumSlot
+                                Layout.leftMargin: identitySeparator.visible ? 8 : 0
+                                Layout.preferredWidth: identityFrame.albumBudget
+                                Layout.minimumWidth: identityFrame.albumBudget
+                                Layout.maximumWidth: identityFrame.albumBudget
+                                implicitWidth: Math.ceil(albumLink.implicitWidth)
+                                implicitHeight: albumLink.implicitHeight
+                                visible: page.music
+                                EchoSoftButton {
+                                    id: albumLink
+                                    objectName: "songAlbumLink"
+                                    readonly property EchoButtonContent labelContent: contentItem as EchoButtonContent
+                                    anchors.fill: parent
+                                    text: page.detail.detail.album || qsTr("单曲")
+                                    plain: true
+                                    leftPadding: 0
+                                    rightPadding: 0
+                                    implicitHeight: 20
+                                    font: Theme.font(13, Theme.semiboldWeight)
+                                    foreground: enabled ? Theme.accentText : Theme.secondaryText
+                                    enabled: page.detail.albumNavigationId.length > 0
+                                    onClicked: page.router.navigate("album-detail", {}, page.detail.albumNavigationId)
+                                }
+                                HoverHandler {
+                                    id: albumHover
+                                }
+                                EchoToolTip {
+                                    objectName: "songAlbumToolTip"
+                                    parent: albumSlot
+                                    requestedVisible: albumHover.hovered && albumLink.labelContent !== null && albumLink.labelContent.truncated
+                                    text: albumLink.text
+                                }
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                            }
                         }
                     }
                 }

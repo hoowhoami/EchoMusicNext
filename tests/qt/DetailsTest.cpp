@@ -257,6 +257,11 @@ public:
         c.m_detail["album_id"] = album;
         emit c.changed();
     }
+    static void albumName(SongDetailContext &c, const QString &name)
+    {
+        c.m_detail["album"] = name;
+        emit c.changed();
+    }
     static void artists(SongDetailContext &c, const QJsonArray &artists)
     {
         c.m_detail["artists"] = artists;
@@ -2293,6 +2298,89 @@ Window {
         QVERIFY(song);
         DetailsTestAccess::seed(*song);
         QTRY_VERIFY(visual(window->contentItem(), "songRankingToggle"));
+        // Album readability must not depend on how many artists precede it.
+        QJsonArray manyArtists;
+        const QStringList primaryNames{"李宸希",    "周昭妍（Miumiu）", "拯救世界的狗子", "祈Inory",
+                                       "东尼ookii", "贾逸可",           "Vicky宣宣"};
+        for (int i = 0; i < 23; ++i)
+            manyArtists.append(
+                QJsonObject{{"id", 10000 + i},
+                            {"name", i < primaryNames.size() ? primaryNames[i]
+                                                             : QString("参与歌手 %1").arg(i + 1)}});
+        const auto albumOutput = qEnvironmentVariable("ECHO_DETAILS_ARTIFACTS");
+        if (!albumOutput.isEmpty())
+            QVERIFY(QDir().mkpath(albumOutput));
+        for (bool dark : {false, true})
+            for (double scale : {1., 1.25}) {
+                theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+                shell.resetZoom();
+                if (scale > 1.)
+                    for (int i = 0; i < 5; ++i)
+                        shell.zoomIn();
+                window->setWidth(scale > 1. ? 850 : 1150);
+                DetailsTestAccess::artists(*song, manyArtists);
+                int albumCase = 0;
+                for (const auto &name :
+                     QStringList{QString(), QString("专辑 Album"),
+                                 QString("北京欢迎你 · 多歌手合辑 · 完整专辑名称").repeated(6)}) {
+                    DetailsTestAccess::albumName(*song, name);
+                    Test::FrameSpy albumReady(window);
+                    window->update();
+                    QTRY_VERIFY(albumReady.size() > 0);
+                    auto *artists = visual(window->contentItem(), "songArtistLink");
+                    auto *album = visual(window->contentItem(), "songAlbumLink");
+                    QVERIFY(artists && album);
+                    QVERIFY(artists->property("hiddenCount").toInt() > 0);
+                    auto *labelContent =
+                        qvariant_cast<QQuickItem *>(album->property("labelContent"));
+                    QVERIFY(labelContent);
+                    auto *label = visual(album, "buttonLabel");
+                    QVERIFY(label);
+                    auto *textItem = qvariant_cast<QQuickItem *>(label->property("textItem"));
+                    QVERIFY(textItem);
+                    const auto expected = name.isEmpty() ? QString("单曲") : name;
+                    QCOMPARE(album->property("text").toString(), expected);
+                    QVERIFY(!textItem->property("text").toString().isEmpty());
+                    if (albumCase < 2) {
+                        QVERIFY(!labelContent->property("truncated").toBool());
+                        QCOMPARE(textItem->property("text").toString(), expected);
+                    } else {
+                        QVERIFY(labelContent->property("truncated").toBool());
+                        QVERIFY(textItem->property("text").toString().startsWith("北京"));
+                    }
+                    auto *tip = album->parentItem()->findChild<QObject *>("songAlbumToolTip");
+                    QVERIFY(tip);
+                    QCOMPARE(tip->property("text").toString(), expected);
+                    const auto reservedWidth = album->width();
+                    QVERIFY(reservedWidth > 20);
+                    const auto artistRight =
+                        artists->mapRectToScene(artists->boundingRect()).right();
+                    const auto albumBounds = album->mapRectToScene(album->boundingRect());
+                    QVERIFY(albumBounds.left() > artistRight);
+                    QVERIFY(albumBounds.right() <= window->width());
+                    DetailsTestAccess::artists(*song, QJsonArray{manyArtists.first()});
+                    Test::FrameSpy singleReady(window);
+                    window->update();
+                    QTRY_VERIFY(singleReady.size() > 0);
+                    QCOMPARE(album->width(), reservedWidth);
+                    DetailsTestAccess::artists(*song, manyArtists);
+                    if (!albumOutput.isEmpty()) {
+                        Test::FrameSpy captureReady(window);
+                        window->update();
+                        QTRY_VERIFY(captureReady.size() > 0);
+                        QVERIFY(window->grabWindow().save(albumOutput +
+                                                          QString("/album-many-%1-%2-%3.png")
+                                                              .arg(dark ? "dark" : "light")
+                                                              .arg(scale)
+                                                              .arg(albumCase)));
+                    }
+                    ++albumCase;
+                }
+            }
+        DetailsTestAccess::albumName(*song, "专辑 Album");
+        shell.resetZoom();
+        window->setWidth(1150);
+        theme.setMode(ThemeStore::Light);
         const QJsonArray artistRows{
             QJsonObject{{"id", 3520}, {"name", "歌手 Artist"}},
             QJsonObject{{"id", 6743}, {"name", "云朵"}},

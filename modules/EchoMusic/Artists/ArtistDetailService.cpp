@@ -58,6 +58,11 @@ void ArtistDetailService::registerRoutes(RouteController &router)
                          {{"service", QVariant::fromValue(this)}},
                          false,
                          QUrl("qrc:/qt/qml/EchoMusic/Music/SongDetailSkeleton.qml"),
-                         {{"coverRound", true}}});
+                         {{"coverRound", true},
+                          {"typeLabel", "ARTIST"},
+                          {"tabLabels", QStringList{tr("歌曲"), tr("专辑")}},
+                          {"tabKeys", QStringList{"songs", "albums"}},
+                          {"cardTabs", QStringList{"albums"}},
+                          {"showSearch", true}}});
 }
 } // namespace EchoMusic

@@ -7,9 +7,11 @@ import EchoMusic.Controls
 
 Item {
     id: header
-    objectName: "songDetailHeader"
+    property string objectNamePrefix: ""
+    objectName: header.objectNamePrefix + "songDetailHeader"
     property real scrollTop: 0
     property string heading: ""
+    property bool headingLoading: false
     property string typeLabel: ""
     property string subtitle: ""
     property string metadata: ""
@@ -60,7 +62,7 @@ Item {
         spacing: 20 - header.progress * 8
         Item {
             id: coverSlot
-            objectName: "songDetailCoverSlot"
+            objectName: header.objectNamePrefix + "songDetailCoverSlot"
             Layout.preferredWidth: header.coverSize * header.coverScale
             Layout.preferredHeight: header.coverSize * header.coverScale
             Layout.alignment: Qt.AlignTop
@@ -72,7 +74,7 @@ Item {
                 transformOrigin: Item.TopLeft
                 sourceComponent: header.coverComponent
                 EchoSkeleton {
-                    objectName: "songDetailCoverSkeleton"
+                    objectName: header.objectNamePrefix + "songDetailCoverSkeleton"
                     anchors.fill: parent
                     variant: header.coverRound ? EchoSkeleton.Circle : EchoSkeleton.Block
                     visible: header.loading
@@ -92,7 +94,8 @@ Item {
             Layout.bottomMargin: 16 * (1 - header.progress)
             spacing: 0
             EchoTextTagRow {
-                objectName: "songDetailTitleRow"
+                id: titleLine
+                objectName: header.objectNamePrefix + "songDetailTitleRow"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 text: header.heading
@@ -103,14 +106,14 @@ Item {
                 // metrics, rather than retaining the expanded top alignment.
                 Layout.preferredHeight: lineHeight + (32 - lineHeight) * header.progress
                 Layout.alignment: Qt.AlignTop
-                textItem.objectName: "songDetailTitleText"
+                textItem.objectName: header.objectNamePrefix + "songDetailTitleText"
                 fillTextWidth: true
                 spacing: 12
                 // DetailPageSliverHeader's justify-between title row keeps
                 // the shared type-badge at its right edge, including for long
                 // titles. Opacity fades without changing the reserved width.
                 EchoTag {
-                    objectName: "songDetailTypeTag"
+                    objectName: header.objectNamePrefix + "songDetailTypeTag"
                     visible: header.typeLabel.length > 0
                     text: header.typeLabel.toUpperCase()
                     tone: EchoTag.Accent
@@ -136,7 +139,7 @@ Item {
                 }
                 Loader {
                     id: primaryDetails
-                    objectName: "songDetailPrimaryDetails"
+                    objectName: header.objectNamePrefix + "songDetailPrimaryDetails"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.fillHeight: false
@@ -151,7 +154,7 @@ Item {
                 }
                 Loader {
                     id: secondaryDetails
-                    objectName: "songDetailSecondaryDetails"
+                    objectName: header.objectNamePrefix + "songDetailSecondaryDetails"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.fillHeight: false
@@ -166,7 +169,7 @@ Item {
                 }
                 Loader {
                     id: tertiaryDetails
-                    objectName: "songDetailTertiaryDetails"
+                    objectName: header.objectNamePrefix + "songDetailTertiaryDetails"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.fillHeight: false
@@ -181,7 +184,7 @@ Item {
                 }
                 RowLayout {
                     id: introduction
-                    objectName: "songDetailDescription"
+                    objectName: header.objectNamePrefix + "songDetailDescription"
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.fillHeight: false
@@ -195,7 +198,7 @@ Item {
                     readonly property real availableWidth: Math.max(0, headerRow.width - coverSlot.Layout.preferredWidth - headerRow.spacing - (descriptionLeading.active ? descriptionLeading.naturalWidth + spacing : 0))
                     Loader {
                         id: descriptionLeading
-                        objectName: "songDetailDescriptionLeading"
+                        objectName: header.objectNamePrefix + "songDetailDescriptionLeading"
                         Layout.fillHeight: false
                         Layout.alignment: Qt.AlignBaseline
                         readonly property real naturalWidth: {
@@ -215,7 +218,7 @@ Item {
                     }
                     EchoTextTagRow {
                         id: preview
-                        objectName: "songDetailDescriptionPreview"
+                        objectName: header.objectNamePrefix + "songDetailDescriptionPreview"
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.fillHeight: false
@@ -236,7 +239,7 @@ Item {
                     }
                     EchoActionButton {
                         id: detailsAction
-                        objectName: "songDetailDescriptionAction"
+                        objectName: header.objectNamePrefix + "songDetailDescriptionAction"
                         // Measure overflow against the full line before reserving button space.
                         visible: preview.text.length > 0 && introductionMetrics.advanceWidth > introduction.availableWidth
                         text: qsTr("查看详情")
@@ -275,7 +278,7 @@ Item {
                 }
             }
             RowLayout {
-                objectName: "songDetailActions"
+                objectName: header.objectNamePrefix + "songDetailActions"
                 enabled: header.progress <= .4
                 Layout.fillWidth: true
                 Layout.fillHeight: false
@@ -288,7 +291,7 @@ Item {
                     Layout.fillHeight: false
                 }
                 EchoSoftButton {
-                    objectName: "catalogPlayAll"
+                    objectName: header.objectNamePrefix + "catalogPlayAll"
                     display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                     visible: header.showPlaybackActions
                     text: qsTr("播放")
@@ -298,7 +301,7 @@ Item {
                     onClicked: header.playRequested()
                 }
                 EchoSoftButton {
-                    objectName: "catalogBatch"
+                    objectName: header.objectNamePrefix + "catalogBatch"
                     display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                     visible: header.showPlaybackActions && header.showBatchAction
                     text: qsTr("批量")
@@ -318,7 +321,7 @@ Item {
             visible: header.progress >= .72
             spacing: 8
             EchoFilterButton {
-                objectName: "catalogRankFilter"
+                objectName: header.objectNamePrefix + "catalogRankFilter"
                 visible: header.ranking
                 expanded: header.selectionExpanded
                 text: qsTr("榜单")
@@ -344,6 +347,17 @@ Item {
                 sourceComponent: header.collapsedActions
             }
         }
+    }
+    EchoSkeleton {
+        objectName: header.objectNamePrefix + "songDetailTitleSkeleton"
+        parent: titleLine.textBox
+        anchors.left: parent.left
+        anchors.verticalCenter: parent.verticalCenter
+        width: Math.min(420, parent.width * .72)
+        height: titleLine.lineHeight * .8
+        variant: EchoSkeleton.Text
+        visible: header.headingLoading
+        animate: header.resourceActive
     }
     Component {
         id: defaultDetails

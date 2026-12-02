@@ -12,6 +12,7 @@ SongDetailHeader {
     required property HistoryService service
     property bool showStatsShare: false
     property string countHint: ""
+    property bool countLoading: false
     property string descriptionText: qsTr("记录过往播放轨迹，快速回溯曾听过的歌曲与内容。")
     property SongCatalogModel collection: service.songs
     signal shareRequested
@@ -38,12 +39,27 @@ SongDetailHeader {
     secondaryDetailsComponent: Component {
         RowLayout {
             spacing: 6
-            EchoTextTagRow {
-                id: countLabel
-                objectName: "historySongCount"
-                text: qsTr("%1 首歌曲").arg(header.collection.totalCount)
-                color: Theme.secondaryText
-                font: Theme.font(11, Theme.semiboldWeight)
+            Item {
+                implicitWidth: header.countLoading ? 84 : countLabel.implicitWidth
+                implicitHeight: countLabel.implicitHeight
+                EchoTextTagRow {
+                    id: countLabel
+                    objectName: "historySongCount"
+                    anchors.fill: parent
+                    visible: !header.countLoading
+                    text: qsTr("%1 首歌曲").arg(header.collection.totalCount)
+                    color: Theme.secondaryText
+                    font: Theme.font(11, Theme.semiboldWeight)
+                }
+                EchoSkeleton {
+                    objectName: "historySongCountLoading"
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: parent.width
+                    height: 12
+                    variant: EchoSkeleton.Text
+                    visible: header.countLoading
+                    animate: header.resourceActive
+                }
             }
             Item {
                 visible: header.countHint.length > 0

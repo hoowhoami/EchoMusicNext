@@ -407,7 +407,9 @@ void ExploreService::registerRoutes(RouteController &router)
                          {{"heading", tr("歌手推荐")},
                           {"showCover", false},
                           {"cards", true},
-                          {"artistCards", true}}});
+                          {"artistCards", true},
+                          {"tabLabels", QStringList{}},
+                          {"filterLabels", QStringList{tr("性别"), tr("类型")}}}});
     router.registerPage({"playlist-categories",
                          "/main/playlist-categories",
                          QUrl("qrc:/qt/qml/EchoMusic/Discovery/PlaylistCategoriesPage.qml"),
@@ -418,7 +420,10 @@ void ExploreService::registerRoutes(RouteController &router)
                          {{"service", QVariant::fromValue(this)}},
                          false,
                          QUrl("qrc:/qt/qml/EchoMusic/Music/SongDetailSkeleton.qml"),
-                         {{"heading", tr("分类歌单")}, {"showCover", false}, {"cards", true}}});
+                         {{"heading", tr("分类歌单")},
+                          {"showCover", false},
+                          {"cards", true},
+                          {"tabLabels", QStringList{}}}});
     router.registerPage(
         {"explore",
          "/main/explore",
@@ -430,6 +435,9 @@ void ExploreService::registerRoutes(RouteController &router)
          {{"service", QVariant::fromValue(this)}, {"discovery", QVariant::fromValue(m_discovery)}},
          false,
          QUrl("qrc:/qt/qml/EchoMusic/Music/SongDetailSkeleton.qml"),
-         {{"heading", tr("推荐歌单")}, {"showCover", false}, {"cards", true}}});
+         {{"heading", tr("推荐歌单")},
+          {"showCover", false},
+          {"cards", true},
+          {"tabLabels", QStringList{}}}});
 }
 } // namespace EchoMusic

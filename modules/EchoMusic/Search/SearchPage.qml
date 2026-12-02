@@ -292,7 +292,7 @@ EchoPageScrollContainer {
         SearchHeader {
             id: inlineHeading
             anchors.fill: parent
-            service: page.service
+            keyword: page.service.keyword
         }
     }
     EchoPageStickyHeader {

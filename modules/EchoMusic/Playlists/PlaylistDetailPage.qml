@@ -101,6 +101,10 @@ RoutePage {
         anchors.fill: parent
         active: page.detail.loading && !page.detail.detail.global_id
         sourceComponent: SongDetailSkeleton {
+            routeQuery: page.context.query
+            textTabs: ["comments"]
+            tabLabels: [qsTr("歌曲"), qsTr("评论")]
+            currentTab: page.commentsActive ? 1 : 0
             typeLabel: "PLAYLIST"
             expandedHeight: catalog.expandedHeaderHeight
             resourceActive: page.pageActive

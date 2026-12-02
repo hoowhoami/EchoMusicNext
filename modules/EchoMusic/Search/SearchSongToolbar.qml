@@ -8,11 +8,14 @@ import EchoMusic.Search
 
 Rectangle {
     id: toolbar
-    required property SearchModel service
+    property SearchModel service: null
+    property int kind: service ? service.kind : SearchModel.Song
+    property string objectNamePrefix: ""
+    enabled: service !== null
     required property SongListGeometry geometry
     property bool showAlbum: true
     property bool showSongHeader: true
-    readonly property bool songs: service.kind === SearchModel.Song || service.kind === SearchModel.Lyric
+    readonly property bool songs: kind === SearchModel.Song || kind === SearchModel.Lyric
     readonly property list<int> kinds: [SearchModel.Song, SearchModel.Playlist, SearchModel.Album, SearchModel.Artist, SearchModel.Lyric, SearchModel.Mv]
     signal kindPicked(int kind)
     signal locateRequested
@@ -25,7 +28,7 @@ Rectangle {
         spacing: 0
         RowLayout {
             id: actionsRow
-            objectName: "searchSongActionsRow"
+            objectName: toolbar.objectNamePrefix + "searchSongActionsRow"
             Layout.fillHeight: false
             Layout.fillWidth: true
             Layout.preferredHeight: 56
@@ -34,13 +37,14 @@ Rectangle {
             spacing: 8
             EchoDetailTabs {
                 id: typeTabs
-                objectName: "searchTypeTabs"
+                objectNamePrefix: toolbar.objectNamePrefix
+                objectName: toolbar.objectNamePrefix + "searchTypeTabs"
                 Layout.preferredWidth: implicitWidth
                 Layout.minimumWidth: implicitWidth
                 Layout.preferredHeight: 56
                 labels: [qsTr("单曲"), qsTr("歌单"), qsTr("专辑"), qsTr("歌手"), qsTr("歌词"), qsTr("MV")]
-                counts: toolbar.kinds.map(kind => kind === toolbar.service.kind && (toolbar.service.count > 0 || toolbar.service.state === SearchModel.Ready) ? String(toolbar.service.count) : "")
-                currentIndex: toolbar.kinds.indexOf(toolbar.service.kind)
+                counts: toolbar.service ? toolbar.kinds.map(kind => kind === toolbar.kind && (toolbar.service.count > 0 || toolbar.service.state === SearchModel.Ready) ? String(toolbar.service.count) : "") : []
+                currentIndex: toolbar.kinds.indexOf(toolbar.kind)
                 // Keep the full category set beside the actions at narrow desktop widths.
                 spacing: toolbar.width < 680 ? 16 : 32
                 accessibleName: qsTr("搜索类型")
@@ -51,13 +55,14 @@ Rectangle {
             }
             EchoSoftButton {
                 id: playButton
-                objectName: "searchPlayAll"
+                objectName: toolbar.objectNamePrefix + "searchPlayAll"
                 visible: toolbar.songs
                 text: qsTr("播放")
                 glyph: "play"
                 accent: true
-                enabled: toolbar.service.results.count > 0
-                onClicked: toolbar.service.playAll()
+                enabled: toolbar.service !== null && toolbar.service.results.count > 0
+                onClicked: if (toolbar.service)
+                    toolbar.service.playAll()
             }
             EchoInputBackground {
                 visible: toolbar.songs
@@ -79,7 +84,7 @@ Rectangle {
                     }
                     EchoTextField {
                         id: filter
-                        objectName: "searchResultFilter"
+                        objectName: toolbar.objectNamePrefix + "searchResultFilter"
                         EchoInputFocus.boundary: parent.parent
                         Layout.fillWidth: true
                         padding: 0
@@ -92,8 +97,9 @@ Rectangle {
                         background: null
                         selectionColor: Theme.accent
                         Accessible.name: qsTr("筛选当前搜索结果")
-                        text: toolbar.service.results.query
-                        onTextEdited: toolbar.service.results.query = text
+                        text: toolbar.service ? toolbar.service.results.query : ""
+                        onTextEdited: if (toolbar.service)
+                            toolbar.service.results.query = text
                     }
                     EchoIconButton {
                         glyph: "x"
@@ -104,35 +110,40 @@ Rectangle {
                         padding: 5
                         focusPolicy: Qt.NoFocus
                         onClicked: {
-                            toolbar.service.results.query = "";
+                            if (toolbar.service)
+                                toolbar.service.results.query = "";
                             filter.forceActiveFocus();
                         }
                     }
                 }
             }
             SongLocateButton {
-                objectName: "searchLocate"
+                objectName: toolbar.objectNamePrefix + "searchLocate"
                 visible: toolbar.songs
-                enabled: toolbar.service.currentTrackId.length > 0 && toolbar.service.results.count > 0
+                enabled: toolbar.service !== null && toolbar.service.currentTrackId.length > 0 && toolbar.service.results.count > 0
                 onClicked: toolbar.locateRequested()
             }
         }
         SongListHeader {
+            objectNamePrefix: toolbar.objectNamePrefix
             visible: toolbar.showSongHeader && toolbar.songs
             geometry: toolbar.geometry
             Layout.fillWidth: true
             Layout.preferredHeight: 44
             Layout.minimumHeight: 44
             Layout.maximumHeight: 44
-            lyricColumn: toolbar.service.kind === SearchModel.Lyric
+            lyricColumn: toolbar.kind === SearchModel.Lyric
             showAlbum: toolbar.showAlbum
-            sortField: toolbar.service.results.sortField
-            sortDirection: toolbar.service.results.sortDirection
-            onSortPicked: field => toolbar.service.results.toggleSort(field)
+            sortField: toolbar.service ? toolbar.service.results.sortField : 0
+            sortDirection: toolbar.service ? toolbar.service.results.sortDirection : 0
+            onSortPicked: field => {
+                if (toolbar.service)
+                    toolbar.service.results.toggleSort(field);
+            }
         }
     }
     EchoDivider {
-        objectName: "searchSongActionsDivider"
+        objectName: toolbar.objectNamePrefix + "searchSongActionsDivider"
         anchors.left: parent.left
         anchors.right: parent.right
         y: actionsRow.y + actionsRow.height - height

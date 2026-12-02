@@ -220,6 +220,52 @@ class QtSdkTest(unittest.TestCase):
             build.build_app("release", self.prefix, configure_only=True)
             self.assertIn("-DECHO_DISTRIBUTION_BUILD=OFF", commands.call_args.args[0])
 
+    def test_application_target_build_keeps_test_configuration_available(self):
+        with (
+            patch.object(build, "ROOT", self.root),
+            patch.object(qt_sdk.subprocess, "check_output", return_value="6.12.1\n"),
+            patch.object(build.subprocess, "run") as commands,
+        ):
+            build.build_app("release", self.prefix, jobs=2, targets=("echomusicnext",))
+            configure, compile_app = [call.args[0] for call in commands.call_args_list]
+            self.assertNotIn("-DBUILD_TESTING=OFF", configure)
+            self.assertEqual(
+                compile_app,
+                [
+                    "cmake",
+                    "--build",
+                    "--preset",
+                    "release",
+                    "--parallel",
+                    "2",
+                    "--target",
+                    "echomusicnext",
+                ],
+            )
+
+    def test_start_builds_only_application_and_no_build_skips_compilation(self):
+        executable = self.root / "build/release/app/EchoMusicNext.app/Contents/MacOS/EchoMusicNext"
+        executable.parent.mkdir(parents=True)
+        executable.touch()
+        for no_build in (False, True):
+            with (
+                self.subTest(no_build=no_build),
+                patch.object(start, "ROOT", self.root),
+                patch.object(start.sys, "platform", "darwin"),
+                patch.object(
+                    start.sys, "argv", ["start.py", *(["--no-build"] if no_build else [])]
+                ),
+                patch.object(start, "build_app") as compile_app,
+                patch.object(start.subprocess, "Popen") as launch,
+            ):
+                launch.return_value.wait.return_value = 0
+                self.assertEqual(start.main(), 0)
+                if no_build:
+                    compile_app.assert_not_called()
+                else:
+                    compile_app.assert_called_once_with("release", None, targets=("echomusicnext",))
+                self.assertEqual(launch.call_args.args[0][0], str(executable))
+
     def test_ffi_check_can_be_disabled_for_packaging_and_restored_for_development(self):
         with (
             patch.object(build, "ROOT", self.root),

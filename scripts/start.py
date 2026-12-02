@@ -44,7 +44,8 @@ def main():
     require_python()
     build = ROOT / "build" / args.preset
     if not args.no_build:
-        build_app(args.preset, args.qt_prefix)
+        # Keep configured tests available without building them on every launch.
+        build_app(args.preset, args.qt_prefix, targets=("echomusicnext",))
     executable = build / "app" / "EchoMusicNext"
     if sys.platform == "darwin":
         executable = build / "app" / "EchoMusicNext.app" / "Contents" / "MacOS" / "EchoMusicNext"

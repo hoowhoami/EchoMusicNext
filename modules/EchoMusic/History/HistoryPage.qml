@@ -175,6 +175,7 @@ RoutePage {
                         scrollTop: viewport.scrollTop
                         resourceActive: page.pageActive
                         collection: page.currentSongs
+                        countLoading: page.currentSongs.totalCount === 0 && (page.onlineSelected ? page.onlineSource.loading : page.service.loading || page.service.cloudHistory.loading)
                         showPlaybackActions: page.activeTab !== "stats"
                         showStatsShare: page.activeTab === "stats"
                         heading: page.activeTab === "rank" ? qsTr("听歌排行") : qsTr("播放历史")

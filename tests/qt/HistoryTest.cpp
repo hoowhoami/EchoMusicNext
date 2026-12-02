@@ -1984,17 +1984,30 @@ Window {
         QTRY_VERIFY((construction = historyVisual(window->contentItem(), "routeLoadingSurface")) &&
                     construction->isVisible());
         QVERIFY(!historyVisual(window->contentItem(), "historyPage"));
-        QVERIFY(historyVisual(construction, "songDetailInitialCoverSkeleton"));
+        QVERIFY(historyVisual(construction, "loadingFixedArtwork"));
+        auto *loadingTitle = historyVisual(construction, "loading-songDetailTitleText");
+        auto *loadingTag = historyVisual(construction, "loading-songDetailTypeTag");
+        QVERIFY(loadingTitle && loadingTag);
+        QCOMPARE(loadingTitle->property("text").toString(),
+                 recent ? QString("播放历史") : QString("听歌排行"));
+        QCOMPARE(loadingTag->property("text").toString(), QString("HISTORY"));
+        QVERIFY(historyVisual(construction, "loading-detailTabLabel-2"));
+        QVERIFY(historyVisual(construction, "loadingCatalogFilter"));
+        QVERIFY(historyVisual(construction, "loading-songListHeader"));
+        auto *loadingPlay = historyVisual(construction, "loading-catalogPlayAll");
+        QVERIFY(loadingPlay && !loadingPlay->isEnabled());
         Test::FrameSpy constructionPaint(window);
         window->update();
         QTRY_VERIFY_WITH_TIMEOUT(!constructionPaint.isEmpty(), 2000);
-        auto *constructionCover = historyVisual(construction, "songDetailInitialCoverSkeleton");
+        auto *constructionCover = historyVisual(construction, "loadingFixedArtwork");
         QVERIFY(constructionCover && constructionCover->width() > 0 &&
                 constructionCover->height() > 0);
+        const auto artworkPath = constructionCover->property("iconPath").toString();
+        QVERIFY(!artworkPath.isEmpty());
         const auto constructionFrame = window->grabWindow();
         QVERIFY(!constructionFrame.isNull());
         const auto coverCenter = constructionCover->mapToScene(
-            QPointF(constructionCover->width() / 2, constructionCover->height() / 2));
+            QPointF(constructionCover->width() / 4, constructionCover->height() / 4));
         const auto pixel = (coverCenter * window->devicePixelRatio()).toPoint();
         QVERIFY(constructionFrame.rect().contains(pixel));
         QVERIFY(constructionFrame.pixelColor(pixel) !=
@@ -2037,6 +2050,14 @@ Window {
         auto *list = historyVisual(page, listName);
         auto *loading = list ? historyVisual(list, "catalogLoadingSongs") : nullptr;
         QVERIFY(header && opacity(header) > .99 && loading && loading->isVisible());
+        auto *actualCover = historyVisual(header, "themedDetailCover");
+        QVERIFY(actualCover);
+        QCOMPARE(actualCover->property("iconPath").toString(), artworkPath);
+        QVERIFY(historyVisual(header, "historySongCountLoading")->isVisible());
+        QVERIFY(!historyVisual(header, "historySongCount")->isVisible());
+        // The constructed page remains useful while the API is still pending.
+        QVERIFY(historyVisual(page, "historyTabSongs")->isEnabled());
+        QVERIFY(historyVisual(page, "historySongFilter")->isEnabled());
         QCOMPARE(loading->property("count").toInt(), 8);
         QQuickItem *row = nullptr;
         QTRY_VERIFY((row = historyVisual(loading, "songSkeletonRow")));
@@ -2071,7 +2092,10 @@ Window {
             incubation.incubateFor(10);
             return (page = historyVisual(window->contentItem(), "historyPage"));
         })());
-        QTRY_VERIFY(opacity(page) > .99);
+        QTRY_VERIFY(([&] {
+            incubation.incubateFor(10);
+            return opacity(page) > .99;
+        })());
         QCOMPARE(model->totalCount(), 2);
         QVERIFY(source->loading());
         auto *warmList = historyVisual(page, listName);

@@ -98,7 +98,7 @@ Linux x64、ARM64 均下载官方 Qt 6.12.1 预编译 SDK；源码 SDK 仅在显
    python3.12 scripts/start.py
    ```
 
-   默认构建 Release 并启动应用。Qt SDK 安装是独立步骤，日常启动不会重新下载或编译 Qt。
+   默认只构建 Release 应用及其依赖并启动，不编译测试程序。Qt SDK 安装是独立步骤，日常启动不会重新下载或编译 Qt。
 
    已有构建时可跳过编译，或按需要开启详细日志：
 

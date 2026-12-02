@@ -73,7 +73,6 @@ RoutePage {
             day: ""
             playable: page.collection.count > 0
             resourceActive: page.pageActive
-            loading: page.loading
             scrollTop: catalog.scrollTop
             coverComponent: Component {
                 FreeListenCover {

@@ -4105,10 +4105,18 @@ Window {
         QCOMPARE(construction->property("artistCards").toBool(),
                  tab == "singers" || tab == "users");
         QCOMPARE(construction->property("videoCards").toBool(), tab == "videos");
+        QVERIFY(find(construction, "loading-songDetailTypeTag"));
+        QVERIFY(find(construction, "loadingCatalogTabs"));
+        if (tab == "songs") {
+            QVERIFY(find(construction, "loading-songListHeader"));
+            QVERIFY(find(construction, "loading-catalogPlayAll"));
+        }
         Test::FrameSpy constructionPaint(window);
         window->update();
         QTRY_VERIFY_WITH_TIMEOUT(!constructionPaint.isEmpty(), 2000);
-        auto *cover = find(construction, "songDetailInitialCoverSkeleton");
+        auto *cover =
+            find(construction, route == "favorites" ? "construction-songDetailInitialCoverSkeleton"
+                                                    : "loadingFixedArtwork");
         QVERIFY(cover && cover->width() > 0 && cover->height() > 0);
         const auto constructionFrame = window->grabWindow();
         QVERIFY(!constructionFrame.isNull());

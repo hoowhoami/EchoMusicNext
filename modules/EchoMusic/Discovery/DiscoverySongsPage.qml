@@ -94,7 +94,6 @@ RoutePage {
                 scrollTop: catalog.scrollTop
                 playable: page.collection.count > 0
                 resourceActive: catalog.resourceActive
-                loading: page.ranksLoading || !page.ranking && page.loading && page.collection.totalCount === 0
                 leadingActions: page.ranking ? chooseRank : null
                 coverComponent: Component {
                     DiscoveryThemedCover {
@@ -117,6 +116,15 @@ RoutePage {
         anchors.fill: parent
         active: page.ranking ? page.ranksLoading : page.loading && page.collection.totalCount === 0
         sourceComponent: SongDetailSkeleton {
+            heading: page.ranking ? qsTr("排行榜") : qsTr("每日推荐")
+            subtitle: page.ranking ? "" : qsTr("为你量身定制的每日歌单")
+            artworkComponent: Component {
+                DiscoveryThemedCover {
+                    ranking: page.ranking
+                    day: page.service.dailyDate.length ? String(Number(page.service.dailyDate.slice(-2))) : page.service.todayLabel
+                    resourceActive: page.pageActive
+                }
+            }
             typeLabel: page.ranking ? "RANK" : "RECOMMEND"
             resourceActive: page.pageActive
         }

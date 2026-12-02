@@ -744,14 +744,13 @@ if(WIN32)
         windows-window-fullscreen PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows" TIMEOUT 30
                                              RUN_SERIAL TRUE
     )
-    add_test(
-        NAME windows-window-taskbar-toggle
-        COMMAND echo-theme-test windowsTaskbarToggleSurvivesEveryBuild
-                windowsTaskbarToggleOnLegacyBuildFlags
+    add_test(NAME windows-window-taskbar-toggle
+             COMMAND echo-theme-test windowsTaskbarToggleSurvivesEveryBuild
+                     windowsTaskbarToggleOnLegacyBuildFlags
     )
     set_tests_properties(
         windows-window-taskbar-toggle PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=windows" TIMEOUT 45
-                                                   RUN_SERIAL TRUE
+                                                 RUN_SERIAL TRUE
     )
 endif()
 echo_copy_rust_runtime(echo-search-ui-test)

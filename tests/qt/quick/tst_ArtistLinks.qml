@@ -37,6 +37,8 @@ Item {
         name: "ArtistLinks"
         when: windowShown
         function init() {
+            root.Window.window.height = 300;
+            root.height = 300;
             links.visible = true;
             links.scale = 1;
             links.resourceActive = true;
@@ -135,6 +137,55 @@ Item {
             keyClick(Qt.Key_Escape);
             tryVerify(() => findChild(links, "artistOverflowMenu") === null);
         }
+        function test_longListHasBoundedHeightAndKeepsLastArtist_data() {
+            return [
+                {
+                    tag: "100",
+                    scale: 1
+                },
+                {
+                    tag: "125",
+                    scale: 1.25
+                }
+            ];
+        }
+        function test_longListHasBoundedHeightAndKeepsLastArtist(data) {
+            root.Window.window.height = 800;
+            root.height = 800;
+            links.scale = data.scale;
+            links.width = 50;
+            const artists = [];
+            for (let i = 0; i < 23; ++i)
+                artists.push({
+                    name: "参与歌手 " + (i + 1),
+                    id: String(1000 + i)
+                });
+            links.artists = artists;
+            verify(waitForRendering(links));
+            const button = findChild(links, "artistOverflowButton");
+            button.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
+            const menu = findChild(links, "artistOverflowMenu");
+            tryCompare(menu, "opened", true);
+            verify(menu.height <= 320 * data.scale + 0.01);
+            verify(menu.height >= 300 * data.scale);
+            const view = menu.contentItem;
+            tryVerify(() => view.contentHeight > view.height);
+            verify(view.interactive);
+            menu.currentIndex = 22;
+            tryCompare(view, "currentIndex", 22);
+            tryVerify(() => view.contentY > 0);
+            verify(waitForRendering(links));
+            const last = findChild(menu, "artistOverflowEntry-22");
+            verify(last !== null);
+            compare(last.text, "参与歌手 23");
+            last.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            tryCompare(picked, "count", 1);
+            compare(picked.signalArguments[0][0], "1022");
+            tryVerify(() => findChild(links, "artistOverflowMenu") === null);
+        }
         function test_intrinsicWidthDoesNotDependOnAllocation() {
             links.width = Qt.binding(() => links.implicitWidth);
             tryVerify(() => links.width > 100);
@@ -163,6 +214,7 @@ Item {
             compare(links.visibleCount, 3);
             compare(links.hiddenCount, 0);
             links.width = 100;
+            verify(waitForRendering(links));
             mouseClick(findChild(links, "artistOverflowButton"));
             tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
             links.artists = [

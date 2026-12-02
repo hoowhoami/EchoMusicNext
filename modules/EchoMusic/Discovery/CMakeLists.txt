@@ -40,6 +40,7 @@ qt_add_qml_module(
     HomeSongCard.qml
     DiscoverySongsPage.qml
     DiscoveryThemedCover.qml
+    DiscoveryRouteLoading.qml
     DailyRecommendPage.qml
     RankingPage.qml
     ExplorePage.qml

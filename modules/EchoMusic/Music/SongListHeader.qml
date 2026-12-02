@@ -7,7 +7,8 @@ import EchoMusic.Controls
 
 Item {
     id: header
-    objectName: "songListHeader"
+    property string objectNamePrefix: ""
+    objectName: header.objectNamePrefix + "songListHeader"
     required property SongListGeometry geometry
     property string trailingLabel: qsTr("时长")
     property bool trailingSortable: true
@@ -23,6 +24,8 @@ Item {
         required property int field
         required property string label
         required property Item owner
+        property bool sortable: true
+        enabled: sortable
         padding: 0
         hoverEnabled: true
         Accessible.name: field === 1 ? qsTr("按序号排序") : qsTr("按%1排序").arg(label)
@@ -34,7 +37,7 @@ Item {
             iconColor: choice.hovered || header.sortField === choice.field ? Theme.accentText : Theme.iconMain
             glyphSize: 14
             glyphAfterText: true
-            glyph: !choice.enabled ? "" : header.sortField === choice.field ? header.sortDirection === 2 ? "arrow-narrow-down" : "arrow-narrow-up" : "switch-vertical"
+            glyph: !choice.sortable ? "" : header.sortField === choice.field ? header.sortDirection === 2 ? "arrow-narrow-down" : "arrow-narrow-up" : "switch-vertical"
             font: Theme.font(12, Theme.boldWeight)
         }
         background: null
@@ -47,7 +50,7 @@ Item {
         anchors.fill: parent
         spacing: 0
         Item {
-            objectName: "songHeaderIndexColumn"
+            objectName: header.objectNamePrefix + "songHeaderIndexColumn"
             Layout.preferredWidth: header.geometry.indexWidth
             Layout.minimumWidth: header.geometry.indexWidth
             Layout.maximumWidth: header.geometry.indexWidth
@@ -104,14 +107,14 @@ Item {
                 x: 8
                 anchors.verticalCenter: parent.verticalCenter
                 field: 5
-                enabled: header.trailingSortable
+                sortable: header.trailingSortable
                 label: header.trailingLabel
                 owner: header
             }
         }
     }
     EchoDivider {
-        objectName: "songListHeaderDivider"
+        objectName: header.objectNamePrefix + "songListHeaderDivider"
         anchors.bottom: parent.bottom
         width: parent.width
         lineColor: Theme.subtleBorder

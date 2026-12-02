@@ -9,6 +9,7 @@ import EchoMusic.Theme
 // in a 56px row; the 2px underline sits at the tab-box bottom.
 Item {
     id: root
+    property string objectNamePrefix: ""
     readonly property string _echoUiModelKind: "tabs"
     property QtObject _echoUiModelAdapter: null
     readonly property var extensionEntries: _echoUiModelAdapter ? _echoUiModelAdapter.entries : []
@@ -74,7 +75,7 @@ Item {
         return value !== undefined && value !== null && value !== "";
     }
     EchoDivider {
-        objectName: "detailTabIndicator"
+        objectName: root.objectNamePrefix + "detailTabIndicator"
         y: root.tabBoxTop + root.tabBoxHeight - 2
         thickness: 2
         rounded: true
@@ -121,7 +122,7 @@ Item {
                 required property int index
                 required property string modelData
                 readonly property string extensionGlyph: root.nativeIndex(index) < 0 ? (root.displayedEntries[index]?.glyph || "") : ""
-                objectName: root.nativeIndex(tab.index) >= 0 && root.objectNames.length > root.nativeIndex(tab.index) ? root.objectNames[root.nativeIndex(tab.index)] : "detailTab-" + tab.index
+                objectName: root.nativeIndex(tab.index) >= 0 && root.objectNames.length > root.nativeIndex(tab.index) ? root.objectNames[root.nativeIndex(tab.index)] : root.objectNamePrefix + "detailTab-" + tab.index
                 enabled: root.available(tab.index)
                 flat: true
                 padding: 0
@@ -181,7 +182,7 @@ Item {
                     }
                     EchoTextTagRow {
                         id: label
-                        objectName: "detailTabLabel-" + tab.index
+                        objectName: root.objectNamePrefix + "detailTabLabel-" + tab.index
                         anchors.left: parent.left
                         anchors.leftMargin: glyphLoader.active ? 22 : 0
                         anchors.right: parent.right
@@ -203,7 +204,7 @@ Item {
                             }
                         }
                         EchoBadge {
-                            objectName: "detailTabBadge-" + tab.index
+                            objectName: root.objectNamePrefix + "detailTabBadge-" + tab.index
                             visible: root.countVisible(tab.index)
                             count: visible ? root.counts[root.nativeIndex(tab.index)] : undefined
                             // Song-tab badges use the neutral tone.

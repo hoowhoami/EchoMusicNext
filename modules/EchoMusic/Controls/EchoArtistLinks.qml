@@ -151,6 +151,8 @@ Item {
             EchoMenu {
                 id: artistMenu
                 objectName: "artistOverflowMenu"
+                // Keep long credits in a compact scrollable viewport.
+                height: Math.min(implicitHeight, 320 * uiScale)
                 popupType: Popup.Item
                 Instantiator {
                     model: links.artists

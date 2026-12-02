@@ -4,11 +4,13 @@ import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
 import EchoMusic.Music
+import EchoMusic.Search
 
 Item {
     id: skeleton
     property bool songs: true
     property bool showToolbar: true
+    property bool showColumns: true
     property bool video: false
     property bool pageActive: true
     property bool lyricColumn: false
@@ -21,35 +23,26 @@ Item {
         anchors.right: parent.right
         visible: skeleton.songs
         spacing: 0
-        RowLayout {
+        SearchSongToolbar {
             visible: skeleton.showToolbar
-            Layout.fillHeight: false
             Layout.fillWidth: true
-            Layout.preferredHeight: 56
-            EchoSkeleton {
-                variant: EchoSkeleton.Text
-                Layout.preferredWidth: 96
-                Layout.preferredHeight: 36
-                animate: skeleton.pageActive
-            }
-            Item {
-                Layout.fillWidth: true
-            }
-            EchoSkeleton {
-                variant: EchoSkeleton.Text
-                Layout.preferredWidth: 180
-                Layout.preferredHeight: 36
-                animate: skeleton.pageActive
-            }
+            Layout.preferredHeight: implicitHeight
+            service: null
+            kind: skeleton.lyricColumn ? SearchModel.Lyric : SearchModel.Song
+            objectNamePrefix: "loading-"
+            geometry: skeleton.geometry
+            showAlbum: skeleton.showAlbum
+            showSongHeader: false
         }
-        Item {
+        SongListHeader {
+            visible: skeleton.showColumns
+            objectNamePrefix: "loading-"
             Layout.fillWidth: true
             Layout.preferredHeight: 44
-        }
-        Rectangle {
-            Layout.fillWidth: true
-            Layout.preferredHeight: 1
-            color: Theme.subtleBorder
+            geometry: skeleton.geometry
+            lyricColumn: skeleton.lyricColumn
+            showAlbum: skeleton.showAlbum
+            enabled: false
         }
         // Bounded decorative rows; the live catalog keeps its typed model.
         ColumnLayout {

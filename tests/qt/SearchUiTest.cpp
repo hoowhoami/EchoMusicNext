@@ -323,6 +323,11 @@ Window {
         QVERIFY(!findVisual(window->contentItem(), "searchPage"));
         auto *body = findVisual(surface, "searchRouteResultsSkeleton");
         QVERIFY(body);
+        auto *tabs = findVisual(surface, "loading-searchTypeTabs");
+        QVERIFY(tabs);
+        QCOMPARE(tabs->property("labels").toStringList().size(), 6);
+        QCOMPARE(tabs->property("currentIndex").toInt(),
+                 (QStringList{"song", "special", "album", "author", "lyric", "mv"}.indexOf(tab)));
         QCOMPARE(body->property("songs").toBool(), tab == "song" || tab == "lyric");
         QCOMPARE(body->property("video").toBool(), tab == "mv");
         Test::FrameSpy painted(window);

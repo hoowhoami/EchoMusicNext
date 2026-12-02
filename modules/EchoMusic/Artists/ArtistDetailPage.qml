@@ -315,6 +315,11 @@ RoutePage {
         anchors.fill: parent
         active: page.detail.detailLoading && !page.detail.detail.id
         sourceComponent: SongDetailSkeleton {
+            routeQuery: page.context.query
+            tabLabels: [qsTr("歌曲"), qsTr("专辑")]
+            currentTab: page.activeTab === "songs" ? 0 : 1
+            cards: page.activeTab === "albums"
+            showSearch: true
             expandedHeight: page.expandedHeaderHeight
             typeLabel: "ARTIST"
             coverRound: true
