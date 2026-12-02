@@ -40,6 +40,12 @@ public:
         auto &bucket = model.active();
         bucket.revision = api.sessionRevision();
         bucket.pendingPage = page;
+        if (page == 1)
+            bucket.token =
+                bucket.publication
+                    .begin(bucket.revision, model.m_keyword + ":" + QString::number(int(kind)),
+                           bucket.loaded)
+                    .token;
         bucket.state = page == 1 ? SearchModel::State::Loading : SearchModel::State::LoadingMore;
         bucket.request = api.capabilities();
         return bucket.request;
@@ -50,6 +56,12 @@ public:
         auto &bucket = model.m_buckets[std::size_t(kind)];
         bucket.revision = api.sessionRevision();
         bucket.pendingPage = page;
+        if (page == 1)
+            bucket.token =
+                bucket.publication
+                    .begin(bucket.revision, model.m_keyword + ":" + QString::number(int(kind)),
+                           bucket.loaded)
+                    .token;
         bucket.state = SearchModel::State::Loading;
         bucket.request = api.capabilities(); // Local FFI capability request, no HTTP.
         return bucket.request;
@@ -129,6 +141,105 @@ class SearchModelTest : public QObject
             QVERIFY(closed.wait(5000));
     }
 private slots:
+    void searchPresentationSurvivesWindowRetirementWithoutLeakingToPlayback()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        ApiClient api(DeviceIdentity::temporary());
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        {
+            SearchModel cached(api), dense(api);
+            cached.attachMetadata(metadata, false);
+            const QJsonObject presentation{
+                {"title",
+                 QJsonObject{{"text", "The Sound of Silence"}, {"highlights", QJsonArray{}}}},
+                {"auxiliary",
+                 QJsonObject{{"text", "译名 : 寂静之声"},
+                             {"highlights", QJsonArray{QJsonObject{{"start", 5}, {"length", 4}}}}}},
+                {"suffix",
+                 QJsonObject{{"text", "(Acoustic Version)"}, {"highlights", QJsonArray{}}}}};
+            const QJsonObject song{
+                {"id", "101854141"},
+                {"hash", QString(32, 'a')},
+                {"title", "The Sound of Silence"},
+                {"search_presentation", presentation},
+                {"artists", QJsonArray{QJsonObject{{"name", "Simon & Garfunkel"}, {"id", 33351}}}}};
+            const auto payload =
+                QJsonDocument(
+                    QJsonObject{{"page", QJsonObject{{"total", 1}, {"items", QJsonArray{song}}}}})
+                    .toJson();
+            for (auto *model : {&cached, &dense})
+                SearchModelTestAccess::succeed(
+                    *model, SearchModelTestAccess::prepare(*model, api, 1), payload);
+            QTRY_COMPARE(cached.count(), 1);
+            auto *catalog = cached.catalog();
+            QVERIFY(catalog);
+            QObject viewport;
+            for (int cycle = 0; cycle < 2; ++cycle) {
+                catalog->setPresentationWindow(&viewport, 0, 0);
+                QTRY_VERIFY(cached.data(cached.index(0), SearchModel::PresentationReady).toBool());
+                QCOMPARE(cached.data(cached.index(0), SearchModel::SearchPresentation).toMap(),
+                         presentation.toVariantMap());
+                QCOMPARE(dense.data(dense.index(0), SearchModel::SearchPresentation).toMap(),
+                         presentation.toVariantMap());
+                const auto tracks = readCatalogTracks(catalog);
+                QCOMPARE(tracks.size(), 1);
+                QCOMPARE(tracks[0].title, QString("The Sound of Silence"));
+                QVERIFY(!tracks[0].toDomain().contains("search_presentation"));
+                QVERIFY(
+                    !SongMetadataService::observationInput(song).contains("search_presentation"));
+                catalog->clearPresentationWindow(&viewport);
+                cached.setPageActive(false);
+                QTRY_VERIFY(!cached.data(cached.index(0), SearchModel::PresentationReady).toBool());
+                cached.setPageActive(true);
+            }
+        }
+        metadata.shutdown();
+        QSignalSpy closed(&database, &SessionDatabase::closed);
+        database.shutdown();
+        QTRY_COMPARE(closed.size(), 1);
+    }
+
+    void sameQueryRefreshRetainsUntilReplacementAndFailure_data()
+    {
+        QTest::addColumn<bool>("sql");
+        QTest::newRow("standalone") << false;
+        QTest::newRow("session-sql") << true;
+    }
+    void sameQueryRefreshRetainsUntilReplacementAndFailure()
+    {
+        QFETCH(bool, sql);
+        QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        SearchModel model(api);
+        if (sql)
+            model.attachMetadata(metadata, false);
+        auto request = SearchModelTestAccess::prepare(model, api, 1);
+        SearchModelTestAccess::succeed(model, request, songs(1, 3, 3));
+        QTRY_COMPARE(model.count(), 3);
+        model.search("测试", SearchModel::Kind::Song);
+        request = SearchModelTestAccess::request(model);
+        QVERIFY(request);
+        QCOMPARE(model.count(), 3);
+        SearchModelTestAccess::fail(model, request);
+        QCOMPARE(model.count(), 3);
+        model.retry();
+        request = SearchModelTestAccess::request(model);
+        SearchModelTestAccess::succeed(model, request, songs(2, 1, 1));
+        QTRY_COMPARE(model.count(), 1);
+        QCOMPARE(model.data(model.index(0), SearchModel::ResourceId).toString(), QString("200"));
+        model.search("新关键词", SearchModel::Kind::Song);
+        QCOMPARE(model.count(), 0);
+        SearchModelTestAccess::succeed(model, request, songs(1, 3, 3));
+        QCOMPARE(model.count(), 0);
+        model.shutdown();
+        drain(api);
+    }
     void mvCoversReachResultsAndMissingCoversStayEmpty()
     {
         ApiClient api(DeviceIdentity::temporary());

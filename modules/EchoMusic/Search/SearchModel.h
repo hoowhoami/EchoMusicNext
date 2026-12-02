@@ -1,6 +1,7 @@
 #pragma once
 
 #include "ApiClient.h"
+#include "SnapshotRefresh.h"
 #include "PlaybackTrack.h"
 #include "SearchResultModel.h"
 #include "SearchSuggestionModel.h"
@@ -102,6 +103,7 @@ public:
         AlbumId,
         PrivilegeTags,
         QualityLabel,
+        SearchPresentation,
         PresentationReady
     };
     explicit SearchModel(ApiClient &api, QObject *parent = nullptr);
@@ -179,6 +181,8 @@ public:
     Q_INVOKABLE bool pluginMenuContextCurrent(const QString &) const;
     Q_INVOKABLE QVariantMap pluginMenuContext(const QString &id) const;
     Q_INVOKABLE void playSong(const QString &id);
+    /// Row activation always plays; only the inline button toggles the current song.
+    Q_INVOKABLE void activateSong(const QString &id);
     Q_INVOKABLE void playNow(const QString &id);
     Q_INVOKABLE void playAll();
     Q_INVOKABLE void appendAll(bool next = false);
@@ -236,7 +240,7 @@ private:
     void requestResultTracks(QObject *, std::function<void(PlaybackTracks)>);
     std::unique_ptr<SearchSongStorage> m_songStorage;
     PlaybackTrack rowTrack(const QString &id) const;
-    void requestPlayback(const QString &id, bool selectedSong);
+    void requestPlayback(const QString &id, bool selectedSong, bool toggleCurrent = true);
     struct Row
     {
         QString title, artists, album, cover, duration, extra, id;
@@ -245,10 +249,13 @@ private:
         bool original = false;
         QVariantList badges{};
         QString quality{};
+        QVariantMap searchPresentation{};
     };
     struct Bucket
     {
         QList<Row> rows;
+        SnapshotRefresh publication;
+        SnapshotRefresh::Token token = 0;
         State state = State::Idle;
         QString error;
         quint64 request = 0, revision = 0, total = 0;

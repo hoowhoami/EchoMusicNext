@@ -3,8 +3,19 @@
 #include <QJsonObject>
 #include <QJsonArray>
 #include <cmath>
+#include <algorithm>
 namespace EchoMusic
 {
+double PluginMarketplaceStats::heatStars(const QVariantMap &stats)
+{
+    bool ok = false;
+    const auto score = stats.value("score").toDouble(&ok);
+    if (!ok || !std::isfinite(score) || score < 0)
+        return -1;
+    // Heat is unbounded activity, not a review average. A fixed log scale keeps
+    // the stars independent of which other sources/plugins are currently shown.
+    return std::min(5., std::round(4. * std::log10(1. + score)) / 2.);
+}
 QVariantMap PluginMarketplaceStats::parse(const QByteArray &bytes, const QSet<QString> &requested,
                                           QString &error)
 {

@@ -5,6 +5,8 @@
 #include "SongCatalogActions.h"
 #include "SongCatalogModel.h"
 #include "ShellSettings.h"
+#include "SnapshotRefresh.h"
+#include "SongSourceCache.h"
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QMap>
@@ -124,6 +126,7 @@ public:
     }
     Q_INVOKABLE void setSort(const QString &sort);
     Q_INVOKABLE void ensureAlbums();
+    void reloadAlbums();
     Q_INVOKABLE void setAlbumSort(const QString &sort);
     Q_INVOKABLE void reload();
     void shutdown();
@@ -164,6 +167,13 @@ private:
     SongCatalogModel m_songs;
     SongCatalogActions m_actions;
     SongCatalogModel m_albums;
+    SnapshotRefresh m_publication;
+    SnapshotRefresh::Token m_publishToken = 0;
+    std::unique_ptr<SongSourceCache> m_refreshCache;
+    QList<SongDatasetStore::CachedRow> m_refreshRows;
+    QJsonArray m_refreshSongs;
+    QPointer<QObject> m_stageRead;
+    bool m_refreshing = false, m_staging = false;
     QJsonObject m_detail;
     QHash<quint64, Pending> m_requests;
     QMap<quint32, QJsonObject> m_pages;
@@ -171,8 +181,10 @@ private:
     QHash<quint64, AlbumPending> m_albumRequests;
     QMap<quint32, QJsonObject> m_albumPages;
     QMap<quint32, QString> m_albumErrors;
+    SnapshotRefresh m_albumPublication;
+    SnapshotRefresh::Token m_albumToken = 0;
     QJsonArray m_albumCards;
-    quint64 m_generation = 0;
+    quint64 m_generation = 0, m_albumGeneration = 0;
     quint32 m_nextPage = 1, m_pageSize = 100;
     QString m_sort = QStringLiteral("new");
     QString m_albumSort = QStringLiteral("new");

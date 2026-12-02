@@ -196,6 +196,7 @@ EchoPageScrollContainer {
         menuSongId: page.menuSongId
         favoriteLookup: id => page.service.favoriteRevision >= 0 && page.service.isFavorite(id)
         onPlayRequested: id => page.service.playSong(id)
+        onActivateRequested: id => page.service.activateSong(id)
         onFavoriteRequested: id => page.service.toggleFavorite(id)
         onDetailsRequested: id => page.service.openDetails(id)
         onCommentsRequested: id => page.service.openComments(id)
@@ -236,7 +237,7 @@ EchoPageScrollContainer {
         anchors.bottomMargin: 12
         width: 18
         height: 18
-        visible: page.pageActive && page.showResults && page.songs && page.service.state === SearchModel.LoadingMore
+        visible: page.pageActive && page.showResults && page.songs && (page.service.state === SearchModel.Loading || page.service.state === SearchModel.LoadingMore)
         resourceActive: visible
     }
     ContentGrid {
@@ -251,6 +252,7 @@ EchoPageScrollContainer {
         pageContainer: page
         artist: page.service.kind === SearchModel.Artist
         video: page.service.kind === SearchModel.Mv
+        loading: page.service.state === SearchModel.Loading
         loadingMore: page.service.state === SearchModel.LoadingMore
         navigationAvailable: page.resultNavigationAvailable
         onOpenRequested: id => page.resultOpenRequested(id)

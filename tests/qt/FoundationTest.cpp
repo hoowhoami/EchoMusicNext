@@ -44,6 +44,14 @@ public:
     {
         model.succeed(id, payload);
     }
+    static quint64 request(const UserPlaylistModel &model)
+    {
+        return model.m_request;
+    }
+    static void fail(UserPlaylistModel &model, quint64 id)
+    {
+        model.fail(id, {});
+    }
     static void reset(UserPlaylistModel &model)
     {
         model.resetState();
@@ -467,6 +475,62 @@ private slots:
         QVERIFY(!service.open());
         ApiClientTestAccess::succeed(api, submit, QByteArrayLiteral("{\"acknowledged\":true}"));
         QVERIFY(!ApiClientTestAccess::retryId(api, original));
+    }
+    void playlistRefreshKeepsCompleteCatalogAndStableRows()
+    {
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(1, "fixture-token"));
+        UserPlaylistModel model(api);
+        QAbstractItemModelTester tester(&model,
+                                        QAbstractItemModelTester::FailureReportingMode::QtTest);
+        tester.setUseFetchMore(false);
+        const auto snapshot = [](int first, int count, int total, int revision) {
+            QJsonArray items;
+            for (int i = first; i < first + count; ++i)
+                items.append(QJsonObject{{"cloud_list_id", i},
+                                         {"global_id", QString::number(i)},
+                                         {"title", QString::number(i)},
+                                         {"kind", "owned"},
+                                         {"creator_id", 1},
+                                         {"source_code", 1},
+                                         {"editable", true}});
+            return QJsonObject{{"user_id", 1},
+                               {"total_revision", revision},
+                               {"page", QJsonObject{{"total", total}, {"items", items}}}};
+        };
+        model.applyLibrarySnapshot(snapshot(1, 4, 4, 7), api.sessionRevision());
+        const QPersistentModelIndex retained(model.index(1));
+        QSignalSpy resets(&model, &QAbstractItemModel::modelReset);
+        model.reload();
+        auto request = UserPlaylistModelTestAccess::request(model);
+        QVERIFY(request);
+        QCOMPARE(model.rowCount(), 4);
+        UserPlaylistModelTestAccess::succeed(model, request,
+                                             QJsonDocument(snapshot(2, 2, 4, 8)).toJson());
+        QCOMPARE(model.rowCount(), 4);
+        QCOMPARE(retained.row(), 1);
+        model.fetchMore({});
+        request = UserPlaylistModelTestAccess::request(model);
+        UserPlaylistModelTestAccess::succeed(model, request,
+                                             QJsonDocument(snapshot(4, 2, 4, 8)).toJson());
+        QCOMPARE(model.rowCount(), 4);
+        QVERIFY(retained.isValid());
+        QCOMPARE(retained.row(), 0);
+        QVERIFY(resets.isEmpty());
+        model.reload();
+        request = UserPlaylistModelTestAccess::request(model);
+        UserPlaylistModelTestAccess::fail(model, request);
+        QCOMPARE(model.rowCount(), 4);
+        model.reload();
+        request = UserPlaylistModelTestAccess::request(model);
+        model.applyLibrarySnapshot(snapshot(2, 1, 1, 10), api.sessionRevision());
+        UserPlaylistModelTestAccess::succeed(model, request,
+                                             QJsonDocument(snapshot(1, 4, 4, 8)).toJson());
+        QCOMPARE(model.rowCount(), 1);
+        QVERIFY(api.setAccount(2, "other-token"));
+        QCOMPARE(model.rowCount(), 0);
+        api.shutdown();
     }
     void playlistModelPaginationScopeAndReentrantChange()
     {

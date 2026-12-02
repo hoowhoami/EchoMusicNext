@@ -1,4 +1,5 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "ApiClient.h"
 #include "ListeningRankModel.h"
 #include <QJsonObject>
@@ -70,6 +71,8 @@ private:
     struct Bucket
     {
         std::unique_ptr<ListeningRankModel> model;
+        SnapshotRefresh publication;
+        SnapshotRefresh::Token token = 0;
         QJsonObject summary;
         QString error;
         QElapsedTimer age;

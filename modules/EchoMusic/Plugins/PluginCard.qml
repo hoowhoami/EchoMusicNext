@@ -83,13 +83,6 @@ Rectangle {
             sum += character.charCodeAt(0);
         return palette[sum % palette.length];
     }
-    function countLabel(value: real): string {
-        if (value >= 100000000)
-            return (value / 100000000).toFixed(1).replace(/\.0$/, "") + qsTr("亿");
-        if (value >= 10000)
-            return (value / 10000).toFixed(1).replace(/\.0$/, "") + qsTr("万");
-        return Number(value).toLocaleString(Qt.locale("zh_CN"), "f", value % 1 ? 1 : 0);
-    }
     readonly property var displayTags: Array.from(new Set(record.displayTags || record.tags || []))
     implicitHeight: content.implicitHeight + 34
     radius: Theme.cardRadius
@@ -423,11 +416,11 @@ Rectangle {
                     }
                     Label {
                         id: sourceLabel
-                        Layout.preferredHeight: 16.5
+                        Layout.preferredHeight: 18
                         objectName: "pluginCardSource"
                         Layout.maximumWidth: content.width * 0.55
-                        text: qsTr("来源: ") + (card.record.sourceName || qsTr("本地安装"))
-                        font: Theme.font(11, Theme.regularWeight)
+                        text: (card.record.sourceConflict ? qsTr("来源冲突: ") : qsTr("来源: ")) + (card.marketplace && card.record.catalogSourceNames ? card.record.catalogSourceNames.join("、") : card.record.sourceName || qsTr("本地安装"))
+                        font: Theme.font(12, Theme.regularWeight)
                         color: Theme.secondaryText
                         elide: Text.ElideRight
                         HoverHandler {
@@ -435,64 +428,82 @@ Rectangle {
                         }
                         EchoToolTip {
                             parent: sourceLabel
-                            requestedVisible: sourceHover.hovered && sourceLabel.truncated
-                            text: sourceLabel.text
+                            requestedVisible: sourceHover.hovered && (sourceLabel.truncated || !!card.record.sourceConflict)
+                            text: sourceLabel.text + (card.record.sourceConflictMessage ? "\n" + card.record.sourceConflictMessage : "")
                         }
                     }
                 }
-                RowLayout {
-                    Layout.fillHeight: false
+                Item {
+                    id: heat
+                    objectName: "pluginMarketHeat"
                     Layout.fillWidth: true
-                    visible: card.marketplace
-                    spacing: 5
-                    Repeater {
-                        model: [
-                            {
-                                icon: "arrow-bar-to-down",
-                                label: qsTr("安装和更新总量"),
-                                value: card.record.stats ? card.record.stats.installCount + card.record.stats.updateCount : -1
-                            },
-                            {
-                                icon: "refresh",
-                                label: qsTr("更新量"),
-                                value: card.record.stats ? card.record.stats.updateCount : -1
-                            },
-                            {
-                                icon: "heartbeat",
-                                label: qsTr("热度"),
-                                value: card.record.stats ? card.record.stats.score : -1
-                            }
-                        ]
-                        delegate: Rectangle {
-                            id: stat
-                            required property var modelData
-                            objectName: "pluginStat-" + modelData.icon
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            Layout.preferredWidth: 1
-                            implicitHeight: 26
-                            radius: Theme.itemRadius
-                            color: Theme.withAlpha(Theme.mutedSurface, Theme.mutedSurface.a * 0.82)
-                            EchoButtonContent {
-                                anchors.fill: parent
-                                anchors.margins: 6
-                                text: stat.modelData.value < 0 ? "—" : card.countLabel(stat.modelData.value)
-                                glyph: stat.modelData.icon
-                                glyphSize: 13
-                                spacing: 5
-                                font: Theme.font(11, Theme.boldWeight)
-                                color: Theme.secondaryText
-                                iconColor: Theme.mix(Theme.secondaryText, Theme.accentText, 0.72)
-                            }
-                            HoverHandler {
-                                id: statHover
-                            }
-                            EchoToolTip {
-                                parent: stat
-                                requestedVisible: statHover.hovered
-                                text: stat.modelData.label
+                    implicitHeight: 26
+                    readonly property real stars: card.record.heatStars === undefined ? -1 : card.record.heatStars
+                    readonly property bool known: stars >= 0
+                    readonly property color starColor: Theme.dark ? "#fbbf24" : "#b77912"
+                    readonly property string summary: qsTr("安装和更新总量：%1\n更新量：%2\n热度：%3").arg(known ? Number(card.record.stats.installCount + card.record.stats.updateCount).toLocaleString(Qt.locale("zh_CN"), "f", 0) : "—").arg(known ? Number(card.record.stats.updateCount).toLocaleString(Qt.locale("zh_CN"), "f", 0) : "—").arg(known ? Number(card.record.stats.score).toLocaleString(Qt.locale("zh_CN"), "f", card.record.stats.score % 1 ? 1 : 0) : "—")
+                    Accessible.role: Accessible.StaticText
+                    Accessible.name: known ? qsTr("热度 %1 星").arg(stars) : qsTr("热度暂无数据")
+                    Accessible.description: summary
+                    EchoButtonContent {
+                        objectName: "pluginHeatContent"
+                        anchors.fill: parent
+                        text: qsTr("热度:")
+                        font: Theme.font(12, Theme.regularWeight)
+                        color: Theme.secondaryText
+                        horizontalAlignment: Qt.AlignLeft
+                        glyphAfterText: true
+                        glyphSize: 16
+                        glyphSlotWidth: 92
+                        spacing: 2
+                        glyphContent: Component {
+                            Item {
+                                Row {
+                                    objectName: "pluginHeatStars"
+                                    anchors.horizontalCenter: parent.horizontalCenter
+                                    y: parent.height / 2 - EchoIconSource.opticalCenter("star-filled", Qt.size(16, 16)).y
+                                    anchors.alignWhenCentered: false
+                                    spacing: 3
+                                    Repeater {
+                                        model: 5
+                                        delegate: Item {
+                                            id: star
+                                            required property int index
+                                            width: 16
+                                            height: 16
+                                            readonly property real fraction: Math.min(1, Math.max(0, heat.stars - index))
+                                            EchoIcon {
+                                                anchors.fill: parent
+                                                name: "star"
+                                                color: Theme.withAlpha(Theme.secondaryText, heat.known ? 0.45 : 0.28)
+                                            }
+                                            Item {
+                                                width: star.width * star.fraction
+                                                height: star.height
+                                                clip: true
+                                                visible: star.fraction > 0
+                                                EchoIcon {
+                                                    width: star.width
+                                                    height: star.height
+                                                    name: "star-filled"
+                                                    color: heat.starColor
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
                             }
                         }
+                    }
+                    HoverHandler {
+                        id: heatHover
+                    }
+                    EchoToolTip {
+                        objectName: "pluginHeatToolTip"
+                        parent: heat
+                        requestedVisible: heatHover.hovered
+                        text: qsTr("热度")
+                        description: heat.summary + "\n\n" + qsTr("根据安装与更新活动换算，非用户评分。")
                     }
                 }
             }

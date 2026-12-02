@@ -285,6 +285,8 @@ QVariant SearchModel::data(const QModelIndex &index, int role) const
         return {};
     const auto &row = rows.at(index.row());
     switch (role) {
+    case SearchPresentation:
+        return row.searchPresentation;
     case PresentationReady:
         return true;
     case Title:
@@ -323,7 +325,8 @@ QVariant SearchModel::data(const QModelIndex &index, int role) const
 }
 QHash<int, QByteArray> SearchModel::roleNames() const
 {
-    return {{PresentationReady, "presentationReady"},
+    return {{SearchPresentation, "searchPresentation"},
+            {PresentationReady, "presentationReady"},
             {ArtistLinks, "artistLinks"},
             {AlbumId, "albumId"},
             {Title, "title"},
@@ -428,6 +431,7 @@ void SearchModel::cancelRequests()
         }
     for (auto &bucket : m_buckets) {
         bucket.caching = false;
+        bucket.publication.cancel();
         const auto id = std::exchange(bucket.request, 0);
         if (id)
             m_api.cancel(id);
@@ -460,6 +464,13 @@ void SearchModel::search(const QString &keyword, Kind kind)
     const auto query = keyword.trimmed();
     if (query.isEmpty()) {
         showDiscovery();
+        return;
+    }
+    if (query == m_keyword) {
+        if (kind != m_kind)
+            setKind(kind);
+        if (!active().request && !active().caching)
+            requestPage(1);
         return;
     }
     clearBuckets();
@@ -496,6 +507,11 @@ void SearchModel::requestPage(quint32 page)
     if (bucket.request || bucket.caching)
         return;
     bucket.revision = m_api.sessionRevision();
+    if (page == 1)
+        bucket.token = bucket.publication
+                           .begin(bucket.revision, m_keyword + ":" + QString::number(int(m_kind)),
+                                  bucket.loaded)
+                           .token;
     bucket.pendingPage = page;
     bucket.error.clear();
     bucket.request = m_api.search(apiKind(m_kind), m_keyword, page, PageSize,
@@ -517,7 +533,7 @@ void SearchModel::retry()
     if (retrySongPage())
         return;
     if (!m_closing && m_pageActive && !active().request && !m_keyword.isEmpty())
-        requestPage(active().nextPage ? active().nextPage : 1);
+        requestPage(active().pendingPage ? active().pendingPage : 1);
 }
 void SearchModel::showDiscovery()
 {
@@ -605,6 +621,7 @@ void SearchModel::succeeded(quint64 id, const QByteArray &payload)
                    item.value("excerpt").toString(),
                    song.value("id").toString(),
                    quint64(song.value("duration_ms").toDouble())};
+            row.searchPresentation = song.value("search_presentation").toObject().toVariantMap();
             row.track = PlaybackTrack::fromDomain(song);
             row.original = song.value("original").toBool();
             row.badges = songPrivilegeTags(row.track);
@@ -666,6 +683,7 @@ void SearchModel::succeeded(quint64 id, const QByteArray &payload)
         rows.append(std::move(row));
     }
     const bool visibleBucket = requestKind == m_kind;
+    const bool replacing = bucket.pendingPage == 1 && bucket.loaded;
     bucket.request = 0;
     bucket.total = quint64(total);
     bucket.error.clear();
@@ -673,7 +691,18 @@ void SearchModel::succeeded(quint64 id, const QByteArray &payload)
     bucket.loaded = true;
     bucket.nextPage = rows.isEmpty() ? 0 : bucket.pendingPage + 1;
     QPointer<SearchModel> guard(this);
-    if (!rows.isEmpty()) {
+    if (replacing) {
+        bucket.publication.publish(
+            bucket.token, rows, true, {}, [](const Row &row) { return row.id; },
+            [this, &bucket, visibleBucket](QList<Row> accepted) {
+                QScopedValueRollback<bool> changing(m_changingRows, true);
+                if (visibleBucket)
+                    beginResetModel();
+                bucket.rows = std::move(accepted);
+                if (visibleBucket)
+                    endResetModel();
+            });
+    } else if (!rows.isEmpty()) {
         QScopedValueRollback<bool> changing(m_changingRows, true);
         if (visibleBucket)
             beginInsertRows({}, int(bucket.rows.size()), int(bucket.rows.size() + rows.size() - 1));
@@ -715,6 +744,10 @@ void SearchModel::playSong(const QString &id)
 {
     requestPlayback(id, true);
 }
+void SearchModel::activateSong(const QString &id)
+{
+    requestPlayback(id, true, false);
+}
 void SearchModel::playNow(const QString &id)
 {
     const auto keyword = m_keyword;
@@ -735,11 +768,12 @@ void SearchModel::playNow(const QString &id)
             emit trackPlayNowRequested(track, tr("搜索：%1").arg(keyword), "search/" + keyword);
     });
 }
-void SearchModel::requestPlayback(const QString &id, bool selectedSong)
+void SearchModel::requestPlayback(const QString &id, bool selectedSong, bool toggleCurrent)
 {
     if (m_kind != Kind::Song && m_kind != Kind::Lyric)
         return;
-    if (selectedSong && m_playback && !id.isEmpty() && id == m_playback->trackId()) {
+    if (toggleCurrent && selectedSong && m_playback && !id.isEmpty() &&
+        id == m_playback->trackId()) {
         if (!m_playback->loading())
             m_playback->toggle();
         return;

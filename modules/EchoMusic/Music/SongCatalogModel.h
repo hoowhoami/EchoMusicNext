@@ -54,6 +54,7 @@ public:
         ArtistLinks,
         AlbumId,
         Recommendation,
+        SearchPresentation,
         PresentationReady
     };
     explicit SongCatalogModel(QObject *parent = nullptr);
@@ -169,6 +170,8 @@ public:
     QStringList incompletePresentationIds() const;
     bool catalogPlayable(const QString &id) const;
     void replaceCards(const QJsonArray &cards);
+    /// Remove acknowledged source identities without clearing unaffected rows.
+    void removeSongs(const QStringList &ids);
     void clear();
     Q_INVOKABLE void toggleSort(int field);
     /// Restore model order after saving. The page clears its own search text separately.

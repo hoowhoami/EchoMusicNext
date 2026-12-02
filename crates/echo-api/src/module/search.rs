@@ -420,6 +420,32 @@ struct Song {
     #[serde(rename = "Privilege")]
     #[serde(default, deserialize_with = "crate::util::response::optional")]
     privilege: Option<u32>,
+    #[serde(
+        rename = "OriSongName",
+        default,
+        deserialize_with = "crate::util::response::text"
+    )]
+    original_title: String,
+    #[serde(
+        rename = "Suffix",
+        default,
+        deserialize_with = "crate::util::response::text"
+    )]
+    suffix: String,
+    #[serde(
+        rename = "Auxiliary",
+        default,
+        deserialize_with = "crate::util::response::text"
+    )]
+    auxiliary: String,
+    #[serde(
+        rename = "TagContent",
+        default,
+        deserialize_with = "crate::util::response::text"
+    )]
+    tag_content: String,
+    #[serde(rename = "TagDetails", default)]
+    tag_details: serde_json::Value,
     #[serde(flatten)]
     facts: SongFacts,
 }
@@ -542,17 +568,47 @@ pub fn convert(kind: SearchKind, bytes: &[u8]) -> Result<SearchResults, ApiError
             let facts = s.facts;
             let privilege = facts.privilege(s.privilege);
             let metadata = facts.into_metadata();
+            use crate::util::search_text::parse;
+            let canonical_title = parse(&s.title);
+            let title = if s.original_title.trim().is_empty() {
+                parse(&s.title)
+            } else {
+                parse(&s.original_title)
+            };
+            let mut suffix = parse(&s.suffix);
+            if !suffix.text.is_empty() && title.text.ends_with(&suffix.text) {
+                suffix = Default::default();
+            }
+            let artist_text = s.singers.iter().map(|s| parse(&s.name)).collect::<Vec<_>>();
+            let album = parse(&s.album_title);
+            let search_presentation = crate::domain::search::SongPresentation {
+                title,
+                suffix,
+                auxiliary: parse(&s.auxiliary),
+                artists: artist_text,
+                album,
+                tag_content: s.tag_content,
+                tag_details: s.tag_details,
+            };
             Ok(SearchSong {
+                search_presentation,
                 audio_id: s.audio_id,
                 original: original.and_then(crate::util::numeric::boolean),
                 original_code: original,
                 song: SongSummary {
                     id: s.id,
                     hash: s.hash,
-                    title: s.title,
-                    artists: artists(s.singers),
+                    title: canonical_title.text,
+                    artists: s
+                        .singers
+                        .into_iter()
+                        .map(|s| ArtistRef {
+                            id: s.id,
+                            name: parse(&s.name).text,
+                        })
+                        .collect(),
                     album_id: s.album_id,
-                    album_title: Some(s.album_title),
+                    album_title: Some(parse(&s.album_title).text),
                     duration_ms: milliseconds(s.duration),
                     cover_url: cover_url(s.image),
                     privilege,
@@ -657,6 +713,7 @@ pub async fn execute(
                 ("privilegefilter".into(), "0".into()),
                 ("area_code".into(), "1".into()),
                 ("dopicfull".into(), "1".into()),
+                ("tag".into(), "em".into()),
             ]);
             "/v2/search/song"
         }

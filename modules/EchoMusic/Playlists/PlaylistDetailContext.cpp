@@ -11,9 +11,10 @@ PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &pl
                                              UserPlaylistModel &library,
                                              PlaylistMutationService &mutations,
                                              SongMetadataService &metadata, RouteContext &route,
-                                             bool networkEnabled, CommentAuthorService *authors)
+                                             bool networkEnabled, CommentAuthorService *authors,
+                                             const SnapshotRefresh *previousPublication)
     : PlaylistDetailContext(api, playback, library, mutations, metadata, &route, route.resourceId(),
-                            networkEnabled, &route, authors)
+                            networkEnabled, &route, authors, previousPublication)
 {
 }
 PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &playback,
@@ -31,10 +32,12 @@ PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &pl
                                              PlaylistMutationService &mutations,
                                              SongMetadataService &metadata, RouteContext *route,
                                              const QString &resourceId, bool networkEnabled,
-                                             QObject *parent, CommentAuthorService *authors)
-    : QObject(parent), m_api(api), m_playback(playback), m_library(library), m_metadata(metadata),
-      m_mutations(mutations), m_route(route), m_resourceId(resourceId),
-      m_actions(m_songs, playback, this),
+                                             QObject *parent, CommentAuthorService *authors,
+                                             const SnapshotRefresh *previousPublication)
+    : QObject(parent),
+      m_publication(previousPublication ? *previousPublication : SnapshotRefresh{}), m_api(api),
+      m_playback(playback), m_library(library), m_metadata(metadata), m_mutations(mutations),
+      m_route(route), m_resourceId(resourceId), m_actions(m_songs, playback, this),
       m_comments(
           route ? std::make_unique<CommentsController>(api, *route, networkEnabled, this, authors)
                 : nullptr),
@@ -191,6 +194,19 @@ PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &pl
     });
     connect(&mutations, &PlaylistMutationService::trackPageReconciled, this,
             &PlaylistDetailContext::applyTrackReadback);
+    connect(&mutations, &PlaylistMutationService::trackFilesRemoved, this,
+            &PlaylistDetailContext::removeAcknowledgedFiles);
+    connect(&mutations, &PlaylistMutationService::tracksReconciled, this,
+            [this](quint64 list, quint64 revision, qint64 count, quint64 session) {
+                if (session == m_api.sessionRevision() && list == m_snapshotCloudId) {
+                    m_publication.confirmRemovalVersion(revision);
+                    if (count >= 0) {
+                        m_total = quint64(count);
+                        m_detail.insert("song_count", count);
+                    }
+                    emit changed();
+                }
+            });
     // Directory membership/metadata already flows through the shared library.
     // It does not invalidate the songs of every retained playlist page.
     if (route)
@@ -233,6 +249,7 @@ void PlaylistDetailContext::cancel()
     if (m_comments)
         m_comments->suspend();
     ++m_generation;
+    m_publication.cancel();
     delete m_sourceRead.data();
     delete m_hintRead.data();
     delete m_coverRead.data();
@@ -276,6 +293,9 @@ void PlaylistDetailContext::activate()
     if (m_sourceCache)
         enrichStoredEntries();
     if (!m_complete && m_error.isEmpty()) {
+        m_publishToken =
+            m_publication.begin(m_api.sessionRevision(), m_resourceId, m_songs.totalCount() > 0)
+                .token;
         resolveSource();
     }
 }
@@ -288,16 +308,27 @@ void PlaylistDetailContext::reload()
         emit changed();
         return;
     }
+    const bool keep = m_publication.sameScope(m_api.sessionRevision(), m_resourceId) &&
+                      !m_detail.isEmpty() && m_songs.totalCount() > 0;
     cancel();
+    const auto start = m_publication.begin(m_api.sessionRevision(), m_resourceId, keep);
+    m_publishToken = start.token;
+    if (start.clear) {
+        m_fileRows.clear();
+        m_snapshotCloudId = 0;
+    }
     clearStoredRows();
+    m_refreshSongs = {};
     m_pendingTrackReadback = {};
-    m_reconcilingTracks = false;
+    m_reconcilingTracks = keep;
     m_cloudEntries.clear();
     m_cloudEntryRows.clear();
     m_cloudEntryIds.clear();
-    m_songs.clear();
-    m_detail = {};
-    m_cloud.reset();
+    if (!keep) {
+        m_songs.clear();
+        m_detail = {};
+        m_cloud.reset();
+    }
     m_publicId.clear();
     m_revision.reset();
     m_revisionsKnown = true;
@@ -330,8 +361,11 @@ void PlaylistDetailContext::applyTrackReadback(const QJsonObject &snapshot, quin
         m_pendingTrackReadback = snapshot;
         return;
     }
-    cancelPageRequests();
+    cancel();
+    m_publishToken =
+        m_publication.begin(m_api.sessionRevision(), m_resourceId, m_songs.totalCount() > 0).token;
     clearStoredRows();
+    m_refreshSongs = {};
     m_reconcilingTracks = true;
     m_revision = revision;
     m_revisionsKnown = revision.has_value();
@@ -417,6 +451,8 @@ void PlaylistDetailContext::resolveSource()
     m_publicId = m_detail["creator_global_id"].toString();
     if (m_publicId.isEmpty())
         m_publicId = global;
+    if (m_cloud)
+        m_snapshotCloudId = m_cloud->value;
     m_actions.setQueueContext(detail().value("title").toString(), "queue:playlist:" + global);
     requestPage(m_nextPage);
     emit changed();
@@ -534,6 +570,9 @@ void PlaylistDetailContext::consumeBatch()
                         entry["song"] = song;
                     }
                 }
+                if (!m_publication.admit(QString::number(entry.value("file_id").toInteger()),
+                                         m_revision))
+                    continue;
                 // The play may predate this page load; replay the corrected
                 // file facts first (authoritative), then let the cloud file
                 // index fill whatever the tags did not carry.
@@ -571,23 +610,45 @@ void PlaylistDetailContext::consumeBatch()
                 song.insert("metadata", entry["metadata"]);
                 songs.append(song);
             }
-            bool prefix = m_songs.totalCount() <= songs.size();
-            for (int i = 0; prefix && i < m_songs.totalCount(); ++i)
-                prefix = m_songs.sourceItem(i)["resourceId"].toString() ==
-                         songs[i].toObject()["id"].toString();
             const bool finished = items.isEmpty() || (m_total > 0 && m_received >= m_total);
-            if (m_reconcilingTracks && !finished) {
-                // Retain the visible complete snapshot while remaining pages
-                // are read. Publishing a prefix would delete unchanged rows.
-            } else if (prefix && !m_reconcilingTracks) {
-                QJsonArray added;
-                for (int i = m_songs.totalCount(); i < songs.size(); ++i)
-                    added.append(songs[i]);
-                m_songs.appendSongs(added);
-            } else
-                m_songs.replaceSongs(songs, true);
-        } else
-            m_songs.appendSongs(songs);
+            const QPointer<PlaylistDetailContext> owner(this);
+            const auto generation = m_generation;
+            const auto publication = m_publication.publish(
+                m_publishToken, songs, finished, m_revision,
+                [this](const auto &song) {
+                    const auto index =
+                        m_cloudEntryRows.value(song.toObject().value("id").toString(), -1);
+                    return index >= 0
+                               ? QString::number(m_cloudEntries[index].value("file_id").toInteger())
+                               : QString();
+                },
+                [this](QJsonArray rows) {
+                    acceptMembershipRows();
+                    m_songs.replaceSongs(rows, true);
+                });
+            if (!owner || generation != m_generation)
+                return;
+            if (publication == SnapshotRefresh::Result::Outdated) {
+                failMessage(tr("歌单已更新，请重新加载"));
+                return;
+            }
+        } else {
+            for (const auto &song : songs)
+                m_refreshSongs.append(song);
+            const bool finished = items.isEmpty() || (m_total > 0 && m_received >= m_total);
+            const QPointer<PlaylistDetailContext> owner(this);
+            const auto generation = m_generation;
+            const auto publication = m_publication.publish(
+                m_publishToken, m_refreshSongs, finished, {},
+                [](const auto &song) { return song.toObject().value("id").toString(); },
+                [this](QJsonArray rows) { m_songs.replaceSongs(rows, true); });
+            if (!owner || generation != m_generation)
+                return;
+            if (publication == SnapshotRefresh::Result::Outdated) {
+                failMessage(tr("歌单已更新，请重新加载"));
+                return;
+            }
+        }
         // Only newly accepted identities need optional presentation enrichment.
         completePage(accepted);
         ++m_nextPage;
@@ -772,6 +833,56 @@ void PlaylistDetailContext::fail(quint64 id, const QByteArray &bytes)
     emit notice(message, true);
     if (m_requests.isEmpty())
         consumeBatch();
+    emit changed();
+}
+void PlaylistDetailContext::acceptMembershipRows()
+{
+    // This map addresses the accepted visible snapshot, never pending refresh
+    // pages. An ACK for a new membership must not remove an old file that
+    // happens to refer to the same audio. Rebuilding also retires old IDs.
+    m_fileRows.clear();
+    for (const auto &entry : m_cloudEntries) {
+        const auto file = quint64(entry.value("file_id").toInteger());
+        if (file && m_publication.allows(QString::number(file), m_revision))
+            m_fileRows.insert(file, entry.value("song").toObject().value("id").toString());
+    }
+}
+void PlaylistDetailContext::removeAcknowledgedFiles(quint64 list, const QList<quint64> &files,
+                                                    quint64 session)
+{
+    if (m_closed || session != m_api.sessionRevision() || !list || list != m_snapshotCloudId)
+        return;
+    QStringList ids;
+    for (const auto file : files)
+        if (const auto found = m_fileRows.constFind(file); found != m_fileRows.cend())
+            ids.append(*found);
+    if (files.isEmpty())
+        return;
+    QStringList keys;
+    for (const auto file : files)
+        keys.append(QString::number(file));
+    m_publication.remove(keys);
+    // Retire pre-ACK HTTP/SQL work. The independent writer readback starts a
+    // fresh generation; a read failure cannot reverse a successful removal.
+    cancel();
+    m_publishToken = m_publication.begin(m_api.sessionRevision(), m_resourceId, true).token;
+    m_complete = false;
+    m_reconcilingTracks = true;
+    const QSet<QString> removed(ids.cbegin(), ids.cend());
+    m_cloudEntries.removeIf([&](const auto &entry) {
+        return removed.contains(entry.value("song").toObject().value("id").toString());
+    });
+    m_cloudEntryRows.clear();
+    for (int row = 0; row < m_cloudEntries.size(); ++row)
+        m_cloudEntryRows.insert(m_cloudEntries[row].value("song").toObject().value("id").toString(),
+                                row);
+    m_cachedRows.removeIf([&](const auto &row) { return removed.contains(row.reference.id); });
+    for (const auto &id : ids) {
+        m_sourceRows.remove(id);
+        m_cloudEntryIds.remove(id);
+        m_sparseIds.remove(id);
+    }
+    m_songs.removeSongs(ids);
     emit changed();
 }
 bool PlaylistDetailContext::removeSong(const QString &id)

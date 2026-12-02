@@ -293,50 +293,61 @@ void RecommendationCard::setState(int state, QString error)
     m_error = std::move(error);
     emit changed();
 }
-void RecommendationCard::accept(const QJsonObject &o)
+void RecommendationCard::accept(const QJsonObject &o, quint64 session)
 {
-    m_providerTitle = o["title"].toString().trimmed();
-    m_subtitle = o["description"].toString().trimmed();
-    if (m_subtitle.trimmed().isEmpty()) {
-        // Summaries are derived once from a bounded prefix of the response;
-        // they never enumerate the catalog or start metadata reads.
-        const auto songs = o["songs"].toArray();
-        QStringList artists, titles;
-        for (int i = 0; i < 6 && i < songs.size(); ++i) {
-            const auto song = songs[i].toObject();
-            const auto reason = song["metadata"]
-                                    .toObject()["recommendation"]
-                                    .toObject()["headline"]
-                                    .toString()
-                                    .trimmed();
-            if (m_key == "new" && !reason.isEmpty()) {
-                m_subtitle = reason;
-                break;
-            }
-            const auto title = song["title"].toString().trimmed();
-            if (!title.isEmpty() && titles.size() < 3 && !titles.contains(title))
-                titles.append(title);
-            const auto names = song["artists"].toArray();
-            for (int j = 0; j < 3 && j < names.size() && artists.size() < 3; ++j) {
-                const auto name = names[j].toObject()["name"].toString().trimmed();
-                if (!name.isEmpty() && !artists.contains(name))
-                    artists.append(name);
-            }
-        }
+    const auto token =
+        m_publication.begin(session, m_key, m_collection->totalCount() > 0 || m_groups.count() > 0)
+            .token;
+    const QPointer<RecommendationCard> owner(this);
+    m_publication.publishValue(token, true, {}, [&] {
+        m_providerTitle = o["title"].toString().trimmed();
+        m_subtitle = o["description"].toString().trimmed();
         if (m_subtitle.trimmed().isEmpty()) {
-            if (!artists.isEmpty())
-                m_subtitle = tr("歌手：%1").arg(artists.join(" / "));
-            else if (!titles.isEmpty())
-                m_subtitle = tr("推荐：%1").arg(titles.join(" / "));
+            // Summaries are derived once from a bounded prefix of the response;
+            // they never enumerate the catalog or start metadata reads.
+            const auto songs = o["songs"].toArray();
+            QStringList artists, titles;
+            for (int i = 0; i < 6 && i < songs.size(); ++i) {
+                const auto song = songs[i].toObject();
+                const auto reason = song["metadata"]
+                                        .toObject()["recommendation"]
+                                        .toObject()["headline"]
+                                        .toString()
+                                        .trimmed();
+                if (m_key == "new" && !reason.isEmpty()) {
+                    m_subtitle = reason;
+                    break;
+                }
+                const auto title = song["title"].toString().trimmed();
+                if (!title.isEmpty() && titles.size() < 3 && !titles.contains(title))
+                    titles.append(title);
+                const auto names = song["artists"].toArray();
+                for (int j = 0; j < 3 && j < names.size() && artists.size() < 3; ++j) {
+                    const auto name = names[j].toObject()["name"].toString().trimmed();
+                    if (!name.isEmpty() && !artists.contains(name))
+                        artists.append(name);
+                }
+            }
+            if (m_subtitle.trimmed().isEmpty()) {
+                if (!artists.isEmpty())
+                    m_subtitle = tr("歌手：%1").arg(artists.join(" / "));
+                else if (!titles.isEmpty())
+                    m_subtitle = tr("推荐：%1").arg(titles.join(" / "));
+            }
         }
-    }
-    m_collection->replaceSongs(o["songs"].toArray());
-    m_groups.replace(o["groups"].toArray());
-    m_actions->setQueueContext(title(), "queue:recommendation:" + m_key);
-    setState(2);
+        m_collection->replaceSongs(o["songs"].toArray(), true);
+        if (!owner || !m_publication.isCurrent(token))
+            return;
+        m_groups.replace(o["groups"].toArray());
+        if (!owner || !m_publication.isCurrent(token))
+            return;
+        m_actions->setQueueContext(title(), "queue:recommendation:" + m_key);
+        setState(2);
+    });
 }
 void RecommendationCard::clear()
 {
+    m_publication.reset();
     m_collection->clear();
     m_groups.replace({});
     m_providerTitle.clear();

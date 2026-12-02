@@ -1,4 +1,5 @@
 #include "ArtistDetailContext.h"
+#include "SongMetadataService.h"
 #include <QJsonDocument>
 #include <QQmlEngine>
 
@@ -11,6 +12,9 @@ ArtistDetailContext::ArtistDetailContext(ApiClient &api, PlaybackService &playba
       m_actions(m_songs, playback, this), m_network(networkEnabled)
 {
     m_songs.enableSessionStorage();
+    if (auto *metadata = playback.metadata())
+        if (auto *database = metadata->sessionDatabase())
+            m_refreshCache = std::make_unique<SongSourceCache>(*database, this);
     connect(&m_songs, &SongCatalogModel::storageReadyChanged, this, [this] {
         if (m_songs.storageReady() && !songsLoading() && !m_complete)
             requestBatch();
@@ -109,6 +113,11 @@ bool ArtistDetailContext::albumsLoading() const
 void ArtistDetailContext::cancel()
 {
     ++m_generation;
+    m_publication.cancel();
+    delete m_stageRead.data();
+    m_staging = false;
+    m_refreshRows.clear();
+    m_refreshSongs = {};
     const auto ids = m_requests.keys();
     m_requests.clear();
     m_pages.clear();
@@ -175,6 +184,13 @@ void ArtistDetailContext::setSort(const QString &sort)
     // Reset the song table when provider sort changes. Cached pages from
     // another sort cannot be merged into the new catalog.
     cancelSongRequests();
+    delete m_stageRead.data();
+    m_staging = m_refreshing = false;
+    m_refreshRows.clear();
+    m_refreshSongs = {};
+    m_publishToken =
+        m_publication.begin(m_api.sessionRevision(), m_route.resourceId() + ":" + m_sort, false)
+            .token;
     m_songs.clear();
     m_complete = false;
     m_songError.clear();
@@ -185,6 +201,8 @@ void ArtistDetailContext::setSort(const QString &sort)
 }
 void ArtistDetailContext::cancelAlbumRequests()
 {
+    ++m_albumGeneration;
+    m_albumPublication.cancel();
     const auto ids = m_albumRequests.keys();
     m_albumRequests.clear();
     m_albumPages.clear();
@@ -197,6 +215,33 @@ void ArtistDetailContext::ensureAlbums()
     if (m_closed || m_albumComplete || albumsLoading())
         return;
     m_albumsRequested = true;
+    m_albumError.clear();
+    if (!m_albumPublication.active())
+        m_albumToken = m_albumPublication
+                           .begin(m_api.sessionRevision(), m_route.resourceId() + ":" + m_albumSort,
+                                  m_albums.totalCount() > 0)
+                           .token;
+    if (m_network && m_route.active()) {
+        if (m_albumNextPage > 1)
+            requestAlbumBatch();
+        else
+            requestAlbumPage(1);
+    }
+    emit changed();
+}
+void ArtistDetailContext::reloadAlbums()
+{
+    if (m_closed)
+        return;
+    cancelAlbumRequests();
+    m_albumToken = m_albumPublication
+                       .begin(m_api.sessionRevision(), m_route.resourceId() + ":" + m_albumSort,
+                              m_albums.totalCount() > 0)
+                       .token;
+    m_albumsRequested = true;
+    m_albumCards = {};
+    m_albumComplete = false;
+    m_albumNextPage = 1;
     m_albumError.clear();
     if (m_network && m_route.active())
         requestAlbumPage(1);
@@ -225,10 +270,15 @@ void ArtistDetailContext::requestAlbumPage(quint32 page)
 {
     if (m_closed || !m_network || !m_route.active())
         return;
+    if (!m_albumPublication.active())
+        m_albumToken = m_albumPublication
+                           .begin(m_api.sessionRevision(), m_route.resourceId() + ":" + m_albumSort,
+                                  m_albums.totalCount() > 0)
+                           .token;
     const auto id =
         m_api.artistAlbums(m_route.resourceId().toULongLong(), page, m_albumPageSize, m_albumSort);
     if (id)
-        m_albumRequests.insert(id, {page, m_api.sessionRevision(), m_generation});
+        m_albumRequests.insert(id, {page, m_api.sessionRevision(), m_albumGeneration});
     else
         m_albumErrors.insert(page, tr("歌手专辑请求未能启动"));
 }
@@ -261,7 +311,7 @@ void ArtistDetailContext::consumeAlbumBatch()
             m_albumError = m_albumErrors.take(m_albumNextPage);
             m_albumPages.clear();
             m_albumErrors.clear();
-            m_albums.replaceCards(m_albumCards);
+            m_albumPublication.cancel();
             return;
         }
         const auto page = m_albumPages.take(m_albumNextPage);
@@ -290,12 +340,26 @@ void ArtistDetailContext::consumeAlbumBatch()
         ++m_albumNextPage;
         if (items.size() < int(m_albumPageSize)) {
             m_albumComplete = true;
+            const QPointer<ArtistDetailContext> owner(this);
+            const auto generation = m_albumGeneration;
+            m_albumPublication.publish(
+                m_albumToken, m_albumCards, true, {},
+                [](const auto &row) { return row.toObject().value("id").toVariant().toString(); },
+                [this](auto rows) { m_albums.replaceCards(rows); });
+            if (!owner || generation != m_albumGeneration)
+                return;
             cancelAlbumRequests();
-            m_albums.replaceCards(m_albumCards);
             return;
         }
     }
-    m_albums.replaceCards(m_albumCards);
+    const QPointer<ArtistDetailContext> owner(this);
+    const auto generation = m_albumGeneration;
+    m_albumPublication.publish(
+        m_albumToken, m_albumCards, false, {},
+        [](const auto &row) { return row.toObject().value("id").toVariant().toString(); },
+        [this](auto rows) { m_albums.replaceCards(rows); });
+    if (!owner || generation != m_albumGeneration)
+        return;
     requestAlbumBatch();
 }
 void ArtistDetailContext::reload()
@@ -303,7 +367,13 @@ void ArtistDetailContext::reload()
     if (m_closed)
         return;
     cancel();
-    m_songs.clear();
+    m_publishToken = m_publication
+                         .begin(m_api.sessionRevision(), m_route.resourceId() + ":" + m_sort,
+                                m_songs.totalCount() > 0)
+                         .token;
+    m_refreshing = m_publication.retaining();
+    if (!m_refreshing)
+        m_songs.clear();
     m_complete = false;
     m_nextPage = 1;
     m_detailError.clear();
@@ -352,7 +422,7 @@ void ArtistDetailContext::accept(quint64 id, const QByteArray &bytes)
     if (m_albumRequests.contains(id)) {
         const auto pending = m_albumRequests.take(id);
         if (m_closed || pending.session != m_api.sessionRevision() ||
-            pending.generation != m_generation || !m_route.active())
+            pending.generation != m_albumGeneration || !m_route.active())
             return;
         if (pending.page && m_albumComplete)
             return;
@@ -423,16 +493,86 @@ void ArtistDetailContext::finishPage(quint32 page, const QJsonObject &value, con
 }
 void ArtistDetailContext::consumeBatch()
 {
+    if (m_staging)
+        return;
     while (m_pages.contains(m_nextPage) || m_errors.contains(m_nextPage)) {
         if (m_errors.contains(m_nextPage)) {
             m_songError = m_errors.take(m_nextPage);
+            if (m_refreshing)
+                m_complete = true;
+            m_refreshing = false;
+            m_refreshRows.clear();
+            m_refreshSongs = {};
             m_pages.clear();
             m_errors.clear();
             return;
         }
         const auto page = m_pages.take(m_nextPage);
         const auto items = page["items"].toArray();
-        m_songs.appendSongs(items);
+        const bool finished = items.size() < int(m_pageSize);
+        if (m_refreshing && m_refreshCache) {
+            m_staging = true;
+            auto *reader = new QObject(this);
+            m_stageRead = reader;
+            const auto generation = m_generation;
+            const QPointer<QObject> request(reader);
+            m_refreshCache->cache(
+                items, reader, [this, generation, request, finished](auto rows, auto error) {
+                    if (!request)
+                        return;
+                    request->deleteLater();
+                    if (generation != m_generation || m_stageRead != request || m_closed)
+                        return;
+                    m_stageRead = nullptr;
+                    m_staging = false;
+                    if (!error.isEmpty()) {
+                        m_songError = error;
+                        m_refreshing = false;
+                        m_complete = true;
+                        m_refreshRows.clear();
+                        cancelSongRequests();
+                        emit changed();
+                        return;
+                    }
+                    m_refreshRows.append(rows);
+                    ++m_nextPage;
+                    if (finished) {
+                        auto accepted = std::move(m_refreshRows);
+                        m_refreshRows.clear();
+                        m_refreshing = false;
+                        m_complete = true;
+                        cancelSongRequests();
+                        const QPointer<ArtistDetailContext> guard(this);
+                        m_publication.publish(
+                            m_publishToken, accepted, true, {},
+                            [](const auto &row) { return row.reference.id; },
+                            [this](auto rows) { m_songs.replaceCachedRows(rows, true); });
+                        if (!guard || generation != m_generation)
+                            return;
+                    } else
+                        consumeBatch();
+                    emit changed();
+                });
+            return;
+        }
+        if (m_refreshing) {
+            for (const auto &item : items)
+                m_refreshSongs.append(item);
+            if (finished) {
+                auto accepted = std::move(m_refreshSongs);
+                m_refreshSongs = {};
+                m_refreshing = false;
+                const QPointer<ArtistDetailContext> guard(this);
+                const auto generation = m_generation;
+                m_publication.publish(
+                    m_publishToken, accepted, true, {},
+                    [](const auto &row) { return row.toObject().value("id").toString(); },
+                    [this](auto rows) { m_songs.replaceSongs(rows, true); });
+                if (!guard || generation != m_generation)
+                    return;
+            }
+        } else
+            m_songs.appendSongs(items);
         ++m_nextPage;
         // Use returned length for pagination, independent of the provider total.
         // A repeated full page is not EOF; duplicate rows retain distinct view keys.
@@ -449,7 +589,7 @@ void ArtistDetailContext::fail(quint64 id, const QByteArray &bytes)
     if (m_albumRequests.contains(id)) {
         const auto pending = m_albumRequests.take(id);
         if (m_closed || pending.session != m_api.sessionRevision() ||
-            pending.generation != m_generation || !m_route.active())
+            pending.generation != m_albumGeneration || !m_route.active())
             return;
         const auto message = ApiClient::errorMessage(bytes, tr("歌手专辑加载失败"));
         finishAlbumPage(pending.page, {}, message);

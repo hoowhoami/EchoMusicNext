@@ -14,6 +14,7 @@ CloudService::CloudService(ApiClient &api, PlaybackService &playback, SongMetada
     : QObject(parent), m_api(api), m_playback(playback), m_metadata(metadata), m_router(router),
       m_upload(api, network, this), m_actions(m_songs, playback, this), m_network(network)
 {
+    m_publishToken = m_publication.begin(m_api.sessionRevision(), "cloud", false).token;
     m_songs.attachMetadata(&metadata);
     if (auto *database = metadata.sessionDatabase()) {
         playback.cloudSources()->enableSessionStorage(*database);
@@ -73,12 +74,13 @@ void CloudService::activate(RouteContext *context)
         cancelAll();
         return;
     }
-    if (m_instance != context->instanceId()) {
-        m_active = false;
-        reset();
-        m_instance = context->instanceId();
-    }
+    const bool replaced = !m_instance.isEmpty() && m_instance != context->instanceId();
+    m_instance = context->instanceId();
     m_active = true;
+    if (replaced) {
+        refresh();
+        return;
+    }
     if (m_shared) {
         if (m_network && signedIn())
             m_playback.cloudSources()->ensure();
@@ -104,7 +106,9 @@ void CloudService::refresh()
         return;
     }
     if (m_shared) {
-        m_refreshingShared = m_songs.totalCount() > 0;
+        m_publishToken =
+            m_publication.begin(m_api.sessionRevision(), "cloud", m_songs.totalCount() > 0).token;
+        m_refreshingShared = m_publication.retaining();
         m_playback.cloudSources()->invalidate();
         m_playback.cloudSources()->ensure();
         syncShared();
@@ -201,11 +205,12 @@ void CloudService::updateCounters(const QJsonObject &counters)
 void CloudService::syncShared()
 {
     auto *source = m_playback.cloudSources();
-    if (m_refreshingShared && source->rows().isEmpty() && !source->complete()) {
+    if (m_refreshingShared && !source->complete()) {
         m_error = source->errorMessage();
         emit changed();
         return;
     }
+    const bool replacing = m_refreshingShared;
     m_refreshingShared = false;
     m_total = source->total();
     m_received = source->received();
@@ -218,7 +223,13 @@ void CloudService::syncShared()
         m_targets.insert(id, {quint64(row.value("file_id").toInteger()),
                               row.value("catalog_id").toVariant().toULongLong()});
     }
-    m_songs.replaceCachedRows(source->cachedRows(), true);
+    if (replacing)
+        m_publication.publish(
+            m_publishToken, source->cachedRows(), source->complete(), {},
+            [](const auto &row) { return row.reference.id; },
+            [this](auto rows) { m_songs.replaceCachedRows(rows, true); });
+    else
+        m_songs.replaceCachedRows(source->cachedRows(), true);
     if (m_exhausted || !m_error.isEmpty())
         m_songs.finishCacheRecovery();
     QSet<QString> replayed;
@@ -526,6 +537,8 @@ void CloudService::finishDelete(const QByteArray &bytes)
         rows.removeIf([&](const auto &row) { return removed.contains(row.reference.id); });
         m_songs.replaceCachedRows(rows, true);
         m_targets.removeIf([&](auto it) { return removed.contains(it.key()); });
+        m_publishToken =
+            m_publication.begin(m_api.sessionRevision(), "cloud", m_songs.totalCount() > 0).token;
         m_refreshingShared = true;
     }
     m_playback.cloudSources()->invalidate();
@@ -600,6 +613,8 @@ void CloudService::cancelAll()
 }
 void CloudService::reset()
 {
+    m_publication.reset();
+    m_publishToken = m_publication.begin(m_api.sessionRevision(), "cloud", false).token;
     m_songs.finishCacheRecovery();
     if (!m_shared && !m_listRequest && !m_deleteRequest && m_items.isEmpty() && m_page == 0)
         return;

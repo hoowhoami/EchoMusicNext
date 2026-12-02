@@ -10,6 +10,9 @@ QJsonObject projection(const QJsonObject &song)
     auto result = SongMetadataService::observationInput(song);
     if (song.contains("privilege"))
         result.insert("privilege", song.value("privilege"));
+    // Search markup/ranges belong to the source query, never the audio cache.
+    if (song.contains("search_presentation"))
+        result.insert("search_presentation", song.value("search_presentation"));
     auto metadata = result.value("metadata").toObject();
     const auto original = song.value("metadata").toObject();
     // Recommendation context belongs to this source row, not the shared

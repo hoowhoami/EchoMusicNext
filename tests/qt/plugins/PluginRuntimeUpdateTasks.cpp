@@ -54,6 +54,357 @@ void serve(QTcpServer &server, std::function<QPair<int, QByteArray>(QByteArray)>
 }
 } // namespace
 
+void PluginRuntimeTest::marketplaceHeatScaleAndOrder()
+{
+    QCOMPARE(PluginMarketplaceStats::heatStars({}), -1.);
+    QCOMPARE(PluginMarketplaceStats::heatStars({{"score", -1}}), -1.);
+    QCOMPARE(PluginMarketplaceStats::heatStars({{"score", 0}}), 0.);
+    QCOMPARE(PluginMarketplaceStats::heatStars({{"score", 20}}), 2.5);
+    QCOMPARE(PluginMarketplaceStats::heatStars({{"score", 46}}), 3.5);
+    QCOMPARE(PluginMarketplaceStats::heatStars({{"score", 169}}), 4.5);
+    QCOMPARE(PluginMarketplaceStats::heatStars({{"score", 326}}), 5.);
+    QCOMPARE(PluginMarketplaceStats::heatStars({{"score", 1.e12}}), 5.);
+    Host host;
+    PluginManager manager(host.runtime, host.settings);
+    manager.m_sources = {source};
+    auto first = offer("test.first", "1.0.0");
+    auto hot = offer("test.hot", "1.0.0");
+    auto unknown = offer("test.unknown", "1.0.0");
+    manager.m_entries = {unknown, first, hot};
+    manager.m_stats[first.value("key").toString()] =
+        QVariantMap{{"installCount", 3}, {"updateCount", 2}, {"score", 20}};
+    manager.m_stats[hot.value("key").toString()] =
+        QVariantMap{{"installCount", 109}, {"updateCount", 27}, {"score", 326}};
+    manager.m_loaded = true;
+    manager.rebuild();
+    const auto row = [&](int index) {
+        return manager.catalog()->data(manager.catalog()->index(index), Qt::UserRole + 1).toMap();
+    };
+    QCOMPARE(row(0).value("id"), hot.value("id"));
+    QCOMPARE(row(1).value("id"), first.value("id"));
+    QCOMPARE(row(2).value("heatStars").toDouble(), -1.);
+    QSignalSpy resets(manager.catalog(), &QAbstractItemModel::modelReset);
+    manager.m_stats[first.value("key").toString()] =
+        QVariantMap{{"installCount", 10000}, {"updateCount", 0}, {"score", 30000}};
+    manager.rebuild();
+    QCOMPARE(row(0).value("id"), hot.value("id"));
+    QCOMPARE(row(1).value("heatStars").toDouble(), 5.);
+    QCOMPARE(resets.size(), 0); // New activity updates stars without moving the card.
+    manager.refreshCatalog(false,
+                           true); // Re-entry snapshots ranking without another network request.
+    QCOMPARE(row(0).value("id"), first.value("id"));
+    manager.m_stats[first.value("key").toString()] =
+        manager.m_stats.value(hot.value("key").toString());
+    manager.refreshCatalog(false, true);
+    QCOMPARE(row(0).value("id"), first.value("id")); // Ties preserve declared source order.
+}
+
+void PluginRuntimeTest::marketplaceCatalogGroupsIdsAndSelectsPublisher()
+{
+    Host host;
+    host.theme.setMotionEnabled(false);
+    PluginManager manager(host.runtime, host.settings);
+    const auto official = manager.m_sources.first().toMap();
+    auto mirror = source;
+    mirror["name"] = "共享插件源";
+    auto foreignSource = source;
+    foreignSource["id"] = "github:other/catalog";
+    foreignSource["name"] = "Other catalog";
+    manager.m_sources = {mirror, foreignSource, official};
+    auto first = offer("test.grouped", "1.0.0");
+    first["sourceId"] = official.value("id");
+    first["sourceName"] = official.value("name");
+    first["key"] = official.value("id").toString() + ":test.grouped";
+    first["artifactUrl"] = "https://example.invalid/original.echomod";
+    first["sha256"] = "original";
+    auto newer = offer("test.grouped", "2.0.0");
+    newer["sourceName"] = mirror.value("name");
+    newer["artifactUrl"] = "https://example.invalid/newer.echomod";
+    newer["sha256"] = "newer";
+    auto foreign = newer;
+    foreign["key"] = "github:other/catalog:test.grouped";
+    foreign["sourceId"] = foreignSource.value("id");
+    foreign["sourceName"] = foreignSource.value("name");
+    foreign["repository"] = "other/author";
+    foreign["version"] = "99.0.0";
+    auto unique = offer("test.unique", "1.0.0");
+    unique["sourceName"] = mirror.value("name");
+    manager.m_entries = {foreign, newer, unique, first};
+    manager.m_stats[newer.value("key").toString()] =
+        QVariantMap{{"installCount", 49}, {"updateCount", 24}, {"score", 169}};
+    manager.m_loaded = true;
+    manager.rebuild();
+    const auto row = [&] {
+        return manager.catalog()->data(manager.catalog()->index(0), Qt::UserRole + 1).toMap();
+    };
+    QCOMPARE(manager.catalogCount(), 2);
+    QCOMPARE(manager.catalog()->rowCount(), 2);
+    QCOMPARE(row().value("key"), newer.value("key"));
+    QCOMPARE(row().value("artifactUrl"), newer.value("artifactUrl"));
+    QCOMPARE(row().value("sha256"), newer.value("sha256"));
+    QVERIFY(row().value("sourceConflict").toBool());
+    QCOMPARE(row().value("catalogSourceIds").toStringList().size(), 3);
+    QSignalSpy resets(manager.catalog(), &QAbstractItemModel::modelReset);
+    manager.m_entries = {first, unique, newer, foreign};
+    manager.rebuild();
+    QCOMPARE(row().value("key"), newer.value("key"));
+    QCOMPARE(resets.size(), 0);
+    manager.setSourceFilter(foreignSource.value("id").toString());
+    QCOMPARE(manager.catalog()->rowCount(), 1);
+    QCOMPARE(row().value("key"),
+             newer.value("key")); // Membership does not change the selected author.
+    QCOMPARE(manager.catalogCount(), 2);
+    manager.setSourceFilter({});
+    manager.setSearch("共享插件源");
+    QCOMPARE(manager.catalog()->rowCount(), 2);
+    manager.setSearch("no matching plugin");
+    QCOMPARE(manager.catalog()->rowCount(), 0);
+    QCOMPARE(manager.catalogCount(), 2);
+    manager.setSearch({});
+    auto incompatible = newer;
+    incompatible["compatible"] = false;
+    manager.m_entries = {first, incompatible, unique, foreign};
+    resets.clear();
+    manager.rebuild();
+    QCOMPARE(row().value("key"), first.value("key"));
+    QCOMPARE(resets.size(), 0); // Same ID keeps its native card across publication changes.
+    auto disabled = mirror;
+    disabled["enabled"] = false;
+    manager.m_sources = {disabled, foreignSource, official};
+    manager.rebuild();
+    QCOMPARE(manager.catalogCount(), 1);
+    QCOMPARE(row().value("key"), first.value("key"));
+    manager.m_sources = {mirror, foreignSource, official};
+    manager.m_entries = {first, newer, unique, foreign};
+    manager.rebuild();
+
+    // Render the production market, including its actual Tab count and source label.
+    host.router.registerPage({"plugin-management",
+                              "/main/settings/plugins",
+                              QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"),
+                              {"view"},
+                              true,
+                              false,
+                              false,
+                              {}});
+    QVERIFY(host.router.navigate("plugin-management", {{"view", "marketplace"}}));
+    ShellSettings settings(host.settings);
+    QStringList warnings;
+    QObject observer;
+    connect(&host.engine, &QQmlEngine::warnings, &observer, [&](const QList<QQmlError> &errors) {
+        for (const auto &error : errors)
+            warnings.append(error.toString());
+    });
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Plugins
+import EchoMusic.Shell
+import EchoMusic.Theme
+ApplicationWindow {
+ id: win
+ required property PluginManager manager
+ required property RouteController router
+ required property ShellSettings settings
+ property real uiScale: 1
+ width: 920; height: 760; visible: true; color: Theme.main
+ Item {
+  width: win.width / win.uiScale; height: win.height / win.uiScale
+  scale: win.uiScale; transformOrigin: Item.TopLeft
+  PluginManagementPage { anchors.fill: parent; manager: win.manager; router: win.router; context: win.router.current; settings: win.settings }
+ }
+})",
+                      QUrl("qrc:/plugin-grouped-catalog.qml"));
+    std::unique_ptr<QObject> scene(
+        component.createWithInitialProperties({{"manager", QVariant::fromValue(&manager)},
+                                               {"router", QVariant::fromValue(&host.router)},
+                                               {"settings", QVariant::fromValue(&settings)}}));
+    QVERIFY2(scene, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(scene.get());
+    QVERIFY(window && Test::prepareNativeInput(window));
+    QTRY_VERIFY(visual(window->contentItem(), "pluginCard-test.grouped"));
+    QPointer<QQuickItem> card = visual(window->contentItem(), "pluginCard-test.grouped");
+    auto *tabs = visual(window->contentItem(), "pluginViewTabs");
+    QVERIFY(tabs);
+    QCOMPARE(tabs->property("counts").toStringList(), QStringList({"0", "2"}));
+    auto *label = visual(card, "pluginCardSource");
+    QVERIFY(label);
+    QVERIFY(label->property("text").toString().contains("共享插件源"));
+    QVERIFY(label->property("text").toString().contains("来源冲突"));
+    auto *heat = visual(card, "pluginMarketHeat");
+    QVERIFY(heat);
+    QCOMPARE(heat->property("stars").toDouble(), 4.5);
+    auto *tip = heat->findChild<QObject *>("pluginHeatToolTip");
+    QVERIFY(tip);
+    QVERIFY(!tip->property("popup").value<QObject *>());
+    QVERIFY(Test::settleNativeItem(heat));
+    Test::moveNativePointer(window,
+                            heat->mapToScene({heat->width() / 2, heat->height() / 2}).toPoint());
+    QTRY_VERIFY(tip->property("visible").toBool());
+    auto *popup = tip->property("popup").value<QObject *>();
+    QVERIFY(popup);
+    QVERIFY(popup->property("description").toString().contains("安装和更新总量：73"));
+    QVERIFY(popup->property("description").toString().contains("更新量：24"));
+    QVERIFY(popup->property("description").toString().contains("热度：169"));
+    Test::moveNativePointer(window, {window->width() - 8, 8});
+    QTRY_VERIFY(!tip->property("popup").value<QObject *>());
+    auto *heatContent = visual(heat, "pluginHeatContent");
+    QVERIFY(heatContent);
+    QCOMPARE(heatContent->property("text").toString(), "热度:");
+    const auto output = qEnvironmentVariable("ECHO_PLUGIN_GROUP_OUTPUT");
+    if (!output.isEmpty())
+        QVERIFY(QDir().mkpath(output));
+    for (const auto mode : {ThemeStore::Light, ThemeStore::Dark})
+        for (const auto scale : {1.0, 1.25}) {
+            host.theme.setMode(mode);
+            window->setProperty("uiScale", scale);
+            QVERIFY(Test::settleNativeItem(heat));
+            auto *line = visual(heatContent, "buttonLabel");
+            auto *stars = visual(heatContent, "pluginHeatStars");
+            QVERIFY(line && stars);
+            auto *text = qobject_cast<QQuickItem *>(line->property("textItem").value<QObject *>());
+            QVERIFY(text);
+            const auto image = window->grabWindow();
+            if (!output.isEmpty())
+                QVERIFY(
+                    image.save(output + QString("/grouped-%1-%2.png").arg(int(mode)).arg(scale)));
+            const qreal dpr = qreal(image.width()) / window->width();
+            const auto backgroundPoint =
+                heat->mapToScene({heat->width() - 4, heat->height() / 2}) * dpr;
+            const auto background =
+                image.pixelColor(qRound(backgroundPoint.x()), qRound(backgroundPoint.y()));
+            const auto inkMetrics = [&](QQuickItem *item, const QColor &foreground) {
+                const auto area = item->mapRectToScene(item->boundingRect());
+                const auto pixels = QRectF(area.topLeft() * dpr, area.size() * dpr)
+                                        .toAlignedRect()
+                                        .intersected(image.rect());
+                const double red = foreground.red() - background.red();
+                const double green = foreground.green() - background.green();
+                const double blue = foreground.blue() - background.blue();
+                const double norm = red * red + green * green + blue * blue;
+                QRect bounds;
+                double mass = 0, vertical = 0;
+                for (int y = pixels.top(); y <= pixels.bottom(); ++y)
+                    for (int x = pixels.left(); x <= pixels.right(); ++x) {
+                        const auto pixel = image.pixelColor(x, y);
+                        const auto coverage = ((pixel.red() - background.red()) * red +
+                                               (pixel.green() - background.green()) * green +
+                                               (pixel.blue() - background.blue()) * blue) /
+                                              norm;
+                        if (coverage >= .5)
+                            bounds = bounds.united(QRect(x, y, 1, 1));
+                        const auto weight = qBound(0., coverage, 1.);
+                        mass += weight;
+                        vertical += (y + .5) * weight;
+                    }
+                return qMakePair(bounds, mass > 0 ? vertical / mass : 0.);
+            };
+            const auto [textInk, textMassCenter] =
+                inkMetrics(text, line->property("color").value<QColor>());
+            const auto [starInk, starMassCenter] =
+                inkMetrics(stars, heat->property("starColor").value<QColor>());
+            QVERIFY(!textInk.isEmpty() && !starInk.isEmpty());
+            QCOMPARE(stars->width(), 92.);
+            if (!output.isEmpty())
+                qInfo() << "Heat rendered centers" << mode << scale << textMassCenter
+                        << starMassCenter << "bounds" << textInk << starInk;
+            const auto gap = (starInk.left() - textInk.right() - 1) / dpr / scale;
+            QVERIFY2(gap >= 0 && gap <= 10.,
+                     qPrintable(QString("Heat ink gap is %1 logical pixels").arg(gap)));
+            // A five-point star has more ink below its bounding-box center.
+            // Compare visual weight to catch the reported low-star appearance.
+            QVERIFY2(
+                qAbs(textMassCenter - starMassCenter) <= 1.,
+                qPrintable(QString("Heat label/star optical centers differ: %1 vs %2 device pixels")
+                               .arg(textMassCenter)
+                               .arg(starMassCenter)));
+            Test::moveNativePointer(window, {-8, -8});
+            QTRY_VERIFY(!tip->property("requestedVisible").toBool());
+            QVERIFY(Test::prepareNativeInput(window));
+            Test::moveNativePointer(
+                window, heat->mapToScene({heat->width() / 2, heat->height() / 2}).toPoint());
+            QTRY_VERIFY2(
+                tip->property("visible").toBool(),
+                qPrintable(QString("requested=%1 eligible=%2 dismissed=%3 active=%4 cursor=%5,%6")
+                               .arg(tip->property("requestedVisible").toBool())
+                               .arg(tip->property("eligible").toBool())
+                               .arg(tip->property("dismissedUntilHoverEnds").toBool())
+                               .arg(window->isActive())
+                               .arg(QCursor::pos().x())
+                               .arg(QCursor::pos().y())));
+            QTest::qWait(150);
+            if (!output.isEmpty())
+                QVERIFY(window->grabWindow().save(
+                    output + QString("/grouped-hover-%1-%2.png").arg(int(mode)).arg(scale)));
+            Test::moveNativePointer(window, {window->width() - 8, 8});
+            QTRY_VERIFY(!tip->property("requestedVisible").toBool());
+            QTRY_VERIFY(!tip->property("popup").value<QObject *>());
+        }
+    manager.m_entries = {first, incompatible, unique, foreign};
+    manager.rebuild();
+    QTRY_COMPARE(visual(window->contentItem(), "pluginCard-test.grouped"), card.data());
+    QVERIFY(card);
+    const QVariantMap installedOrigin{
+        {"kind", "marketplace"}, {"id", "github:old/index"}, {"repository", "other/author"}};
+    QVERIFY(host.runtime.installDirectory(
+        pluginPackage(host.temporary.path(), "test.grouped", "export function activate(c){}"),
+        installedOrigin));
+    QTRY_VERIFY(!host.runtime.loading());
+    QCOMPARE(row().value("key"),
+             foreign.value("key")); // Installed publisher wins over the official index.
+    QCOMPARE(manager.updateCount(), 1);
+    QCOMPARE(manager.updateEntries().size(), 1);
+    QVERIFY(!manager.install(first.value("key").toString()));
+    QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+}
+
+void PluginRuntimeTest::marketplacePublisherUpdatesRetainIdentityAndData()
+{
+    Host host;
+    const auto id = QString("test.publisher");
+    const auto initial =
+        pluginPackage(host.temporary.path(), id,
+                      "import {awaitOperation} from 'echo:plugin-sdk'; export function activate(c) "
+                      "{ return awaitOperation(c.io.writeValue('kept',41)); }");
+    QVERIFY(host.runtime.installDirectory(initial, origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installation = host.runtime.installationForId(id);
+    QVERIFY(!installation.isEmpty());
+    auto mirrorOrigin = origin;
+    mirrorOrigin["id"] = "github:mirror/catalog";
+    mirrorOrigin["repository"] = "TEST/Author";
+    const auto update = pluginPackage(host.temporary.path() + "/update", id,
+                                      "export function activate(c){}", {{"version", "2.0.0"}});
+    auto hostileOrigin = mirrorOrigin;
+    hostileOrigin["repository"] = "other/author";
+    QVERIFY(!host.runtime.installDirectory(update, hostileOrigin));
+    QVERIFY(!host.runtime.installDirectory(
+        update)); // Local input cannot take over a market installation.
+    QVERIFY(host.runtime.installDirectory(update, mirrorOrigin));
+    QTRY_VERIFY(!host.runtime.loading());
+    QCOMPARE(host.runtime.installationForId(id), installation);
+    QCOMPARE(host.runtime.record(installation).value("version").toString(), "2.0.0");
+    QCOMPARE(host.runtime.record(installation).value("origin").toMap(), mirrorOrigin);
+    auto *scope = host.runtime.context(installation);
+    QVERIFY(scope);
+    auto *kept = scope->io()->readValue("kept");
+    auto guard = host.engine.newQObject(kept);
+    QTRY_VERIFY(kept->finished());
+    QCOMPARE(kept->result().toInt(), 41);
+    QVERIFY(host.runtime.uninstall(installation, false));
+    QTRY_VERIFY(!host.runtime.loading());
+    QVERIFY(host.runtime.installDirectory(update, origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto reinstalled = host.runtime.installationForId(id);
+    QVERIFY(!reinstalled.isEmpty());
+    scope = host.runtime.context(reinstalled);
+    QVERIFY(scope);
+    kept = scope->io()->readValue("kept");
+    guard = host.engine.newQObject(kept);
+    QTRY_VERIFY(kept->finished());
+    QCOMPARE(kept->result().toInt(), 41);
+}
+
 void PluginRuntimeTest::marketplaceUpdateTasksFilterDismissAndReplace()
 {
     Host host;
@@ -77,17 +428,33 @@ void PluginRuntimeTest::marketplaceUpdateTasksFilterDismissAndReplace()
     QCOMPARE(tasks->count(), 1);
     QCOMPARE(status(tasks), int(TaskCenterModel::Pending));
     QCOMPARE(details(tasks)->rowCount(), 2);
-    QCOMPARE(details(tasks)->data(details(tasks)->index(1), TaskDetailsModel::ErrorRole).toString(),
+    int incompatibleRow = -1;
+    for (int i = 0; i < details(tasks)->rowCount(); ++i)
+        if (details(tasks)->data(details(tasks)->index(i), TaskDetailsModel::NameRole).toString() ==
+            "test.incompatible")
+            incompatibleRow = i;
+    QVERIFY(incompatibleRow >= 0);
+    QCOMPARE(details(tasks)
+                 ->data(details(tasks)->index(incompatibleRow), TaskDetailsModel::ErrorRole)
+                 .toString(),
              QString("Host is too old"));
     QVERIFY(details(tasks)
-                ->data(details(tasks)->index(1), TaskDetailsModel::ActionsRole)
+                ->data(details(tasks)->index(incompatibleRow), TaskDetailsModel::ActionsRole)
                 .toList()
                 .isEmpty());
     const auto previous = token(tasks);
     QVERIFY(tasks->invokeAction("plugin-updates", previous, "later"));
     QCOMPARE(tasks->count(), 0);
+    auto mirror = source;
+    mirror["id"] = "github:mirror/catalog";
+    auto mirrored = current;
+    mirrored["sourceId"] = mirror.value("id");
+    mirrored["key"] = "github:mirror/catalog:test.update";
+    manager.m_sources = {mirror, source};
+    manager.m_entries[0] = mirrored;
     manager.setSearch("unrelated filter");
     QCOMPARE(tasks->count(), 0);
+    manager.m_sources = {source};
     current["version"] = "3.0.0";
     manager.m_entries[0] = current;
     manager.rebuild();
@@ -110,7 +477,9 @@ void PluginRuntimeTest::marketplaceUpdateTasksRunBatchAndRetry()
 {
     Host host;
     PluginManager manager(host.runtime, host.settings);
-    manager.m_sources = {source};
+    auto mirror = source;
+    mirror["id"] = "github:mirror/catalog";
+    manager.m_sources = {source, mirror};
     QFile manifestFile(QFINDTESTDATA("../fixtures/plugins/marketplace/manifest.json"));
     QFile archiveFile(QFINDTESTDATA("../fixtures/plugins/marketplace/archive.echomod"));
     QVERIFY(manifestFile.open(QIODevice::ReadOnly));
@@ -149,13 +518,16 @@ void PluginRuntimeTest::marketplaceUpdateTasksRunBatchAndRetry()
                     (url.path() == "/package" || url.path() == "/failed" ? url.path() : "/stats"));
     };
     auto update = offer(descriptor.id, descriptor.version);
+    update["key"] = "github:mirror/catalog:" + descriptor.id;
+    update["sourceId"] = mirror.value("id");
     update["artifactUrl"] = base + "/package";
     update["manifest"] = descriptor.manifest;
     update["sha256"] =
         QString::fromLatin1(QCryptographicHash::hash(archive, QCryptographicHash::Sha256).toHex());
     auto failed = offer("test.failed", "2.0.0");
     failed["artifactUrl"] = base + "/failed";
-    manager.m_entries = {update, failed};
+    auto older = offer(descriptor.id, "0.9.0");
+    manager.m_entries = {older, update, failed};
     manager.attachTasks(*host.shell.tasks());
     auto *tasks = host.shell.tasks();
     const auto pendingToken = token(tasks);
@@ -168,6 +540,8 @@ void PluginRuntimeTest::marketplaceUpdateTasksRunBatchAndRetry()
     QCOMPARE(failedDownloads, 1);
     QCOMPARE(status(tasks), int(TaskCenterModel::Error));
     QCOMPARE(host.runtime.record(installation).value("version").toString(), descriptor.version);
+    QCOMPARE(host.runtime.record(installation).value("origin").toMap().value("id"),
+             mirror.value("id"));
     QVERIFY(!host.runtime.record(installation).value("enabled").toBool());
     QCOMPARE(
         details(tasks)->data(details(tasks)->index(0), TaskDetailsModel::StatusRole).toString(),

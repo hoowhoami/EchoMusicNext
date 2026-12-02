@@ -131,6 +131,10 @@ bool RecommendationFeed::request(bool refresh)
     if ((!refresh && (!m_hasMore || !m_error.isEmpty())) || !m_collection.storageReady())
         return false;
     m_refresh = refresh;
+    if (refresh)
+        m_publishToken =
+            m_publication.begin(m_api.sessionRevision(), queueKey(), m_collection.totalCount() > 0)
+                .token;
     m_error.clear();
     m_session = m_api.sessionRevision();
     m_queueAtRequest = current() ? m_playback.queue() : nullptr;
@@ -172,6 +176,7 @@ void RecommendationFeed::retry()
 }
 void RecommendationFeed::cancel()
 {
+    m_publication.cancel();
     const bool playChanged = preparingPlay() || m_pendingRefresh;
     delete m_playRead.data();
     m_playAfterLoad = false;
@@ -208,7 +213,10 @@ void RecommendationFeed::accept(quint64 id, const QByteArray &bytes)
             incoming.append(std::move(track));
     }
     if (m_refresh)
-        m_collection.replaceSongs(rows, true);
+        m_publication.publish(
+            m_publishToken, rows, true, {},
+            [](const auto &row) { return row.toObject().value("id").toString(); },
+            [this](auto rows) { m_collection.replaceSongs(rows, true); });
     else
         m_collection.appendSongs(rows);
     if (m_cardId == 3107)

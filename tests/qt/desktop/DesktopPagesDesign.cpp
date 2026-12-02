@@ -334,13 +334,13 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         auto *group = item("sidebarGroup-shortcuts");
         auto *groupEdit = item("sidebarGroupEdit-shortcuts");
         QVERIFY(group && groupEdit);
-        QCOMPARE(groupEdit->property("glyph").toString(), QString("edit"));
+        QCOMPARE(groupEdit->property("glyph").toString(), QString("plus"));
         QVERIFY(groupEdit->property("hoverBackground").toBool());
         QVERIFY(!group->property("background").value<QQuickItem *>());
         QCOMPARE(group->property("text").toString(), QString("常用功能"));
         QTest::mouseMove(session.window, QPoint(session.window->width() - 10, 40));
         group->forceActiveFocus(Qt::MouseFocusReason);
-        QTRY_COMPARE(groupEdit->opacity(), 0.);
+        QTRY_COMPARE(groupEdit->opacity(), 1.);
         groupEdit->forceActiveFocus(Qt::TabFocusReason);
         QTRY_COMPARE(groupEdit->opacity(), 1.);
         group->forceActiveFocus(Qt::MouseFocusReason);

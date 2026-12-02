@@ -285,6 +285,9 @@ void UserPlaylistModel::resetState()
     if (m_request)
         m_api.cancel(std::exchange(m_request, 0));
     m_sessionRevision = 0;
+    m_refresh.reset();
+    m_refreshItems = {};
+    m_refreshing = false;
     if (m_mutating) {
         m_resetPending = true;
         return;
@@ -308,7 +311,7 @@ void UserPlaylistModel::finishMutation()
 {
     if (std::exchange(m_resetPending, false))
         resetState();
-    if (std::exchange(m_reloadPending, false))
+    if ((!m_refreshing || m_exhausted) && std::exchange(m_reloadPending, false))
         reload();
 }
 void UserPlaylistModel::reload()
@@ -317,7 +320,24 @@ void UserPlaylistModel::reload()
         m_reloadPending = true;
         return;
     }
-    resetState();
+    if (m_request) {
+        m_reloadPending = true;
+        return;
+    }
+    const bool keep = !m_rows.isEmpty() && m_sessionRevision == m_api.sessionRevision();
+    if (!keep)
+        resetState();
+    const auto start = m_refresh.begin(m_api.sessionRevision(), "user-playlists", keep);
+    m_refreshToken = start.token;
+    if (keep)
+        m_refresh.observeVersion(m_listRevision);
+    m_refreshing = keep;
+    m_refreshItems = {};
+    m_refreshRevision.reset();
+    m_refreshRevisionsKnown = true;
+    m_page = 0;
+    m_exhausted = false;
+    m_state = m_api.currentAccountUserId() ? State::Ready : State::SignedOut;
     fetchMore({});
 }
 UserPlaylistModel::Row UserPlaylistModel::readRow(const QJsonObject &item)
@@ -412,6 +432,10 @@ void UserPlaylistModel::applyLibrarySnapshot(const QJsonObject &snapshot, quint6
     }
     if (m_request)
         m_api.cancel(std::exchange(m_request, 0));
+    m_refresh.cancel();
+    m_refresh.observeVersion(revision);
+    m_refreshing = false;
+    m_refreshItems = {};
     QPointer<UserPlaylistModel> guard(this);
     m_mutating = true;
     auto finish = qScopeGuard([this, guard] {
@@ -507,9 +531,55 @@ void UserPlaylistModel::succeed(quint64 id, const QByteArray &payload)
     const auto number = m_page + 1;
     // Never append pages from different cloud revisions. Retain the old complete
     // prefix for display and require an explicit fresh reload.
-    if (m_page && revision && m_listRevision && *revision != *m_listRevision) {
+    const auto expected = m_refreshing ? m_refreshRevision : m_listRevision;
+    if (m_page && revision && expected && *revision != *expected) {
+        m_refresh.cancel();
+        m_reloadPending = false;
         m_state = State::RestartRequired;
         m_error = tr("歌单已更新，请重新加载");
+        emit changed();
+        return;
+    }
+    if (m_refreshing) {
+        const auto items = page.value("items").toArray();
+        for (const auto &item : items)
+            m_refreshItems.append(item);
+        m_page = quint32(number);
+        if (revision)
+            m_refreshRevision = revision;
+        else
+            m_refreshRevisionsKnown = false;
+        const bool complete =
+            items.isEmpty() || (total > 0 && quint64(m_refreshItems.size()) >= total);
+        m_state = State::Ready;
+        if (complete) {
+            const auto snapshotRevision =
+                m_refreshRevisionsKnown ? m_refreshRevision : std::nullopt;
+            const QPointer<UserPlaylistModel> guard(this);
+            const auto session = m_api.sessionRevision();
+            const auto result = m_refresh.publish(
+                m_refreshToken, m_refreshItems, true, snapshotRevision,
+                [](const auto &item) {
+                    return QString::number(item.toObject().value("cloud_list_id").toInteger());
+                },
+                [this, total, snapshotRevision](QJsonArray items) {
+                    QJsonObject snapshot{
+                        {"page", QJsonObject{{"total", qint64(total)}, {"items", items}}}};
+                    if (snapshotRevision)
+                        snapshot["total_revision"] = qint64(*snapshotRevision);
+                    applyLibrarySnapshot(snapshot, m_api.sessionRevision());
+                });
+            if (!guard || session != m_api.sessionRevision())
+                return;
+            if (result == SnapshotRefresh::Result::Outdated) {
+                m_refresh.cancel();
+                m_refreshing = false;
+                m_refreshItems = {};
+                m_state = State::RestartRequired;
+                m_error = tr("歌单已更新，请重新加载");
+            }
+        }
+        finishMutation();
         emit changed();
         return;
     }
@@ -545,6 +615,7 @@ void UserPlaylistModel::fail(quint64 id, const QByteArray &payload)
         return;
     m_request = 0;
     m_state = State::Error;
+    m_reloadPending = false;
     const auto kind = QJsonDocument::fromJson(payload).object().value("kind").toString();
     m_error = kind == QStringLiteral("authentication") ? tr("登录已失效，请重新登录")
                                                        : tr("歌单加载失败，请重试");

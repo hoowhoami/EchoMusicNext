@@ -37,7 +37,7 @@ bool PluginManager::install(const QString &key)
         return false;
     const auto current = m_runtime.record(m_runtime.installationForId(e.value("id").toString()));
     const auto origin = current.value("origin").toMap();
-    if (!current.isEmpty() && !sameMarketplaceSource(current, e)) {
+    if (!current.isEmpty() && !sameMarketplacePublisher(current, e)) {
         emit notice(
             origin.value("kind") != "marketplace"
                 ? tr("该插件已从本地安装")
@@ -295,7 +295,7 @@ void PluginManager::startUpdateNext()
 void PluginManager::updateAll()
 {
     QStringList keys;
-    for (const auto &value : m_entries) {
+    for (const auto &value : catalogOffers()) {
         const auto e = value.toMap();
         keys.append(e.value("key").toString());
     }
@@ -305,15 +305,17 @@ void PluginManager::updateBatch(const QStringList &keys)
 {
     if (m_busy || m_catalogLoading || m_closing || m_batch || m_runtime.loading())
         return;
-    QSet<QString> ids;
-    for (const auto &key : keys) {
-        const auto e = entry(key);
+    QSet<QString> requestedIds;
+    for (const auto &key : keys)
+        requestedIds.insert(entry(key).value("id").toString());
+    for (const auto &value : catalogOffers()) {
+        const auto e = value.toMap();
+        const auto key = e.value("key").toString();
         const auto current =
             m_runtime.record(m_runtime.installationForId(e.value("id").toString()));
         if (availableUpdate(current, e) && sourceIds().contains(e.value("sourceId").toString()) &&
-            !ids.contains(e.value("id").toString())) {
+            requestedIds.contains(e.value("id").toString())) {
             m_updateQueue.append(key);
-            ids.insert(e.value("id").toString());
         }
     }
     if (!m_updateQueue.isEmpty()) {

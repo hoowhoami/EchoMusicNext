@@ -1,5 +1,6 @@
 #pragma once
 #include "SongCatalogModel.h"
+#include "SnapshotRefresh.h"
 #include "RecommendationCards.h"
 #include "RecommendationFeed.h"
 #include "SongCatalogActions.h"
@@ -250,6 +251,8 @@ private:
         /// boundary: an append that lands after a refresh must not resurrect it.
         bool append = false;
     };
+    void beginSnapshot(Part part);
+    SongCatalogModel *partModel(Part part);
     void request(Part part, bool append = false);
     void mergeRanks();
     /// Deduplicate DiscoverFlow batches against served keys.
@@ -277,6 +280,8 @@ private:
     SongCatalogActions m_freeActions, m_discoverActions;
     QHash<quint64, Pending> m_pending;
     QHash<QString, QString> m_instances;
+    std::array<SnapshotRefresh, PartCount> m_publications;
+    std::array<SnapshotRefresh::Token, PartCount> m_tokens{};
     std::array<State, PartCount> m_states{};
     std::array<QString, PartCount> m_errors{};
     QVariantList m_styleGroups, m_ranks;

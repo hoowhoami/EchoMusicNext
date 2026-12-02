@@ -27,8 +27,10 @@ using namespace PluginManagerDetail;
 PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &preferences,
                              QObject *parent)
     : QObject(parent), m_runtime(runtime), m_preferences(preferences), m_catalog(this),
-      m_sourceModel(this), m_network(this)
+      m_sourceModel(this), m_installed(this), m_network(this)
 {
+    m_installed.setSourceModel(&runtime);
+    m_installed.sort(0, Qt::DescendingOrder);
     m_sources = preferences.value(EchoMusic::SettingsKeys::Plugins::Sources).toList();
     bool found = false;
     for (const auto &value : m_sources)

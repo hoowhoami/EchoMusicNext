@@ -162,6 +162,32 @@ void SocialUserModel::replace(QJsonArray rows)
     endResetModel();
     emit changed();
 }
+void SocialUserModel::borrowSource(JsonRecordStore &store, JsonRecordStore::Snapshot source,
+                                   const QList<int> &positions, const QJsonArray &identities,
+                                   const QJsonArray &warmRows)
+{
+    if (!m_store)
+        attachStore(store);
+    Q_ASSERT(m_store == &store);
+    beginResetModel();
+    ++m_generation;
+    m_hot.clear();
+    m_demand.clear();
+    m_reading = m_scheduled = m_readFailed = false;
+    m_rows = {};
+    m_records.clear();
+    for (const auto sourceRow : positions) {
+        const auto row = m_rows.size();
+        m_rows.append(identityFor(identities[sourceRow].toObject()));
+        m_records.append({source, sourceRow});
+        if (row < 64 && sourceRow < warmRows.size()) {
+            const auto value = warmRows[sourceRow].toObject();
+            m_hot.insert(row, value, decltype(m_hot)::NoExpiry, jsonValueCost(value));
+        }
+    }
+    endResetModel();
+    emit changed();
+}
 void SocialUserModel::attachStore(JsonRecordStore &store)
 {
     if (m_store)
@@ -174,6 +200,7 @@ void SocialUserModel::attachStore(JsonRecordStore &store)
         m_demand.clear();
         m_reading = m_scheduled = false;
         m_readFailed = true;
+        emit changed();
         emit cacheInvalidated();
     });
     replace(std::move(values));

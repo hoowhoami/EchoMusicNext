@@ -36,8 +36,12 @@ Item {
     property real topMargin: 0
     property real bottomMargin: 48
     property bool loading: false
-    onLoadingChanged: {
-        if (!loading && resourceActive && collection.count > 0)
+    // Refresh keeps usable accepted rows interactive. Initial/recovery reads
+    // have no usable source and own the bounded skeleton view instead.
+    readonly property bool initialLoading: loading && (collection.totalCount === 0 || collection.cacheRecovering)
+    onLoadingChanged: schedulePreload()
+    onInitialLoadingChanged: {
+        if (!initialLoading && resourceActive && collection.count > 0)
             initialInsert.restart();
         schedulePreload();
     }
@@ -46,7 +50,7 @@ Item {
     Timer {
         id: initialInsert
         interval: 0
-        onTriggered: if (root.resourceActive && root.visible && !root.loading && root.collection.count > 0)
+        onTriggered: if (root.resourceActive && root.visible && !root.initialLoading && root.collection.count > 0)
             listMotion.promote()
     }
     property string errorMessage: ""
@@ -184,10 +188,11 @@ Item {
         // with an integer skeleton model races required-role delegate
         // teardown/creation during a successful favorite -> reload.
         model: root.collection
-        visible: !root.loading
+        visible: !root.initialLoading
         reuseItems: true
         EchoViewPoolGuard {
             targetView: songs
+            pageContainer: root.pageContainer
         }
         cacheBuffer: 240
         boundsBehavior: Flickable.StopAtBounds
@@ -210,7 +215,7 @@ Item {
         EchoListInsertMotion {
             id: listMotion
             view: songs
-            active: root.resourceActive && !root.loading
+            active: root.resourceActive && !root.initialLoading
             occlusionHeight: root.pageContainer.occlusionHeight
         }
         Component {
@@ -229,8 +234,8 @@ Item {
                 active: resourceId.length > 0 && root.activeTrackId === resourceId
                 playing: root.actions.playing
                 playbackLoading: root.actions.playbackLoading
-                resourceActive: root.resourceActive && !root.loading && !pooled
-                playbackAvailable: !root.loading
+                resourceActive: root.resourceActive && !root.initialLoading && !pooled
+                playbackAvailable: !root.initialLoading
                 actionsAvailable: true
                 favorite: {
                     return root.actions.favoriteRevision >= 0 && root.actions.isFavorite(resourceId);
@@ -252,8 +257,7 @@ Item {
                 }
                 contextTarget: root.menuSongId.length > 0 && resourceId === root.menuSongId
                 onPlayRequested: id => root.actions.playOrToggle(id)
-                onDoubleClicked: if (!row.pendingPlay)
-                    root.actions.play(resourceId, false)
+                onActivateRequested: id => root.actions.play(id, false)
                 onFavoriteRequested: id => root.actions.toggleFavorite(id)
                 onDetailsRequested: id => root.actions.openDetails(id)
                 onCommentsRequested: id => root.actions.openComments(id)
@@ -276,7 +280,7 @@ Item {
             width: songs.width
             readonly property bool empty: !root.loading && !root.loadingMore && !root.hasMore && !root.collection.querying && !root.collection.cacheRecovering && root.collection.count === 0
             // Partial-result errors appear below populated rows with an inline retry.
-            readonly property bool errorState: !root.loading && root.errorMessage.length > 0
+            readonly property bool errorState: !root.initialLoading && root.errorMessage.length > 0
             readonly property Item emptyLoaderItem: emptyLoader.item as Item
             visible: empty || errorState
             height: errorState ? errorLoader.implicitHeight : empty ? (emptyLoaderItem ? emptyLoaderItem.implicitHeight : 156) : 0
@@ -319,7 +323,7 @@ Item {
         anchors.bottomMargin: 12
         width: 18
         height: 18
-        visible: root.resourceActive && !root.loading && root.loadingMore && root.collection.totalCount > 0 && root.errorMessage.length === 0
+        visible: root.resourceActive && !root.initialLoading && (root.loading || root.loadingMore) && root.collection.totalCount > 0 && root.errorMessage.length === 0
         resourceActive: visible
     }
     // A separate, bounded presentation view never receives song roles and
@@ -333,8 +337,8 @@ Item {
         topMargin: songs.topMargin
         bottomMargin: songs.bottomMargin
         contentY: songs.contentY
-        visible: root.loading
-        model: root.loading && root.visible ? 8 : 0
+        visible: root.initialLoading
+        model: root.initialLoading && root.visible ? 8 : 0
         interactive: false
         reuseItems: true
         EchoViewPoolGuard {
@@ -345,7 +349,7 @@ Item {
             property bool pooled: false
             width: loadingSongs.width
             geometry: songs.geometry
-            animate: root.resourceActive && root.loading && !pooled
+            animate: root.resourceActive && root.initialLoading && !pooled
             ListView.onPooled: pooled = true
             ListView.onReused: pooled = false
         }

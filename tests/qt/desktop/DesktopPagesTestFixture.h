@@ -447,7 +447,11 @@ public:
     // writes or inventing an upstream response fixture.
     static quint64 socialRequest(ProfileService &service, ApiClient &api, int tab)
     {
-        return service.m_social[tab].request = api.capabilities();
+        auto &state = service.m_social[tab];
+        state.token =
+            state.publication.begin(api.sessionRevision(), QString::number(tab), state.loaded)
+                .token;
+        return state.request = api.capabilities();
     }
     static quint64 deviceRequest(ProfileService &service, ApiClient &api)
     {

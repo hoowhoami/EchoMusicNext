@@ -138,7 +138,7 @@ ApplicationWindow {
     manager.refreshCatalog();
     QTRY_VERIFY(!manager.catalogLoading());
     QCOMPARE(manager.catalogCount(), 1);
-    QTRY_VERIFY(visual(uiWindow->contentItem(), "pluginStat-heartbeat"));
+    QTRY_VERIFY(visual(uiWindow->contentItem(), "pluginMarketHeat"));
     const auto catalogFitsBelowHeading = [&] {
         auto *heading = visual(uiWindow->contentItem(), "pluginCatalogHeading");
         auto *card = visual(uiWindow->contentItem(), "pluginCard-org.test.catalog");
@@ -244,10 +244,12 @@ ApplicationWindow {
             row["key"] = QString("display-%1").arg(i);
         }
         browsingRows.append(row);
+        // Equal heat keeps this scroll fixture in its declared source order.
+        manager.m_stats[row.value("key").toString()] = manager.m_stats.value(installKey);
     }
     manager.m_entries = browsingRows;
     manager.attachRecordStore(recordStore);
-    manager.rebuild();
+    manager.refreshCatalog(false, true);
     QVERIFY(!manager.m_entries.first().toMap().contains("manifest"));
     QVERIFY(!manager.entry(installKey).contains("manifest"));
     QTRY_VERIFY(recordStore.persisted(manager.m_manifests.value(installKey).snapshot));
@@ -353,7 +355,9 @@ ApplicationWindow {
          {"settings", QVariant::fromValue(&shellSettings)}}));
     QVERIFY2(shareRoot, qPrintable(sharePage.errorString()));
     manager.m_entries = browsingRows;
-    manager.rebuild();
+    manager.refreshCatalog(false, true);
+    QTRY_VERIFY(list->property("count").toInt() > 10);
+    QVERIFY(QMetaObject::invokeMethod(list, "forceLayout"));
     QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtIndex", Q_ARG(int, 10), Q_ARG(int, 0)));
     QTest::qWait(100);
     QTRY_VERIFY(list->property("contentY").toReal() > 500);

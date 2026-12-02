@@ -114,6 +114,7 @@ bool PluginRuntime::installDirectory(const QString &directory, const QVariantMap
                     created->package.installationId = installation;
                     created->enabled = requestedEnabled;
                     created->newInstall = true;
+                    created->installedAt = QDateTime::currentMSecsSinceEpoch();
                     entry = created.get();
                     m_entries.push_back(std::move(created));
                     endInsertRows();

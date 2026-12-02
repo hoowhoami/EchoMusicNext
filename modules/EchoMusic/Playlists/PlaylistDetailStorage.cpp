@@ -12,6 +12,7 @@ void PlaylistDetailContext::clearStoredRows()
     delete m_coverRead.data();
     m_storingPage = m_enriching = false;
     m_cachedRows.clear();
+    m_recordFiles.clear();
     m_sourceRows.clear();
     m_sparseIds.clear();
     m_hintAttempted.clear();
@@ -87,6 +88,10 @@ void PlaylistDetailContext::consumeStoredBatch()
                     const auto &entry = entries[i];
                     const auto song = entry.value("song").toObject();
                     const auto id = song.value("id").toString();
+                    const auto file = quint64(entry.value("file_id").toInteger());
+                    if (!m_publication.admit(QString::number(file), m_revision))
+                        continue;
+                    m_recordFiles.insert(rows[i].reference.record, file);
                     m_cloudEntryIds.insert(id);
                     m_sourceRows.insert(id, rows[i]);
                     m_cloudEntries.append({{"song", QJsonObject{{"id", song.value("id")},
@@ -121,8 +126,24 @@ void PlaylistDetailContext::consumeStoredBatch()
             } else
                 m_cachedRows.append(rows);
             const bool finished = items.isEmpty() || (m_total > 0 && m_received >= m_total);
-            if (!m_reconcilingTracks || finished)
-                m_songs.replaceCachedRows(m_cachedRows, true);
+            const QPointer<PlaylistDetailContext> owner(this);
+            const auto publication = m_publication.publish(
+                m_publishToken, m_cachedRows, finished, m_revision,
+                [this](const auto &row) {
+                    const auto file = m_recordFiles.value(row.reference.record);
+                    return m_cloud ? QString::number(file) : row.reference.id;
+                },
+                [this](auto rows) {
+                    if (m_cloud)
+                        acceptMembershipRows();
+                    m_songs.replaceCachedRows(rows, true);
+                });
+            if (!owner || generation != m_generation || epoch != m_sourceEpoch)
+                return;
+            if (publication == SnapshotRefresh::Result::Outdated) {
+                failMessage(tr("歌单已更新，请重新加载"));
+                return;
+            }
             ++m_nextPage;
             if (finished) {
                 m_complete = true;

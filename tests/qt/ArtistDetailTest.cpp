@@ -65,7 +65,13 @@ public:
     }
     static void albumPending(ArtistDetailContext &c, quint64 id, quint32 page)
     {
-        c.m_albumRequests.insert(id, {page, c.m_api.sessionRevision(), c.m_generation});
+        if (!c.m_albumPublication.active())
+            c.m_albumToken =
+                c.m_albumPublication
+                    .begin(c.m_api.sessionRevision(), c.m_route.resourceId() + ":" + c.m_albumSort,
+                           c.m_albums.totalCount() > 0)
+                    .token;
+        c.m_albumRequests.insert(id, {page, c.m_api.sessionRevision(), c.m_albumGeneration});
     }
     static void acceptAlbum(ArtistDetailContext &c, quint64 id, const QJsonObject &value)
     {
@@ -310,6 +316,23 @@ private slots:
         QCOMPARE(context->songs()->count(), 5);
         QVERIFY(context->complete());
         QCOMPARE(context->errorMessage(), QString());
+        context->songs()->toggleSelected("2");
+        const QPersistentModelIndex retained(context->songs()->index(1));
+        context->reload();
+        QCOMPARE(context->songs()->count(), 5);
+        ArtistDetailContextTestAccess::pending(*context, 1040, 1);
+        ArtistDetailContextTestAccess::accept(*context, 1040, domainPage(1, {2, 3}));
+        QCOMPARE(context->songs()->count(), 5);
+        ArtistDetailContextTestAccess::pending(*context, 1041, 2);
+        ArtistDetailContextTestAccess::accept(*context, 1041, domainPage(2, {4}));
+        QCOMPARE(context->songs()->count(), 3);
+        QVERIFY(retained.isValid());
+        QCOMPARE(retained.row(), 0);
+        QVERIFY(retained.data(SongCatalogModel::Selected).toBool());
+        context->reload();
+        ArtistDetailContextTestAccess::pending(*context, 1042, 1);
+        ArtistDetailContextTestAccess::fail(*context, 1042);
+        QCOMPARE(context->songs()->count(), 3);
         // Switching between new and hot provider order resets the table.
         ArtistDetailContextTestAccess::pending(*context, 1050, 0);
         ArtistDetailContextTestAccess::albumPending(*context, 1051, 1);
@@ -402,6 +425,50 @@ private slots:
         QSignalSpy drain(&playback, &PlaybackService::closed);
         playback.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
+        api.shutdown();
+    }
+    void backgroundAlbumRefreshKeepsAcceptedCardsUntilComplete()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        RouteController router;
+        ShellSettings shell(prefs);
+        ArtistDetailService service(api, playback, router, shell, false);
+        service.registerRoutes(router);
+        QVERIFY(router.navigate("artist-detail", {{"tab", "albums"}}, "3520"));
+        auto *route = router.current();
+        auto *context = service.contextFor(route);
+        using A = ArtistDetailContextTestAccess;
+        A::setAlbumSize(*context, 2);
+        A::albumPending(*context, 88001, 1);
+        A::acceptAlbum(*context, 88001,
+                       albumPage(1, 1, {albumItem(1, "Old", "Singer", "", "2026")}));
+        QCOMPARE(context->albums()->count(), 1);
+        const QPersistentModelIndex retained(context->albums()->index(0));
+        context->reloadAlbums();
+        QCOMPARE(router.current(), route);
+        QCOMPARE(service.contextFor(route), context);
+        QCOMPARE(context->albums()->count(), 1);
+        A::albumPending(*context, 88002, 1);
+        A::acceptAlbum(*context, 88002,
+                       albumPage(1, 3,
+                                 {albumItem(1, "New", "Singer", "", "2026"),
+                                  albumItem(2, "Second", "Singer", "", "2026")}));
+        QCOMPARE(context->albums()->count(), 1);
+        QCOMPARE(context->albums()->item(0).value("title").toString(), QString("Old"));
+        A::albumPending(*context, 88003, 2);
+        A::acceptAlbum(*context, 88003,
+                       albumPage(2, 3, {albumItem(3, "Third", "Singer", "", "2026")}));
+        QCOMPARE(context->albums()->count(), 3);
+        QVERIFY(retained.isValid());
+        QCOMPARE(context->albums()->item(0).value("title").toString(), QString("New"));
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
     void albumPagingSortAndEof()

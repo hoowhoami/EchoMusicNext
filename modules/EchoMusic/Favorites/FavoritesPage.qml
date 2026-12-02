@@ -270,7 +270,7 @@ RoutePage {
             pageActive: page.pageActive
             pageContainer: viewport
             collection: page.service.singers
-            loading: page.service.loading && page.service.singers.count === 0
+            loading: page.service.loading
             singer: true
             emptyText: page.service.singerTotal > 0 && page.service.singerQuery.trim().length ? qsTr("未找到匹配歌手") : qsTr("暂无关注歌手")
             navigationAvailable: page.router.available("artist-detail")
@@ -288,7 +288,7 @@ RoutePage {
             pageActive: page.pageActive
             pageContainer: viewport
             collection: page.service.users
-            loading: page.service.loading && page.service.users.count === 0
+            loading: page.service.loading
             singer: false
             emptyText: qsTr("暂无关注用户")
         }

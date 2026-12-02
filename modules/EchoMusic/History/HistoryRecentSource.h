@@ -75,6 +75,7 @@ private:
     ApiClient &m_api;
     PlaybackService &m_playback;
     HistoryOnlineSource &m_cloud;
+    SnapshotRefresh m_publication;
     SongCatalogModel m_songs;
     SongCatalogActions m_actions;
     QList<Record> m_local, m_pending, m_batch;

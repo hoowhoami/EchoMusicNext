@@ -50,6 +50,7 @@ ListeningRankService::~ListeningRankService()
 }
 void ListeningRankService::cancel(Bucket &b)
 {
+    b.publication.cancel();
     const auto id = std::exchange(b.request, 0);
     if (id)
         m_api.cancel(id);
@@ -61,6 +62,7 @@ void ListeningRankService::clear()
         b.model->replace({});
         b.summary = {};
         b.error.clear();
+        b.publication.reset();
         b.loaded = false;
         b.page = b.requestedPage = 1;
         b.lastCount = 0;
@@ -121,6 +123,8 @@ void ListeningRankService::load(int page)
         return;
     auto &b = m_buckets[m_category];
     b.requestedPage = page;
+    b.token =
+        b.publication.begin(m_api.sessionRevision(), QString::number(m_category), b.loaded).token;
     b.error.clear();
     b.request =
         m_api.listeningRank(ApiClient::ListeningRankScope(m_category + 2), quint32(page), 30);
@@ -144,7 +148,7 @@ void ListeningRankService::succeeded(quint64 id, const QByteArray &bytes)
             b.error.clear();
             b.age.start();
             m_growth = result;
-            b.model->replace(entries);
+            b.publication.publishValue(b.token, true, {}, [&] { b.model->replace(entries); });
             emit changed();
             return;
         }

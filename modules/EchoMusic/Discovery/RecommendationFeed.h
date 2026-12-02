@@ -1,5 +1,6 @@
 #pragma once
 #include "ApiClient.h"
+#include "SnapshotRefresh.h"
 #include "SongCatalogActions.h"
 #include "SongCatalogModel.h"
 #include <QPointer>
@@ -92,6 +93,8 @@ private:
     void playLoaded();
     ApiClient &m_api;
     PlaybackService &m_playback;
+    SnapshotRefresh m_publication;
+    SnapshotRefresh::Token m_publishToken = 0;
     SongCatalogModel m_collection;
     SongCatalogActions m_actions;
     const quint32 m_cardId;

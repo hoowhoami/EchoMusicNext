@@ -160,11 +160,12 @@ namespace
 {
 RouteController::Definition definition(QString name, bool cached = true)
 {
-    return {name,
-            "/" + name + "/:id",
-            QUrl("qrc:/qt/qml/EchoMusic/ShellTests/ProbePage.qml"),
-            {"tab"},
-            cached};
+    RouteController::Definition result{name,
+                                       "/" + name + "/:id",
+                                       QUrl("qrc:/qt/qml/EchoMusic/ShellTests/ProbePage.qml"),
+                                       {"tab"},
+                                       cached};
+    return result;
 }
 void drain()
 {
@@ -1446,6 +1447,32 @@ QtObject {
         QCOMPARE(warnings.size(), 0);
         routes.shutdown();
         windows.shutdown();
+    }
+    void explicitRefreshRecreatesNativeStaticAndPluginRoutes()
+    {
+        RouteController routes;
+        QVERIFY(routes.registerPage(definition("catalog")));
+        QVERIFY(routes.registerPage(definition("static", false)));
+        QVERIFY(routes.registerPluginPage(definition("plugin")));
+        for (const auto &name : {"catalog", "static", "plugin"}) {
+            QVERIFY(routes.navigate(name, {{"tab", "albums"}}, "resource"));
+            QPointer<RouteContext> original = routes.current();
+            const auto instance = original->instanceId();
+            QVERIFY(original->viewState()->save("ui", {{"offset", 413.5}}));
+            QSignalSpy activated(&routes, &RouteController::pageActivated);
+            QSignalSpy refreshed(&routes, &RouteController::pageRefreshed);
+            routes.refresh();
+            QVERIFY(routes.current()->instanceId() != instance);
+            QCOMPARE(activated.count(), 1);
+            QCOMPARE(refreshed.count(), 1);
+            QCOMPARE(refreshed.first().first().value<RouteContext *>(), routes.current());
+            QCOMPARE(routes.current()->query().value("tab").toString(), QString("albums"));
+            QCOMPARE(routes.current()->resourceId(), QString("resource"));
+            QVERIFY(routes.current()->viewState()->load("ui").isEmpty());
+            drain();
+            QVERIFY(!original);
+        }
+        routes.shutdown();
     }
     void historyTabsRefreshAndExclusions()
     {

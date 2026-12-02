@@ -73,6 +73,7 @@ pub fn convert(bytes: &[u8]) -> Result<SocialPage, ApiError> {
                 (None, true, SocialMembership::default())
             };
             Ok(SocialUser {
+                provider_extension: BTreeMap::new(),
                 key: if r.userid > 0 {
                     format!("user:{}", r.userid)
                 } else {

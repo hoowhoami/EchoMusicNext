@@ -27,6 +27,8 @@ SongCatalogModel *SearchModel::catalog() const
 int SearchModel::catalogRole(int role)
 {
     switch (role) {
+    case SearchPresentation:
+        return SongCatalogModel::SearchPresentation;
     case Title:
         return SongCatalogModel::Title;
     case ArtistText:
@@ -138,9 +140,12 @@ bool SearchModel::cacheSongPage(Kind kind, const QJsonArray &items, quint64 tota
     source.presentations.clear();
     // Late attachment may encounter a previously dense first page. Transfer it
     // in the same transaction-bound ingestion path before accepting new hits.
-    for (const auto &row : bucket.rows) {
-        source.pending.append(row.track.toDomain());
-        auto view = SongPresentation::value(row.track.toDomain());
+    for (const auto &row : bucket.pendingPage == 1 ? QList<Row>() : bucket.rows) {
+        auto song = row.track.toDomain();
+        if (!row.searchPresentation.isEmpty())
+            song.insert("search_presentation", QJsonObject::fromVariantMap(row.searchPresentation));
+        source.pending.append(song);
+        auto view = SongPresentation::value(song);
         view.insert("extra", row.extra);
         view.insert("original", row.original);
         source.presentations.append(view);
@@ -195,7 +200,12 @@ void SearchModel::flushSongPage(Kind kind)
             QScopedValueRollback<bool> changing(m_changingRows, true);
             if (visible)
                 beginResetModel();
-            source.records.append(rows);
+            if (source.page == 1) {
+                bucket.publication.publish(
+                    bucket.token, rows, true, {}, [](const auto &row) { return row.reference.id; },
+                    [&source](auto accepted) { source.records = std::move(accepted); });
+            } else
+                source.records.append(rows);
             source.model->replaceCachedRows(source.records, true);
             bucket.rows.clear();
             bucket.cached = true;

@@ -1,4 +1,5 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "LibraryCollectionService.h"
 #include "ApiClient.h"
 #include "CommentsController.h"
@@ -66,7 +67,8 @@ public:
     }
     PlaylistDetailContext(ApiClient &, PlaybackService &, UserPlaylistModel &,
                           PlaylistMutationService &, SongMetadataService &, RouteContext &,
-                          bool networkEnabled, CommentAuthorService *authors = nullptr);
+                          bool networkEnabled, CommentAuthorService *authors = nullptr,
+                          const SnapshotRefresh *previousPublication = nullptr);
     PlaylistDetailContext(ApiClient &, PlaybackService &, UserPlaylistModel &,
                           PlaylistMutationService &, SongMetadataService &,
                           const QString &resourceId, bool networkEnabled, QObject *parent);
@@ -143,10 +145,11 @@ signals:
 
 private:
     friend class PlaylistDetailContextTestAccess;
+    friend class PlaylistDetailService;
     PlaylistDetailContext(ApiClient &, PlaybackService &, UserPlaylistModel &,
                           PlaylistMutationService &, SongMetadataService &, RouteContext *,
                           const QString &resourceId, bool networkEnabled, QObject *parent,
-                          CommentAuthorService *);
+                          CommentAuthorService *, const SnapshotRefresh * = nullptr);
     bool active() const
     {
         return !m_closed && (!m_route || m_route->active());
@@ -168,9 +171,17 @@ private:
     void consumeStoredBatch();
     void enrichStoredEntries();
     void publishStoredCover();
+    void acceptMembershipRows();
+    void removeAcknowledgedFiles(quint64, const QList<quint64> &, quint64);
     void clearStoredRows();
     void applyTrackReadback(const QJsonObject &snapshot, quint64 session);
     QJsonObject m_pendingTrackReadback;
+    SnapshotRefresh m_publication;
+    SnapshotRefresh::Token m_publishToken = 0;
+    QHash<quint64, QString> m_fileRows;
+    QHash<quint64, quint64> m_recordFiles;
+    quint64 m_snapshotCloudId = 0;
+    QJsonArray m_refreshSongs;
     bool m_reconcilingTracks = false;
     quint64 m_removeSession = 0;
     void completePage(const QJsonArray &songs);

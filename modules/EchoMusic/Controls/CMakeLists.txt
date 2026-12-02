@@ -111,6 +111,8 @@ qt_add_qml_module(
     EchoPopupDismissGuard.cpp
     EchoPopupAnchor.h
     EchoPopupAnchor.cpp
+    EchoTextPresentation.h
+    EchoTextPresentation.cpp
     EchoTextInkMetrics.h
     EchoTextInkMetrics.cpp
     QML_FILES
@@ -349,6 +351,7 @@ qt_add_resources(
     icons/arrows-maximize.svg
     icons/arrows-minimize.svg
     icons/star.svg
+    icons/star-filled.svg
     icons/sun.svg
     icons/switch-vertical.svg
     icons/tags.svg

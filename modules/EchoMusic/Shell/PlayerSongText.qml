@@ -86,7 +86,7 @@ Item {
             id: artistLine
             objectName: "playerbarArtistLinks"
             visible: song.hasTrack
-            width: song.lyricStyle ? Math.max(0, Math.min(implicitWidth, song.width * 0.52, song.width - title.width - separator.width - 8)) : implicitWidth
+            width: song.lyricStyle ? Math.max(0, Math.min(implicitWidth, song.width * 0.52, song.width - title.width - separator.width - 8)) : Math.max(0, Math.min(implicitWidth, song.width * 0.52))
             lineHeight: song.height
             artists: song.playback ? song.playback.artistLinks : []
             separatorSpacing: 2

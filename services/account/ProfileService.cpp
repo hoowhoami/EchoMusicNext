@@ -80,6 +80,7 @@ void ProfileService::clear()
     for (auto &tab : m_social) {
         requests.append(std::exchange(tab.request, 0));
         tab.loaded = false;
+        tab.publication.reset();
         tab.error.clear();
         tab.model->replace({});
     }
@@ -140,6 +141,9 @@ void ProfileService::loadSocial(SocialTab tab, bool force)
     if (state.request || (!force && state.loaded))
         return;
     state.error.clear();
+    state.token =
+        state.publication.begin(m_api.sessionRevision(), QString::number(int(tab)), state.loaded)
+            .token;
     const std::array<ApiClient::SocialList, 4> lists{
         ApiClient::SocialList::Friends, ApiClient::SocialList::Follow, ApiClient::SocialList::Fans,
         ApiClient::SocialList::Visitors};
@@ -715,11 +719,13 @@ void ProfileService::succeeded(quint64 id, const QByteArray &payload)
         tab.loaded = true;
         const auto unmapped = document.object().value("unmapped_entries");
         // A successful transport must not masquerade as an empty friends list
-        // when a nonempty provider shape still needs a real sampling model.
+        // when a provider collection layout has no established row mapping.
         tab.error = !unmapped.isUndefined() && !unmapped.isNull() ? tr("暂无法显示这部分好友资料")
                                                                   : QString();
         const int tabIndex = int(&tab - m_social.data());
-        tab.model->replace(reconcileFollows(tabIndex, users.toArray(), true));
+        tab.publication.publishValue(tab.token, true, {}, [&] {
+            tab.model->replace(reconcileFollows(tabIndex, users.toArray(), true));
+        });
         emit changed();
         return;
     }

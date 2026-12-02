@@ -121,6 +121,8 @@ private slots:
     void liveSameAvatarThroughQtService();
     void avatarUploadRejectsInvalidFilesAndIgnoresOldAccountCompletion();
     void productionCollectionAndSocialEntrypoints();
+    void liveFriendsThroughProductionDrawer();
+    void socialMetadataCentersAcrossTabsAndDetails();
     void socialAndDeviceCachesBelongToAccountAndTab();
     void windowSettingsNeverHideWithoutNativeRecovery();
     void startupEntryEscapesBothDesktopParsingLayers();

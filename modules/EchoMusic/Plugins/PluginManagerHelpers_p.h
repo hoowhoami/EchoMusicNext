@@ -56,16 +56,19 @@ inline QUrl freshGithubContentUrl(const QUrl &url)
     fresh.setQuery(url.query());
     return fresh;
 }
-inline bool sameMarketplaceSource(const QVariantMap &installed, const QVariantMap &entry)
+inline bool sameMarketplacePublisher(const QVariantMap &installed, const QVariantMap &entry)
 {
     const auto origin = installed.value("origin").toMap();
-    return origin.value("kind") == "marketplace" && origin.value("id") == entry.value("sourceId") &&
-           origin.value("repository") == entry.value("repository");
+    return origin.value("kind") == "marketplace" &&
+           !origin.value("repository").toString().isEmpty() &&
+           origin.value("repository")
+                   .toString()
+                   .compare(entry.value("repository").toString(), Qt::CaseInsensitive) == 0;
 }
 inline bool availableUpdate(const QVariantMap &installed, const QVariantMap &entry)
 {
     return !installed.isEmpty() && entry.value("compatible").toBool() &&
-           sameMarketplaceSource(installed, entry) &&
+           sameMarketplacePublisher(installed, entry) &&
            QVersionNumber::fromString(entry.value("version").toString()) >
                QVersionNumber::fromString(installed.value("version").toString());
 }

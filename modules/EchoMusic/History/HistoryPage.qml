@@ -23,6 +23,7 @@ RoutePage {
     // The window width is also supplied to image export; chart columns adapt
     // to their actual available width, including sidebar and application zoom.
     readonly property real responsiveWidth: Window.window ? Window.window.width / settings.uiScale : width
+    property bool statsRequested: false
     objectName: "historyPage"
     function selectTab(tab: string): void {
         const query = Object.assign({}, page.context.query);
@@ -45,6 +46,8 @@ RoutePage {
             y: sceneY
         });
     }
+    Component.onCompleted: if (page.activeTab === "stats")
+        statsRequested = true
     onPageActiveChanged: {
         if (!page.pageActive) {
             page.service.statsShare.cancel();
@@ -53,6 +56,8 @@ RoutePage {
         }
     }
     onActiveTabChanged: {
+        if (page.activeTab === "stats")
+            statsRequested = true;
         songMenuOwner.close();
         batchOwner.close();
         removeOwner.close();
@@ -134,7 +139,7 @@ RoutePage {
             bottomMargin: 48
             interactive: true
             boundsBehavior: Flickable.StopAtBounds
-            model: 1
+            model: page.statsRequested ? 1 : 0
             ScrollBar.vertical: EchoPageScrollBar {
                 view: statsView
                 container: viewport
@@ -172,8 +177,9 @@ RoutePage {
                         collection: page.currentSongs
                         showPlaybackActions: page.activeTab !== "stats"
                         showStatsShare: page.activeTab === "stats"
-                        heading: page.activeTab === "rank" ? qsTr("我的听歌排行") : qsTr("播放历史")
-                        descriptionText: page.activeTab === "rank" ? (page.onlineSource.summary.listen_total !== undefined && page.onlineSource.summary.listen_total !== null ? qsTr("%1 首歌曲 · 云端累计听歌 %2 次，最多展示 120 首。").arg(page.currentSongs.totalCount).arg(page.onlineSource.summary.listen_total) : qsTr("酷狗云端听歌排行，最多展示 120 首歌曲。")) : page.activeTab === "stats" ? qsTr("统计仅包含本机记录的播放次数与收听时长。") : page.service.recent.deleting ? qsTr("正在移除播放历史…") : page.service.cloudHistory.loading ? qsTr("正在合并云端记录 · 本机播放会即时显示") : qsTr("本机与云端记录合并，按最近播放时间展示。")
+                        heading: page.activeTab === "rank" ? qsTr("听歌排行") : qsTr("播放历史")
+                        descriptionText: page.activeTab === "rank" ? (page.onlineSource.summary.listen_total !== undefined && page.onlineSource.summary.listen_total !== null ? qsTr("云端累计听歌 %1 次").arg(page.onlineSource.summary.listen_total) : qsTr("酷狗云端听歌排行")) : page.activeTab === "stats" ? qsTr("统计仅包含本机记录的播放次数与收听时长。") : page.service.recent.deleting ? qsTr("正在移除播放历史…") : page.service.cloudHistory.loading ? qsTr("正在合并云端记录 · 本机播放会即时显示") : qsTr("本机与云端记录合并，按最近播放时间展示。")
+                        countHint: page.activeTab === "rank" ? qsTr("最多展示 120 首歌曲") : ""
                         onShareRequested: page.service.statsShare.share(page)
                         onPlayRequested: page.currentActions.play()
                         onBatchRequested: batchOwner.open()

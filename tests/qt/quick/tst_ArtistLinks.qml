@@ -1,0 +1,187 @@
+pragma ComponentBehavior: Bound
+import QtQuick
+import QtTest
+import EchoMusic.Controls
+import EchoMusic.Theme
+
+Item {
+    id: root
+    width: 600
+    height: 300
+    EchoArtistLinks {
+        id: links
+        x: 20
+        y: 30
+        width: 240
+        artists: [
+            {
+                name: "Benjamin",
+                id: "177130"
+            },
+            {
+                name: "澤野弘之",
+                id: "819321"
+            },
+            {
+                name: "mpi",
+                id: "170949"
+            }
+        ]
+    }
+    SignalSpy {
+        id: picked
+        target: links
+        signalName: "artistRequested"
+    }
+    TestCase {
+        name: "ArtistLinks"
+        when: windowShown
+        function init() {
+            links.visible = true;
+            links.scale = 1;
+            links.resourceActive = true;
+            links.linksEnabled = true;
+            links.requireCompleteName = false;
+            links.width = 240;
+            links.artists = [
+                {
+                    name: "Benjamin",
+                    id: "177130"
+                },
+                {
+                    name: "澤野弘之",
+                    id: "819321"
+                },
+                {
+                    name: "mpi",
+                    id: "170949"
+                }
+            ];
+            picked.clear();
+        }
+        function test_fullNamesCollapseAndMenuRetires() {
+            compare(findChild(links, "artistOverflowMenu"), null);
+            links.width = 110;
+            tryVerify(() => links.hiddenCount > 0);
+            compare(links.visibleCount, 1);
+            compare(findChild(links, "artistLink-0").width, findChild(links, "artistLink-0").implicitWidth);
+            compare(findChild(links, "artistLink-1"), null);
+            const button = findChild(links, "artistOverflowButton");
+            compare(button.text, "+2");
+            button.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
+            let menu = findChild(links, "artistOverflowMenu");
+            tryCompare(menu, "opened", true);
+            const artist = findChild(menu, "artistOverflowEntry-1");
+            verify(artist !== null);
+            compare(artist.text, "澤野弘之");
+            artist.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            tryCompare(picked, "count", 1);
+            compare(picked.signalArguments[0][0], "819321");
+            tryCompare(menu, "visible", false);
+            menu = null;
+            tryVerify(() => findChild(links, "artistOverflowMenu") === null);
+            mouseClick(button);
+            tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
+            links.resourceActive = false;
+            tryVerify(() => findChild(links, "artistOverflowMenu") === null);
+        }
+        function test_longSingleAndBandIdentity() {
+            links.width = 80;
+            links.artists = [
+                {
+                    name: "Simon & Garfunkel",
+                    id: "33351"
+                }
+            ];
+            tryCompare(links, "visibleCount", 1);
+            compare(links.hiddenCount, 0);
+            verify(links.truncated);
+            const artist = findChild(links, "artistLink-0");
+            compare(artist.text, "Simon & Garfunkel");
+            verify(artist.width < artist.implicitWidth);
+            mouseClick(artist);
+            compare(picked.signalArguments[0][0], "33351");
+            links.requireCompleteName = true;
+            compare(artist.enabled, false);
+        }
+        function test_fullNamesInDetailsStillNavigateAndMissingIdDoesNot() {
+            links.width = 110;
+            links.requireCompleteName = true;
+            compare(links.visibleCount, 1);
+            const first = findChild(links, "artistLink-0");
+            verify(first.enabled);
+            mouseClick(first);
+            compare(picked.signalArguments[0][0], "177130");
+            links.artists = [
+                {
+                    name: "Very long unknown name",
+                    id: ""
+                },
+                {
+                    name: "Another unknown",
+                    id: "0"
+                }
+            ];
+            const button = findChild(links, "artistOverflowButton");
+            mouseClick(button);
+            tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
+            const menu = findChild(links, "artistOverflowMenu");
+            tryCompare(menu, "opened", true);
+            compare(findChild(menu, "artistOverflowEntry-0").enabled, false);
+            compare(findChild(menu, "artistOverflowEntry-1").enabled, false);
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => findChild(links, "artistOverflowMenu") === null);
+        }
+        function test_intrinsicWidthDoesNotDependOnAllocation() {
+            links.width = Qt.binding(() => links.implicitWidth);
+            tryVerify(() => links.width > 100);
+            compare(links.hiddenCount, 0);
+            compare(links.visibleCount, links.artists.length);
+            compare(links.truncated, false);
+        }
+        function test_inheritedScaleAppliesToMenu() {
+            links.width = 100;
+            links.scale = 1.25;
+            verify(waitForRendering(links));
+            mouseClick(findChild(links, "artistOverflowButton"));
+            tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
+            const menu = findChild(links, "artistOverflowMenu");
+            tryCompare(menu, "opened", true);
+            compare(menu.uiScale, 1.25);
+            compare(findChild(menu, "artistOverflowEntry-1").uiScale, 1.25);
+            keyClick(Qt.Key_Escape);
+            tryVerify(() => findChild(links, "artistOverflowMenu") === null);
+        }
+        function test_resizeAndSourceChange() {
+            links.width = 30;
+            compare(links.visibleCount, 0);
+            compare(links.hiddenCount, 3);
+            links.width = 500;
+            compare(links.visibleCount, 3);
+            compare(links.hiddenCount, 0);
+            links.width = 100;
+            mouseClick(findChild(links, "artistOverflowButton"));
+            tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
+            links.artists = [
+                {
+                    name: "Next artist",
+                    id: "25"
+                }
+            ];
+            tryVerify(() => findChild(links, "artistOverflowMenu") === null);
+        }
+        function test_highlightEscapesAndClipsServerRanges() {
+            const ranges = [
+                {
+                    start: 1,
+                    length: 2
+                }
+            ];
+            compare(EchoTextPresentation.highlighted("A中文…", "A中文长文", ranges, "#0071e3"), 'A<font color="#0071e3">中文</font>…');
+            compare(EchoTextPresentation.highlighted("<img>&", "<img>&", [], "#0071e3"), "&lt;img&gt;&amp;");
+        }
+    }
+}

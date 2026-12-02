@@ -378,7 +378,7 @@ ApplicationWindow {
     manager.resolveShared();
     QCOMPARE(description->property("text").toString(), "暂无描述");
     auto *fallback = visual(window->contentItem(), "pluginShareIconFallback");
-    QVERIFY(fallback && fallback->isVisible());
+    QTRY_VERIFY(fallback && fallback->isVisible());
     QCOMPARE(fallback->property("text").toString(), "A");
     entry["name"] = "";
     entry["compatible"] = false;
@@ -448,15 +448,18 @@ void PluginRuntimeTest::catalogInstallationSourceIsNotCompatibility_data()
 {
     QTest::addColumn<QString>("originKind");
     QTest::addColumn<bool>("matchingSource");
-    QTest::newRow("local") << QString("local") << false;
-    QTest::newRow("other-marketplace") << QString("marketplace") << false;
-    QTest::newRow("same-marketplace") << QString("marketplace") << true;
+    QTest::addColumn<bool>("matchingPublisher");
+    QTest::newRow("local") << QString("local") << false << false;
+    QTest::newRow("other-publisher") << QString("marketplace") << false << false;
+    QTest::newRow("same-marketplace") << QString("marketplace") << true << true;
+    QTest::newRow("other-index-same-publisher") << QString("marketplace") << false << true;
 }
 
 void PluginRuntimeTest::catalogInstallationSourceIsNotCompatibility()
 {
     QFETCH(QString, originKind);
     QFETCH(bool, matchingSource);
+    QFETCH(bool, matchingPublisher);
     Host host;
     host.theme.setMotionEnabled(false);
     PluginManager manager(host.runtime, host.settings);
@@ -465,7 +468,8 @@ void PluginRuntimeTest::catalogInstallationSourceIsNotCompatibility()
     const auto sourceId = officialSource.value("id").toString();
     const QVariantMap origin{{"kind", originKind},
                              {"id", matchingSource ? sourceId : "other-source"},
-                             {"name", "Installed source"}};
+                             {"name", "Installed source"},
+                             {"repository", matchingPublisher ? "test/author" : "other/author"}};
     const auto source = pluginPackage(
         host.temporary.path(), "test.catalog-origin",
         "import {awaitOperation} from 'echo:plugin-sdk'; export function activate(c) { "
@@ -479,6 +483,7 @@ void PluginRuntimeTest::catalogInstallationSourceIsNotCompatibility()
     QVariantMap entry{{"key", "catalog-origin"},
                       {"id", "test.catalog-origin"},
                       {"name", "频谱可视化"},
+                      {"repository", "test/author"},
                       {"version", "2.0.0"},
                       {"compatible", true},
                       {"sourceId", sourceId},
@@ -492,18 +497,18 @@ void PluginRuntimeTest::catalogInstallationSourceIsNotCompatibility()
     QVERIFY(record.value("compatible").toBool());
     QVERIFY(record.value("installed").toBool());
     QVERIFY(record.value("error").toString().isEmpty());
-    QCOMPARE(record.value("updateAvailable").toBool(), matchingSource);
+    QCOMPARE(record.value("updateAvailable").toBool(), matchingPublisher);
     QCOMPARE(record.value("installLabel").toString(),
-             matchingSource ? QString("更新") : QString("已安装"));
-    QCOMPARE(manager.updateCount(), matchingSource ? 1 : 0);
+             matchingPublisher ? QString("更新") : QString("已安装"));
+    QCOMPARE(manager.updateCount(), matchingPublisher ? 1 : 0);
     manager.m_shareTarget = {{"sourceId", sourceId},
                              {"id", entry.value("id")},
                              {"path", entry.value("path")},
                              {"version", "2.0.0"}};
     manager.resolveShared();
-    QCOMPARE(manager.shareState(), matchingSource ? QString("ready") : QString("installed"));
-    QCOMPARE(manager.shareRecord().value("updateAvailable").toBool(), matchingSource);
-    if (!matchingSource) {
+    QCOMPARE(manager.shareState(), matchingPublisher ? QString("ready") : QString("installed"));
+    QCOMPARE(manager.shareRecord().value("updateAvailable").toBool(), matchingPublisher);
+    if (!matchingPublisher) {
         QSignalSpy notices(&manager, &PluginManager::notice);
         QVERIFY(!manager.install("catalog-origin"));
         QVERIFY(!notices.isEmpty());

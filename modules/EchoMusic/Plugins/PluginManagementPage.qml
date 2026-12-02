@@ -30,9 +30,13 @@ Item {
     property string locateSearch: ""
     readonly property bool presentationActive: context.active && context.name === "plugin-management" && visible && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
     objectName: "pluginManagementPage"
-    function openMarketplace() {
-        if (marketplace && context.active)
-            manager.refreshCatalog();
+    function loadViewCatalog(reorder) {
+        if (!context.active)
+            return;
+        if (marketplace)
+            manager.refreshCatalog(false, !!reorder);
+        else
+            manager.refreshInstalled();
     }
     function requestLocate() {
         clearLocateHighlight();
@@ -91,7 +95,7 @@ Item {
     Component.onDestruction: closeDialogs()
     onMarketplaceChanged: {
         clearLocateHighlight();
-        openMarketplace();
+        loadViewCatalog(true);
     }
     onPresentationActiveChanged: {
         if (!presentationActive) {
@@ -106,7 +110,7 @@ Item {
         onTriggered: page.clearLocateHighlight()
     }
     Component.onCompleted: {
-        openMarketplace();
+        loadViewCatalog(true);
         requestLocate();
     }
     Connections {
@@ -115,7 +119,7 @@ Item {
             if (!page.context.active)
                 page.closeDialogs();
             else
-                page.openMarketplace();
+                page.loadViewCatalog(true);
         }
         function onQueryChanged() {
             Qt.callLater(page.requestVisibleLocate);
@@ -130,7 +134,7 @@ Item {
             // A startup check only follows installed plugins. If this page was
             // opened during that request, finish loading the full market here.
             if (!page.manager.catalogLoading)
-                page.openMarketplace();
+                page.loadViewCatalog();
         }
     }
     Connections {
@@ -145,6 +149,10 @@ Item {
             if (page.uninstallId && !page.manager.runtime.record(page.uninstallId).installationId)
                 uninstallOwner.close();
         }
+        function onLoadingChanged() {
+            if (!page.marketplace)
+                page.loadViewCatalog();
+        }
         function onManagementFinished(installation, success, error) {
             if (installation === page.uninstallId) {
                 uninstallOwner.close();
@@ -155,7 +163,7 @@ Item {
 
     PluginGridModel {
         id: rows
-        source: page.marketplace ? page.manager.catalog : page.manager.runtime
+        source: page.marketplace ? page.manager.catalog : page.manager.installed
         columns: Math.max(1, Math.floor((page.width - Theme.pageHorizontalInset * 2 + 14) / 314))
         onChanged: Qt.callLater(page.revealTarget)
     }
@@ -270,7 +278,14 @@ Item {
                             implicitWidth: 36
                             implicitHeight: 36
                             enabled: !page.manager.busy && !page.manager.catalogLoading && !page.manager.runtime.loading
-                            onClicked: page.marketplace ? page.manager.refreshCatalog(true) : page.manager.runtime.refresh()
+                            onClicked: {
+                                if (page.marketplace)
+                                    page.manager.refreshCatalog(true);
+                                else {
+                                    page.manager.refreshInstalled(true);
+                                    page.manager.runtime.refresh();
+                                }
+                            }
                         }
                     }
                 }

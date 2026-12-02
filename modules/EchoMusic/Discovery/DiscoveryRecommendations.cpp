@@ -220,7 +220,7 @@ bool DiscoveryService::acceptCard(quint64 id, const QByteArray &bytes)
     if (m_closed || pending.second != m_api.sessionRevision())
         return true;
     auto o = QJsonDocument::fromJson(bytes).object();
-    pending.first->accept(o);
+    pending.first->accept(o, pending.second);
     for (const auto &key : m_cardDemand) {
         auto *card = m_recommendationCards.find(key);
         if (card && card->status() == Idle)

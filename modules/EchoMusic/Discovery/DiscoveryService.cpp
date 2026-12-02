@@ -163,6 +163,7 @@ QVariantMap DiscoveryService::selectedRank() const
 }
 void DiscoveryService::cancel(Part part)
 {
+    m_publications[part].cancel();
     const auto ids = m_pending.keys();
     for (auto id : ids)
         if (m_pending.value(id).part == part) {
@@ -346,6 +347,43 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
         }
     emit changed();
 }
+SongCatalogModel *DiscoveryService::partModel(Part part)
+{
+    switch (part) {
+    case Style:
+        return &m_styleSongs;
+    case Playlists:
+        return &m_playlists;
+    case Editors:
+        return &m_editors;
+    case Daily:
+        return &m_dailySongs;
+    case RankSongs:
+        return &m_rankSongs;
+    case FreeListen:
+        return &m_freeListen;
+    case DiscoverFlow:
+        return &m_discoverFlow;
+    default:
+        return nullptr;
+    }
+}
+void DiscoveryService::beginSnapshot(Part part)
+{
+    auto *model = partModel(part);
+    auto scope = QString::number(int(part));
+    if (part == Style)
+        scope += ":" + m_selectedTags.join(",");
+    if (part == Playlists)
+        scope += ":" + m_category;
+    if (part == RankSongs)
+        scope += ":" + QString::number(m_selectedRank);
+    const auto start = m_publications[part].begin(m_api.sessionRevision(), scope,
+                                                  model && model->totalCount() > 0);
+    m_tokens[part] = start.token;
+    if (start.clear && model)
+        model->clear();
+}
 void DiscoveryService::request(Part part, bool append)
 {
     if (m_closed || !m_networkEnabled)
@@ -374,6 +412,8 @@ void DiscoveryService::request(Part part, bool append)
             return;
         }
     }
+    if (!append)
+        beginSnapshot(part);
     m_errors[part].clear();
     m_states[part] = Loading;
     quint64 id = 0;
@@ -506,73 +546,89 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
     const auto o = document.object();
     const auto part = pending.part;
     m_states[part] = Ready;
-    switch (part) {
-    case Style: {
-        const bool initial = m_styleGroups.isEmpty();
-        const auto groups = o["groups"].toArray();
-        if (!groups.isEmpty())
-            m_styleGroups = groups.toVariantList();
-        if (m_activeGroup >= m_styleGroups.size())
-            m_activeGroup = 0;
-        if (initial && m_selectedTags.isEmpty())
-            for (const auto &group : m_styleGroups)
-                for (const auto &tag : group.toMap()["child"].toList()) {
-                    const auto entry = tag.toMap();
-                    if (entry["default"].toInt() == 1)
-                        m_selectedTags.append(entry["id"].toString());
-                }
-        m_styleSongs.replaceSongs(o["songs"].toArray());
-        break;
-    }
-    case Playlists:
-        m_playlists.replaceCards(document.array());
-        break;
-    case Editors:
-        m_editors.replaceCards(document.array());
-        break;
-    case Daily:
-        m_dailySongs.replaceSongs(o["songs"].toArray());
-        m_dailyDate = QDate::fromString(o["date"].toString(), "yyyyMMdd").toString(Qt::ISODate);
-        m_dailySubtitle = o["subtitle"].toString();
-        break;
-    case RankTop:
-        m_rankTop = document.array();
-        mergeRanks();
-        break;
-    case RankCatalog:
-        m_rankCatalog = document.array();
-        mergeRanks();
-        break;
-    case RankSongs:
-        m_rankSongs.replaceSongs(o["songs"].toArray());
-        m_rankTotal = quint64(o["total"].toInteger());
-        break;
-    case FreeListen:
-        // Replace the whole list, including when the response is empty.
-        m_freeListen.replaceSongs(o["songs"].toArray());
-        break;
-    case DiscoverFlow:
-        if (pending.append && m_discoverFlow.count() > 0) {
-            const auto rows = discoverRows(o);
-            if (rows.isEmpty())
-                // Show an informational notice when an append batch returns no new rows.
-                emit notice(tr("暂时没有新的推荐歌曲，请稍后重试"), 0);
-            else
-                m_discoverFlow.appendSongs(rows);
-        } else {
-            m_discoverKeys.clear();
-            const auto rows = discoverRows(o);
-            m_discoverFlow.replaceSongs(rows);
-            // A successful fetch without items shows the no-recommendations error card.
-            if (rows.isEmpty()) {
-                m_states[part] = Error;
-                m_errors[part] = tr("暂时没有推荐歌曲");
-            }
+    const QPointer<DiscoveryService> guard(this);
+    const auto session = m_api.sessionRevision();
+    auto commit = [&] {
+        switch (part) {
+        case Style: {
+            const bool initial = m_styleGroups.isEmpty();
+            const auto groups = o["groups"].toArray();
+            if (!groups.isEmpty())
+                m_styleGroups = groups.toVariantList();
+            if (m_activeGroup >= m_styleGroups.size())
+                m_activeGroup = 0;
+            if (initial && m_selectedTags.isEmpty())
+                for (const auto &group : m_styleGroups)
+                    for (const auto &tag : group.toMap()["child"].toList()) {
+                        const auto entry = tag.toMap();
+                        if (entry["default"].toInt() == 1)
+                            m_selectedTags.append(entry["id"].toString());
+                    }
+            m_styleSongs.replaceSongs(o["songs"].toArray(), true);
+            break;
         }
-        break;
-    case PartCount:
-        break;
-    }
+        case Playlists:
+            m_playlists.replaceCards(document.array());
+            break;
+        case Editors:
+            m_editors.replaceCards(document.array());
+            break;
+        case Daily:
+            m_dailySongs.replaceSongs(o["songs"].toArray(), true);
+            if (!guard || session != m_api.sessionRevision())
+                return;
+            m_dailyDate = QDate::fromString(o["date"].toString(), "yyyyMMdd").toString(Qt::ISODate);
+            m_dailySubtitle = o["subtitle"].toString();
+            break;
+        case RankTop:
+            m_rankTop = document.array();
+            mergeRanks();
+            break;
+        case RankCatalog:
+            m_rankCatalog = document.array();
+            mergeRanks();
+            break;
+        case RankSongs:
+            m_rankSongs.replaceSongs(o["songs"].toArray(), true);
+            if (!guard || session != m_api.sessionRevision())
+                return;
+            m_rankTotal = quint64(o["total"].toInteger());
+            break;
+        case FreeListen:
+            // Replace the whole list, including when the response is empty.
+            m_freeListen.replaceSongs(o["songs"].toArray(), true);
+            break;
+        case DiscoverFlow:
+            if (pending.append && m_discoverFlow.count() > 0) {
+                const auto rows = discoverRows(o);
+                if (rows.isEmpty())
+                    // Show an informational notice when an append batch returns no new rows.
+                    emit notice(tr("暂时没有新的推荐歌曲，请稍后重试"), 0);
+                else
+                    m_discoverFlow.appendSongs(rows);
+            } else {
+                m_discoverKeys.clear();
+                const auto rows = discoverRows(o);
+                m_discoverFlow.replaceSongs(rows, true);
+                if (!guard || session != m_api.sessionRevision())
+                    return;
+                // A successful fetch without items shows the no-recommendations error card.
+                if (rows.isEmpty()) {
+                    m_states[part] = Error;
+                    m_errors[part] = tr("暂时没有推荐歌曲");
+                }
+            }
+            break;
+        case PartCount:
+            break;
+        }
+    };
+    if (pending.append)
+        commit();
+    else
+        m_publications[part].publishValue(m_tokens[part], true, {}, commit);
+    if (!guard || session != m_api.sessionRevision())
+        return;
     emit changed();
     for (const auto &key : m_cardDemand) {
         auto *card = m_recommendationCards.find(key);
@@ -603,10 +659,7 @@ void DiscoveryService::failed(quint64 id, const QString &error)
         mergeRanks();
     if (pending.part == DiscoverFlow && !pending.append && m_activePage == "discover-flow")
         emit notice(tr("推荐歌曲加载失败，请稍后重试"), 2);
-    if (pending.part == Style)
-        m_styleSongs.clear();
-    if (pending.part == FreeListen)
-        m_freeListen.clear();
+    m_publications[pending.part].cancel();
     emit changed();
     for (const auto &key : m_cardDemand) {
         auto *card = m_recommendationCards.find(key);

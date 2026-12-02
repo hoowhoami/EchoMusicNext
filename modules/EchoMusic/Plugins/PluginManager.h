@@ -3,6 +3,7 @@
 #include "JsonRecordStore.h"
 #include "PluginRuntime.h"
 #include "PluginListModel.h"
+#include "PluginInstalledModel.h"
 #include "TaskCenterModel.h"
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -26,6 +27,7 @@ class PluginManager final : public QObject
     Q_PROPERTY(EchoMusic::PluginRuntime *runtime READ runtime CONSTANT)
     Q_PROPERTY(EchoMusic::PluginFileService *fileGrants READ fileGrants CONSTANT)
     Q_PROPERTY(EchoMusic::PluginListModel *catalog READ catalog CONSTANT)
+    Q_PROPERTY(QAbstractItemModel *installed READ installed CONSTANT)
     Q_PROPERTY(EchoMusic::PluginListModel *sources READ sources CONSTANT)
     Q_PROPERTY(bool catalogLoading READ catalogLoading NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
@@ -72,6 +74,10 @@ public:
     PluginListModel *catalog()
     {
         return &m_catalog;
+    }
+    QAbstractItemModel *installed()
+    {
+        return &m_installed;
     }
     PluginListModel *sources()
     {
@@ -124,7 +130,8 @@ public:
     QStringList sourceIds() const;
     void setSearch(const QString &value);
     void setSourceFilter(const QString &value);
-    Q_INVOKABLE void refreshCatalog(bool force = false);
+    Q_INVOKABLE void refreshCatalog(bool force = false, bool reorder = false);
+    Q_INVOKABLE void refreshInstalled(bool force = false);
     Q_INVOKABLE bool addSource(const QString &url, const QString &name);
     Q_INVOKABLE bool patchSource(const QString &id, const QString &name, bool enabled);
     Q_INVOKABLE bool removeSource(const QString &id);
@@ -191,7 +198,9 @@ private:
                      bool installedOnly = false);
     void refreshCatalogImpl(bool force, bool installedOnly);
     void rebuild();
-    void refreshStatistics(bool force = false);
+    /// One deterministic publication per ID, with all enabled source memberships.
+    QVariantList catalogOffers() const;
+    void refreshStatistics(bool force = false, bool reorder = true);
     void reportInstallation(const QVariantMap &record, bool success);
     void save();
     void finishInstall(bool success, const QString &error);
@@ -220,6 +229,7 @@ private:
     PluginRuntime &m_runtime;
     EchoMusic::SettingsStore &m_preferences;
     PluginListModel m_catalog, m_sourceModel;
+    PluginInstalledModel m_installed;
     QNetworkAccessManager m_network;
     QSet<QNetworkReply *> m_replies;
     QVariantList m_sources, m_entries;
@@ -231,6 +241,7 @@ private:
     quint64 m_saveRevision = 0;
     QString m_search, m_sourceFilter, m_fetchedAt, m_installingKey;
     QStringList m_updateQueue;
+    QStringList m_catalogOrder;
     QHash<QString, UpdateJob> m_updateJobs;
     QSet<QString> m_dismissedUpdates;
     QString m_activeUpdate, m_taskFingerprint;

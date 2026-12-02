@@ -8,12 +8,11 @@ using namespace PluginManagerDetail;
 
 QString PluginManager::updateIdentity(const QVariantMap &entry)
 {
-    // Source, publisher and version all belong to the offer's identity. A new
-    // publisher must never inherit an old task's dismiss/retry state.
+    // Curation-source changes keep the same update identity; another publisher
+    // must never inherit an old task's dismiss/retry state.
     return QString::fromUtf8(
-        QJsonDocument(QJsonArray{entry.value("sourceId").toString(),
-                                 entry.value("repository").toString(), entry.value("id").toString(),
-                                 entry.value("version").toString()})
+        QJsonDocument(QJsonArray{entry.value("repository").toString().toLower(),
+                                 entry.value("id").toString(), entry.value("version").toString()})
             .toJson(QJsonDocument::Compact));
 }
 
@@ -21,7 +20,7 @@ QList<PluginManager::UpdateJob> PluginManager::updateEntries() const
 {
     QList<UpdateJob> result;
     const auto enabled = sourceIds();
-    for (const auto &value : m_entries) {
+    for (const auto &value : catalogOffers()) {
         const auto offer = value.toMap();
         const auto identity = updateIdentity(offer);
         if (!enabled.contains(offer.value("sourceId").toString()) ||
@@ -29,7 +28,7 @@ QList<PluginManager::UpdateJob> PluginManager::updateEntries() const
             continue;
         const auto installed =
             m_runtime.record(m_runtime.installationForId(offer.value("id").toString()));
-        if (installed.isEmpty() || !sameMarketplaceSource(installed, offer))
+        if (installed.isEmpty() || !sameMarketplacePublisher(installed, offer))
             continue;
         const auto job = m_updateJobs.constFind(identity);
         const auto currentVersion =
@@ -39,7 +38,10 @@ QList<PluginManager::UpdateJob> PluginManager::updateEntries() const
             (job->status == TaskCenterModel::Running ||
              (job->status == TaskCenterModel::Completed && currentVersion == targetVersion) ||
              (job->status == TaskCenterModel::Error && currentVersion < targetVersion))) {
-            result.append(*job);
+            auto current = *job;
+            if (current.status != TaskCenterModel::Running)
+                current.entry = offer;
+            result.append(current);
         } else if (targetVersion > currentVersion) {
             result.append(
                 {offer, installed.value("version").toString(), {}, TaskCenterModel::Pending});
@@ -52,9 +54,9 @@ void PluginManager::beginUpdate(const QVariantMap &offer, const QVariantMap &ins
 {
     m_activeUpdate = updateIdentity(offer);
     m_dismissedUpdates.remove(m_activeUpdate);
-    // Keep one result per source/plugin, rather than retaining every old version.
+    // Keep one result per plugin, rather than retaining every old publication.
     for (auto it = m_updateJobs.begin(); it != m_updateJobs.end();) {
-        if (it->entry.value("key") == offer.value("key"))
+        if (it->entry.value("id") == offer.value("id"))
             it = m_updateJobs.erase(it);
         else
             ++it;
@@ -80,11 +82,14 @@ void PluginManager::publishUpdates()
 {
     if (!m_tasks || m_closing)
         return;
+    QSet<QString> publications;
+    for (const auto &value : m_entries)
+        publications.insert(updateIdentity(value.toMap()));
     for (auto it = m_updateJobs.begin(); it != m_updateJobs.end();) {
         const auto installed =
             m_runtime.record(m_runtime.installationForId(it->entry.value("id").toString()));
-        if (installed.isEmpty() || !sameMarketplaceSource(installed, it->entry) ||
-            updateIdentity(entry(it->entry.value("key").toString())) != it.key())
+        if (installed.isEmpty() || !sameMarketplacePublisher(installed, it->entry) ||
+            !publications.contains(it.key()))
             it = m_updateJobs.erase(it);
         else
             ++it;
@@ -107,7 +112,9 @@ void PluginManager::publishUpdates()
         const auto &offer = job.entry;
         const auto identity = updateIdentity(offer);
         identities.append(identity);
-        fingerprint.append(QJsonArray{identity, int(job.status), job.error});
+        fingerprint.append(QJsonArray{identity, offer.value("key").toString(),
+                                      offer.value("sha256").toString(), int(job.status),
+                                      job.error});
         running = running || job.status == TaskCenterModel::Running;
         pending += job.status == TaskCenterModel::Pending;
         failed += job.status == TaskCenterModel::Error;

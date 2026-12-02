@@ -327,5 +327,14 @@ void ListenTogetherUi::registerRoutes(RouteController &router)
                          true,
                          false,
                          {{"service", QVariant::fromValue(this)}}});
+    connect(&router, &RouteController::pageRefreshed, this, [this](RouteContext *route) {
+        if (route && route->name() == "listen-together") {
+            if (room()->joined()) {
+                room()->refreshSongs();
+                room()->refreshOrders();
+            } else
+                room()->loadRooms();
+        }
+    });
 }
 } // namespace EchoMusic

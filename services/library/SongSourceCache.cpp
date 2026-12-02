@@ -2,6 +2,7 @@
 #include "SongPresentation.h"
 #include <QJsonArray>
 #include <QTimer>
+#include <utility>
 namespace EchoMusic
 {
 SongSourceCache::SongSourceCache(SessionDatabase &database, QObject *parent)
@@ -9,7 +10,8 @@ SongSourceCache::SongSourceCache(SessionDatabase &database, QObject *parent)
 {
 }
 void SongSourceCache::cache(QJsonArray songs, QObject *consumer, Completion done,
-                            SongDatasetStore::Loader loader, QList<QJsonObject> presentations)
+                            SongDatasetStore::Loader loader, QList<QJsonObject> presentations,
+                            FirstWindow firstWindow)
 {
     if (!consumer)
         return;
@@ -26,12 +28,14 @@ void SongSourceCache::cache(QJsonArray songs, QObject *consumer, Completion done
         qsizetype cursor = 0;
         bool waiting = false;
         Completion done;
+        FirstWindow firstWindow;
     };
     auto page = std::make_shared<Page>();
     page->songs = std::move(songs);
     page->generation = m_store.create(std::move(loader));
     page->presentations = std::move(presentations);
     page->done = std::move(done);
+    page->firstWindow = std::move(firstWindow);
     auto *request = new QObject(this);
     connect(consumer, &QObject::destroyed, request, &QObject::deleteLater);
     connect(&m_database, &SessionDatabase::aboutToInvalidate, request, &QObject::deleteLater);
@@ -90,7 +94,12 @@ void SongSourceCache::cache(QJsonArray songs, QObject *consumer, Completion done
                         page->rows.append(std::move(cached));
                     }
                     page->waiting = false;
-                    (*step)();
+                    if (page->firstWindow && page->cursor < page->songs.size()) {
+                        auto ready = std::exchange(page->firstWindow, {});
+                        ready(page->rows);
+                    }
+                    if (lifetime && guard)
+                        (*step)();
                 }))
             page->waiting = false;
     };

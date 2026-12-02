@@ -150,6 +150,10 @@ private slots:
     void localWebSocketConfiguredLimits();
     void resourceAccountAndDisableDrainRealTransports();
     void ecosystemTasksActionsRetentionAndAccountLifetime();
+    void installedCatalogHeatAndOrder();
+    void marketplaceHeatScaleAndOrder();
+    void marketplaceCatalogGroupsIdsAndSelectsPublisher();
+    void marketplacePublisherUpdatesRetainIdentityAndData();
     void marketplaceUpdateTasksFilterDismissAndReplace();
     void marketplaceUpdateTasksRunBatchAndRetry();
     void marketplaceStartupCheckDefersRecoversAndStops();

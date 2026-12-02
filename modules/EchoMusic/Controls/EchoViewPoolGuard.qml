@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQml
+import EchoMusic.Controls
 
 // Model identities own their delegates. In-model row updates retain normal
 // reuse; a replacement must not inherit the previous model's pooled rows.
@@ -7,6 +8,7 @@ QtObject {
     id: guard
     objectName: "viewPoolGuard"
     required property var targetView
+    property EchoPageScrollContainer pageContainer: null
     property bool ready: false
     property bool resetting: false
     property bool hasSeenModel: false
@@ -25,6 +27,18 @@ QtObject {
         if (!guard || !guard.ready || guard.resetting || !guard.targetView || !guard.targetView.reuseItems)
             return;
         guard.resetting = true;
+        try {
+            // Reattaching a model temporarily resets native contentY. Treat
+            // the whole projection as one layout change for its page owner.
+            if (guard.pageContainer)
+                guard.pageContainer.preservePosition(guard.resetViewProjection);
+            else
+                guard.resetViewProjection();
+        } finally {
+            guard.resetting = false;
+        }
+    }
+    function resetViewProjection(): void {
         // Capture live bindings after setModel and its caller finish. Capturing
         // inside modelChanged can save a binding the caller is still replacing.
         const reuse = guard.overrideFactory.createObject(guard, {
@@ -62,7 +76,6 @@ QtObject {
         reuse.when = false;
         model.destroy();
         reuse.destroy();
-        guard.resetting = false;
     }
     Component.onDestruction: ready = false
     readonly property Timer resetTimer: Timer {

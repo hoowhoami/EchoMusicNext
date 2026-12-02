@@ -69,6 +69,7 @@ void PluginRuntime::start(const QStringList &imports)
                            record.value("enabled").toBool());
             if (auto *entry = find(record.value("installation").toString())) {
                 entry->origin = record.value("origin").toMap();
+                entry->installedAt = qMax(qint64(0), record.value("installedAt").toLongLong());
                 entry->transaction = record.value("transaction").toString();
             }
         }

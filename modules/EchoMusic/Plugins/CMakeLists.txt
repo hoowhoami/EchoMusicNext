@@ -13,6 +13,7 @@ qt_add_qml_module(
     PluginManager.h
     PluginManager.cpp
     PluginListModel.h
+    PluginInstalledModel.h
     PluginGridModel.h
     PluginCardRowModel.h
     QML_FILES

@@ -2307,8 +2307,17 @@ Window {
             detailList->parentItem()->property("pageContainer").value<QObject *>();
         QVERIFY(detailViewport);
         // The wrapped information grid can put the ranking below the fold.
-        QVERIFY(QMetaObject::invokeMethod(
-            detailViewport, "scrollTo", Q_ARG(double, detailList->property("topMargin").toReal())));
+        Test::FrameSpy rankingLayout(window);
+        window->update();
+        QTRY_VERIFY(rankingLayout.size() > 0);
+        auto *viewportItem = qobject_cast<QQuickItem *>(detailViewport);
+        QVERIFY(viewportItem);
+        const auto rankingCenter =
+            ranking->mapToItem(viewportItem, ranking->boundingRect().center());
+        const auto rankingOffset = detailViewport->property("scrollTop").toReal() +
+                                   rankingCenter.y() - viewportItem->height() / 2;
+        QVERIFY(
+            QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, rankingOffset)));
         click(window, ranking);
         QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 0.)));
         const auto artifacts = qEnvironmentVariable("ECHO_DETAILS_ARTIFACTS");
@@ -2328,20 +2337,34 @@ Window {
                 auto *secondArtist = visual(artistLink, "artistLink-1");
                 auto *clippedArtist = visual(artistLink, "artistLink-2");
                 auto *hiddenArtist = visual(artistLink, "artistLink-3");
-                QVERIFY(firstArtist && secondArtist && clippedArtist && hiddenArtist);
+                QVERIFY(firstArtist && secondArtist);
+                QVERIFY(!clippedArtist && !hiddenArtist);
                 QVERIFY(firstArtist->isEnabled() && secondArtist->isEnabled());
-                QVERIFY(clippedArtist->width() > 0 &&
-                        clippedArtist->width() < clippedArtist->implicitWidth());
-                QVERIFY(!clippedArtist->isEnabled() && !hiddenArtist->isEnabled());
-                QCOMPARE(hiddenArtist->width(), 0.);
+                QCOMPARE(firstArtist->width(), firstArtist->implicitWidth());
+                QCOMPARE(secondArtist->width(), secondArtist->implicitWidth());
+                QCOMPARE(artistLink->property("hiddenCount").toInt(), 2);
+                auto *overflow = visual(artistLink, "artistOverflowButton");
+                QVERIFY(overflow && overflow->isEnabled());
+                QCOMPARE(overflow->property("text").toString(), QString("+2"));
                 QVERIFY(Test::prepareNativeInput(window));
                 firstArtist->forceActiveFocus(Qt::TabFocusReason);
                 QTRY_VERIFY(firstArtist->hasActiveFocus());
                 QTest::keyClick(window, Qt::Key_Tab);
                 QTRY_VERIFY(secondArtist->hasActiveFocus());
                 QTest::keyClick(window, Qt::Key_Tab);
-                QVERIFY(!clippedArtist->hasActiveFocus() && !hiddenArtist->hasActiveFocus());
-                click(window, clippedArtist);
+                QTRY_VERIFY(overflow->hasActiveFocus());
+                QTest::keyClick(window, Qt::Key_Space);
+                QTRY_COMPARE(popups(window).size(), 1);
+                QPointer<QObject> artistPopup = popups(window).first();
+                QCOMPARE(artistPopup->objectName(), QString("artistOverflowMenu"));
+                auto *completeName = artistPopup->findChild<QObject *>("artistOverflowEntry-2");
+                QVERIFY(completeName);
+                QCOMPARE(completeName->property("text").toString(),
+                         artistRows[2].toObject().value("name").toString());
+                QVERIFY(completeName->property("enabled").toBool());
+                QTest::keyClick(window, Qt::Key_Escape);
+                QTRY_VERIFY(!artistPopup);
+                QTRY_COMPARE(popups(window).size(), 0);
                 QCOMPARE(router.current(), originalRoute.data());
                 for (const auto &target : {QString("3520"), QString("6743")}) {
                     Test::FrameSpy readyFrame(window);

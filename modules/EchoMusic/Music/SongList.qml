@@ -34,6 +34,7 @@ ListView {
         rowCount: list.count
     }
     signal playRequested(string id)
+    signal activateRequested(string id)
     signal moreRequested(string id, real sceneX, real sceneY)
     clip: true
     reuseItems: true
@@ -45,6 +46,7 @@ ListView {
     }
     EchoViewPoolGuard {
         targetView: list
+        pageContainer: list.pageContainer
     }
     cacheBuffer: 60 * 10
     boundsBehavior: Flickable.StopAtBounds
@@ -60,6 +62,7 @@ ListView {
         required original
         required privilegeTags
         required qualityLabel
+        required searchPresentation
         showOriginal: list.showOriginal
         width: list.width
         geometry: list.geometry
@@ -91,6 +94,7 @@ ListView {
         ListView.onPooled: pooled = true
         ListView.onReused: pooled = false
         onPlayRequested: id => list.playRequested(id)
+        onActivateRequested: id => list.activateRequested(id)
         onFavoriteRequested: id => list.favoriteRequested(id)
         onDetailsRequested: id => list.detailsRequested(id)
         onCommentsRequested: id => list.commentsRequested(id)

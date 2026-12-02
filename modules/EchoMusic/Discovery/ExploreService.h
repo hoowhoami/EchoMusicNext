@@ -1,5 +1,6 @@
 #pragma once
 #include "ApiClient.h"
+#include "SnapshotRefresh.h"
 #include "ArtistDirectoryModel.h"
 #include "SongCatalogModel.h"
 #include "SongCatalogActions.h"
@@ -153,6 +154,7 @@ private:
     };
     Part activePart() const;
     void activate(RouteContext *);
+    void beginSnapshot(Part);
     void request(Part);
     void cancel(Part);
     void cancelAll();
@@ -170,6 +172,8 @@ private:
     SongCatalogModel m_cards;
     ArtistDirectoryModel m_artists;
     QHash<quint64, Pending> m_pending;
+    std::array<SnapshotRefresh, PartCount> m_publications;
+    std::array<SnapshotRefresh::Token, PartCount> m_tokens{};
     std::array<State, PartCount> m_states{};
     std::array<QString, PartCount> m_errors{};
     QJsonArray m_categories, m_playlistCards, m_sexFilters, m_typeFilters;

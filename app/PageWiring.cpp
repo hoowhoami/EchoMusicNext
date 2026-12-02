@@ -160,7 +160,7 @@ void AppContext::createPages()
     bind(&playlistDetails, &EchoMusic::PlaylistDetailService::notice, &shellController,
          detailNotice);
     bind(details.videoCollection(), &EchoMusic::VideoCollectionService::mutated, &favorites,
-         [&](const QString &, bool) { favorites.invalidateVideos(); });
+         [&](const QString &id, bool collected) { favorites.invalidateVideos(id, collected); });
     m_artistDetails = std::make_unique<ArtistDetailService>(api, playback, router, shell, !smoke);
     auto &artistDetails = *m_artistDetails;
     bind(&artistDetails, &ArtistDetailService::notice, &shellController, showNotice);

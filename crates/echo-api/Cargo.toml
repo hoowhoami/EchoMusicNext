@@ -70,3 +70,8 @@ required-features = ["local-api-fixtures"]
 name = "youth_history"
 path = "tests/youth_history.rs"
 required-features = ["local-api-fixtures"]
+
+[[test]]
+name = "search_presentation"
+path = "tests/search_presentation.rs"
+required-features = ["local-api-fixtures"]

@@ -19,7 +19,7 @@ HistoryOnlineSource::HistoryOnlineSource(ApiClient &api, PlaybackService &playba
         if (m_kind < 0)
             m_cache = std::make_unique<SongSourceCache>(*database, this);
     }
-    m_actions.setQueueContext(kind < 0 ? tr("云端播放历史") : tr("我的听歌排行"),
+    m_actions.setQueueContext(kind < 0 ? tr("云端播放历史") : tr("听歌排行"),
                               QStringLiteral("queue:history:%1").arg(kind));
     connect(&api, &ApiClient::succeeded, this, &HistoryOnlineSource::succeeded);
     connect(&api, &ApiClient::failed, this,
@@ -53,6 +53,7 @@ HistoryOnlineSource::~HistoryOnlineSource()
 void HistoryOnlineSource::cancel()
 {
     ++m_epoch;
+    m_publication.cancel();
     m_ingesting = m_syncQueued = false;
     if (const auto id = std::exchange(m_totalRequest, 0))
         m_api.cancel(id);
@@ -63,8 +64,11 @@ void HistoryOnlineSource::reset()
 {
     cancel();
     m_revision = m_api.sessionRevision();
+    m_publication.reset();
     m_loaded = m_more = m_refreshPending = false;
     m_records.clear();
+    m_staged.clear();
+    m_staging = false;
     m_deletedAt.clear();
     m_recordSequence = 0;
     emit recordsChanged();
@@ -123,6 +127,11 @@ void HistoryOnlineSource::load(bool replace)
     if (m_closed || !m_active || !m_network || !authenticated() || loading())
         return;
     m_replace = replace;
+    if (replace || !m_publication.active())
+        m_publishToken =
+            m_publication
+                .begin(m_api.sessionRevision(), QString::number(m_kind), m_songs.totalCount() > 0)
+                .token;
     m_revision = m_api.sessionRevision();
     m_error.clear();
     if (m_kind >= 0 && !m_totalRequest)
@@ -149,7 +158,10 @@ void HistoryOnlineSource::succeeded(quint64 id, const QByteArray &bytes)
         acceptCloud(value);
         return;
     }
-    m_songs.replaceSongs(value.value("items").toArray(), true);
+    m_publication.publish(
+        m_publishToken, value.value("items").toArray(), true, {},
+        [](const auto &row) { return row.toObject().value("id").toString(); },
+        [this](auto rows) { m_songs.replaceSongs(rows, true); });
     finishPage(value);
 }
 void HistoryOnlineSource::acceptCloud(const QJsonObject &value)
@@ -181,9 +193,11 @@ void HistoryOnlineSource::acceptCloud(const QJsonObject &value)
             emit changed();
             return;
         }
-        if (m_replace) {
-            m_records.clear();
-            m_recordSequence = 0;
+        if (m_replace || !m_staging) {
+            m_staged = m_replace ? QHash<QString, CloudRecord>{} : m_records;
+            m_staging = true;
+            if (m_replace)
+                m_recordSequence = 0;
         }
         for (qsizetype i = 0; i < facts.size(); ++i) {
             const auto &fact = facts[i];
@@ -194,7 +208,7 @@ void HistoryOnlineSource::acceptCloud(const QJsonObject &value)
             // A later update/tombstone supersedes the earlier record, even if
             // a replayed event carries an old listening timestamp.
             if (fact.operation == 0) {
-                m_records.remove(key);
+                m_staged.remove(key);
                 // Once this acknowledged tombstone appears in log order,
                 // following adds are new even within the same server second.
                 const auto deleted = m_deletedAt.constFind(key);
@@ -205,12 +219,29 @@ void HistoryOnlineSource::acceptCloud(const QJsonObject &value)
             if (m_deletedAt.contains(key) && fact.at <= m_deletedAt.value(key))
                 continue;
             m_deletedAt.remove(key);
-            m_records.insert(key,
-                             {m_cache ? rows[i] : SongDatasetStore::CachedRow{},
-                              m_cache ? QJsonObject{} : fallback[i].toObject(), fact.at, sequence});
+            m_staged.insert(key,
+                            {m_cache ? rows[i] : SongDatasetStore::CachedRow{},
+                             m_cache ? QJsonObject{} : fallback[i].toObject(), fact.at, sequence});
         }
-        publish();
-        finishPage(value);
+        // Keep the accepted snapshot throughout refresh. On a cold source,
+        // publish one bounded page promptly, then commit the completed sync.
+        // Intermediate pages only update leased references, not two catalogs.
+        const bool complete = !value.value("has_more").toBool();
+        // Cold reads publish one prefix; subsequent intermediate log pages
+        // remain staged. The shared policy decides warm-refresh admission.
+        if (complete || m_publication.retaining() || m_records.isEmpty()) {
+            const QPointer<HistoryOnlineSource> owner(this);
+            m_publication.publishValue(m_publishToken, complete, {}, [this, complete] {
+                m_records = complete ? std::move(m_staged) : m_staged;
+                if (complete)
+                    m_staging = false;
+                publish();
+            });
+            if (!owner)
+                return;
+        }
+        if (!m_closed && epoch == m_epoch)
+            finishPage(value);
     };
     if (m_cache)
         m_cache->cache(songs, this, std::move(accept));
@@ -245,6 +276,7 @@ void HistoryOnlineSource::removeAcknowledged(const QList<quint64> &ids, qint64 o
         const auto key = QString::number(id);
         m_deletedAt.insert(key, operatedAt * 1000);
         m_records.remove(key);
+        m_staged.remove(key);
     }
     publish();
     emit changed();

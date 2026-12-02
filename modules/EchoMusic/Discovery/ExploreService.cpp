@@ -49,6 +49,7 @@ void ExploreService::shutdown()
 }
 void ExploreService::cancel(Part p)
 {
+    m_publications[p].cancel();
     for (auto id : m_pending.keys())
         if (m_pending[id].part == p) {
             m_pending.remove(id);
@@ -176,6 +177,28 @@ void ExploreService::loadCurrent()
     } else if (m_states[Artists] == Idle)
         request(Artists);
 }
+void ExploreService::beginSnapshot(Part p)
+{
+    auto scope = QString::number(int(p));
+    if (p == Playlists)
+        scope += ":" + m_category;
+    if (p == Artists)
+        scope += ":" + m_sex + ":" + m_artistType;
+    const bool populated = p == Artists     ? m_artists.totalCount() > 0
+                           : p == Albums    ? m_albums.totalCount() > 0
+                           : p == Playlists ? m_cards.totalCount() > 0
+                                            : !m_categories.isEmpty();
+    const auto start = m_publications[p].begin(m_api.sessionRevision(), scope, populated);
+    m_tokens[p] = start.token;
+    if (start.clear) {
+        if (p == Artists)
+            m_artists.clear();
+        if (p == Albums)
+            m_albums.clear();
+        if (p == Playlists)
+            m_cards.clear();
+    }
+}
 void ExploreService::request(Part p)
 {
     if (!m_active || !m_network || m_closed)
@@ -184,6 +207,7 @@ void ExploreService::request(Part p)
           (m_tab == 4 && p == Artists)))
         return;
     cancel(p);
+    beginSnapshot(p);
     m_errors[p].clear();
     m_states[p] = Loading;
     quint64 id = 0;
@@ -225,35 +249,43 @@ void ExploreService::accept(quint64 id, const QByteArray &bytes)
     const auto d = QJsonDocument::fromJson(bytes);
     const auto o = d.object();
     m_states[p] = Ready;
-    switch (p) {
-    case Categories:
-        m_categories = d.array();
-        if (m_category == "0" && !m_categories.isEmpty()) {
-            const auto children = m_categories.first().toObject()["children"].toArray();
-            if (!children.isEmpty())
-                selectCategory(children.first().toObject()["id"].toString());
+    const QPointer<ExploreService> guard(this);
+    const auto session = m_api.sessionRevision();
+    m_publications[p].publishValue(m_tokens[p], true, {}, [&] {
+        switch (p) {
+        case Categories:
+            m_categories = d.array();
+            if (m_category == "0" && !m_categories.isEmpty()) {
+                const auto children = m_categories.first().toObject()["children"].toArray();
+                if (!children.isEmpty())
+                    selectCategory(children.first().toObject()["id"].toString());
+            }
+            if (m_tab == 1 && m_states[Playlists] == Idle)
+                request(Playlists);
+            break;
+        case Playlists:
+            m_playlistCards = d.array();
+            break;
+        case Albums:
+            m_albumRegions = o["regions"].toObject();
+            break;
+        case Artists:
+            m_artists.replace(o["groups"].toArray());
+            if (!guard || session != m_api.sessionRevision())
+                return;
+            m_sexFilters = o["sex_filters"].toArray();
+            m_typeFilters = o["type_filters"].toArray();
+            break;
+        case PartCount:
+            break;
         }
-        if (m_tab == 1 && m_states[Playlists] == Idle)
-            request(Playlists);
-        break;
-    case Playlists:
-        m_playlistCards = d.array();
-        break;
-    case Albums:
-        m_albumRegions = o["regions"].toObject();
-        break;
-    case Artists:
-        m_artists.replace(o["groups"].toArray());
-        m_sexFilters = o["sex_filters"].toArray();
-        m_typeFilters = o["type_filters"].toArray();
-        break;
-    case PartCount:
-        break;
-    }
-    if (p == Playlists)
-        projectCards();
-    else if (p == Albums)
-        projectAlbums();
+        if (p == Playlists)
+            projectCards();
+        else if (p == Albums)
+            projectAlbums();
+    });
+    if (!guard || session != m_api.sessionRevision())
+        return;
     emit changed();
 }
 void ExploreService::fail(quint64 id, const QByteArray &bytes)
@@ -263,6 +295,7 @@ void ExploreService::fail(quint64 id, const QByteArray &bytes)
     const auto p = m_pending.take(id);
     if (p.session != m_api.sessionRevision() || m_closed || !m_active)
         return;
+    m_publications[p.part].cancel();
     m_states[p.part] = Error;
     m_errors[p.part] = ApiClient::errorMessage(bytes, tr("内容加载失败"));
     if (p.part == Artists)

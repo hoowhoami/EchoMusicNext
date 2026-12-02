@@ -1,6 +1,9 @@
 #include "DesktopPagesTest.h"
 #include "DesktopPagesTestFixture.h"
 #include "RenderedInk.h"
+#include <iostream>
+#include <iterator>
+#include "JsonRecordStore.h"
 
 namespace EchoMusic
 {
@@ -742,12 +745,8 @@ void DesktopPagesTest::productionCollectionAndSocialEntrypoints()
                                           {"mutual", true}};
             ProfileServiceTestAccess::seed(session.profile, 0, {user});
             session.profile.openSocial(ProfileService::SocialTab::Friends);
-            QQuickItem *page = nullptr;
-            QTRY_VERIFY(page = visual(session.window->contentItem(), "profilePage"));
-            auto *owner = page->findChild<QObject *>("profileSocialDrawerOwner");
-            QVERIFY(owner);
-            QVERIFY(
-                QMetaObject::invokeMethod(owner, "open", Q_ARG(QVariant, QVariant(QVariantMap{}))));
+            auto socialPopup = session.openOwnedPopup("profileSocialDrawerOwner");
+            QVERIFY(socialPopup);
             QQuickItem *message = nullptr;
             QTRY_VERIFY((message = visual(session.window->contentItem(), "socialMessageButton")));
             QVERIFY(message->isEnabled());
@@ -812,7 +811,7 @@ void DesktopPagesTest::productionCollectionAndSocialEntrypoints()
             click(visual(session.window->contentItem(), "profileChatBack"));
             QTRY_VERIFY(!session.profile.chatActive());
             click(visual(session.window->contentItem(), "profileSocialClose"));
-            QTRY_VERIFY(!owner->property("item").value<QObject *>());
+            QTRY_VERIFY(socialPopup.isNull());
         }
     for (const auto &warning : warnings)
         qWarning().noquote() << warning[0];
@@ -1678,5 +1677,185 @@ void DesktopPagesTest::productionSidebarCardsMenusAndLayout()
     session.window->resize(1150, 1200);
     QTRY_VERIFY(scroll->property("contentHeight").toReal() <= scroll->height());
     QTRY_VERIFY(!sidebarBar->isVisible());
+    QCOMPARE(warnings.size(), 0);
+}
+
+// Explicit read-only integration check: credentials arrive only through stdin.
+void DesktopPagesTest::liveFriendsThroughProductionDrawer()
+{
+    if (qEnvironmentVariable("ECHO_LIVE_SOCIAL_FRIENDS") != "1")
+        QSKIP("Explicit current-account read-only verification only");
+    const std::string input((std::istreambuf_iterator<char>(std::cin)),
+                            std::istreambuf_iterator<char>());
+    const auto identity = QJsonDocument::fromJson(QByteArray::fromStdString(input)).object();
+    QVERIFY(identity.value("userid").toInteger() > 0);
+    QTemporaryDir directory;
+    SessionDatabase database(directory.filePath("social-records"));
+    JsonRecordStore records(database);
+    Session session;
+    session.profile.attachRecordStore(records);
+    DeviceIdentity device;
+    device.mid = identity.value("mid").toString();
+    device.dfid = identity.value("dfid").toString();
+    device.guid = identity.value("guid").toString();
+    device.mac = identity.value("mac").toString();
+    device.deviceName = QStringLiteral("EchoMusicNext");
+    device.uuid = identity.value("uuid").toString();
+    device.renderFingerprint = identity.value("renderFingerprint").toString();
+    QVERIFY(session.api.setDeviceIdentity(device));
+    QVERIFY(AccountServiceTestAccess::adopt(
+        session.accounts.account, QJsonDocument(QJsonObject{{"user_id", identity.value("userid")},
+                                                            {"token", identity.value("token")}})
+                                      .toJson()));
+    QVERIFY(session.create());
+    QVERIFY(Test::prepareNativeInput(session.window));
+    session.theme.setMotionEnabled(false);
+    session.profile.openSocial(ProfileService::SocialTab::Friends);
+    QTRY_VERIFY_WITH_TIMEOUT(!session.profile.socialLoading(), 30000);
+    QVERIFY2(session.profile.socialError().isEmpty(), qPrintable(session.profile.socialError()));
+    // Expected count is supplied by the independent raw capture, not inferred
+    // from the model being verified.
+    const int count = identity.value("expected_count").toInt();
+    QVERIFY(count > 0);
+    QTRY_COMPARE(session.profile.socialUsers()->count(), count);
+    auto *model = session.profile.socialUsers();
+    for (int i = 0; i < count; ++i) {
+        QTRY_VERIFY(!model->data(model->index(i), SocialUserModel::Nickname).toString().isEmpty());
+        QVERIFY(model->data(model->index(i), SocialUserModel::Following).toBool());
+        QVERIFY(model->data(model->index(i), SocialUserModel::CanUnfollow).toBool());
+        QCOMPARE(model->data(model->index(i), SocialUserModel::Meta).toString(),
+                 QStringLiteral("互相关注"));
+    }
+    QQuickItem *page = nullptr;
+    QTRY_VERIFY(page = visual(session.window->contentItem(), "profilePage"));
+    auto *owner = page->findChild<QObject *>("profileSocialDrawerOwner");
+    QVERIFY(owner);
+    const auto captures = qEnvironmentVariable("ECHO_SOCIAL_FRIENDS_CAPTURES");
+    if (!captures.isEmpty())
+        QVERIFY(QDir().mkpath(captures));
+    for (auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        for (qreal scale : {1., 1.25}) {
+            session.shell.resetZoom();
+            if (scale > 1.)
+                for (int step = 0; step < 5; ++step)
+                    session.shell.zoomIn();
+            QVERIFY(
+                QMetaObject::invokeMethod(owner, "open", Q_ARG(QVariant, QVariant(QVariantMap{}))));
+            QQuickItem *list = nullptr;
+            QTRY_VERIFY(list = visual(session.window->contentItem(), "profileSocialList"));
+            QTRY_COMPARE(list->property("count").toInt(), count);
+            QTRY_VERIFY(visual(session.window->contentItem(), "socialMessageButton"));
+            QVERIFY(visual(session.window->contentItem(), "socialMessageButton")->isEnabled());
+            QVERIFY(visual(session.window->contentItem(), "socialFollowButton")->isEnabled());
+            QVERIFY(session.settleScene());
+            if (!captures.isEmpty())
+                QVERIFY(session.window->grabWindow().save(
+                    captures + QString("/friends-%1-%2.png").arg(int(mode)).arg(scale)));
+            auto *popup = owner->property("item").value<QObject *>();
+            QVERIFY(popup);
+            QPointer<QObject> retired(popup);
+            QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+            QTRY_VERIFY(retired.isNull());
+        }
+    }
+    // A fresh request still maps rows, and leaving the account clears them.
+    session.profile.refreshSocial();
+    QTRY_VERIFY_WITH_TIMEOUT(!session.profile.socialLoading(), 30000);
+    QVERIFY(session.profile.socialError().isEmpty());
+    QTRY_COMPARE(model->count(), count);
+    session.accounts.account.signOut();
+    QCOMPARE(model->count(), 0);
+    session.profile.shutdown();
+    session.api.shutdown();
+}
+
+void DesktopPagesTest::socialMetadataCentersAcrossTabsAndDetails()
+{
+    Session session;
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900001)));
+    QVERIFY(session.create());
+    QVERIFY(Test::prepareNativeInput(session.window));
+    session.theme.setMotionEnabled(false);
+    // Domain presentation inputs cover plain, described and badged rows.
+    // No upstream response or real account mutation is fabricated.
+    QJsonArray rows;
+    for (int i = 0; i < 3; ++i)
+        rows.append(QJsonObject{{"key", QString("user:%1").arg(77 + i)},
+                                {"user_id", 77 + i},
+                                {"nickname", i == 0 ? "中文昵称" : "中文 Long Latin nickname"},
+                                {"following", true},
+                                {"mutual", true},
+                                {"description", i > 0 ? "TA的粉丝 / Long description" : ""},
+                                {"membership", QJsonObject{{"super_active", i == 2}}}});
+    for (int tab = 0; tab < 4; ++tab) {
+        auto entries = rows;
+        if (tab == 3) {
+            for (int i = 0; i < entries.size(); ++i) {
+                auto visitor = entries[i].toObject();
+                visitor.insert("visited_at_seconds", 1700000000 + i);
+                visitor.insert("following", QJsonValue::Null);
+                visitor.insert("mutual", QJsonValue::Null);
+                entries[i] = visitor;
+            }
+        }
+        ProfileServiceTestAccess::seed(session.profile, tab, entries);
+    }
+    const auto captures = qEnvironmentVariable("ECHO_SOCIAL_ALIGNMENT_CAPTURES");
+    if (!captures.isEmpty())
+        QVERIFY(QDir().mkpath(captures));
+    for (auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        for (qreal scale : {1., 1.25}) {
+            session.shell.resetZoom();
+            if (scale > 1.)
+                for (int step = 0; step < 5; ++step)
+                    session.shell.zoomIn();
+            for (int tab = 0; tab < 4; ++tab) {
+                session.profile.openSocial(ProfileService::SocialTab(tab));
+                auto popup = session.openOwnedPopup("profileSocialDrawerOwner");
+                QVERIFY(popup);
+                QQuickItem *list = nullptr;
+                QTRY_VERIFY(list = visual(session.window->contentItem(), "profileSocialList"));
+                QTRY_COMPARE(list->property("count").toInt(), 3);
+                for (int width : {850, 1150}) {
+                    session.window->resize(width, 850);
+                    QTRY_COMPARE(visualAll(list, "socialMetadata").size(), 3);
+                    QVERIFY(session.settleScene());
+                    const QImage image = session.window->grabWindow();
+                    const qreal ratio = qreal(image.width()) / session.window->width();
+                    for (auto *row : visualAll(list, "profileSocialRow")) {
+                        auto *meta = visual(row, "socialMetadata");
+                        auto *button = visual(row, "socialMessageButton");
+                        auto *label = visual(button, "buttonLabel");
+                        QVERIFY(meta && label);
+                        const auto metaCenter = Test::renderedInkCenter(
+                            image, session.window, meta, meta->property("color").value<QColor>());
+                        const auto actionCenter = Test::renderedInkCenter(
+                            image, session.window, label, label->property("color").value<QColor>());
+                        QVERIFY(metaCenter && actionCenter);
+                        const qreal delta = qAbs(*metaCenter - *actionCenter) * ratio;
+                        QVERIFY2(delta <= 1.,
+                                 qPrintable(QString("tab=%1 scale=%2 width=%3 description=%4 "
+                                                    "delta=%5 device pixels")
+                                                .arg(tab)
+                                                .arg(scale)
+                                                .arg(width)
+                                                .arg(row->property("description").toString())
+                                                .arg(delta)));
+                    }
+                    if (!captures.isEmpty())
+                        QVERIFY(image.save(captures + QString("/social-%1-%2-tab%3-width%4.png")
+                                                          .arg(int(mode))
+                                                          .arg(scale)
+                                                          .arg(tab)
+                                                          .arg(width)));
+                }
+                QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+                QTRY_VERIFY(popup.isNull());
+            }
+        }
+    }
     QCOMPARE(warnings.size(), 0);
 }

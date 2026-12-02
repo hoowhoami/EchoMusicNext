@@ -17,6 +17,9 @@ public:
         s.cancel(b);
         s.m_revision = api.sessionRevision();
         b.requestedPage = page;
+        b.token =
+            b.publication.begin(api.sessionRevision(), QString::number(s.m_category), b.loaded)
+                .token;
         return b.request = api.capabilities();
     }
     static void complete(ListeningRankService &s, quint64 id, const QJsonObject &value)

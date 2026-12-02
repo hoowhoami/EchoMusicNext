@@ -96,6 +96,7 @@ public:
     static void complete(ExploreService &s, ExploreService::Part part, const QJsonValue &data,
                          quint64 id = 70001)
     {
+        s.beginSnapshot(part);
         s.m_pending.insert(id, {part, s.m_api.sessionRevision()});
         s.accept(id, data.isArray() ? QJsonDocument(data.toArray()).toJson()
                                     : QJsonDocument(data.toObject()).toJson());
@@ -103,6 +104,7 @@ public:
     static void pending(ExploreService &s, ExploreService::Part part, quint64 id)
     {
         s.m_states[part] = ExploreService::Loading;
+        s.beginSnapshot(part);
         s.m_pending.insert(id, {part, s.m_api.sessionRevision()});
     }
     static void retired(ExploreService &s, quint64 id, const QJsonObject &data)
@@ -170,6 +172,7 @@ public:
     static void complete(DiscoveryService &s, DiscoveryService::Part part, const QJsonValue &data,
                          quint64 id = 12345)
     {
+        s.beginSnapshot(part);
         s.m_pending.insert(id, {part, s.m_api.sessionRevision()});
         s.succeeded(id, QJsonDocument(data.isArray() ? QJsonDocument(data.toArray())
                                                      : QJsonDocument(data.toObject()))
@@ -179,6 +182,7 @@ public:
                         bool notify = false)
     {
         s.m_states[part] = DiscoveryService::Loading;
+        s.beginSnapshot(part);
         s.m_pending.insert(id, {part, s.m_api.sessionRevision()});
         if (notify)
             emit s.changed();
@@ -207,6 +211,13 @@ public:
     static void retired(DiscoveryService &s, quint64 id, const QJsonObject &data)
     {
         s.succeeded(id, QJsonDocument(data).toJson());
+    }
+    static quint64 request(const DiscoveryService &s, DiscoveryService::Part part)
+    {
+        for (auto it = s.m_pending.cbegin(); it != s.m_pending.cend(); ++it)
+            if (it->part == part)
+                return it.key();
+        return 0;
     }
     static bool hasPending(DiscoveryService &s)
     {
@@ -4266,6 +4277,62 @@ ApplicationWindow { id:host; required property RouteController router; required 
         model.toggleSort(2);
         QCOMPARE(model.item(0)["resourceId"].toString(), QString("1"));
     }
+    void backgroundReadRetainsAcceptedSongsAndFailure()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        DiscoveryService service(api, playback, account);
+        RouteController router;
+        DiscoveryRouteCoordinator routes(service, router, true);
+        using A = DiscoveryServiceTestAccess;
+        for (const auto &name : {"recommend-songs", "free-listen"}) {
+            const bool daily = QString(name) == "recommend-songs";
+            const auto part = daily ? DiscoveryService::Daily : DiscoveryService::FreeListen;
+            auto *songs = daily ? service.dailySongs() : service.freeListen();
+            QVERIFY(router.navigate(name));
+            auto request = A::request(service, part);
+            QVERIFY(request);
+            A::complete(service, part,
+                        QJsonObject{{"songs", QJsonArray{domainSong(1), domainSong(2)}},
+                                    {"date", "20261202"}},
+                        request);
+            api.cancel(request);
+            auto *route = router.current();
+            songs->toggleSelected("2");
+            const QPersistentModelIndex retained(songs->index(1));
+            QSignalSpy resets(songs, &QAbstractItemModel::modelReset);
+            service.retry(part);
+            QCOMPARE(router.current(), route);
+            QCOMPARE(songs->totalCount(), 2);
+            request = A::request(service, part);
+            QVERIFY(request);
+            A::complete(service, part,
+                        QJsonObject{{"songs", QJsonArray{domainSong(2), domainSong(3)}},
+                                    {"date", "20261202"}},
+                        request);
+            api.cancel(request);
+            QVERIFY(retained.isValid());
+            QCOMPARE(retained.row(), 0);
+            QVERIFY(retained.data(SongCatalogModel::Selected).toBool());
+            QCOMPARE(resets.count(), 0);
+            service.retry(part);
+            request = A::request(service, part);
+            QVERIFY(request);
+            A::fail(service, part, request);
+            api.cancel(request);
+            QCOMPARE(songs->totalCount(), 2);
+        }
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void independentRequestsAndSessionIsolation()
     {
         QTemporaryDir dir;
@@ -4792,7 +4859,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
                   "ALTER TABLE playback_tracks DROP COLUMN catalog_privilege",
                   "ALTER TABLE playback_history DROP COLUMN track_snapshot",
                   "ALTER TABLE playback_accounts DROP COLUMN last_local_queue",
-                  "ALTER TABLE playback_queues DROP COLUMN last_used", "PRAGMA user_version=1"})
+                  "ALTER TABLE playback_queues DROP COLUMN last_used",
+                  "ALTER TABLE playback_accounts DROP COLUMN position_ms", "PRAGMA user_version=1"})
                 QVERIFY2(query.exec(sql), sql);
             db.close();
         }

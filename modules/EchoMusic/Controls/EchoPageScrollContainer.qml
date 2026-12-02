@@ -18,7 +18,7 @@ EchoWheelForwarder {
     signal captureAnchorRequested
     signal restoreAnchorRequested(var anchor)
     function waitForPresentation(): void {
-        if (state.completed && state.recovering && pageActive && !state.waitingPresentation) {
+        if (state.completed && state.recovering && pageActive && !state.suspended && !state.waitingPresentation) {
             if (state.presentation)
                 state.waitingPresentation = state.presentation.waitFor(page);
         }
@@ -42,7 +42,7 @@ EchoWheelForwarder {
         target: page
         role: "scroll.container"
         key: page.publicScrollKey
-        active: page.pageActive && page.scrollView !== null
+        active: page.viewportActive && page.scrollView !== null
         actions: ["scrollTo", "scrollBy", "top", "bottom"]
         state: observed ? ({
                 position: page.scrollTop,
@@ -67,6 +67,9 @@ EchoWheelForwarder {
     }
     property Flickable scrollView: null
     property bool pageActive: true
+    // A covering playback page hides the route without changing its lifetime.
+    // Hidden views may detach their models and report temporary empty extents.
+    readonly property bool viewportActive: pageActive && visible
     // Asynchronous table extents opt out of clamping until their first measured
     // body is available. Extent readiness resumes the existing owned restore.
     // A data source may regenerate its disposable records while the route
@@ -124,11 +127,11 @@ EchoWheelForwarder {
     clip: true
     wheelView: scrollView
     forwardOutsideViewOnly: true
-    forwardingEnabled: pageActive
+    forwardingEnabled: viewportActive
     Binding {
         target: page.scrollView ? page.scrollView.EchoWheelScroll : null
         property: "enabled"
-        value: page.pageActive
+        value: page.viewportActive
     }
     Binding {
         target: page.scrollView ? page.scrollView.EchoWheelScroll : null
@@ -149,7 +152,9 @@ EchoWheelForwarder {
         return Math.max(firstY(view), view.originY + view.contentHeight - view.height + view.bottomMargin);
     }
     function capturePosition() {
-        if (!state.completed || (state.presentation && !state.presentation.loaded) || state.recovering || !pageActive || dataRecovering || !extentReady || state.adjusting || state.restoringView || !scrollView || state.boundView !== scrollView)
+        // Child models can reset during an ancestor hide before the derived
+        // viewportActive binding is notified. Read effective visibility here.
+        if (!state.completed || (state.presentation && !state.presentation.loaded) || state.recovering || !pageActive || !visible || dataRecovering || !extentReady || state.adjusting || state.restoringView || !scrollView || state.boundView !== scrollView)
             return;
         // Signal handlers can run before the derived scrollTop binding updates.
         // Read the source properties to avoid caching the preceding frame.
@@ -167,7 +172,7 @@ EchoWheelForwarder {
         scrolled();
     }
     function restorePosition() {
-        if (!state.completed || (state.presentation && !state.presentation.loaded) || !pageActive || dataRecovering || !extentReady || !scrollView || state.adjusting)
+        if (!state.completed || (state.presentation && !state.presentation.loaded) || !pageActive || state.suspended || dataRecovering || !extentReady || !scrollView || state.adjusting)
             return;
         // Extent changes (e.g. a responsive sidebar animation) can schedule a
         // restore during user movement. Qt owns that movement and its bounds;
@@ -239,7 +244,7 @@ EchoWheelForwarder {
         } finally {
             state.adjusting = false;
         }
-        state.restoringView = state.recovering;
+        state.restoringView = state.recovering || !pageActive || !visible;
         capturePosition();
         scheduleRestore();
     }
@@ -254,7 +259,7 @@ EchoWheelForwarder {
         positionCommitted();
     }
     function scrollTo(position: real) {
-        if (!pageActive || !scrollView)
+        if (!pageActive || !visible || !scrollView)
             return;
         state.restoringView = false;
         state.recovering = false;
@@ -305,7 +310,7 @@ EchoWheelForwarder {
                 state.boundView.cancelFlick();
             state.boundView = scrollView;
             // Switching to a non-coordinated view does not consume the results cache.
-            if (hadView && !state.recovering && pageActive && scrollView && !isCoordinated(scrollView))
+            if (hadView && !state.recovering && pageActive && visible && scrollView && !isCoordinated(scrollView))
                 state.independentOffset = viewOffset(scrollView);
         } finally {
             state.adjusting = wasAdjusting;
@@ -314,8 +319,14 @@ EchoWheelForwarder {
         // before this deferred restore. They must not overwrite the saved offset.
         scheduleRestore();
     }
-    onPageActiveChanged: {
-        if (!pageActive) {
+    onViewportActiveChanged: {
+        if (!viewportActive) {
+            if (state.completed)
+                state.suspended = true;
+            // Freeze before model/visibility fixups; on return, only a layout
+            // restore may publish a new position from the reattached model.
+            state.restoringView = true;
+            restoreTask.stop();
             // A custom exit may still own this view. Keep unfinished recovery
             // pending for a rapid return; destruction cancels the claim.
             if (scrollView)
@@ -325,6 +336,7 @@ EchoWheelForwarder {
             for (const view of resetViews)
                 view.cancelFlick();
         } else {
+            state.suspended = false;
             // An explicitly customized exit may reuse the view on a rapid
             // return. Rebase its saved row anchor after background edits too.
             if (state.completed)
@@ -347,6 +359,7 @@ EchoWheelForwarder {
         QtObject {
             id: state
             property bool completed: false
+            property bool suspended: false
             property bool recovering: false
             property EchoPagePresentation presentation: null
             property bool waitingPresentation: false
@@ -396,7 +409,7 @@ EchoWheelForwarder {
                 width: page.width
                 height: page.occlusionHeight
                 wheelView: page.scrollView
-                forwardingEnabled: page.pageActive
+                forwardingEnabled: page.viewportActive
             }
         },
         Item {
@@ -410,7 +423,7 @@ EchoWheelForwarder {
             anchors.fill: parent
             z: 50
             scrollView: page.scrollView
-            viewActive: page.pageActive && !page.hideBackToTop
+            viewActive: page.viewportActive && !page.hideBackToTop
             threshold: page.backToTopThreshold
             onReturnedToTop: page.commitPosition()
         },
@@ -423,7 +436,7 @@ EchoWheelForwarder {
         },
         Connections {
             target: page.scrollView
-            enabled: page.pageActive
+            enabled: page.viewportActive
             function onContentYChanged() {
                 page.capturePosition();
             }

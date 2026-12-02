@@ -79,6 +79,10 @@ ItemDelegate {
     required property string durationText
     required property string extraText
     required property string resourceId
+    property var searchPresentation: ({})
+    readonly property var searchTitle: searchPresentation.title || ({})
+    readonly property var searchSuffix: searchPresentation.suffix || ({})
+    readonly property var searchAuxiliary: searchPresentation.auxiliary || ({})
     required property var artistLinks
     required property string albumId
     signal artistRequested(string id)
@@ -109,6 +113,10 @@ ItemDelegate {
     // Inline icons keep the MV, comments and favorite order.
     signal moreRequested(string id, real sceneX, real sceneY)
     signal playRequested(string id)
+    // Activation plays the row; the inline button may toggle the current song.
+    signal activateRequested(string id)
+    onDoubleClicked: if (resourceActive && playbackAvailable && !pendingPlay)
+        activateRequested(resourceId)
     Keys.onPressed: event => {
         if (event.key === Qt.Key_Menu || (event.key === Qt.Key_F10 && (event.modifiers & Qt.ShiftModifier))) {
             const point = row.mapToItem(null, row.width, row.height);
@@ -209,53 +217,136 @@ ItemDelegate {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 2
-                EchoTextTagRow {
-                    objectName: "songTitleRow"
-                    textItem.objectName: "songTitleText"
+                Item {
+                    id: titleFrame
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    text: row.title
-                    font: publicRow.styledFont(Theme.spacedFont(13, Theme.semiboldWeight, -0.2))
-                    color: publicRow.value("foreground", row.active ? Theme.accentText : Theme.text)
-                    spacing: 6
-                    Repeater {
-                        model: row.privilegeTags
-                        delegate: EchoTag {
-                            required property var modelData
-                            text: modelData.label
-                            tone: EchoTag.Custom
-                            customTone: modelData.color
+                    readonly property real suffixWidth: Math.max(0, width - titleLabel.implicitWidth - 6)
+                    implicitWidth: titleLabel.implicitWidth + (suffixLabel.text.length > 0 ? suffixLabel.implicitWidth + 6 : 0)
+                    implicitHeight: titleLabel.lineHeight
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: 0
+                        EchoTextTagRow {
+                            id: titleLabel
+                            wrapTags: false
+                            objectName: "songTitleRow"
+                            textItem.objectName: "songTitleText"
+                            Layout.maximumWidth: implicitWidth
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            text: row.searchTitle.text || row.title
+                            highlightRanges: row.searchTitle.highlights || []
+                            font: publicRow.styledFont(Theme.spacedFont(13, Theme.semiboldWeight, -0.2))
+                            color: publicRow.value("foreground", row.active ? Theme.accentText : Theme.text)
+                            spacing: 6
+                            Repeater {
+                                model: row.privilegeTags
+                                delegate: EchoTag {
+                                    required property var modelData
+                                    text: modelData.label
+                                    tone: EchoTag.Custom
+                                    customTone: modelData.color
+                                }
+                            }
+                            Loader {
+                                active: row.qualityLabel.length > 0
+                                visible: active
+                                sourceComponent: EchoTag {
+                                    text: row.qualityLabel
+                                    tone: EchoTag.Custom
+                                    customTone: "#06B6D4"
+                                }
+                            }
+                            Loader {
+                                active: row.showOriginal && row.original
+                                visible: active
+                                sourceComponent: EchoTag {
+                                    objectName: "songOriginalTag"
+                                    text: qsTr("原唱")
+                                    tone: EchoTag.Custom
+                                    customTone: "#F59E0B"
+                                }
+                            }
                         }
-                    }
-                    Loader {
-                        active: row.qualityLabel.length > 0
-                        visible: active
-                        sourceComponent: EchoTag {
-                            text: row.qualityLabel
-                            tone: EchoTag.Custom
-                            customTone: "#06B6D4"
+                        EchoTextLine {
+                            id: suffixLabel
+                            objectName: "songSearchSuffix"
+                            Layout.leftMargin: 6
+                            visible: text.length > 0 && titleFrame.suffixWidth > 0
+                            Layout.preferredWidth: Math.min(Math.ceil(implicitWidth), titleFrame.suffixWidth)
+                            Layout.minimumWidth: 0
+                            text: row.searchSuffix.text || ""
+                            highlightRanges: row.searchSuffix.highlights || []
+                            font: publicRow.styledFont(Theme.font(12, Theme.regularWeight))
+                            color: row.active ? Theme.accentText : Theme.secondaryText
+                            EchoToolTip {
+                                parent: suffixLabel
+                                requestedVisible: suffixHover.hovered && suffixLabel.isTruncated()
+                                text: suffixLabel.text
+                            }
+                            HoverHandler {
+                                id: suffixHover
+                            }
                         }
-                    }
-                    Loader {
-                        active: row.showOriginal && row.original
-                        visible: active
-                        sourceComponent: EchoTag {
-                            objectName: "songOriginalTag"
-                            text: qsTr("原唱")
-                            tone: EchoTag.Custom
-                            customTone: "#F59E0B"
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                         }
                     }
                 }
-                EchoArtistLinks {
-                    objectName: "songArtistRow"
+                Item {
+                    id: secondaryFrame
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    textObjectName: "songArtistText"
-                    artists: row.artistLinks
-                    onArtistRequested: id => row.artistRequested(id)
-                    color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
-                    font: publicRow.styledFont(Theme.font(12, Theme.mediumWeight))
+                    implicitWidth: artistNames.implicitWidth + (contextLabel.visible ? contextLabel.implicitWidth + 8 : 0)
+                    implicitHeight: artistNames.implicitHeight
+                    RowLayout {
+                        id: secondaryRow
+                        anchors.fill: parent
+                        spacing: 0
+                        EchoArtistLinks {
+                            id: artistNames
+                            objectName: "songArtistRow"
+                            visible: row.artistLinks.length > 0
+                            availableWidth: contextLabel.visible ? secondaryFrame.width * 0.4 : secondaryFrame.width
+                            Layout.preferredWidth: Math.ceil(contentWidth)
+                            Layout.maximumWidth: Math.ceil(contentWidth)
+                            Layout.minimumWidth: 0
+                            textObjectName: "songArtistText"
+                            artists: row.artistLinks
+                            highlightedArtists: row.searchPresentation.artists || []
+                            resourceActive: row.resourceActive
+                            onArtistRequested: id => row.artistRequested(id)
+                            color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
+                            font: publicRow.styledFont(Theme.font(12, Theme.mediumWeight))
+                        }
+                        Item {
+                            id: contextLabel
+                            objectName: "songSearchContext"
+                            Layout.leftMargin: artistNames.visible ? 8 : 0
+                            visible: contextText.text.length > 0
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                            implicitHeight: artistNames.implicitHeight
+                            implicitWidth: contextText.implicitWidth
+                            Layout.maximumWidth: implicitWidth
+                            SongSearchContext {
+                                id: contextText
+                                objectName: "songSearchContextText"
+                                anchors.fill: parent
+                                presentation: row.searchAuxiliary
+                                fallbackText: row.searchPresentation.tag_content || ""
+                                font: publicRow.styledFont(Theme.font(11, Theme.regularWeight))
+                                color: row.active ? Theme.accentText : Theme.secondaryText
+                                lineHeight: artistNames.lineHeight
+                            }
+                        }
+                        Item {
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
+                        }
+                    }
                 }
             }
             RowLayout {
@@ -320,14 +411,13 @@ ItemDelegate {
             focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
             hoverEnabled: true
             background: null
-            contentItem: Text {
+            contentItem: EchoTextLine {
                 id: albumLabel
-                objectName: "songAlbumText"
+                textItem.objectName: "songAlbumText"
                 text: albumLink.text
-                textFormat: Text.PlainText
+                highlightRanges: !row.lyricColumn && row.searchPresentation.album && row.searchPresentation.album.text === text ? row.searchPresentation.album.highlights : []
                 color: publicRow.value("secondaryForeground", row.active || albumLink.hovered || albumLink.visualFocus ? Theme.accentText : Theme.secondaryText)
                 font: publicRow.styledFont(Theme.font(13, Theme.regularWeight))
-                elide: Text.ElideRight
             }
             EchoActionCursor {}
             onClicked: row.albumRequested(row.albumId)

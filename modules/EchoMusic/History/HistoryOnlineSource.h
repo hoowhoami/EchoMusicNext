@@ -1,5 +1,6 @@
 #pragma once
 #include "ApiClient.h"
+#include "SnapshotRefresh.h"
 #include "SongCatalogActions.h"
 #include "SongCatalogModel.h"
 #include "SongMetadataService.h"
@@ -97,7 +98,10 @@ private:
     quint64 m_request = 0, m_totalRequest = 0, m_revision = 0;
     QString m_cursor, m_error;
     std::unique_ptr<SongSourceCache> m_cache;
-    QHash<QString, CloudRecord> m_records;
+    SnapshotRefresh m_publication;
+    SnapshotRefresh::Token m_publishToken = 0;
+    QHash<QString, CloudRecord> m_records, m_staged;
+    bool m_staging = false;
     QHash<QString, qint64> m_deletedAt;
     quint64 m_epoch = 0, m_recordSequence = 0;
     bool m_ingesting = false, m_syncQueued = false, m_refreshPending = false;

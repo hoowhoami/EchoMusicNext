@@ -11,6 +11,7 @@ class SocialUserModel final : public QAbstractListModel
 {
     Q_OBJECT
     Q_PROPERTY(int count READ count NOTIFY changed)
+    Q_PROPERTY(bool cacheRecovering READ cacheRecovering NOTIFY changed)
 public:
     enum Role
     {
@@ -43,6 +44,14 @@ public:
     QHash<int, QByteArray> roleNames() const override;
     void replace(QJsonArray rows);
     void attachStore(JsonRecordStore &);
+    /// Borrow an immutable canonical source without creating another record set.
+    /// Identities are light relationship/filter facts; warmRows is transient.
+    void borrowSource(JsonRecordStore &, JsonRecordStore::Snapshot, const QList<int> &positions,
+                      const QJsonArray &identities, const QJsonArray &warmRows = {});
+    bool cacheRecovering() const
+    {
+        return m_store && m_readFailed;
+    }
     void readEntry(const QString &, std::function<void(QJsonObject)>);
     void transform(std::function<QJsonArray(QJsonArray)>);
     QJsonArray rows() const
@@ -53,6 +62,7 @@ public:
 
 private:
     friend class ProfileServiceTestAccess;
+    friend class FavoritesServiceTestAccess;
     void fetch() const;
     QJsonArray m_rows;
     JsonRecordStore *m_store = nullptr;

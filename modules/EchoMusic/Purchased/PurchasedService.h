@@ -1,5 +1,7 @@
 #pragma once
 #include "ApiClient.h"
+#include "SnapshotRefresh.h"
+#include "SongSourceCache.h"
 #include "RouteController.h"
 #include "SongCatalogActions.h"
 #include "SongCatalogModel.h"
@@ -57,7 +59,7 @@ public:
     }
     bool loading() const
     {
-        return !m_pending.isEmpty() || m_songContinuationQueued;
+        return !m_pending.isEmpty() || m_songContinuationQueued || m_storingSongs;
     }
     QString errorMessage() const
     {
@@ -65,7 +67,7 @@ public:
     }
     bool songsLoading() const
     {
-        return hasPending(PendingKind::Songs) || m_songContinuationQueued;
+        return hasPending(PendingKind::Songs) || m_songContinuationQueued || m_storingSongs;
     }
     bool albumsLoading() const
     {
@@ -114,6 +116,8 @@ private:
     void cancelAll();
     void accept(quint64 id, const QByteArray &bytes);
     void fail(quint64 id, const QByteArray &bytes);
+    void acceptSongPage(const QJsonObject &, quint32 page);
+    void storeSongPage();
     static const QStringList &tabs();
     ApiClient &m_api;
     PlaybackService &m_playback;
@@ -121,6 +125,15 @@ private:
     SongCatalogModel m_songs, m_albums;
     SongCatalogActions m_actions;
     QHash<quint64, Pending> m_pending;
+    SnapshotRefresh m_songRefresh, m_albumRefresh;
+    SnapshotRefresh::Token m_songToken = 0, m_albumToken = 0;
+    std::unique_ptr<SongSourceCache> m_refreshCache;
+    QList<SongDatasetStore::CachedRow> m_refreshRows;
+    QJsonArray m_refreshSongs;
+    QPointer<QObject> m_songWrite;
+    QJsonObject m_pendingSongPage;
+    quint32 m_pendingSongNumber = 0;
+    bool m_refreshingSongs = false, m_storingSongs = false;
     QJsonArray m_albumRows;
     quint64 m_songTotal = 0, m_songReceived = 0;
     quint64 m_albumTotal = 0, m_albumReceived = 0;

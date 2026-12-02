@@ -153,21 +153,29 @@ void HistoryRecentSource::rebuild()
     std::sort(ordered.begin(), ordered.end(), [](const auto &a, const auto &b) {
         return a.at != b.at ? a.at > b.at : a.id < b.id;
     });
-    m_records.clear();
-    QList<SongDatasetStore::CachedRow> rows;
-    QJsonArray songs;
-    for (const auto &record : std::as_const(ordered)) {
-        m_records.insert(record.id, record);
+    const auto token =
+        m_publication.begin(m_api.sessionRevision(), "history:merged", m_songs.totalCount() > 0)
+            .token;
+    const QPointer<HistoryRecentSource> owner(this);
+    m_publication.publishValue(token, true, {}, [&] {
+        m_records.clear();
+        QList<SongDatasetStore::CachedRow> rows;
+        QJsonArray songs;
+        for (const auto &record : std::as_const(ordered)) {
+            m_records.insert(record.id, record);
+            if (m_sql)
+                rows.append(record.row);
+            else
+                songs.append(record.fallback);
+        }
         if (m_sql)
-            rows.append(record.row);
+            m_songs.replaceCachedRows(rows, true);
         else
-            songs.append(record.fallback);
-    }
-    if (m_sql)
-        m_songs.replaceCachedRows(rows, true);
-    else
-        m_songs.replaceSongs(songs, true);
-    m_songs.finishCacheRecovery();
+            m_songs.replaceSongs(songs, true);
+        m_songs.finishCacheRecovery();
+    });
+    if (!owner)
+        return;
     emit changed();
 }
 void HistoryRecentSource::applyPresentations(const QJsonArray &values)

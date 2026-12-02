@@ -1648,6 +1648,57 @@ fn qr_success_debug_never_contains_credentials() {
 }
 
 #[test]
+fn sampled_nonempty_friends_map_every_row_and_preserve_unknown_facts() {
+    use echo_api::module::user_friends;
+    let bytes = sample("user_friends/next-current-nonempty-20261202.json");
+    let page = user_friends::convert(&bytes).unwrap();
+    assert_eq!(page.total, Some(4));
+    assert_eq!(page.list_revision, Some(10));
+    assert!(page.unmapped_entries.is_none());
+    assert_eq!(page.users.len(), 4);
+    for (i, user) in page.users.iter().enumerate() {
+        assert_eq!(user.user_id, 900002 + i as u64);
+        assert_eq!(user.key, format!("user:{}", user.user_id));
+        assert_eq!(user.nickname, "sample friend");
+        assert_eq!(user.avatar_url, "https://example.invalid/friend.jpg");
+        assert_eq!(user.grade, Some(0));
+        assert_eq!(user.following, Some(true));
+        assert_eq!(user.mutual, Some(true));
+        assert_eq!(user.identity_facts.talent_bits, Some(0));
+        assert_eq!(
+            user.identity_facts.star_code,
+            Some(if i == 1 || i == 2 { -1 } else { 0 })
+        );
+        assert_eq!(user.identity_facts.friend_code, None);
+        assert_eq!(user.provider_extension["gender"], 2);
+    }
+    assert_eq!(page.users[2].description, "sample friend");
+    assert_eq!(page.users[2].provider_extension["addtime"], 1755340939u64);
+    assert_eq!(
+        page.users[2].provider_extension["su_vip_end_time"],
+        "2025-10-10 18:00:32"
+    );
+    let mut missing: Value = serde_json::from_slice(&bytes).unwrap();
+    missing["data"].as_object_mut().unwrap().remove("list_ver");
+    missing["data"]["total"] = 99.into(); // Provider counts do not gate display.
+    for key in ["grade", "kq_talent", "is_star", "vip_type", "user_type"] {
+        missing["data"]["lists"][0]
+            .as_object_mut()
+            .unwrap()
+            .remove(key);
+    }
+    let page = user_friends::convert(&serde_json::to_vec(&missing).unwrap()).unwrap();
+    assert_eq!(page.users.len(), 4);
+    assert_eq!(page.list_revision, None);
+    assert_eq!(page.users[0].grade, None);
+    assert_eq!(page.users[0].identity_facts.star_code, None);
+    assert_eq!(page.users[0].identity_facts.vip_type, None);
+    assert_eq!(page.users[0].identity_facts.user_type, None);
+    let error = user_friends::convert(br#"{"status":0,"error_code":20017}"#).unwrap_err();
+    assert!(format!("{error:?}").contains("20017"));
+}
+
+#[test]
 fn social_contracts_preserve_artist_identity_and_empty_object_friends() {
     use echo_api::module::{user_fans, user_follow, user_friends, user_visitors};
     let followed = user_follow::convert(&sample("user_follow/current-account.json")).unwrap();
@@ -1673,7 +1724,7 @@ fn social_contracts_preserve_artist_identity_and_empty_object_friends() {
     // Deliberate corruption tests do not constitute a nonempty upstream sample.
     let mut invalid: Value =
         serde_json::from_slice(&sample("user_friends/current-account.json")).unwrap();
-    invalid["data"]["lists"] = serde_json::json!([{"userid":123}]);
+    invalid["data"]["lists"] = serde_json::json!({"future_collection":[{"userid":123}]});
     invalid["data"]["total"] = 1.into();
     let pending = user_friends::convert(&serde_json::to_vec(&invalid).unwrap()).unwrap();
     assert_eq!(pending.total, Some(1));

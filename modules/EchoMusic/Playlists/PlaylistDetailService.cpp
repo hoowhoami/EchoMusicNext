@@ -16,6 +16,12 @@ PlaylistDetailService::PlaylistDetailService(
     // returns. GC and engine teardown must never delete a C++ member/context.
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
     connect(&m_editor, &PlaylistEditModel::notice, this, &PlaylistDetailService::notice);
+    // A refresh replaces the route and its QML. Create the replacement domain
+    // context before the outgoing route's deleteLater retires its ACK guards.
+    connect(&router, &RouteController::pageActivated, this, [this](RouteContext *route) {
+        if (route && route->name() == "playlist-detail")
+            contextFor(route);
+    });
     connect(&api, &ApiClient::sessionChanged, this, [this] { cancelPlayback(); });
     connect(&api, &ApiClient::closed, this, [this] { cancelPlayback(); });
     connect(&playback, &PlaybackService::changed, this, [this] {
@@ -148,8 +154,17 @@ PlaylistDetailContext *PlaylistDetailService::contextFor(RouteContext *route)
         return nullptr;
     if (auto *existing = m_contexts.value(route).data())
         return existing;
+    const SnapshotRefresh *previousPublication = nullptr;
+    quint64 previousInstance = 0;
+    for (auto it = m_contexts.cbegin(); it != m_contexts.cend(); ++it)
+        if (it.value() && it.key()->resourceId() == route->resourceId() &&
+            it.value()->m_publication.sameScope(m_api.sessionRevision(), route->resourceId()) &&
+            it.key()->instanceId().toULongLong() > previousInstance) {
+            previousPublication = &it.value()->m_publication;
+            previousInstance = it.key()->instanceId().toULongLong();
+        }
     auto *context = new PlaylistDetailContext(m_api, m_playback, m_library, m_mutations, m_metadata,
-                                              *route, m_network, m_authors);
+                                              *route, m_network, m_authors, previousPublication);
     if (m_collections) {
         context->attachCollections(*m_collections);
         m_collections->ensureLoaded();

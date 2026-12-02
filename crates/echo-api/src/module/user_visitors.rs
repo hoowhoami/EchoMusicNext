@@ -53,6 +53,7 @@ pub fn convert(bytes: &[u8]) -> Result<SocialPage, ApiError> {
         .into_iter()
         .map(|r| {
             Ok(SocialUser {
+                provider_extension: BTreeMap::new(),
                 key: format!("user:{}", r.userid),
                 user_id: r.userid,
                 artist_id: r.singerid.filter(|v| *v > 0),

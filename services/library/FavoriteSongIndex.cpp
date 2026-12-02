@@ -319,6 +319,7 @@ void FavoriteSongIndex::reset()
     const auto request = std::exchange(m_request, 0);
     m_session = m_api.sessionRevision();
     ++m_generation;
+    m_publication.reset();
     m_listId = m_seen = 0;
     m_page = 1;
     m_version.reset();
@@ -348,6 +349,8 @@ void FavoriteSongIndex::start(quint64 listId)
     m_session = m_api.sessionRevision();
     ++m_generation;
     m_hadComplete = m_complete || m_hadComplete;
+    m_publishToken = m_publication.begin(m_session, QString::number(listId), m_hadComplete).token;
+    m_publication.observeVersion(m_snapshotVersion);
     m_complete = false;
     m_reading = true;
     m_page = 1;
@@ -379,7 +382,6 @@ void FavoriteSongIndex::ensureLoaded(bool force)
 }
 void FavoriteSongIndex::refresh()
 {
-    m_changes.clear();
     ensureLoaded(true);
 }
 void FavoriteSongIndex::readPage()
@@ -452,64 +454,74 @@ void FavoriteSongIndex::acceptCachedPage(const QJsonObject &root)
         fail(tr("收藏歌曲尚未加载完整，请刷新后重试"));
         return;
     }
-    if (!m_hadComplete || !more) {
-        QList<QJsonObject> ordered;
-        for (const auto &row : m_readRows)
-            ordered.append(row.toObject());
-        std::stable_sort(ordered.begin(), ordered.end(), [](const auto &a, const auto &b) {
-            const auto left = a.value("sort_index"), right = b.value("sort_index");
-            return left.isDouble() && (!right.isDouble() || left.toInteger() < right.toInteger());
-        });
-        QJsonArray rows;
-        QSet<QString> seen;
-        for (const auto &row : ordered) {
-            const auto identities = keys(identity(row.value("song").toObject()));
-            // EchoMusic deduplicates the display snapshot by its primary song
-            // identity. Raw received counts above still drive pagination.
-            const auto key = identities.value(0);
-            if (!key.isEmpty() && seen.contains(key))
-                continue;
-            if (!key.isEmpty())
-                seen.insert(key);
-            rows.append(row);
-        }
-        if (!more && m_consistent) {
-            // Retire the journal once a complete server snapshot reflects it;
-            // stale replicas retain the corresponding delta until they catch up.
-            QHash<QString, quint64> filesByKey;
-            QSet<quint64> files;
-            for (const auto &value : rows) {
-                const auto row = value.toObject();
-                const auto file = quint64(qMax<qint64>(0, row.value("file_id").toInteger()));
-                if (file)
-                    files.insert(file);
-                for (const auto &key : rowKeys(row))
-                    filesByKey.insert(key, file);
+    const auto publication = m_publication.publish(
+        m_publishToken, m_readRows, !more, m_consistent ? m_version : std::nullopt,
+        [](const auto &row) {
+            return QString::number(row.toObject().value("file_id").toInteger());
+        },
+        [this, more](const QJsonArray &readRows) {
+            QList<QJsonObject> ordered;
+            for (const auto &row : readRows)
+                ordered.append(row.toObject());
+            std::stable_sort(ordered.begin(), ordered.end(), [](const auto &a, const auto &b) {
+                const auto left = a.value("sort_index"), right = b.value("sort_index");
+                return left.isDouble() &&
+                       (!right.isDouble() || left.toInteger() < right.toInteger());
+            });
+            QJsonArray rows;
+            QSet<QString> seen;
+            for (const auto &row : ordered) {
+                const auto identities = keys(identity(row.value("song").toObject()));
+                // EchoMusic deduplicates the display snapshot by its primary song
+                // identity. Raw received counts above still drive pagination.
+                const auto key = identities.value(0);
+                if (!key.isEmpty() && seen.contains(key))
+                    continue;
+                if (!key.isEmpty())
+                    seen.insert(key);
+                rows.append(row);
             }
-            for (auto it = m_changes.begin(); it != m_changes.end();) {
-                bool confirmed = true;
-                for (const auto &key : it->keys)
-                    confirmed &= !filesByKey.contains(key);
-                for (auto file : it->files)
-                    confirmed &= !files.contains(file);
-                for (const auto &value : it->adds) {
-                    const auto added = value.toObject();
-                    const auto file = added.value("file_id").toInteger();
-                    bool found = false;
-                    for (const auto &key : rowKeys(added))
-                        found |= filesByKey.contains(key) && filesByKey.value(key) > 0 &&
-                                 (file <= 0 || filesByKey.value(key) == quint64(file));
-                    confirmed &= found;
+            if (!more && m_consistent) {
+                // Retire the journal once a complete server snapshot reflects it;
+                // stale replicas retain the corresponding delta until they catch up.
+                QHash<QString, quint64> filesByKey;
+                QSet<quint64> files;
+                for (const auto &value : rows) {
+                    const auto row = value.toObject();
+                    const auto file = quint64(qMax<qint64>(0, row.value("file_id").toInteger()));
+                    if (file)
+                        files.insert(file);
+                    for (const auto &key : rowKeys(row))
+                        filesByKey.insert(key, file);
                 }
-                if (confirmed)
-                    it = m_changes.erase(it);
-                else
-                    ++it;
+                for (auto it = m_changes.begin(); it != m_changes.end();) {
+                    bool confirmed = true;
+                    for (const auto &key : it->keys)
+                        confirmed &= !filesByKey.contains(key);
+                    for (auto file : it->files)
+                        confirmed &= !files.contains(file);
+                    for (const auto &value : it->adds) {
+                        const auto added = value.toObject();
+                        const auto file = added.value("file_id").toInteger();
+                        bool found = false;
+                        for (const auto &key : rowKeys(added))
+                            found |= filesByKey.contains(key) && filesByKey.value(key) > 0 &&
+                                     (file <= 0 || filesByKey.value(key) == quint64(file));
+                        confirmed &= found;
+                    }
+                    if (confirmed)
+                        it = m_changes.erase(it);
+                    else
+                        ++it;
+                }
             }
-        }
-        m_base = applyChanges(rows);
-        m_snapshotVersion = m_version;
-        m_hasSnapshot = true;
+            m_base = applyChanges(rows);
+            m_snapshotVersion = m_version;
+            m_hasSnapshot = true;
+        });
+    if (publication == SnapshotRefresh::Result::Outdated) {
+        fail(tr("收藏列表已改变，请刷新后重试"));
+        return;
     }
     m_complete = !more;
     m_reading = more;
@@ -523,6 +535,7 @@ void FavoriteSongIndex::acceptCachedPage(const QJsonObject &root)
 }
 void FavoriteSongIndex::fail(const QString &message)
 {
+    m_publication.cancel();
     m_waitingLibrary = false;
     m_reading = false;
     m_complete = m_hadComplete;

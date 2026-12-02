@@ -5,12 +5,13 @@ import EchoMusic.Controls
 import EchoMusic.Theme
 import EchoMusic.Music
 
-// History header with themed artwork, count and clear action.
+// History header with themed artwork, count and page actions.
 // The page owns tab routes and content.
 SongDetailHeader {
     id: header
     required property HistoryService service
     property bool showStatsShare: false
+    property string countHint: ""
     property string descriptionText: qsTr("记录过往播放轨迹，快速回溯曾听过的歌曲与内容。")
     property SongCatalogModel collection: service.songs
     signal shareRequested
@@ -35,12 +36,35 @@ SongDetailHeader {
         }
     }
     secondaryDetailsComponent: Component {
-        EchoTextTagRow {
-            objectName: "historySongCount"
-            text: qsTr("%1 首歌曲").arg(header.collection.totalCount)
-            color: Theme.secondaryText
-            font: Theme.font(11, Theme.semiboldWeight)
-            fillTextWidth: true
+        RowLayout {
+            spacing: 6
+            EchoTextTagRow {
+                id: countLabel
+                objectName: "historySongCount"
+                text: qsTr("%1 首歌曲").arg(header.collection.totalCount)
+                color: Theme.secondaryText
+                font: Theme.font(11, Theme.semiboldWeight)
+            }
+            Item {
+                visible: header.countHint.length > 0
+                implicitWidth: 18
+                implicitHeight: countLabel.implicitHeight
+                EchoIconButton {
+                    objectName: "historyCountHint"
+                    y: countLabel.firstLineInkCenter - height / 2
+                    width: 18
+                    height: 18
+                    padding: 2
+                    visualContentActive: header.resourceActive && visible
+                    hoverBackground: false
+                    glyph: "info-circle"
+                    text: header.countHint
+                    foreground: hovered || visualFocus ? Theme.accent : Theme.secondaryText
+                }
+            }
+            Item {
+                Layout.fillWidth: true
+            }
         }
     }
     additionalActions: Component {

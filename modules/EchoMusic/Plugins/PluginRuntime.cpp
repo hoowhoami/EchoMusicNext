@@ -205,6 +205,8 @@ QVariant PluginRuntime::data(const QModelIndex &item, int role) const
         return entry.package.installationId;
     case RecordRole:
         return record(entry.package.installationId);
+    case InstalledAtRole:
+        return entry.installedAt;
     default:
         return {};
     }
@@ -218,7 +220,8 @@ QHash<int, QByteArray> PluginRuntime::roleNames() const
             {EnabledRole, "pluginEnabled"},
             {ErrorRole, "pluginError"},
             {InstallationRole, "installationId"},
-            {RecordRole, "pluginRecord"}};
+            {RecordRole, "pluginRecord"},
+            {InstalledAtRole, "installedAt"}};
 }
 PluginRuntime::Entry *PluginRuntime::find(const QString &installation) const
 {
@@ -297,7 +300,8 @@ QVariantMap PluginRuntime::installationRecord(const Entry &entry) const
             {"origin", entry.origin},
             {"enabled", entry.enabled},
             {"transaction", QFileInfo(entry.transaction).fileName()},
-            {"contentHash", entry.package.contentHash}};
+            {"contentHash", entry.package.contentHash},
+            {"installedAt", entry.installedAt > 0 ? QVariant(entry.installedAt) : QVariant()}};
 }
 bool PluginRuntime::persist()
 {
@@ -422,6 +426,8 @@ QVariantMap PluginRuntime::record(const QString &installation) const
             : tr("未运行");
     auto result = entry->package.manifest;
     result.insert("installationId", installation);
+    result.insert("installedAt",
+                  entry->installedAt > 0 ? QVariant(entry->installedAt) : QVariant());
     result.insert("status", status);
     result.insert("enabled", entry->enabled);
     result.insert("busy", entry->retirementPending || entry->mutation != Entry::None ||

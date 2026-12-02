@@ -1,4 +1,5 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "SongCatalogModel.h"
 #include "SongCatalogActions.h"
 #include "SettingsStore.h"
@@ -124,7 +125,7 @@ public:
         return m_preparingGroup;
     }
     void setState(int state, QString error = {});
-    void accept(const QJsonObject &);
+    void accept(const QJsonObject &, quint64 session = 0);
     void clear();
 signals:
     void changed();
@@ -140,6 +141,7 @@ private:
     int m_groupIndex = -1, m_groupFirst = 0, m_groupCount = 0, m_preparingGroup = -1;
     const QString m_key, m_title;
     QString m_providerTitle, m_subtitle, m_error;
+    SnapshotRefresh m_publication;
     int m_status = 0;
     RecommendationItemsModel m_groups;
     std::unique_ptr<SongCatalogModel> m_ownedCollection;

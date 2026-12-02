@@ -25,6 +25,7 @@
 #include <QPainterPath>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlProperty>
 #include <QQmlIncubationController>
 #include <QQuickItem>
 #include <QQuickWindow>
@@ -35,6 +36,7 @@
 #include <QEventLoop>
 #include <QTimer>
 #include <QSignalSpy>
+#include <QScopeGuard>
 #include <QStyleHints>
 #include <QTemporaryDir>
 #include <QTextLayout>
@@ -91,6 +93,10 @@ public:
         bucket = {};
         bucket.revision = api.sessionRevision();
         bucket.pendingPage = 1;
+        bucket.token = bucket.publication
+                           .begin(bucket.revision,
+                                  model.m_keyword + ":" + QString::number(int(model.m_kind)), false)
+                           .token;
         bucket.state = SearchModel::State::Loading;
         bucket.request = api.capabilities();
         model.endResetModel();
@@ -128,6 +134,11 @@ public:
         model.active().state =
             loading ? SearchModel::State::LoadingMore : SearchModel::State::Ready;
         model.active().total = 1000;
+        emit model.changed();
+    }
+    static void refreshLoading(SearchModel &model)
+    {
+        model.active().state = SearchModel::State::Loading;
         emit model.changed();
     }
     static void showError(SearchModel &model)
@@ -258,6 +269,68 @@ class SearchUiTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void playbackPageKeepsSearchScrollPosition_data()
+    {
+        QTest::addColumn<int>("kind");
+        QTest::addColumn<bool>("animate");
+        for (const auto kind :
+             {SearchModel::Kind::Song, SearchModel::Kind::Lyric, SearchModel::Kind::Album,
+              SearchModel::Kind::Artist, SearchModel::Kind::Playlist, SearchModel::Kind::Mv})
+            QTest::newRow(qPrintable(QString::number(int(kind)))) << int(kind) << false;
+        QTest::newRow("animated-song") << int(SearchModel::Kind::Song) << true;
+        QTest::newRow("animated-lyric") << int(SearchModel::Kind::Lyric) << true;
+    }
+    void playbackPageKeepsSearchScrollPosition()
+    {
+        QFETCH(int, kind);
+        QFETCH(bool, animate);
+        Session session;
+        QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+        PlaybackService playback(session.api, session.settings, nullptr,
+                                 session.directory.filePath("playback.sqlite"));
+        session.theme.setMotionEnabled(animate);
+        session.theme.setMode(animate ? ThemeStore::Dark : ThemeStore::Light);
+        if (animate)
+            session.shell.zoomIn();
+        SearchModelTestAccess::populate(session.search, SearchModel::Kind(kind), 300);
+        QVERIFY(session.create());
+        QVERIFY(QQmlProperty::write(session.root.data(), "playbackService",
+                                    QVariant::fromValue(&playback)));
+        const auto cleanup = qScopeGuard([&] {
+            session.root.reset();
+            session.window = nullptr;
+        });
+        QPointer<QQuickItem> page;
+        QTRY_VERIFY((page = session.item("searchPage")));
+        QTRY_VERIFY(page->isEnabled());
+        const bool songs =
+            kind == int(SearchModel::Kind::Song) || kind == int(SearchModel::Kind::Lyric);
+        auto *view = session.item(songs ? "searchResults" : "searchResultGrid");
+        QVERIFY(view);
+        QTRY_COMPARE(view->property("count").toInt(), 300);
+        auto *owner = session.root->findChild<QObject *>("playbackPageOwner");
+        QVERIFY(owner);
+        for (int cycle = 0; cycle < 2; ++cycle) {
+            const qreal offset = 1800 + cycle * 420;
+            QVERIFY(QMetaObject::invokeMethod(page, "scrollTo", Q_ARG(double, offset)));
+            QTRY_COMPARE(page->property("scrollTop").toReal(), offset);
+            QVERIFY(QMetaObject::invokeMethod(owner, "open", Q_ARG(QVariant, QVariantMap{})));
+            QPointer<QObject> playbackPage;
+            QTRY_VERIFY((playbackPage = session.root->findChild<QObject *>("playbackPage")));
+            QTRY_VERIFY(playbackPage->property("opened").toBool());
+            QTRY_VERIFY(!page->isVisible());
+            QTRY_COMPARE(view->property("count").toInt(), 0);
+            QVERIFY(page->property("pageActive").toBool());
+            QVERIFY(QMetaObject::invokeMethod(owner, "close"));
+            QTRY_VERIFY(playbackPage.isNull());
+            QVERIFY(page);
+            QCOMPARE(session.item("searchPage"), page.data());
+            QTRY_VERIFY(page->isVisible());
+            QTRY_COMPARE(view->property("count").toInt(), 300);
+            QTRY_COMPARE(page->property("scrollTop").toReal(), offset);
+        }
+        QCOMPARE(warnings.size(), 0);
+    }
     void mvCanonicalCoverRendersInProductionGrid()
     {
         Session session;
@@ -428,6 +501,41 @@ Window {
         SearchModelTestAccess::populate(s.search, SearchModel::Kind::Song, 0);
         QTRY_VERIFY(text->isVisible());
         QCOMPARE(text->property("text").toString(), QString("暂无搜索结果"));
+    }
+    void cachedRefreshKeepsSongAndCardViews()
+    {
+        Session s;
+        QStringList errors;
+        connect(&s.engine, &QQmlEngine::warnings, this, [&](const auto &warnings) {
+            for (const auto &warning : warnings)
+                errors.append(warning.toString());
+        });
+        QVERIFY(s.create());
+        for (auto kind :
+             {SearchModel::Kind::Song, SearchModel::Kind::Album, SearchModel::Kind::Artist,
+              SearchModel::Kind::Mv, SearchModel::Kind::Playlist, SearchModel::Kind::Lyric}) {
+            SearchModelTestAccess::populate(s.search, kind, 20);
+            const bool songs = kind == SearchModel::Kind::Song || kind == SearchModel::Kind::Lyric;
+            QQuickItem *view = nullptr;
+            QTRY_VERIFY((view = s.item(songs ? "searchResults" : "searchResultGrid")));
+            QTRY_VERIFY(view->isVisible());
+            QTRY_COMPARE(view->property("count").toInt(), 20);
+            QCoreApplication::processEvents();
+            QSignalSpy changes(view, SIGNAL(modelChanged()));
+            SearchModelTestAccess::refreshLoading(s.search);
+            QCoreApplication::processEvents();
+            QVERIFY(view->isVisible());
+            QVERIFY2(changes.count() == 0,
+                     qPrintable(QString("kind=%1 changes=%2").arg(int(kind)).arg(changes.count())));
+            if (!songs) {
+                QVERIFY(!view->property("initialLoading").toBool());
+                QCOMPARE(view->property("count").toInt(), 20);
+            }
+            auto *spinner = s.item(songs ? "searchMoreSpinner" : "gridMoreSpinner");
+            QVERIFY(spinner);
+            QTRY_VERIFY(spinner->isVisible());
+        }
+        QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
     }
     void allSearchKindsUseTheSameLoadMoreSpinner()
     {
@@ -814,14 +922,14 @@ Window {
             auto *content = row->parentItem();
             QTRY_VERIFY(qAbs(row->mapToItem(content, QPointF(0, row->height() / 2)).y() -
                              content->height() / 2) < 0.6);
-            auto *label = findVisual(row, "buttonLabel");
-            auto *glyph = findVisual(row, "buttonGlyph");
+            auto *label = findVisual(row, content->property("labelObjectName").toString());
+            auto *glyph = findVisual(row, content->property("glyphObjectName").toString());
             QVERIFY(label);
             if (content->property("glyph").toString().isEmpty()) {
                 QVERIFY(!glyph); // Text-only buttons do not retain a hidden icon.
                 continue;
             }
-            QTRY_VERIFY((glyph = findVisual(row, "buttonGlyph")));
+            QTRY_VERIFY((glyph = findVisual(row, content->property("glyphObjectName").toString())));
             if (!label->isVisible() || !glyph->isVisible())
                 continue;
             QTRY_VERIFY(qAbs(label->mapToItem(content, QPointF(0, label->height() / 2)).y() -
@@ -1393,7 +1501,7 @@ Window {
         input->setProperty("text", QString());
         // Foreign surfaces must dismiss search before taking focus. Restoring
         // focus is not a search command, and must not recreate its popup.
-        QPointer<QObject> foreign = openBusinessPopup("sidebarShortcutPopup");
+        QPointer<QObject> foreign = openBusinessPopup("sidebarLayoutPopup");
         QVERIFY(foreign);
         QVERIFY(QMetaObject::invokeMethod(foreign, "open"));
         QTRY_VERIFY(foreign->property("opened").toBool());

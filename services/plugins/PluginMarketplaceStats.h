@@ -8,6 +8,8 @@ namespace EchoMusic
 /// missing catalog rows remain unknown.
 struct PluginMarketplaceStats
 {
+    /// Fixed logarithmic heat scale in half-stars; -1 means unknown statistics.
+    static double heatStars(const QVariantMap &stats);
     static QVariantMap parse(const QByteArray &bytes, const QSet<QString> &requested,
                              QString &error);
 };

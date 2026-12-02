@@ -1,4 +1,5 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "AccountService.h"
 #include "SocialUserModel.h"
 #include "LoginDeviceModel.h"
@@ -195,6 +196,8 @@ private:
     struct TabState
     {
         std::unique_ptr<SocialUserModel> model;
+        SnapshotRefresh publication;
+        SnapshotRefresh::Token token = 0;
         quint64 request = 0;
         bool loaded = false;
         QString error;

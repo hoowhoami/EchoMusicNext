@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::collections::BTreeMap;
 
 /// Verification configuration and supported login challenge kinds.
 /// Session identifiers stay in memory; no Debug output or arbitrary provider URL.
@@ -98,6 +99,7 @@ pub struct MvSummary {
 /// Song-search-specific display facts. Unrelated endpoints keep their own field models.
 #[derive(Debug, Serialize)]
 pub struct SearchSong {
+    pub search_presentation: search::SongPresentation,
     /// Audioid, distinct from MixSongID (album_audio_id).
     pub audio_id: Option<u64>,
     #[serde(flatten)]
@@ -298,6 +300,9 @@ pub struct SocialUser {
     pub identity: ProfileIdentity,
     pub membership: SocialMembership,
     pub identity_facts: SocialIdentityFacts,
+    /// Endpoint-specific facts without an established display/action meaning.
+    #[serde(skip_serializing_if = "BTreeMap::is_empty")]
+    pub provider_extension: BTreeMap<String, serde_json::Value>,
 }
 /// Provider facts stay nullable; badge booleans above are presentation only.
 #[derive(Debug, Default, Serialize)]
@@ -324,8 +329,7 @@ pub struct SocialPage {
     pub next_page: Option<u32>,
     pub visitor_count: Option<u64>,
     pub list_revision: Option<u64>,
-    /// Only friends currently lacks a nonempty capture. Keep those entries
-    /// separately until their business model is established; never fake rows.
+    /// Preserve provider collections whose entry layout has no established mapping.
     pub unmapped_entries: Option<serde_json::Value>,
 }
 #[derive(Debug, Serialize)]
@@ -347,3 +351,5 @@ pub struct LoginDevice {
 pub mod discovery;
 
 pub mod listen_together;
+
+pub mod search;

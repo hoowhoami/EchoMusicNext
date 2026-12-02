@@ -1,13 +1,15 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQml.Models
 import EchoMusic.Theme
 
-// Each retained domain artist owns one native button. Text-only fallback names
-// remain readable without inventing a catalog identity.
+// Domain references remain intact: complete names fit first, remaining artists
+// are read/navigated through one disposable menu. Never split a band name.
 Item {
     id: links
     property var artists: []
+    property var highlightedArtists: []
     property font font: Theme.font(12, Theme.mediumWeight)
     property color color: Theme.secondaryText
     property color hoverColor: Theme.accentText
@@ -16,68 +18,149 @@ Item {
     property real separatorSpacing: 4
     property bool linksEnabled: true
     property bool requireCompleteName: false
-    readonly property bool truncated: names.implicitWidth > width
+    property bool resourceActive: true
+    // A caller may budget names independently of the compact rendered width.
+    property real availableWidth: width
+    readonly property var fitted: EchoTextPresentation.fitArtists(artists, font, availableWidth, separatorSpacing)
+    readonly property real contentWidth: Math.min(availableWidth, fitted.displayedWidth)
+    readonly property int visibleCount: fitted.visibleCount
+    readonly property int hiddenCount: fitted.hiddenCount
+    readonly property bool truncated: fitted.naturalWidth > availableWidth
     signal artistRequested(string id)
-    implicitWidth: names.implicitWidth
+    // Intrinsic width must not depend on allocated width: several callers bind
+    // width to implicitWidth, while layouts allocate from this natural size.
+    implicitWidth: EchoTextPresentation.fitArtists(artists, font, Number.MAX_VALUE, separatorSpacing).naturalWidth
     implicitHeight: lineHeight
     clip: true
-    TextMetrics {
-        id: separatorMetrics
-        font: links.font
-        text: "/"
+    function navigable(artist: var): bool {
+        return links.linksEnabled && Number(artist.id) > 0 && String(artist.name).trim().length > 0;
     }
+    function toggleOverflow(): void {
+        if (!links.resourceActive)
+            return;
+        if (overflowOwner.visible) {
+            overflowOwner.close();
+            return;
+        }
+        // Popup.Item dimensions live in the overlay, outside ancestor scaling.
+        const origin = links.mapToItem(null, 0, 0);
+        const unit = links.mapToItem(null, 1, 0);
+        const density = Math.hypot(unit.x - origin.x, unit.y - origin.y);
+        const menu = overflowOwner.create({
+            parent: overflowButton,
+            uiScale: density
+        }) as EchoMenu;
+        if (menu)
+            menu.popup(overflowButton, 0, overflowButton.height);
+    }
+    onArtistsChanged: overflowOwner.close()
+    onResourceActiveChanged: if (!resourceActive)
+        overflowOwner.close()
     Row {
         id: names
         height: links.height
         spacing: links.separatorSpacing
         Repeater {
-            model: links.artists
-            delegate: Item {
+            model: links.visibleCount
+            delegate: Row {
                 id: entry
-                required property var modelData
                 required property int index
-                readonly property bool hasSeparator: index < links.artists.length - 1
-                readonly property bool showSeparator: hasSeparator && x + button.implicitWidth + separatorMetrics.advanceWidth + links.separatorSpacing * 2 < links.width
-                implicitWidth: button.implicitWidth + (hasSeparator ? separatorMetrics.advanceWidth + links.separatorSpacing : 0)
+                readonly property var artist: links.artists[index] || ({
+                        id: "",
+                        name: ""
+                    })
                 height: links.height
-                Row {
-                    height: entry.height
-                    spacing: entry.showSeparator ? links.separatorSpacing : 0
-                    AbstractButton {
-                        id: button
-                        objectName: "artistLink-" + entry.index
-                        text: entry.modelData.name
-                        enabled: links.linksEnabled && entry.modelData.id.length > 0 && (!links.requireCompleteName || text.trim().length > 0 && width > 0 && width + 0.01 >= implicitWidth)
-                        focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
-                        hoverEnabled: true
-                        padding: 0
-                        width: Math.max(0, Math.min(label.implicitWidth, links.width - entry.x - (entry.showSeparator ? separatorMetrics.advanceWidth + links.separatorSpacing * 2 : 0)))
-                        height: links.height
-                        implicitWidth: label.implicitWidth
-                        background: null
-                        contentItem: EchoTextLine {
-                            id: label
-                            textItem.objectName: entry.index === 0 ? links.textObjectName : ""
-                            text: button.text
-                            font: links.font
-                            color: button.hovered || button.visualFocus ? links.hoverColor : links.color
-                            lineHeight: links.lineHeight
-                        }
-                        EchoActionCursor {}
-                        onClicked: links.artistRequested(entry.modelData.id)
+                spacing: links.separatorSpacing
+                EchoTextLine {
+                    visible: entry.index > 0
+                    width: visible ? implicitWidth : 0
+                    height: links.height
+                    text: "/"
+                    font: links.font
+                    color: links.color
+                    lineHeight: links.lineHeight
+                }
+                AbstractButton {
+                    id: button
+                    objectName: "artistLink-" + entry.index
+                    text: entry.artist.name
+                    width: links.artists.length === 1 ? Math.max(0, Math.min(implicitWidth, links.width)) : implicitWidth
+                    height: links.height
+                    implicitWidth: label.implicitWidth
+                    enabled: links.navigable(entry.artist) && (!links.requireCompleteName || links.artists.length > 1 || !links.truncated)
+                    focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
+                    hoverEnabled: true
+                    padding: 0
+                    background: null
+                    contentItem: EchoTextLine {
+                        id: label
+                        textItem.objectName: entry.index === 0 ? links.textObjectName : ""
+                        text: button.text
+                        highlightRanges: links.highlightedArtists.length > entry.index && links.highlightedArtists[entry.index].text === button.text ? links.highlightedArtists[entry.index].highlights : []
+                        font: links.font
+                        color: button.hovered || button.visualFocus ? links.hoverColor : links.color
+                        highlightColor: links.hoverColor
+                        lineHeight: links.lineHeight
                     }
-                    Loader {
-                        active: entry.showSeparator
-                        visible: active
-                        width: separatorMetrics.advanceWidth
-                        height: links.height
-                        sourceComponent: EchoTextLine {
-                            lineHeight: links.lineHeight
-                            text: "/"
-                            color: links.color
-                            font: links.font
-                        }
+                    EchoActionCursor {}
+                    onClicked: links.artistRequested(String(entry.artist.id))
+                }
+            }
+        }
+        AbstractButton {
+            id: overflowButton
+            objectName: "artistOverflowButton"
+            visible: links.hiddenCount > 0
+            enabled: links.resourceActive
+            width: visible ? Math.min(links.width, implicitWidth) : 0
+            height: links.height
+            implicitWidth: overflowLabel.implicitWidth
+            text: "+" + links.hiddenCount
+            Accessible.name: qsTr("查看全部 %1 位歌手").arg(links.artists.length)
+            focusPolicy: Qt.StrongFocus
+            hoverEnabled: true
+            padding: 0
+            background: null
+            contentItem: EchoTextLine {
+                id: overflowLabel
+                text: overflowButton.text
+                font: links.font
+                color: overflowButton.hovered || overflowButton.visualFocus || overflowOwner.visible ? links.hoverColor : links.color
+                lineHeight: links.lineHeight
+            }
+            EchoActionCursor {}
+            onClicked: links.toggleOverflow()
+        }
+    }
+    HoverHandler {
+        id: hoverNames
+    }
+    EchoToolTip {
+        parent: links
+        requestedVisible: hoverNames.hovered && links.artists.length === 1 && links.truncated
+        text: links.artists.length === 1 ? links.artists[0].name : ""
+    }
+    EchoPopupLoader {
+        id: overflowOwner
+        hostItem: links
+        sourceComponent: Component {
+            EchoMenu {
+                id: artistMenu
+                objectName: "artistOverflowMenu"
+                popupType: Popup.Item
+                Instantiator {
+                    model: links.artists
+                    delegate: EchoMenuEntry {
+                        required property var modelData
+                        required property int index
+                        objectName: "artistOverflowEntry-" + index
+                        text: modelData.name
+                        uiScale: artistMenu.uiScale
+                        enabled: links.navigable(modelData)
+                        onTriggered: links.artistRequested(String(modelData.id))
                     }
+                    onObjectAdded: (index, object) => artistMenu.insertItem(index, object)
+                    onObjectRemoved: (index, object) => artistMenu.removeItem(object)
                 }
             }
         }

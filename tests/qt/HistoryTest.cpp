@@ -107,8 +107,9 @@ public:
     }
     static bool noRichCloudCopies(const HistoryOnlineSource &s)
     {
-        return std::all_of(s.m_records.cbegin(), s.m_records.cend(),
-                           [](const auto &record) { return record.song.isEmpty(); });
+        const auto empty = [](const auto &record) { return record.song.isEmpty(); };
+        return std::all_of(s.m_records.cbegin(), s.m_records.cend(), empty) &&
+               std::all_of(s.m_staged.cbegin(), s.m_staged.cend(), empty);
     }
     static void deliver(HistoryOnlineSource &s, quint64 id, const QJsonObject &value)
     {
@@ -122,6 +123,10 @@ public:
     {
         s.cancel();
         s.m_replace = replace;
+        s.m_publishToken = s.m_publication
+                               .begin(s.m_api.sessionRevision(), QString::number(s.m_kind),
+                                      s.m_songs.totalCount() > 0)
+                               .token;
         s.m_revision = s.m_api.sessionRevision();
         s.m_request = s.m_api.capabilities();
         const auto id = s.m_request;
@@ -245,6 +250,54 @@ class HistoryTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void firstHistoryWindowDoesNotWaitForFullSqlIngestion()
+    {
+        QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, false);
+        service.refresh();
+        QTRY_VERIFY(!service.loading());
+        QJsonArray entries;
+        for (int i = 0; i < 1000; ++i) {
+            auto track = historyTrack(QString::number(i + 1), QStringLiteral("历史歌曲 %1").arg(i));
+            entries.append(QJsonObject{{"key", QString::number(i)},
+                                       {"track", track.toDomain()},
+                                       {"played_at", 1760000000000LL - i},
+                                       {"play_count", 1},
+                                       {"listened_ms", 1000}});
+        }
+        QElapsedTimer clock;
+        qsizetype firstRows = 0;
+        qint64 firstMs = -1;
+        QObject observer;
+        connect(service.recent(), &HistoryRecentSource::changed, &observer, [&] {
+            if (!firstRows && service.recent()->songs()->totalCount()) {
+                firstRows = service.recent()->songs()->totalCount();
+                firstMs = clock.elapsed();
+            }
+        });
+        clock.start();
+        HistoryServiceTestAccess::accept(service, entries);
+        QTRY_VERIFY(!service.loading());
+        QCOMPARE(service.recent()->songs()->totalCount(), 1000);
+        qInfo() << "history first window rows=" << firstRows << "first_ms=" << firstMs
+                << "complete_ms=" << clock.elapsed();
+        QVERIFY(firstRows > 0 && firstRows <= 128);
+        QCOMPARE(service.stats().value("totalSongs").toInt(), 1000);
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void sharedHistoryKeepsRichSnapshotsInDurableSqlAndReadsThemOnDemand()
     {
         QTemporaryDir dir;
@@ -1142,6 +1195,73 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
+    void cloudSyncPublishesFirstAndCompletedSnapshotsAndKeepsCachedRefresh()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(900001, "offline-fixture"));
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        SessionDatabase database(dir.filePath("session"));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, false);
+        auto &cloud = *service.cloudHistory();
+        QSignalSpy published(&cloud, &HistoryOnlineSource::recordsChanged);
+        using A = HistoryOnlineSourceTestAccess;
+        const auto page = [](int first, bool more) {
+            QJsonArray songs;
+            for (int id = first; id < first + 2; ++id)
+                songs.append(
+                    QJsonObject{{"id", QString::number(id)},
+                                {"hash", QString("%1").arg(id, 32, 16, QChar('0'))},
+                                {"title", QString::number(id)},
+                                {"metadata", QJsonObject{{"played_at", 1760000000000LL + id},
+                                                         {"cloud_operation", 1}}}});
+            return QJsonObject{
+                {"items", songs}, {"cursor", QString::number(first)}, {"has_more", more}};
+        };
+        A::finish(cloud, page(10, true));
+        QTRY_COMPARE(cloud.songs()->totalCount(), 2);
+        QTRY_VERIFY(!cloud.loading());
+        A::finish(cloud, page(20, true), false);
+        QTRY_VERIFY(!cloud.loading());
+        QCOMPARE(cloud.songs()->totalCount(), 2);
+        QCOMPARE(published.size(), 1);
+        QVERIFY(A::noRichCloudCopies(cloud));
+        A::finish(cloud, page(30, false), false);
+        QTRY_COMPARE(cloud.songs()->totalCount(), 6);
+        QCOMPARE(published.size(), 2);
+        QCOMPARE(service.recent()->songs()->totalCount(), 6);
+        A::finish(cloud, page(70, true));
+        QTRY_VERIFY(!cloud.loading());
+        QCOMPARE(cloud.songs()->totalCount(), 6);
+        QCOMPARE(published.size(), 2); // Refresh keeps the complete accepted list.
+        cloud.removeAcknowledged({70}, 1760000001);
+        A::finish(cloud, {{"items", QJsonArray{}}, {"has_more", false}}, false);
+        QTRY_COMPARE(cloud.songs()->totalCount(), 1);
+        const auto accepted = readCatalogTracks(cloud.songs());
+        QCOMPARE(accepted.size(), 1);
+        QCOMPARE(accepted.first().id, QString("71"));
+        QVERIFY(api.setAccount(900002, "second-offline-fixture"));
+        QObject observer;
+        connect(&cloud, &HistoryOnlineSource::recordsChanged, &observer, [&] {
+            if (!cloud.records().isEmpty() && api.currentAccountUserId() == 900002)
+                QVERIFY(api.setAccount(900003, "reentrant-offline-fixture"));
+        });
+        A::finish(cloud, page(90, true));
+        QTRY_COMPARE(api.currentAccountUserId(), quint64(900003));
+        QCOMPARE(cloud.songs()->totalCount(), 0);
+        QVERIFY(cloud.summary().isEmpty());
+        QVERIFY(!cloud.hasMore());
+        service.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void mergedHistorySharesSqlOrdersByNewestAndKeepsLocalLedger()
     {
         QTemporaryDir dir;
@@ -1404,7 +1524,8 @@ Window {
         C::finish(cloud, page(1, 100, true));
         QTRY_COMPARE(recent.songs()->totalCount(), 100);
         C::finish(cloud, page(101, 100, true), false);
-        QTRY_COMPARE(recent.songs()->totalCount(), 200);
+        QTRY_VERIFY(!cloud.loading());
+        QCOMPARE(recent.songs()->totalCount(), 100); // Intermediate pages stay staged.
         C::finish(cloud, page(201, 5, false), false);
         QTRY_COMPARE(recent.songs()->totalCount(), 205);
         QStringList selected;
@@ -1939,6 +2060,8 @@ Window {
         auto *detailHeader = historyVisual(pageItem, "songDetailHeader");
         QVERIFY(detailHeader);
         QCOMPARE(detailHeader->property("heading").toString(), QString("播放历史"));
+        QVERIFY(!historyVisual(pageItem, "historyStatsHero"));
+        QVERIFY(!historyVisual(pageItem, "historyRankingGrid"));
         QVERIFY(!historyObject(pageItem, "historyClearDialogOwner"));
         QVERIFY(!historyVisual(pageItem, "historyClearAction"));
         auto *initialTab = historyVisual(window->contentItem(), "historyTabSongs");
@@ -1986,7 +2109,23 @@ Window {
                                               {{"items", QJsonArray{first}}, {"has_more", false}});
         router.replaceQuery({{"tab", "rank"}, {"period", "week"}});
         QTRY_VERIFY(historyVisual(window->contentItem(), "historyWeekRankList")->isVisible());
-        QTRY_COMPARE(detailHeader->property("heading").toString(), QString("我的听歌排行"));
+        QTRY_COMPARE(detailHeader->property("heading").toString(), QString("听歌排行"));
+        auto *description = historyVisual(pageItem, "historyDescription");
+        QVERIFY(description);
+        QCOMPARE(description->property("text").toString(), QString("云端累计听歌 1077 次"));
+        QCOMPARE(count->property("text").toString(), QString("120 首歌曲"));
+        auto *hint = historyVisual(pageItem, "historyCountHint");
+        QVERIFY(hint && hint->isVisible());
+        QCOMPARE(hint->property("tooltipText").toString(), QString("最多展示 120 首歌曲"));
+        QTRY_VERIFY(hint->mapToItem(count, QPointF()).x() - count->width() >= 0);
+        QTRY_VERIFY(hint->mapToItem(count, QPointF()).x() - count->width() < 16);
+        if (!artifacts.isEmpty()) {
+            auto capture = detailHeader->grabToImage();
+            QVERIFY(capture);
+            QTRY_VERIFY(!capture->image().isNull());
+            QVERIFY(capture->image().save(artifacts + "/listening-rank-header.png"));
+            QVERIFY(window->grabWindow().save(artifacts + "/listening-rank.png"));
+        }
         auto *weekList = historyVisual(window->contentItem(), "historyWeekRankList");
         QQuickItem *rankRow = nullptr;
         QTRY_VERIFY((rankRow = historyVisual(weekList, "songDelegate")));
@@ -2396,7 +2535,7 @@ Window {
         service.weekRank()->songs()->setQuery("歌曲");
         const auto instanceBeforeRefresh = router.current()->instanceId();
         router.refresh();
-        QTRY_VERIFY(retiredPage.isNull());
+        QTRY_VERIFY(!retiredPage);
         QTRY_VERIFY(historyVisual(window->contentItem(), "historyWeekRankList"));
         QVERIFY(router.current()->instanceId() != instanceBeforeRefresh);
         QTRY_VERIFY(HistoryOnlineSourceTestAccess::active(*service.weekRank()));

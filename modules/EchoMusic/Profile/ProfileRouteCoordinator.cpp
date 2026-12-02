@@ -18,6 +18,11 @@ ProfileRouteCoordinator::ProfileRouteCoordinator(AccountController &account,
          true,
          false,
          {{"service", QVariant::fromValue(&account)}, {"profile", QVariant::fromValue(&profile)}}});
+    connect(&router, &RouteController::pageRefreshed, this, [&profile, online](RouteContext *page) {
+        if (online && page && page->name() == "profile") {
+            profile.refreshSocial();
+        }
+    });
     connect(&router, &RouteController::pageActivated, this,
             [this, &account, online](RouteContext *page) {
                 if (page->name() != "profile" || !online || page->instanceId() == m_instance)

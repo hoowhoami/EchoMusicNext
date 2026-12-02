@@ -7,6 +7,8 @@ import EchoMusic.Theme
 Item {
     id: line
     property string text: ""
+    property var highlightRanges: []
+    property color highlightColor: Theme.accentText
     property font font: Theme.font(14, Theme.regularWeight)
     property color color: Theme.text
     property real lineHeight: font.pixelSize * 1.5
@@ -28,7 +30,7 @@ Item {
         // remaining glyphs keep their baseline when the visible suffix changes.
         return label.y + label.baselineOffset + ink.firstLineInkCenterFromBaseline;
     }
-    implicitWidth: ink.naturalWidth
+    implicitWidth: Math.ceil(ink.naturalWidth)
     // Preserve the fractional line box, including Flow's empty-width case.
     implicitHeight: label.width > 0 ? lineHeight * Math.max(1, label.lineCount) : 0
     EchoTextInkMetrics {
@@ -45,11 +47,11 @@ Item {
         width: Math.max(0, line.fillTextWidth ? line.width : Math.min(line.width, ink.naturalWidth))
         height: implicitHeight
         y: ink.hasInk ? line.height / 2 - baselineOffset - ink.inkCenterFromBaseline : (line.height - height) / 2
-        text: line.stableElisionBaseline && !line.wrap ? line.text : ink.displayText
+        text: line.highlightRanges.length > 0 ? EchoTextPresentation.highlighted(line.stableElisionBaseline && !line.wrap ? line.text : ink.displayText, line.text, line.highlightRanges, line.highlightColor) : (line.stableElisionBaseline && !line.wrap ? line.text : ink.displayText)
         elide: line.stableElisionBaseline && !line.wrap ? Text.ElideRight : Text.ElideNone
         Accessible.role: Accessible.StaticText
         Accessible.name: line.text
-        textFormat: Text.PlainText
+        textFormat: line.highlightRanges.length > 0 ? Text.StyledText : Text.PlainText
         font: line.font
         color: line.color
         lineHeightMode: Text.FixedHeight

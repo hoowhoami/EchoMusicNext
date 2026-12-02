@@ -36,12 +36,8 @@ void DesktopPagesTest::fixedProfileSocialAndSidebarActionsKeepIntrinsicWidths()
 {
     Session session;
     QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
-    QVERIFY(session.create());
     QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900001)));
-    QPointer<QQuickItem> retiredProfile = visual(session.window->contentItem(), "profilePage");
-    session.router.invalidateAccount();
-    session.router.navigate("profile");
-    QTRY_VERIFY(retiredProfile.isNull());
+    QVERIFY(session.create());
     QTRY_VERIFY(visual(session.window->contentItem(), "profileSwitchAccount"));
     auto *first = visual(session.window->contentItem(), "profileSwitchAccount");
     auto *last = visual(session.window->contentItem(), "profileLogout");

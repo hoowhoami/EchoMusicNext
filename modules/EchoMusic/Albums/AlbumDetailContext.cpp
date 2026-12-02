@@ -80,6 +80,7 @@ void AlbumDetailContext::cancel()
 {
     m_comments.suspend();
     ++m_generation;
+    m_publication.cancel();
     delete m_stageRead.data();
     const auto ids = m_requests.keys();
     m_requests.clear();
@@ -163,7 +164,10 @@ void AlbumDetailContext::reload()
         return;
     }
     cancel();
-    m_refreshing = m_complete;
+    const auto start = m_publication.begin(m_api.sessionRevision(), m_route.resourceId(),
+                                           m_songs.totalCount() > 0);
+    m_publishToken = start.token;
+    m_refreshing = m_publication.retaining();
     if (!m_refreshing)
         m_songs.clear();
     // A cached refresh must accept new pages even though the previous catalog
@@ -352,7 +356,13 @@ void AlbumDetailContext::consumeBatch()
                     m_refreshRows.append(rows);
                     ++m_nextPage;
                     if (finished) {
-                        m_songs.replaceCachedRows(m_refreshRows, true);
+                        const QPointer<AlbumDetailContext> owner(this);
+                        m_publication.publish(
+                            m_publishToken, m_refreshRows, true, {},
+                            [](const auto &row) { return row.reference.id; },
+                            [this](auto rows) { m_songs.replaceCachedRows(rows, true); });
+                        if (!owner || generation != m_generation)
+                            return;
                         m_refreshRows.clear();
                         m_refreshing = false;
                         m_complete = true;
@@ -372,8 +382,15 @@ void AlbumDetailContext::consumeBatch()
         // Use returned page length for EOF. A repeated full page is not EOF;
         // deduplication belongs to the model.
         if (items.size() < int(m_pageSize)) {
+            const QPointer<AlbumDetailContext> owner(this);
+            const auto generation = m_generation;
             if (m_refreshing)
-                m_songs.replaceSongs(m_refreshSongs, true);
+                m_publication.publish(
+                    m_publishToken, m_refreshSongs, true, {},
+                    [](const auto &song) { return song.toObject().value("id").toString(); },
+                    [this](QJsonArray rows) { m_songs.replaceSongs(rows, true); });
+            if (!owner || generation != m_generation)
+                return;
             m_refreshSongs = {};
             m_complete = true;
             m_refreshing = false;

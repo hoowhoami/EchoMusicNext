@@ -91,6 +91,293 @@ class SongPlaybackUiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void sharedRowKeepsTitlesAndContextCompact_data()
+    {
+        compactSearchPresentation_data();
+    }
+    void sharedRowKeepsTitlesAndContextCompact()
+    {
+        QFETCH(bool, dark);
+        QFETCH(double, scale);
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.setMotionEnabled(false);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        const QVariantList rows{
+            QVariantMap{{"title", "The Sound of Silence"},
+                        {"artist", "Simon & Garfunkel"},
+                        {"aux", "译名 : 寂静之声"},
+                        {"quality", "Hi-Res"},
+                        {"vip", true},
+                        {"original", true}},
+            QVariantMap{{"title", "The Sounds of Silence"},
+                        {"artist", "Simon & Garfunkel"},
+                        {"aux", "译名 : 寂静之声"},
+                        {"quality", "Hi-Res"},
+                        {"original", true}},
+            QVariantMap{{"title", "寂静之声"},
+                        {"artist", "jaycd"},
+                        {"suffix", "(钢琴纯音乐)"},
+                        {"quality", "Hi-Res"}},
+            QVariantMap{{"title", "寂静之声"},
+                        {"artist", "光启"},
+                        {"suffix", "(空灵版)"},
+                        {"quality", "Hi-Res"},
+                        {"vip", true}},
+            QVariantMap{{"title", "The Sounds Of Silence"},
+                        {"artist", "Bandari"},
+                        {"suffix", "(寂静之声)"},
+                        {"quality", "SQ"},
+                        {"vip", true}},
+            QVariantMap{{"title", "寂静之声"}, {"artist", "花应繁"}, {"suffix", "(口琴版)"}},
+            QVariantMap{{"title", "The Sound of Silence"},
+                        {"artist", "自由印第安"},
+                        {"suffix", "(寂静之声)"}}};
+        QQmlComponent component(&engine);
+        component.setData(R"QML(
+import QtQuick
+import EchoMusic.Theme
+import EchoMusic.Music
+Window {
+ id: window
+ required property var rows
+ property real uiScale: 1
+ visible: true; width: 1200; height: 600; color: Theme.main
+ Column {
+  y: 20; width: window.width / window.uiScale
+  scale: window.uiScale; transformOrigin: Item.TopLeft
+  Repeater {
+   model: window.rows
+   delegate: SongRow {
+    required property var modelData
+    objectName: "fitRow-" + index
+    width: parent.width
+    geometry: SongListGeometry { rowCount: 7 }
+    title: modelData.title; artistText: modelData.artist
+    artistLinks: [{name: modelData.artist, id:"33351"}]
+    albumText: "专辑"; albumId:"1"; durationText:"3:05"; extraText:""; coverUrl:""
+    resourceId: String(index + 1)
+    qualityLabel: modelData.quality || ""
+    privilegeTags: modelData.vip ? [{label:"VIP",color:"#F59E0B"}] : []
+    original: modelData.original || false; showOriginal: true
+    searchPresentation: ({title:{text:modelData.title,highlights:[]},suffix:{text:modelData.suffix||"",highlights:[]},auxiliary:{text:modelData.aux||"",highlights:[]}})
+   }
+  }
+ }
+})QML",
+                          QUrl("qrc:/shared-row-compact-regression.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"rows", rows}, {"uiScale", scale}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        Test::FrameSpy ready(window);
+        window->update();
+        QTRY_VERIFY(ready.size() > 0);
+        for (int i = 0; i < rows.size(); ++i) {
+            auto *row = find(window->contentItem(), "fitRow-" + QString::number(i));
+            QVERIFY(row);
+            auto *title = find(row, "songTitleRow");
+            QVERIFY(title);
+            QVERIFY2(!title->property("truncated").toBool(),
+                     qPrintable(rows[i].toMap().value("title").toString()));
+            auto *titleText = find(row, "songTitleText");
+            QVERIFY(titleText);
+            QCOMPARE(titleText->property("text").toString(),
+                     rows[i].toMap().value("title").toString());
+            if (i < 2) {
+                auto *artists = find(row, "songArtistRow");
+                auto *context = find(row, "songSearchContext");
+                QVERIFY(artists && context);
+                const auto artistRight =
+                    artists->mapRectToItem(row, artists->boundingRect()).right();
+                const auto contextLeft =
+                    context->mapRectToItem(row, context->boundingRect()).left();
+                QVERIFY2(qAbs(contextLeft - artistRight - 8.) < 0.1,
+                         qPrintable(QString("metadata gap=%1").arg(contextLeft - artistRight)));
+            }
+        }
+        const auto report = qEnvironmentVariable("ECHO_UI_REPORT_DIR");
+        if (!report.isEmpty()) {
+            QDir().mkpath(report);
+            QVERIFY(window->grabWindow().save(
+                report + QString("/seven-rows-%1-%2.png").arg(dark ? "dark" : "light").arg(scale)));
+        }
+        QCOMPARE(warnings.size(), 0);
+    }
+
+    void compactSearchPresentation_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<double>("scale");
+        QTest::newRow("light-100") << false << 1.;
+        QTest::newRow("light-125") << false << 1.25;
+        QTest::newRow("dark-100") << true << 1.;
+        QTest::newRow("dark-125") << true << 1.25;
+    }
+    void compactSearchPresentation()
+    {
+        QFETCH(bool, dark);
+        QFETCH(double, scale);
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.setMotionEnabled(false);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"QML(
+import QtQuick
+import EchoMusic.Theme
+import EchoMusic.Music
+Window {
+ id: window
+ property real uiScale: 1
+ visible: true; width: 820; height: 240
+ color: Theme.main
+ Item {
+  width: window.width / window.uiScale; height: window.height / window.uiScale
+  scale: window.uiScale; transformOrigin: Item.TopLeft
+  SongRow {
+   objectName: "compactRow"; width: parent.width; y: 40
+   geometry: SongListGeometry { rowCount: 1 }
+   index: 0; title: "サイレント・ヴォイス"; artistText: "Benjamin、澤野弘之、mpi"
+   albumText: "GUNDAM SINGLES HISTORY"; coverUrl: ""; durationText: "4:28"; extraText: ""
+   resourceId: "32635132"; albumId: "100"
+   artistLinks: [{name:"Benjamin",id:"177130"},{name:"澤野弘之",id:"819321"},{name:"mpi",id:"170949"}]
+   searchPresentation: ({title:{text:"サイレント・ヴォイス", highlights:[]}, suffix:{text:"(寂静之声)",highlights:[]}, auxiliary:{text:"《机动战士高达ZZ》动画第26-47集OP",highlights:[{start:1,length:8}]}})
+  }
+ }
+})QML",
+                          QUrl("qrc:/compact-search-row.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties({{"uiScale", scale}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && Test::prepareNativeInput(window));
+        auto *row = find(window->contentItem(), "compactRow");
+        QVERIFY(row);
+        QTRY_COMPARE(row->height(), 60.);
+        auto *context = find(row, "songSearchContextText");
+        auto *artists = find(row, "songArtistRow");
+        auto *suffix = find(row, "songSearchSuffix");
+        QVERIFY(context && artists && suffix);
+        auto *episode = find(context, "songSearchContextDetail");
+        QVERIFY(episode);
+        QCOMPARE(episode->property("text").toString(), QString("动画第26-47集OP"));
+        QTRY_VERIFY(context->width() > 0);
+        QCOMPARE(context->property("text").toString(),
+                 QString("《机动战士高达ZZ》动画第26-47集OP"));
+        Test::FrameSpy laidOut(window);
+        window->update();
+        QTRY_VERIFY(laidOut.size() > 0);
+        QTRY_VERIFY2(
+            artists->width() <= context->parentItem()->parentItem()->width() * 0.4 + 0.5,
+            qPrintable(QString("artists=%1 frame=%2 preferred=%3")
+                           .arg(artists->width())
+                           .arg(context->parentItem()->parentItem()->width())
+                           .arg(QQmlProperty::read(artists, "Layout.preferredWidth").toDouble())));
+        QVERIFY(artists->mapRectToScene(artists->boundingRect()).right() <
+                context->mapRectToScene(context->boundingRect()).left());
+        auto *label = qvariant_cast<QQuickItem *>(context->property("textItem"));
+        QVERIFY(label);
+        const bool visibleWorkMatch = label->property("text").toString().contains("<font color=");
+        if (scale == 1.)
+            QVERIFY(visibleWorkMatch);
+        Test::moveNativePointer(window, QPoint(window->width() - 4, window->height() - 4));
+        QTest::qWait(60);
+        const auto frame = window->grabWindow();
+        QVERIFY(!frame.isNull());
+        if (visibleWorkMatch)
+            QVERIFY(containsGlyphColor(frame, context, theme.accentText()));
+        const auto report = qEnvironmentVariable("ECHO_UI_REPORT_DIR");
+        if (!report.isEmpty()) {
+            QDir().mkpath(report);
+            QVERIFY(frame.save(
+                report + QString("/compact-%1-%2.png").arg(dark ? "dark" : "light").arg(scale)));
+        }
+        // This server pattern also highlights an isolated detail character.
+        // Keep that range when the work name is completely elided.
+        auto presentation = row->property("searchPresentation").toMap();
+        presentation["auxiliary"] =
+            QVariantMap{{"text", "《机动战士Z高达》动画第1-23集OP"},
+                        {"highlights", QVariantList{QVariantMap{{"start", 1}, {"length", 4}},
+                                                    QVariantMap{{"start", 6}, {"length", 2}},
+                                                    QVariantMap{{"start", 9}, {"length", 1}}}}};
+        row->setProperty("searchPresentation", presentation);
+        QTRY_COMPARE(episode->property("text").toString(), QString("动画第1-23集OP"));
+        auto *detailLabel = qvariant_cast<QQuickItem *>(episode->property("textItem"));
+        QVERIFY(detailLabel);
+        QTRY_VERIFY(detailLabel->property("text").toString().contains("<font color="));
+        QCOMPARE(warnings.size(), 0);
+    }
+
+    void songRowActivationHonorsAvailability()
+    {
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Music
+Window {
+ visible: true; width: 1000; height: 160
+ SongRow {
+  objectName: "activationRow"; width: parent.width; y: 40
+  geometry: SongListGeometry { rowCount: 1 }
+  index: 0; title: "歌曲 Song"; artistText: "歌手 Artist"
+  albumText: ""; coverUrl: ""; durationText: "3:00"; extraText: ""
+  resourceId: "123"; artistLinks: []; albumId: ""
+  playbackAvailable: true
+ }
+})",
+                          QUrl("qrc:/song-row-activation.qml"));
+        QScopedPointer<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && Test::prepareNativeInput(window));
+        auto *row = find(window->contentItem(), "activationRow");
+        QVERIFY(row);
+        QSignalSpy activated(row, SIGNAL(activateRequested(QString)));
+        QSignalSpy toggled(row, SIGNAL(playRequested(QString)));
+        QVERIFY(activated.isValid() && toggled.isValid());
+        const auto point = row->mapToScene({120, row->height() / 2}).toPoint();
+        const auto doubleClick = [&] {
+            Test::moveNativePointer(window, point);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point);
+        };
+        doubleClick();
+        QCOMPARE(activated.size(), 1);
+        QCOMPARE(activated.takeFirst().first().toString(), QString("123"));
+        QCOMPARE(toggled.size(), 0);
+        row->setProperty("playbackAvailable", false);
+        doubleClick();
+        QCOMPARE(activated.size(), 0);
+        row->setProperty("playbackAvailable", true);
+        row->setProperty("resourceActive", false);
+        doubleClick();
+        QCOMPARE(activated.size(), 0);
+        row->setProperty("resourceActive", true);
+        row->setProperty("active", true);
+        row->setProperty("playbackLoading", true);
+        doubleClick();
+        QCOMPARE(activated.size(), 0);
+        // Loading another song must not block choosing this row.
+        row->setProperty("active", false);
+        doubleClick();
+        QCOMPARE(activated.size(), 1);
+    }
     void songRowButtonsAnimateWithoutRerasterizing()
     {
         QTemporaryDir directory;
@@ -403,6 +690,7 @@ Window {
         QTest::addColumn<bool>("lyric");
         QTest::addColumn<bool>("dark");
         QTest::addColumn<qreal>("scale");
+        QTest::addColumn<bool>("singleSong");
         for (const int mode : {0, 1, 2})
             for (const bool dark : {false, true})
                 for (const qreal scale : {1.0, 1.25})
@@ -412,7 +700,10 @@ Window {
                                                                   : "lyric",
                                                       dark ? "dark" : "light")
                                                  .arg(scale)))
-                        << (mode != 0) << (mode == 2) << dark << scale;
+                        << (mode != 0) << (mode == 2) << dark << scale << false;
+        for (const int mode : {0, 1, 2})
+            QTest::newRow(qPrintable(QString("single-song-%1").arg(mode)))
+                << (mode != 0) << (mode == 2) << false << qreal(1) << true;
     }
     void currentRowFollowsTheNativePlayer()
     {
@@ -420,11 +711,13 @@ Window {
         QFETCH(bool, lyric);
         QFETCH(bool, dark);
         QFETCH(qreal, scale);
+        QFETCH(bool, singleSong);
         QTemporaryDir directory;
         EchoMusic::SettingsStore settings(directory.filePath("settings.ini"));
         ApiClient api(DeviceIdentity::temporary());
         PlaybackService playback(api, settings, nullptr, directory.filePath("playback.sqlite"));
         playback.setVolume(0);
+        playback.preferences()->setQueueMode(singleSong ? "single" : "context");
         const auto coverPath = directory.filePath("cover.png");
         QImage coverArt(120, 120, QImage::Format_RGB32);
         coverArt.fill(QColor("#14a6b8"));
@@ -462,6 +755,7 @@ Window {
             track.durationMs = 20000;
             tracks.append(track);
             songs.append(QJsonObject{{"id", track.id},
+                                     {"local_path", track.localPath},
                                      {"hash", QString(32, u'a')},
                                      {"title", track.title},
                                      {"cover_url", track.cover},
@@ -474,6 +768,7 @@ Window {
         SongCatalogModel catalog;
         catalog.replaceSongs(songs);
         SongCatalogActions actions(catalog, playback);
+        actions.setQueueContext("Original queue", "song-row-test");
         SearchModel search(api);
         search.attachPlayback(playback);
         SearchModelTestAccess::populate(search, tracks, lyric);
@@ -655,6 +950,36 @@ Window {
         QVERIFY(next);
         QTRY_VERIFY(next->property("active").toBool());
         QCOMPARE(find(next, "songIndexPlay")->property("glyph").toString(), QString("pause"));
+        const auto doubleClick = [&](QQuickItem *target) {
+            auto *title = find(target, "songTitleText");
+            if (!title)
+                return false;
+            const auto point =
+                title->mapToScene({title->width() / 2, title->height() / 2}).toPoint();
+            Test::moveNativePointer(window, point);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point);
+            return true;
+        };
+        QSignalSpy activated(row, SIGNAL(activateRequested(QString)));
+        QSignalSpy toggled(row, SIGNAL(playRequested(QString)));
+        QVERIFY(activated.isValid() && toggled.isValid());
+        QVERIFY(doubleClick(row));
+        QCOMPARE(activated.size(), 1);
+        QCOMPARE(toggled.size(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(playback.trackId(), QString("1"), 10000);
+        QTRY_VERIFY(playback.playing() && !playback.loading());
+        const auto activatedQueueSize = singleSong && searchMode ? 1 : 2;
+        QCOMPARE(playback.queue()->rowCount(), activatedQueueSize);
+        QVERIFY(doubleClick(row));
+        QTRY_COMPARE(activated.size(), 2);
+        QTRY_VERIFY(playback.playing() && !playback.loading());
+        playback.pause();
+        QTRY_VERIFY(!playback.playing());
+        QVERIFY(doubleClick(row));
+        QTRY_VERIFY(playback.playing());
+        QCOMPARE(playback.queue()->rowCount(), activatedQueueSize);
         // Batch selection remains an explicit command, independent of current-row emphasis.
         QCOMPARE(catalog.selectedCount(), 0);
         root.reset();

@@ -1,8 +1,10 @@
 #include "PurchasedService.h"
 #include "PlaybackService.h"
+#include "SongMetadataService.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QQmlEngine>
+#include <utility>
 namespace EchoMusic
 {
 PurchasedService::PurchasedService(ApiClient &api, PlaybackService &playback,
@@ -11,6 +13,9 @@ PurchasedService::PurchasedService(ApiClient &api, PlaybackService &playback,
       m_actions(m_songs, playback, this), m_network(network)
 {
     m_songs.enableSessionStorage();
+    if (auto *metadata = playback.metadata())
+        if (auto *database = metadata->sessionDatabase())
+            m_refreshCache = std::make_unique<SongSourceCache>(*database, this);
     connect(&m_songs, &SongCatalogModel::cacheInvalidated, this, [this] {
         if (m_closed)
             return;
@@ -82,16 +87,16 @@ void PurchasedService::activate(RouteContext *context)
         cancelAll();
         return;
     }
-    if (m_instance != context->instanceId()) {
-        m_active = false;
-        reset();
-        m_instance = context->instanceId();
-    }
+    const bool replaced = !m_instance.isEmpty() && m_instance != context->instanceId();
+    m_instance = context->instanceId();
     m_active = true;
     const int next = tabs().indexOf(context->query().value("tab", "songs").toString());
     if (next >= 0 && next != m_tab)
         m_tab = next;
-    loadTab();
+    if (replaced)
+        refresh();
+    else
+        loadTab();
     emit changed();
 }
 void PurchasedService::loadTab()
@@ -132,6 +137,19 @@ void PurchasedService::request(PendingKind kind, quint32 page)
 {
     if (hasPending(kind) || (kind == PendingKind::Songs && !m_songs.storageReady()))
         return;
+    if (page == 1) {
+        if (kind == PendingKind::Songs) {
+            m_songToken =
+                m_songRefresh
+                    .begin(m_api.sessionRevision(), "purchased:songs", m_songs.totalCount() > 0)
+                    .token;
+            m_refreshingSongs = m_songs.totalCount() > 0;
+        } else
+            m_albumToken =
+                m_albumRefresh
+                    .begin(m_api.sessionRevision(), "purchased:albums", m_albums.totalCount() > 0)
+                    .token;
+    }
     const auto request = kind == PendingKind::Songs ? m_api.purchasedSongs(page, 30)
                                                     : m_api.purchasedAlbums(page, 30);
     auto &error = kind == PendingKind::Songs ? m_songError : m_albumError;
@@ -148,13 +166,22 @@ void PurchasedService::refresh()
 {
     if (m_closed)
         return;
+    if (m_pendingSongNumber && !m_storingSongs) {
+        storeSongPage();
+        return;
+    }
     cancelAll();
+    m_songToken =
+        m_songRefresh.begin(m_api.sessionRevision(), "purchased:songs", m_songs.totalCount() > 0)
+            .token;
+    // The existing accepted model establishes the first binding as well.
+    m_refreshingSongs = m_songs.totalCount() > 0;
+    m_albumToken =
+        m_albumRefresh.begin(m_api.sessionRevision(), "purchased:albums", m_albums.totalCount() > 0)
+            .token;
     m_songPage = m_albumPage = 0;
     m_songReceived = m_albumReceived = 0;
-    m_songTotal = m_albumTotal = 0;
     m_albumRows = {};
-    m_songs.replaceSongs({});
-    m_albums.replaceCards({});
     m_songExhausted = m_albumExhausted = false;
     m_songError.clear();
     m_albumError.clear();
@@ -167,6 +194,11 @@ void PurchasedService::loadMore()
     if (m_closed || !m_active || !m_network || !m_api.currentAccountUserId())
         return;
     const auto kind = m_tab == 0 ? PendingKind::Songs : PendingKind::Albums;
+    if (kind == PendingKind::Songs && m_pendingSongNumber) {
+        if (!m_storingSongs)
+            storeSongPage();
+        return;
+    }
     if (kind == PendingKind::Songs && m_songs.retryStorage()) {
         m_songError.clear();
         continueSongs();
@@ -183,6 +215,19 @@ void PurchasedService::loadMore()
 void PurchasedService::cancelAll()
 {
     ++m_generation;
+    delete m_songWrite.data();
+    m_storingSongs = false;
+    m_pendingSongPage = {};
+    m_pendingSongNumber = 0;
+    m_refreshRows.clear();
+    m_refreshSongs = {};
+    m_songRefresh.cancel();
+    m_albumRefresh.cancel();
+    if (m_refreshingSongs) {
+        m_songPage = 0;
+        m_songReceived = 0;
+        m_songExhausted = false;
+    }
     m_songContinuationQueued = false;
     for (const auto id : m_pending.keys()) {
         m_pending.remove(id);
@@ -193,6 +238,9 @@ void PurchasedService::reset()
 {
     m_songs.finishCacheRecovery();
     cancelAll();
+    m_refreshingSongs = false;
+    m_songRefresh.reset();
+    m_albumRefresh.reset();
     m_songPage = m_albumPage = 0;
     m_songReceived = m_albumReceived = 0;
     m_songTotal = m_albumTotal = 0;
@@ -222,19 +270,14 @@ void PurchasedService::accept(quint64 id, const QByteArray &bytes)
                            ? quint64(qMax<qint64>(0, page.value("total").toInteger()))
                            : quint64(0);
     if (pending.kind == PendingKind::Songs) {
-        const QPointer<PurchasedService> guard(this);
-        m_songs.appendSongs(items);
-        if (!guard || m_closed || generation != m_generation ||
-            pending.session != m_api.sessionRevision())
+        if (m_refreshingSongs && m_refreshCache) {
+            m_pendingSongPage = page;
+            m_pendingSongNumber = pending.page;
+            storeSongPage();
             return;
-        m_songTotal = total;
-        m_songReceived += quint64(items.size());
-        m_songPage = pending.page;
-        m_songExhausted =
-            items.isEmpty() ||
-            (page.value("total").isDouble() ? m_songReceived >= total : items.size() < 30);
-        m_songError.clear();
-        continueSongs();
+        }
+        acceptSongPage(page, pending.page);
+        return;
     } else {
         for (const auto &value : items) {
             const auto album = value.toObject();
@@ -251,7 +294,13 @@ void PurchasedService::accept(quint64 id, const QByteArray &bytes)
                                            {"song_count", album.value("song_count")}});
         }
         const QPointer<PurchasedService> guard(this);
-        m_albums.replaceCards(m_albumRows);
+        if (pending.page == 1)
+            m_albumRefresh.publish(
+                m_albumToken, m_albumRows, true, {},
+                [](const auto &row) { return row.toObject().value("id").toVariant().toString(); },
+                [this](auto rows) { m_albums.replaceCards(rows); });
+        else
+            m_albums.replaceCards(m_albumRows);
         if (!guard || m_closed || generation != m_generation ||
             pending.session != m_api.sessionRevision())
             return;
@@ -263,6 +312,79 @@ void PurchasedService::accept(quint64 id, const QByteArray &bytes)
             (page.value("total").isDouble() ? m_albumReceived >= total : items.size() < 30);
         m_albumError.clear();
     }
+    emit changed();
+}
+void PurchasedService::storeSongPage()
+{
+    if (!m_refreshCache || !m_pendingSongNumber || m_storingSongs || m_closed)
+        return;
+    auto *reader = new QObject(this);
+    m_songWrite = reader;
+    m_storingSongs = true;
+    m_songError.clear();
+    const auto generation = m_generation;
+    const QPointer<QObject> request(reader);
+    m_refreshCache->cache(m_pendingSongPage.value("items").toArray(), reader,
+                          [this, request, generation](auto rows, auto error) {
+                              if (!request)
+                                  return;
+                              request->deleteLater();
+                              if (m_closed || generation != m_generation || m_songWrite != request)
+                                  return;
+                              m_songWrite = nullptr;
+                              m_storingSongs = false;
+                              if (!error.isEmpty()) {
+                                  m_songError = error;
+                                  emit changed();
+                                  return;
+                              }
+                              m_refreshRows.append(rows);
+                              const auto page = std::exchange(m_pendingSongPage, {});
+                              const auto number = std::exchange(m_pendingSongNumber, 0);
+                              acceptSongPage(page, number);
+                          });
+    emit changed();
+}
+void PurchasedService::acceptSongPage(const QJsonObject &page, quint32 number)
+{
+    const auto items = page.value("items").toArray();
+    const auto total = quint64(qMax<qint64>(0, page.value("total").toInteger()));
+    m_songReceived += quint64(items.size());
+    m_songPage = number;
+    m_songExhausted = items.isEmpty() || (page.value("total").isDouble() ? m_songReceived >= total
+                                                                         : items.size() < 30);
+    m_songError.clear();
+    const QPointer<PurchasedService> guard(this);
+    const auto generation = m_generation;
+    if (m_refreshingSongs) {
+        if (!m_refreshCache)
+            for (const auto &item : items)
+                m_refreshSongs.append(item);
+        if (m_songExhausted) {
+            m_refreshingSongs = false;
+            m_songTotal = total;
+            if (m_refreshCache)
+                m_songRefresh.publish(
+                    m_songToken, m_refreshRows, true, {},
+                    [](const auto &row) { return row.reference.id; },
+                    [this](auto rows) { m_songs.replaceCachedRows(rows, true); });
+            else
+                m_songRefresh.publish(
+                    m_songToken, m_refreshSongs, true, {},
+                    [](const auto &row) { return row.toObject().value("id").toString(); },
+                    [this](auto rows) { m_songs.replaceSongs(rows, true); });
+            if (!guard || generation != m_generation)
+                return;
+            m_refreshRows.clear();
+            m_refreshSongs = {};
+        }
+    } else {
+        m_songTotal = total;
+        m_songs.appendSongs(items);
+    }
+    if (!guard || generation != m_generation)
+        return;
+    continueSongs();
     emit changed();
 }
 void PurchasedService::fail(quint64 id, const QByteArray &bytes)

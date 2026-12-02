@@ -63,7 +63,8 @@ public:
         EnabledRole,
         ErrorRole,
         InstallationRole,
-        RecordRole
+        RecordRole,
+        InstalledAtRole
     };
     PluginRuntime(QQmlEngine &engine, EchoMusic::SettingsStore &preferences, PluginHost host,
                   QString root, bool safeMode = false);
@@ -153,6 +154,7 @@ private:
     {
         PluginPackage package, pendingPackage, previousPackage;
         QVariantMap origin, previousOrigin, failure;
+        qint64 installedAt = 0;
         enum Mutation
         {
             None,

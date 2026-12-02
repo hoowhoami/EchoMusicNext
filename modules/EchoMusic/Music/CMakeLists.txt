@@ -22,6 +22,7 @@ qt_add_qml_module(
     SongCatalogBatchDrawer.qml
     SongContextMenu.qml
     SongListGeometry.qml
+    SongSearchContext.qml
     SongRow.qml
     SongList.qml
     SongListHeader.qml

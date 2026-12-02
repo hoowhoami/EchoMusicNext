@@ -65,6 +65,11 @@ void AppContext::registerRoutes()
                          false,
                          false,
                          {{"manager", QVariant::fromValue(&pluginManager)}}});
+    bind(&router, &RouteController::pageRefreshed, &pluginManager,
+         [&pluginManager](RouteContext *route) {
+             if (route && route->name() == "plugin-management")
+                 pluginManager.refreshCatalog(true, true);
+         });
     // Preferences and every route recipe are ready before resolving the first card.
     if (!useStartup)
         router.navigateHome();

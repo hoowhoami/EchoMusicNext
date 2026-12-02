@@ -228,7 +228,8 @@ int SongCatalogModel::rowCount(const QModelIndex &parent) const
 }
 QHash<int, QByteArray> SongCatalogModel::roleNames() const
 {
-    return {{Recommendation, "recommendation"},
+    return {{SearchPresentation, "searchPresentation"},
+            {Recommendation, "recommendation"},
             {PresentationReady, "presentationReady"},
             {ArtistLinks, "artistLinks"},
             {AlbumId, "albumId"},
@@ -286,12 +287,15 @@ QVariant SongCatalogModel::sourceData(int source, int role) const
         case ArtistLinks:
             return QVariantList{};
         case Recommendation:
+        case SearchPresentation:
             return QVariantMap{};
         default:
             return role >= Title && role <= AlbumId ? QVariant(QString()) : QVariant();
         }
     }
     switch (role) {
+    case SearchPresentation:
+        return view->domainSong.value("search_presentation").toObject().toVariantMap();
     case Recommendation:
         return view->domainSong.value("metadata")
             .toObject()
@@ -749,6 +753,44 @@ void SongCatalogModel::replaceEntries(QList<Entry> entries, bool cards, bool pre
     flushStorage();
     if (shared && (!m_query.trimmed().isEmpty() || m_sortField))
         rebuild();
+}
+void SongCatalogModel::removeSongs(const QStringList &ids)
+{
+    const QSet<QString> removed(ids.begin(), ids.end());
+    if (removed.isEmpty())
+        return;
+    if (m_store && !m_sharedSource && !storageReady()) {
+        auto *request = new QObject(this);
+        const QPointer<QObject> guard(request);
+        const auto epoch = m_commandEpoch;
+        auto ready = [this, guard, epoch, ids] {
+            if (!guard)
+                return;
+            if (epoch != m_commandEpoch) {
+                guard->deleteLater();
+                return;
+            }
+            if (storageReady()) {
+                disconnect(this, nullptr, guard, nullptr);
+                guard->deleteLater();
+                removeSongs(ids);
+            }
+        };
+        connect(this, &SongCatalogModel::storageReadyChanged, request, ready);
+        connect(this, &SongCatalogModel::changed, request, ready);
+        connect(this, &SongCatalogModel::storageFailed, request, [guard] {
+            if (guard)
+                guard->deleteLater();
+        });
+        return;
+    }
+    auto entries = m_entries;
+    entries.removeIf([&](const Entry &entry) { return removed.contains(entry.id); });
+    if (m_store)
+        for (auto &entry : entries)
+            if (!entry.source)
+                entry.source = m_generation;
+    replaceEntries(std::move(entries), m_cards, true, bool(m_store));
 }
 void SongCatalogModel::clear()
 {

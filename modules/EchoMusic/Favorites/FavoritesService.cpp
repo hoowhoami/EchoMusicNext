@@ -37,6 +37,13 @@ FavoritesService::FavoritesService(ApiClient &api, PlaybackService &playback,
 {
     m_songs.attachMetadata(&metadata);
     if (auto *database = metadata.sessionDatabase()) {
+        m_followStore = std::make_unique<JsonRecordStore>(*database, this);
+        m_singers.attachStore(*m_followStore);
+        m_users.attachStore(*m_followStore);
+        connect(m_followStore.get(), &JsonRecordStore::invalidated, this, [this] {
+            m_followSource.reset();
+            invalidateFollow();
+        });
         m_library.favoriteSongs()->enableSessionStorage(*database);
         m_songs.enableSessionStorage(*database);
         connect(&m_songs, &SongCatalogModel::presentationProgress, this,
@@ -189,17 +196,17 @@ void FavoritesService::activate(RouteContext *context)
         cancelAll();
         return;
     }
-    if (m_instance != context->instanceId()) {
-        m_active = false;
-        reset();
-        m_instance = context->instanceId();
-    }
+    const bool replaced = !m_instance.isEmpty() && m_instance != context->instanceId();
+    m_instance = context->instanceId();
     m_active = true;
     const int next = tabs().indexOf(context->query().value("tab", "songs").toString());
     if (next >= 0 && next != m_tab)
         m_tab = next;
     projectAlbums();
-    loadTab();
+    if (replaced)
+        refresh();
+    else
+        loadTab();
     emit changed();
 }
 void FavoritesService::loadTab()
@@ -251,6 +258,9 @@ void FavoritesService::requestFollow()
         emit changed();
         return;
     }
+    m_followToken =
+        m_followRefresh.begin(m_api.sessionRevision(), "favorites:follow", !m_followRows.isEmpty())
+            .token;
     m_pending.insert(request, {PendingKind::Follow, m_api.sessionRevision()});
     m_error.clear();
     emit changed();
@@ -304,6 +314,9 @@ void FavoritesService::requestVideos()
 {
     if (hasPending(PendingKind::Video))
         return;
+    m_videoToken =
+        m_videoRefresh.begin(m_api.sessionRevision(), "favorites:videos", m_videos.totalCount() > 0)
+            .token;
     const auto request = m_api.userVideoCollect(1, 30);
     if (!request) {
         m_error = tr("收藏视频加载失败");
@@ -342,14 +355,12 @@ void FavoritesService::refresh()
         break;
     case 3:
         projectAlbums();
-        if (m_library.state() == UserPlaylistModel::State::Idle)
-            m_library.reload();
+        m_library.reload();
         break;
     case 4:
         m_videosLoaded = false;
         m_videoExhausted = false;
-        m_videoRows = {};
-        m_videos.replaceCards({});
+        m_videoReceived = m_videoTotal = 0;
         cancelAll();
         if (m_active)
             loadTab();
@@ -394,8 +405,35 @@ void FavoritesService::projectAlbums()
     }
     m_albums.replaceCards(cards);
 }
-void FavoritesService::projectFollow()
+void FavoritesService::projectFollow(const QJsonArray &warmRows)
 {
+    if (m_followStore) {
+        QList<int> singers, users;
+        m_singerTotal = 0;
+        const auto query = m_singerQuery.trimmed();
+        for (int row = 0; row < m_followRows.size(); ++row) {
+            const auto value = m_followRows[row].toObject();
+            const bool singer =
+                value.value("artist_id").toInteger() > 0 &&
+                value.value("identity_facts").toObject().value("identity_type").toInteger() == 1;
+            if (singer) {
+                ++m_singerTotal;
+                if (query.isEmpty() ||
+                    value.value("nickname").toString().contains(query, Qt::CaseInsensitive))
+                    singers.append(row);
+            } else
+                users.append(row);
+        }
+        const QPointer<FavoritesService> owner(this);
+        const auto session = m_api.sessionRevision();
+        const auto source = m_followSource;
+        m_singers.borrowSource(*m_followStore, source, singers, m_followRows, warmRows);
+        if (!owner || session != m_api.sessionRevision() || source != m_followSource ||
+            query != m_singerQuery.trimmed())
+            return;
+        m_users.borrowSource(*m_followStore, m_followSource, users, m_followRows, warmRows);
+        return;
+    }
     const auto singers = splitFollow(m_followRows, true);
     m_singerTotal = singers.size();
     const auto query = m_singerQuery.trimmed();
@@ -442,10 +480,23 @@ QString FavoritesService::coverUrl() const
                ? QString()
                : m_library.data(m_library.index(row), UserPlaylistModel::CoverUrlRole).toString();
 }
-void FavoritesService::invalidateVideos()
+void FavoritesService::invalidateVideos(const QString &id, bool collected)
 {
     if (m_closed)
         return;
+    if (!id.isEmpty()) {
+        if (collected)
+            m_videoRefresh.restore({id});
+        else {
+            m_videoRefresh.remove({id});
+            for (qsizetype i = m_videoRows.size(); i-- > 0;) {
+                if (m_videoRows.at(i).toObject().value("id").toVariant().toString() == id)
+                    m_videoRows.removeAt(i);
+            }
+            m_videos.replaceCards(m_videoRows);
+        }
+    }
+    m_videoRefresh.cancel();
     const auto ids = m_pending.keys();
     for (auto id : ids)
         if (m_pending[id].kind == PendingKind::Video) {
@@ -454,8 +505,6 @@ void FavoritesService::invalidateVideos()
         }
     m_videosLoaded = m_videoExhausted = false;
     m_videoReceived = m_videoTotal = 0;
-    m_videoRows = {};
-    m_videos.replaceCards({});
     if (m_active && m_tab == 4)
         loadTab();
     emit changed();
@@ -585,6 +634,7 @@ void FavoritesService::publishCover()
 void FavoritesService::cancelAll()
 {
     cancelMetadata();
+    m_followRefresh.cancel();
     for (const auto id : m_pending.keys()) {
         m_pending.remove(id);
         m_api.cancel(id);
@@ -595,9 +645,12 @@ void FavoritesService::reset()
     m_songs.finishCacheRecovery();
     if (m_pending.isEmpty() && !m_likedLoaded && !m_followLoaded && !m_videosLoaded &&
         m_songRows.isEmpty() && !m_songs.totalCount() && m_metadataRequests.isEmpty() &&
-        m_singerQuery.isEmpty())
+        m_singerQuery.isEmpty() && m_videoRows.isEmpty() && m_followRows.isEmpty())
         return;
     cancelAll();
+    m_videoRefresh.reset();
+    m_followRefresh.reset();
+    m_followSource.reset();
     m_likedId = 0;
     m_songTotal = m_songReceived = 0;
     m_songRows = {};
@@ -628,8 +681,33 @@ void FavoritesService::accept(quint64 id, const QByteArray &bytes)
     const auto object = QJsonDocument::fromJson(bytes).object();
     switch (pending.kind) {
     case PendingKind::Follow: {
-        m_followRows = object.value("users").toArray();
-        projectFollow();
+        const QPointer<FavoritesService> owner(this);
+        const auto token = m_followToken;
+        m_followRefresh.publish(
+            m_followToken, object.value("users").toArray(), true, {},
+            [](const auto &row) { return row.toObject().value("user_id").toVariant().toString(); },
+            [this](auto rows) {
+                if (m_followStore) {
+                    m_followSource = m_followStore->create(rows);
+                    m_followRows = {};
+                    for (const auto &value : rows) {
+                        const auto user = value.toObject();
+                        QJsonObject identity;
+                        for (const auto *key : {"key", "user_id", "artist_id", "following",
+                                                "mutual", "nickname", "identity_facts"})
+                            if (user.contains(key))
+                                identity.insert(key, user.value(key));
+                        m_followRows.append(identity);
+                    }
+                    projectFollow(rows);
+                } else {
+                    m_followRows = rows;
+                    projectFollow();
+                }
+            });
+        if (!owner || pending.session != m_api.sessionRevision() ||
+            !m_followRefresh.isCurrent(token))
+            return;
         m_followLoaded = true;
         m_error.clear();
         break;
@@ -637,6 +715,8 @@ void FavoritesService::accept(quint64 id, const QByteArray &bytes)
     case PendingKind::Video: {
         const auto page = object.value("page").toObject();
         const auto items = page.value("items").toArray();
+        if (!m_videosLoaded)
+            m_videoRows = {};
         for (const auto &value : items) {
             const auto item = value.toObject();
             // Video hash and related album-audio ID identify distinct resources.
@@ -673,7 +753,19 @@ void FavoritesService::accept(quint64 id, const QByteArray &bytes)
             m_videoTotal = qMax(m_videoTotal, total);
         }
         m_videoExhausted = items.isEmpty() || (m_videoTotal > 0 && m_videoReceived >= m_videoTotal);
-        m_videos.replaceCards(m_videoRows);
+        if (!m_videoRefresh.active())
+            m_videoToken =
+                m_videoRefresh
+                    .begin(m_api.sessionRevision(), "favorites:videos", m_videos.totalCount() > 0)
+                    .token;
+        m_videoRefresh.publish(
+            m_videoToken, m_videoRows, true, {},
+            [](const auto &row) { return row.toObject().value("id").toVariant().toString(); },
+            [this](auto rows) {
+                m_videoRows = rows;
+                m_videos.replaceCards(rows);
+            },
+            m_videoExhausted);
         m_videosLoaded = true;
         m_error.clear();
         break;
@@ -704,6 +796,7 @@ void FavoritesService::shutdown()
         return;
     m_closed = true;
     cancelAll();
+    m_videoRefresh.cancel();
     emit changed();
 }
 } // namespace EchoMusic

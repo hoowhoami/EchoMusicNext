@@ -1,4 +1,5 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "ApiClient.h"
 #include "SongSourceCache.h"
 #include <QHash>
@@ -115,6 +116,8 @@ private:
     PlaylistMutationService *m_mutations = nullptr;
     std::unique_ptr<SongSourceCache> m_cache;
     QHash<qint64, SongDatasetStore::CachedRow> m_records;
+    SnapshotRefresh m_publication;
+    SnapshotRefresh::Token m_publishToken = 0;
     QJsonArray m_base, m_rows, m_readRows;
     QHash<QString, qsizetype> m_index, m_committedIndex;
     QHash<QString, QSet<quint64>> m_aliases;

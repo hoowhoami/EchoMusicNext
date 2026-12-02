@@ -968,7 +968,8 @@ add_test(
         sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
         accountProfileAndGradeRejectOldAccountResult
         profileGrowthSeparatesMembershipAndListeningAcrossAccounts
-        fixedProfileSocialAndSidebarActionsKeepIntrinsicWidths productionProfileNameTagsStayAligned
+        fixedProfileSocialAndSidebarActionsKeepIntrinsicWidths
+        socialMetadataCentersAcrossTabsAndDetails productionProfileNameTagsStayAligned
         productionProfileFieldsAndMembershipDates profileMembershipDatesUseAllAvailableWidth
         productionAccountSurfacesAndAnchors profileEditorKeepsEqualColumnsAndDateActionsClear
         profileEditorValidationFeedbackStaysVisibleWithoutScrolling
@@ -1140,6 +1141,7 @@ target_sources(
             plugins/PluginRuntimeDistribution.cpp
             plugins/PluginRuntimeArchiveDownload.cpp
             plugins/PluginRuntimeUpdateTasks.cpp
+            plugins/PluginRuntimeInstalledCatalog.cpp
             plugins/PluginRuntimeRuntime.cpp
             plugins/PluginRuntimePlatforms.cpp
             plugins/PluginRuntimeCardUx.cpp
@@ -1316,8 +1318,12 @@ set_tests_properties(
 )
 add_test(
     NAME plugin-update-tasks
-    COMMAND echo-plugin-runtime-test marketplaceUpdateTasksFilterDismissAndReplace
-            marketplaceUpdateTasksRunBatchAndRetry marketplaceStartupCheckDefersRecoversAndStops
+    COMMAND
+        echo-plugin-runtime-test installedCatalogHeatAndOrder marketplaceHeatScaleAndOrder
+        marketplaceCatalogGroupsIdsAndSelectsPublisher
+        marketplacePublisherUpdatesRetainIdentityAndData
+        marketplaceUpdateTasksFilterDismissAndReplace marketplaceUpdateTasksRunBatchAndRetry
+        marketplaceStartupCheckDefersRecoversAndStops
 )
 set_tests_properties(
     plugin-update-tasks PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60
@@ -1733,8 +1739,13 @@ qt_add_executable(echo-quick-controls-test QuickControlsTest.cpp)
 # Only Controls/Theme are under test; scanning all sibling QML harnesses would
 # import the application, Rust playback and browser verification into this small runner.
 qt_add_qml_module(
-    echo-quick-controls-test URI EchoMusic.QuickControlsTests NO_IMPORT_SCAN QML_FILES
+    echo-quick-controls-test
+    URI
+    EchoMusic.QuickControlsTests
+    NO_IMPORT_SCAN
+    QML_FILES
     quick/tst_ControlKeyboard.qml
+    quick/tst_ArtistLinks.qml
 )
 target_compile_definitions(
     echo-quick-controls-test PRIVATE QUICK_TEST_SOURCE_DIR="${CMAKE_CURRENT_SOURCE_DIR}/quick"
@@ -2178,6 +2189,9 @@ set_tests_properties(lyric-parser PROPERTIES TIMEOUT 45)
 target_link_libraries(echo-plugin-runtime-test PRIVATE Qt6::WebSockets)
 
 qt_add_executable(echo-unified-song-metadata-test UnifiedSongMetadataTest.cpp)
+qt_add_executable(echo-snapshot-refresh-test SnapshotRefreshTest.cpp)
+target_link_libraries(echo-snapshot-refresh-test PRIVATE echo_cache Qt6::Test)
+add_test(NAME snapshot-refresh COMMAND echo-snapshot-refresh-test)
 qt_add_executable(echo-song-catalog-storage-test SongCatalogStorageTest.cpp)
 target_link_libraries(echo-song-catalog-storage-test PRIVATE echo_music Qt6::Test)
 add_test(NAME song-catalog-storage COMMAND echo-song-catalog-storage-test)

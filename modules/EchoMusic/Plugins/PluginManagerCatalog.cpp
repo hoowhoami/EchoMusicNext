@@ -1,5 +1,7 @@
 #include "LogRedaction.h"
 #include "PluginSourceEntry.h"
+#include <QMap>
+#include <algorithm>
 #include "PluginPaths.h"
 #include "SettingsKeys.h"
 #include "PluginManager.h"
@@ -446,9 +448,32 @@ void PluginManager::fetchSource(QVariantMap source, quint64 generation,
         },
         {}, 30000, validateIndex, fresh);
 }
-void PluginManager::refreshCatalog(bool force)
+void PluginManager::refreshCatalog(bool force, bool reorder)
 {
+    if (reorder && !m_closing) {
+        m_catalogOrder.clear();
+        rebuild();
+    }
     refreshCatalogImpl(force, false);
+}
+void PluginManager::refreshInstalled(bool force)
+{
+    if (m_closing || m_catalogLoading || m_busy || m_runtime.loading() || !m_runtime.rowCount())
+        return;
+    bool hasMarketInstallation = false;
+    for (int row = 0; row < m_runtime.rowCount(); ++row) {
+        const auto record = m_runtime.data(m_runtime.index(row), PluginRuntime::RecordRole).toMap();
+        if (record.value("origin").toMap().value("kind") == "marketplace") {
+            hasMarketInstallation = true;
+            break;
+        }
+    }
+    if (!hasMarketInstallation)
+        return;
+    if (!force && m_loaded)
+        refreshStatistics(false, false);
+    else
+        refreshCatalogImpl(force, true);
 }
 void PluginManager::refreshCatalogImpl(bool force, bool installedOnly)
 {
@@ -503,7 +528,10 @@ void PluginManager::refreshCatalogImpl(bool force, bool installedOnly)
                     m_fetchedAt = QDateTime::currentDateTime().toString(Qt::ISODate);
                     save();
                     if (!installedOnly)
-                        refreshStatistics(force);
+                        m_catalogOrder.clear();
+                    // A full catalog may introduce identities not covered by
+                    // an earlier installed-only pass; fetch its complete stats.
+                    refreshStatistics(force || !installedOnly, !installedOnly);
                 }
                 rebuild();
             },
@@ -567,28 +595,111 @@ QVariantMap PluginManager::sourceErrorDetail() const
     }
     return {};
 }
+QVariantList PluginManager::catalogOffers() const
+{
+    QHash<QString, int> sourceOrder;
+    for (qsizetype i = 0; i < m_sources.size(); ++i) {
+        const auto source = m_sources[i].toMap();
+        if (source.value("enabled").toBool())
+            sourceOrder.insert(
+                source.value("id").toString(),
+                source.value("url").toString().compare(official, Qt::CaseInsensitive) == 0
+                    ? -1
+                    : int(i));
+    }
+    QMap<int, QVariantList> bySource;
+    for (const auto &value : m_entries) {
+        const auto offer = value.toMap();
+        const auto sourceId = offer.value("sourceId").toString();
+        if (sourceOrder.contains(sourceId))
+            bySource[sourceOrder.value(sourceId)].append(value);
+    }
+    QHash<QString, QVariantList> groups;
+    QStringList order;
+    // Keep each source's declared plugin order. Source priority, rather than
+    // HTTP completion order, determines where an ID first appears.
+    for (const auto &offers : bySource)
+        for (const auto &value : offers) {
+            const auto id = value.toMap().value("id").toString();
+            if (!groups.contains(id))
+                order.append(id);
+            groups[id].append(value);
+        }
+    QVariantList result;
+    for (const auto &id : order) {
+        auto offers = groups.value(id);
+        // Source priority chooses a publisher, never a version from another author.
+        // Sorting also removes network completion order from cards and install actions.
+        std::sort(offers.begin(), offers.end(),
+                  [&sourceOrder](const QVariant &a, const QVariant &b) {
+                      const auto left = a.toMap(), right = b.toMap();
+                      const auto l = sourceOrder.value(left.value("sourceId").toString());
+                      const auto r = sourceOrder.value(right.value("sourceId").toString());
+                      return l != r ? l < r
+                                    : left.value("key").toString() < right.value("key").toString();
+                  });
+        const auto first = offers.first().toMap();
+        const auto installed =
+            m_runtime.record(m_runtime.installationForId(first.value("id").toString()));
+        const auto origin = installed.value("origin").toMap();
+        const auto installedRepository = origin.value("repository").toString().toLower();
+        const auto publisher =
+            origin.value("kind") == "marketplace" && !installedRepository.isEmpty()
+                ? installedRepository
+                : first.value("repository").toString().toLower();
+        QVariantMap selected;
+        QStringList ids, names;
+        QSet<QString> repositories;
+        for (const auto &value : offers) {
+            const auto offer = value.toMap();
+            const auto sourceId = offer.value("sourceId").toString();
+            if (!ids.contains(sourceId)) {
+                ids.append(sourceId);
+                names.append(offer.value("sourceName").toString());
+            }
+            const auto repository = offer.value("repository").toString().toLower();
+            repositories.insert(repository);
+            if (repository != publisher)
+                continue;
+            const bool compatible = offer.value("compatible").toBool();
+            const bool selectedCompatible = selected.value("compatible").toBool();
+            if (selected.isEmpty() || (compatible && !selectedCompatible) ||
+                (compatible == selectedCompatible &&
+                 QVersionNumber::fromString(offer.value("version").toString()) >
+                     QVersionNumber::fromString(selected.value("version").toString())))
+                selected = offer;
+        }
+        if (selected.isEmpty())
+            selected = first;
+        selected["catalogSourceIds"] = ids;
+        selected["catalogSourceNames"] = names;
+        const bool conflict =
+            repositories.size() > 1 ||
+            (origin.value("kind") == "marketplace" && !installedRepository.isEmpty() &&
+             !repositories.contains(installedRepository));
+        selected["sourceConflict"] = conflict;
+        selected["sourceConflictMessage"] = conflict
+                                                ? tr("此 ID 的作者仓库存在差异。当前发布来自 "
+                                                     "%1；已安装插件仅接受原作者仓库的更新。")
+                                                      .arg(selected.value("repository").toString())
+                                                : QString();
+        result.append(selected);
+    }
+    return result;
+}
 int PluginManager::catalogCount() const
 {
-    int count = 0;
-    const auto enabled = sourceIds();
-    for (const auto &entry : m_entries)
-        if (enabled.contains(entry.toMap().value("sourceId").toString()))
-            ++count;
-    return count;
+    return int(catalogOffers().size());
 }
 int PluginManager::updateCount() const
 {
     int count = 0;
-    QSet<QString> ids;
-    for (const auto &value : m_entries) {
+    for (const auto &value : catalogOffers()) {
         const auto e = value.toMap();
         const auto current =
             m_runtime.record(m_runtime.installationForId(e.value("id").toString()));
-        if (availableUpdate(current, e) && !ids.contains(e.value("id").toString()) &&
-            sourceIds().contains(e.value("sourceId").toString())) {
+        if (availableUpdate(current, e))
             ++count;
-            ids.insert(e.value("id").toString());
-        }
     }
     return count;
 }
@@ -597,14 +708,56 @@ void PluginManager::rebuild()
     cacheManifests();
     QVariantList rows;
     const auto enabled = sourceIds();
-    for (const auto &value : m_entries) {
+    auto offers = catalogOffers();
+    QHash<QString, QVariantMap> installedStats;
+    for (const auto &value : offers) {
+        const auto offer = value.toMap();
+        const auto installation = m_runtime.installationForId(offer.value("id").toString());
+        const auto current = m_runtime.record(installation);
+        if (sameMarketplacePublisher(current, offer)) {
+            const auto stats = m_stats.value(offer.value("key").toString()).toMap();
+            if (!stats.isEmpty())
+                installedStats.insert(installation, stats);
+        }
+    }
+    m_installed.setStatistics(installedStats);
+    if (m_catalogOrder.isEmpty()) {
+        // Snapshot the ranking when entering/refreshing the market. Installation
+        // statistics update the same cards without moving the reader's viewport.
+        std::stable_sort(
+            offers.begin(), offers.end(), [this](const QVariant &a, const QVariant &b) {
+                const auto left = m_stats.value(a.toMap().value("key").toString()).toMap();
+                const auto right = m_stats.value(b.toMap().value("key").toString()).toMap();
+                const bool leftKnown = PluginMarketplaceStats::heatStars(left) >= 0;
+                const bool rightKnown = PluginMarketplaceStats::heatStars(right) >= 0;
+                return leftKnown != rightKnown
+                           ? leftKnown
+                           : left.value("score").toDouble() > right.value("score").toDouble();
+            });
+    } else {
+        QHash<QString, int> rank;
+        for (qsizetype i = 0; i < m_catalogOrder.size(); ++i)
+            rank.insert(m_catalogOrder[i], int(i));
+        const auto last = int(m_catalogOrder.size());
+        std::stable_sort(offers.begin(), offers.end(),
+                         [&rank, last](const QVariant &a, const QVariant &b) {
+                             return rank.value(a.toMap().value("id").toString(), last) <
+                                    rank.value(b.toMap().value("id").toString(), last);
+                         });
+    }
+    m_catalogOrder.clear();
+    for (const auto &value : offers)
+        m_catalogOrder.append(value.toMap().value("id").toString());
+    for (const auto &value : offers) {
         auto e = value.toMap();
         if (!enabled.contains(e.value("sourceId").toString()) ||
-            (!m_sourceFilter.isEmpty() && e.value("sourceId") != m_sourceFilter))
+            (!m_sourceFilter.isEmpty() &&
+             !e.value("catalogSourceIds").toStringList().contains(m_sourceFilter)))
             continue;
         const auto text = e.value("name").toString() + ' ' + e.value("id").toString() + ' ' +
-                          e.value("author").toString() + ' ' + e.value("sourceName").toString() +
-                          ' ' + e.value("description").toString() + ' ' +
+                          e.value("author").toString() + ' ' +
+                          e.value("catalogSourceNames").toStringList().join(' ') + ' ' +
+                          e.value("description").toString() + ' ' +
                           e.value("tags").toStringList().join(' ');
         if (!text.contains(m_search.trimmed(), Qt::CaseInsensitive))
             continue;
@@ -624,9 +777,10 @@ void PluginManager::rebuild()
                                                       : QString();
         e["busy"] = m_busy && e.value("key") == m_installingKey;
         e["stats"] = m_stats.value(e.value("key").toString());
+        e["heatStars"] = PluginMarketplaceStats::heatStars(e.value("stats").toMap());
         rows.append(e);
     }
-    m_catalog.replace(rows);
+    m_catalog.replace(rows, QStringLiteral("id"));
     m_sourceModel.replace(m_sources, QStringLiteral("id"));
     emit changed();
 }
@@ -737,6 +891,7 @@ bool PluginManager::addSource(const QString &url, const QString &name)
         } else {
             m_sources.append(source);
             m_entries.append(plugins);
+            m_catalogOrder.clear();
             save();
             emit notice(tr("插件源已添加"), false);
             emit sourceAdded(true);

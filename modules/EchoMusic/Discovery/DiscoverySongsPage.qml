@@ -94,7 +94,7 @@ RoutePage {
                 scrollTop: catalog.scrollTop
                 playable: page.collection.count > 0
                 resourceActive: catalog.resourceActive
-                loading: page.ranksLoading || !page.ranking && page.loading
+                loading: page.ranksLoading || !page.ranking && page.loading && page.collection.totalCount === 0
                 leadingActions: page.ranking ? chooseRank : null
                 coverComponent: Component {
                     DiscoveryThemedCover {
@@ -115,7 +115,7 @@ RoutePage {
     Loader {
         id: initialSkeleton
         anchors.fill: parent
-        active: page.ranking ? page.ranksLoading : page.loading
+        active: page.ranking ? page.ranksLoading : page.loading && page.collection.totalCount === 0
         sourceComponent: SongDetailSkeleton {
             typeLabel: page.ranking ? "RANK" : "RECOMMEND"
             resourceActive: page.pageActive

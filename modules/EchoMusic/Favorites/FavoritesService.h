@@ -1,5 +1,6 @@
 #pragma once
 #include "ApiClient.h"
+#include "SnapshotRefresh.h"
 #include "RouteController.h"
 #include "SocialUserModel.h"
 #include "SongCatalogActions.h"
@@ -122,7 +123,7 @@ public:
     Q_INVOKABLE void loadMore();
     /// Nickname search filters only the singers model; the users tab has no search box.
     Q_INVOKABLE void setSingerQuery(const QString &query);
-    void invalidateVideos();
+    void invalidateVideos(const QString &id = {}, bool collected = false);
     void invalidateFollow();
     void shutdown();
 
@@ -162,7 +163,7 @@ private:
     quint64 m_removeSession = 0;
     void requestVideos();
     void projectAlbums();
-    void projectFollow();
+    void projectFollow(const QJsonArray &warmRows = {});
     bool hasPending(PendingKind kind) const;
     void cancelAll();
     void accept(quint64 id, const QByteArray &bytes);
@@ -176,6 +177,8 @@ private:
     RouteController &m_router;
     SongCatalogModel m_songs, m_albums, m_videos;
     SongCatalogActions m_actions;
+    std::unique_ptr<JsonRecordStore> m_followStore;
+    JsonRecordStore::Snapshot m_followSource;
     SocialUserModel m_singers, m_users;
     QHash<quint64, Pending> m_pending;
     QHash<quint64, MetadataPending> m_metadataRequests;
@@ -183,6 +186,8 @@ private:
     quint64 m_songGeneration = 0;
     std::optional<quint64> m_songRevision;
     bool m_songCoverConsistent = true;
+    SnapshotRefresh m_videoRefresh, m_followRefresh;
+    SnapshotRefresh::Token m_videoToken = 0, m_followToken = 0;
     QJsonArray m_videoRows;
     QJsonArray m_followRows;
     QPointer<QObject> m_coverRead;

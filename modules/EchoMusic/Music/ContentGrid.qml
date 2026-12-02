@@ -14,6 +14,8 @@ GridView {
     // The catalog model retains ownership of the real rows.
     property var sourceModel: null
     property bool loading: false
+    readonly property int sourceCount: sourceModel ? (sourceModel.totalCount ?? sourceModel.count ?? sourceModel.length ?? 0) : 0
+    readonly property bool initialLoading: loading && (sourceCount === 0 || (sourceModel && sourceModel.cacheRecovering === true))
     property bool presentationReady: false
     readonly property int columns: Math.max(1, Math.floor(width / ((video ? 220 : 180) + 20)))
     readonly property real cardWidth: Math.max(1, width / columns - 20)
@@ -51,14 +53,14 @@ GridView {
         const reuse = grid.reuseItems;
         grid.reuseItems = false;
         grid.model = null;
-        grid.delegate = grid.loading ? skeletonDelegate : cardDelegate;
-        grid.model = grid.loading ? grid.columns * 2 : grid.sourceModel;
+        grid.delegate = grid.initialLoading ? skeletonDelegate : cardDelegate;
+        grid.model = grid.initialLoading ? grid.columns * 2 : grid.sourceModel;
         grid.reuseItems = reuse;
     }
-    onLoadingChanged: syncPresentation()
-    onSourceModelChanged: if (!grid.loading)
+    onInitialLoadingChanged: syncPresentation()
+    onSourceModelChanged: if (!grid.initialLoading)
         syncPresentation()
-    onColumnsChanged: if (grid.loading)
+    onColumnsChanged: if (grid.initialLoading)
         syncPresentation()
     Component.onCompleted: {
         presentationReady = true;
@@ -108,7 +110,7 @@ GridView {
         width: 18
         height: 18
         z: 2
-        visible: grid.pageActive && grid.visible && grid.loadingMore && !grid.loading
+        visible: grid.pageActive && grid.visible && (grid.loading || grid.loadingMore) && !grid.initialLoading
         resourceActive: visible
     }
 }

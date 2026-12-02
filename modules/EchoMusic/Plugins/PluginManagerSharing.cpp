@@ -140,6 +140,19 @@ void PluginManager::resolveShared()
             state = "failed";
             error = tr("插件源中未找到分享的插件");
         } else {
+            // The link identifies a publisher through its source record. Once
+            // resolved, use the same publication as cards and update tasks.
+            for (const auto &value : catalogOffers()) {
+                const auto offer = value.toMap();
+                if (offer.value("id") == record.value("id") &&
+                    offer.value("repository")
+                            .toString()
+                            .compare(record.value("repository").toString(), Qt::CaseInsensitive) ==
+                        0) {
+                    record = offer;
+                    break;
+                }
+            }
             record["sharedVersion"] = m_shareTarget.value("version");
             // EchoMusic warns about either direction of version drift; the
             // catalog's manifest and artifact remain the installation authority.
@@ -215,7 +228,7 @@ QString PluginManager::updateAllLabel() const
     return m_batch ? tr("更新中 %1/%2").arg(m_batchDone).arg(m_batchTotal)
                    : tr("更新全部 %1 个插件").arg(updateCount());
 }
-void PluginManager::refreshStatistics(bool force)
+void PluginManager::refreshStatistics(bool force, bool reorder)
 {
     const auto now = QDateTime::currentMSecsSinceEpoch();
     if (m_closing || m_statsLoading || now < m_statsRetryAt ||
@@ -237,7 +250,7 @@ void PluginManager::refreshStatistics(bool force)
     const auto generation = m_generation;
     get(
         QUrl(statisticsEndpoint + "/v1/plugins/stats"), 1024 * 1024,
-        [this, requested, generation](QByteArray bytes, QString error, QVariantMap) {
+        [this, requested, generation, reorder](QByteArray bytes, QString error, QVariantMap) {
             m_statsLoading = false;
             if (generation != m_generation)
                 return;
@@ -252,6 +265,8 @@ void PluginManager::refreshStatistics(bool force)
                 for (auto it = results.begin(); it != results.end(); ++it)
                     m_stats.insert(it.key(), it.value());
                 m_statsAt = now;
+                if (reorder)
+                    m_catalogOrder.clear();
                 m_statsRetryAt = 0;
                 m_statsFailures = 0;
             }
@@ -278,7 +293,7 @@ void PluginManager::reportInstallation(const QVariantMap &record, bool success)
         QUrl(statisticsEndpoint + "/v1/plugins/events"), 1024 * 1024,
         [this](QByteArray, QString error, QVariantMap) {
             if (error.isEmpty())
-                refreshStatistics(true);
+                refreshStatistics(true, false);
         },
         QJsonDocument(QJsonObject{{"event", event},
                                   {"plugin", plugin},

@@ -40,10 +40,13 @@ bool PluginPaths::validId(const QString &id)
 }
 QString PluginPaths::sourceIdentity(const QVariantMap &origin)
 {
-    return origin.value("kind") == "marketplace"
-               ? "marketplace/" + origin.value("id").toString() + '/' +
-                     origin.value("repository").toString().toLower()
-               : QStringLiteral("local");
+    if (origin.value("kind") != "marketplace")
+        return QStringLiteral("local");
+    const auto repository = origin.value("repository").toString().toLower();
+    // Curation sources can change without changing the publisher or private data.
+    // An incomplete origin must never grant a different source access to data.
+    return repository.isEmpty() ? "marketplace/unknown/" + origin.value("id").toString()
+                                : "marketplace/" + repository;
 }
 QString PluginPaths::code(const QString &id) const
 {

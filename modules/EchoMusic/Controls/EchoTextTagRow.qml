@@ -9,6 +9,8 @@ Item {
     id: row
     default property alias tags: tagRow.data
     property string text: ""
+    property var highlightRanges: []
+    property color highlightColor: Theme.accentText
     property font font: Theme.font(14, Theme.regularWeight)
     property color color: Theme.text
     property real spacing: 8
@@ -34,7 +36,9 @@ Item {
     readonly property alias textBox: textSlot
     baselineOffset: flow.y + textSlot.y + label.y + label.baselineOffset
     readonly property real firstLineInkCenter: flow.y + textSlot.y + label.y + label.baselineOffset + ink.firstLineInkCenterFromBaseline
-    implicitWidth: ink.naturalWidth + (tagRow.implicitWidth > 0 ? textTagSpacing + tagRow.implicitWidth : 0)
+    // Layouts allocate integer widths. Preserve enough room for the complete
+    // fractional native text/tag advance before applying elision.
+    implicitWidth: Math.ceil(ink.naturalWidth + (tagRow.implicitWidth > 0 ? textTagSpacing + tagRow.implicitWidth : 0))
     implicitHeight: flow.implicitHeight
     data: [
         EchoTextInkMetrics {
@@ -72,10 +76,10 @@ Item {
                     // baselineOffset is local to this Text. Center the shaped
                     // multiline ink without changing inter-line spacing.
                     y: row.alignFontBody ? textSlot.height / 2 - baselineOffset - ink.fontCapCenterFromBaseline : !row.alignFontBaseline && ink.hasInk ? textSlot.height / 2 - baselineOffset - ink.inkCenterFromBaseline : (textSlot.height - height) / 2
-                    text: ink.displayText
+                    text: row.highlightRanges.length > 0 ? EchoTextPresentation.highlighted(ink.displayText, row.text, row.highlightRanges, row.highlightColor) : (ink.displayText)
                     Accessible.role: Accessible.StaticText
                     Accessible.name: row.text
-                    textFormat: Text.PlainText
+                    textFormat: row.highlightRanges.length > 0 ? Text.StyledText : Text.PlainText
                     font: row.font
                     color: row.color
                     lineHeightMode: Text.FixedHeight

@@ -1,4 +1,5 @@
 #pragma once
+#include <QCache>
 #include <QColor>
 #include <QObject>
 #include <QQuickImageProvider>
@@ -39,5 +40,11 @@ public:
     static QString iconResourcePath(const QString &glyph);
     Q_INVOKABLE QUrl urlFor(const QString &glyph, const QColor &color) const;
     Q_INVOKABLE QPointF visualCenter(const QString &glyph, const QSizeF &size) const;
+    /// Alpha-weighted silhouette center for asymmetric glyphs. Unlike the ink
+    /// bounds, this accounts for the visual weight within the outline.
+    Q_INVOKABLE QPointF opticalCenter(const QString &glyph, const QSizeF &size) const;
+
+private:
+    mutable QCache<QString, QPointF> m_opticalCenters{64};
 };
 } // namespace EchoMusic

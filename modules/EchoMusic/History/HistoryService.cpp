@@ -370,8 +370,10 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
                     (query.value("period").toString() == "all" ? m_allRank : m_weekRank).refresh();
                 else {
                     refresh();
-                    if (query.value("tab").toString() != "stats")
+                    if (query.value("tab").toString() != "stats") {
                         m_cloudHistory.refresh();
+                        m_cloudHistory.setActive(true);
+                    }
                 }
             }
         }
@@ -530,7 +532,15 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
                 if (promoted)
                     emit recordPromoted();
             },
-            std::move(loader), std::move(views));
+            std::move(loader), std::move(views),
+            [this, epoch, statistics](const auto &rows) {
+                if (!m_closed && epoch == m_sourceEpoch && m_entries.isEmpty()) {
+                    QJsonArray window;
+                    for (qsizetype i = 0; i < rows.size(); ++i)
+                        window.append(statistics[i]);
+                    m_recent.setLocal(rows, window);
+                }
+            });
         emit changed();
         return;
     }

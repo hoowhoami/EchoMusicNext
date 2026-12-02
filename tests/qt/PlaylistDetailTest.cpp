@@ -129,6 +129,10 @@ public:
     {
         return c.m_hintAttempted.size();
     }
+    static bool storing(const PlaylistDetailContext &c)
+    {
+        return c.m_storingPage;
+    }
     static bool enriching(const PlaylistDetailContext &c)
     {
         return c.m_enriching;
@@ -136,6 +140,8 @@ public:
     static void finishPlayback(PlaylistDetailContext &c, const QJsonArray &songs)
     {
         c.cancel();
+        c.m_publishToken =
+            c.m_publication.begin(c.m_api.sessionRevision(), c.m_resourceId, false).token;
         c.m_network = false;
         c.m_songs.setMetadataActive(false);
         c.m_detail = {{"global_id", c.m_resourceId}, {"title", "Inline playlist"}};
@@ -148,6 +154,8 @@ public:
     static void preparePages(PlaylistDetailContext &c, bool owned)
     {
         c.cancel();
+        c.m_publishToken =
+            c.m_publication.begin(c.m_api.sessionRevision(), c.m_resourceId, false).token;
         c.m_network = false;
         c.m_songs.setMetadataActive(false);
         c.m_detail = {{"global_id", c.m_resourceId}, {"title", "Inline playlist"}};
@@ -218,6 +226,7 @@ public:
     static void cloud(PlaylistDetailContext &c)
     {
         c.m_cloud = ApiClient::CloudPlaylistId{7};
+        c.m_snapshotCloudId = 7;
         c.m_pageSize = 2;
     }
     static void resumeCachedPresentation(PlaylistDetailContext &c, const QJsonArray &values)
@@ -1005,6 +1014,156 @@ Window {
         service.shutdown();
         router.shutdown();
     }
+    void acknowledgedRemovalSurvivesRefreshFailureAndLatePages()
+    {
+        QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "offline-domain-fixture"));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        playback.attachMetadata(metadata);
+        UserPlaylistModel library(api);
+        UserPlaylistModelTestAccess::seed(library, api);
+        PlaylistMutationService mutations(api);
+        RouteController router;
+        router.registerPage({"playlist-detail", "/playlist/:id", QUrl("qrc:/unused.qml")});
+        QVERIFY(router.navigate("playlist-detail", {}, "cover-playlist"));
+        PlaylistDetailContext context(api, playback, library, mutations, metadata,
+                                      *router.current(), false);
+        PlaylistDetailContextTestAccess::preparePages(context, true);
+        const auto entry = [](int id) {
+            auto value = playlistSong(id);
+            value["file_id"] = id * 111;
+            value["sort_index"] = id;
+            return value;
+        };
+        const auto snapshot = [](int revision, int total, QJsonArray items) {
+            return QJsonObject{{"cloud_list_id", 7},
+                               {"revision", revision},
+                               {"page", QJsonObject{{"items", items}, {"total", total}}}};
+        };
+        PlaylistDetailContextTestAccess::pending(context, 19001, 1);
+        PlaylistDetailContextTestAccess::accept(context, 19001,
+                                                snapshot(10, 2, {entry(1), entry(2)}));
+        QTRY_VERIFY(context.complete());
+        QTRY_COMPARE(context.songs()->count(), 2);
+        context.songs()->toggleSelected("2");
+        const QPersistentModelIndex retained(context.songs()->index(1));
+        QSignalSpy resets(context.songs(), &QAbstractItemModel::modelReset);
+        const auto title = context.detail()["title"];
+        context.reload();
+        QCOMPARE(context.songs()->totalCount(), 2);
+        QCOMPARE(context.detail()["title"], title);
+        PlaylistDetailContextTestAccess::pending(context, 19002, 1);
+        auto pendingMembership = entry(1);
+        pendingMembership["file_id"] = 999;
+        PlaylistDetailContextTestAccess::accept(context, 19002,
+                                                snapshot(11, 4, {pendingMembership, entry(3)}));
+        QTRY_VERIFY(!PlaylistDetailContextTestAccess::storing(context));
+        QCOMPARE(context.songs()->totalCount(), 2);
+        PlaylistDetailContextTestAccess::pending(context, 19003, 2);
+        // The staged new file belongs to the same audio as an accepted old
+        // file. Removing it must not remove the accepted membership.
+        mutations.trackFilesRemoved(7, {999}, api.sessionRevision());
+        QCOMPARE(context.songs()->totalCount(), 2);
+        mutations.trackFilesRemoved(7, {111}, api.sessionRevision());
+        mutations.tracksReconciled(7, 12, 1, api.sessionRevision());
+        QTRY_COMPARE(context.songs()->totalCount(), 1);
+        QVERIFY(retained.isValid());
+        QCOMPARE(retained.row(), 0);
+        QVERIFY(retained.data(SongCatalogModel::Selected).toBool());
+        const auto remaining = readCatalogTracks(context.songs());
+        QCOMPARE(remaining.size(), 1);
+        QCOMPARE(remaining.first().id, QString("2"));
+        QCOMPARE(remaining.first().catalogMetadata.value("resources"),
+                 playlistSong(2).value("metadata").toObject().value("resources"));
+        PlaylistDetailContextTestAccess::accept(context, 19003, snapshot(11, 2, {entry(1)}));
+        QCOMPARE(context.songs()->totalCount(), 1);
+        PlaylistDetailContextTestAccess::pending(context, 19004, 1);
+        PlaylistDetailContextTestAccess::fail(context, 19004);
+        QCOMPARE(context.songs()->totalCount(), 1);
+        mutations.trackPageReconciled(snapshot(12, 2, {entry(1), entry(2)}), api.sessionRevision());
+        QTRY_VERIFY(context.complete());
+        QTRY_COMPARE(context.songs()->totalCount(), 1);
+        QVERIFY(retained.isValid());
+        QVERIFY(resets.isEmpty());
+        mutations.trackPageReconciled(snapshot(12, 2, {entry(1), entry(2)}), api.sessionRevision());
+        QTRY_VERIFY(context.complete());
+        QCOMPARE(context.songs()->totalCount(), 1);
+        // A new membership for the same audio is not the removed file.
+        auto added = entry(1);
+        added["file_id"] = 999;
+        mutations.trackPageReconciled(snapshot(13, 2, {added, entry(2)}), api.sessionRevision());
+        QTRY_VERIFY(context.complete());
+        QTRY_COMPARE(context.songs()->totalCount(), 2);
+        QVERIFY(api.setAccount(200, "other-token"));
+        QCOMPARE(context.songs()->totalCount(), 0);
+        context.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+    void explicitRefreshReplacesContextWithoutRevivingRemovedFiles()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "offline-domain-fixture"));
+        SongMetadataService metadata(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        UserPlaylistModel library(api);
+        UserPlaylistModelTestAccess::seed(library, api);
+        PlaylistMutationService mutations(api);
+        PlaylistOrderModel order(api, mutations);
+        RouteController router;
+        PlaylistDetailService service(api, playback, library, mutations, order, metadata, router,
+                                      false);
+        service.registerRoutes(router);
+        QVERIFY(router.navigate("playlist-detail", {}, "cover-playlist"));
+        QPointer<PlaylistDetailContext> original = service.contextFor(router.current());
+        using A = PlaylistDetailContextTestAccess;
+        A::preparePages(*original, true);
+        const auto entry = [](int id) {
+            auto row = playlistSong(id);
+            row["file_id"] = id * 111;
+            return row;
+        };
+        const QJsonObject snapshot{
+            {"cloud_list_id", 7},
+            {"revision", 12},
+            {"page", QJsonObject{{"items", QJsonArray{entry(1), entry(2)}}, {"total", 2}}}};
+        A::pending(*original, 19201, 1);
+        A::accept(*original, 19201, snapshot);
+        QCOMPARE(original->songs()->totalCount(), 2);
+        mutations.trackFilesRemoved(7, {111}, api.sessionRevision());
+        mutations.tracksReconciled(7, 12, 1, api.sessionRevision());
+        QCOMPARE(original->songs()->totalCount(), 1);
+        const auto instance = router.current()->instanceId();
+        router.refresh();
+        QVERIFY(router.current()->instanceId() != instance);
+        auto *replacement = service.contextFor(router.current());
+        QVERIFY(replacement != original);
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(!original);
+        A::preparePages(*replacement, true);
+        A::pending(*replacement, 19202, 1);
+        A::accept(*replacement, 19202, snapshot);
+        QCOMPARE(replacement->songs()->totalCount(), 1);
+        QCOMPARE(replacement->songs()->item(0)["resourceId"].toString(), QString("2"));
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+
     void confirmedTrackPagesKeepUnchangedRowsAndDetails()
     {
         QTemporaryDir dir;
@@ -1037,6 +1196,12 @@ Window {
         context->songs()->toggleSelected("2");
         const QPersistentModelIndex retained(context->songs()->index(1));
         QSignalSpy resets(context->songs(), &QAbstractItemModel::modelReset);
+        const auto route = router.current();
+        context->reload();
+        QCOMPARE(router.current(), route);
+        QCOMPARE(service.contextFor(route), context);
+        QCOMPARE(context->songs()->totalCount(), 2);
+        QVERIFY(retained.isValid());
         mutations.libraryInvalidated();
         mutations.trackPageReconciled(snapshot(8, 11, {}), api.sessionRevision());
         QCoreApplication::processEvents();
@@ -1304,7 +1469,7 @@ Window {
  SongCatalogView {
   anchors.fill: parent
   collection: window.songs; actions: window.actions; loading: window.busy
-  resourceActive: !window.busy
+  resourceActive: true
   errorMessage: window.errorText
   headerComponent: Component { SongDetailHeader { heading: "Refresh lifecycle" } }
  }
@@ -1378,6 +1543,14 @@ Window {
                                                                   : "/retained-dark.png")));
             }
         }
+        window->setProperty("busy", true);
+        drainIncubation();
+        QVERIFY(retainedRow);
+        QVERIFY(retainedRow->isVisible());
+        QVERIFY(!playlistVisual(window->contentItem(), "songSkeletonRow"));
+        QCOMPARE(songs.selectedCount(), 1);
+        QCOMPARE(modelChanges.count(), 0);
+        window->setProperty("busy", false);
         for (int i = 0; i < 40; ++i) {
             // Reproduce the success -> playlist reload -> empty -> loading
             // sequence with live required-role delegates, without online writes.
@@ -1505,9 +1678,9 @@ Window {
         PlaylistDetailContextTestAccess::pending(*context, 2003, 3);
         PlaylistDetailContextTestAccess::pending(*context, 2004, 4);
         PlaylistDetailContextTestAccess::accept(*context, 2003, domainPage(3, {5}));
-        QCOMPARE(context->songs()->count(), 0);
+        QCOMPARE(context->songs()->count(), 2);
         PlaylistDetailContextTestAccess::accept(*context, 2002, domainPage(2, {2, 4}));
-        QCOMPARE(context->songs()->count(), 0);
+        QCOMPARE(context->songs()->count(), 2);
         PlaylistDetailContextTestAccess::accept(*context, 2001, domainPage(1, {1, 2}));
         // Short nonempty pages do not establish EOF while total says more.
         PlaylistDetailContextTestAccess::accept(*context, 2004, domainPage(4, {}));
@@ -2867,7 +3040,8 @@ Window {
                 // Production invalidates the library and detail before saved().
                 library.reload();
                 emit mutations.tracksInvalidated(7);
-                QCOMPARE(context->orderListId(), quint64(0));
+                // Refresh retains authoritative catalog membership.
+                QCOMPARE(context->orderListId(), quint64(7));
                 QCOMPARE(dialog->property("tracksListId").toULongLong(), quint64(7));
                 emit order.saved();
                 QCOMPARE(context->songs()->query(), QString());

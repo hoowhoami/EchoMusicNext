@@ -49,3 +49,5 @@ pub mod interception;
 pub mod discovery_cards;
 
 pub mod youth_history;
+
+pub mod search_text;

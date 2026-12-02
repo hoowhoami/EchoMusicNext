@@ -1,4 +1,5 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "ApiClient.h"
 #include "CloudUploadService.h"
 #include "RouteController.h"
@@ -128,6 +129,8 @@ private:
     RouteController &m_router;
     CloudUploadService m_upload;
     SongCatalogModel m_songs;
+    SnapshotRefresh m_publication;
+    SnapshotRefresh::Token m_publishToken = 0;
     SongCatalogActions m_actions;
     QList<QJsonObject> m_items;
     QHash<QString, ApiClient::CloudDeleteTarget> m_targets;

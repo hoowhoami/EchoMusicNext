@@ -1,4 +1,5 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "LibraryCollectionService.h"
 #include "ApiClient.h"
 #include "CommentsController.h"
@@ -108,6 +109,8 @@ private:
     ApiClient &m_api;
     RouteContext &m_route;
     SongCatalogModel m_songs;
+    SnapshotRefresh m_publication;
+    SnapshotRefresh::Token m_publishToken = 0;
     SongCatalogActions m_actions;
     CommentsController m_comments;
     QJsonObject m_detail;

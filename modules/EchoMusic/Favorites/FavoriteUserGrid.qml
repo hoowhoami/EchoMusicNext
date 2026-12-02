@@ -12,6 +12,7 @@ GridView {
     property var collection: null
     property bool singer: false
     property bool loading: false
+    readonly property bool initialLoading: loading && (!collection || collection.count === 0 || collection.cacheRecovering === true)
     property bool presentationReady: false
     property bool pageActive: true
     property EchoPageScrollContainer pageContainer: null
@@ -36,14 +37,14 @@ GridView {
         const reuse = grid.reuseItems;
         grid.reuseItems = false;
         grid.model = null;
-        grid.delegate = grid.loading ? skeletonDelegate : userDelegate;
-        grid.model = grid.loading ? grid.columns * 2 : grid.collection;
+        grid.delegate = grid.initialLoading ? skeletonDelegate : userDelegate;
+        grid.model = grid.initialLoading ? grid.columns * 2 : grid.collection;
         grid.reuseItems = reuse;
     }
-    onLoadingChanged: syncPresentation()
-    onCollectionChanged: if (!grid.loading)
+    onInitialLoadingChanged: syncPresentation()
+    onCollectionChanged: if (!grid.initialLoading)
         syncPresentation()
-    onColumnsChanged: if (grid.loading)
+    onColumnsChanged: if (grid.initialLoading)
         syncPresentation()
     Component.onCompleted: {
         presentationReady = true;

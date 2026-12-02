@@ -49,12 +49,12 @@ EchoActionButton {
             id: editAction
             objectName: "sidebarGroupEdit-" + header.groupKey
             visible: header.editable && header.groupKey.length > 0
-            opacity: header.rowHovered || header.visualFocus || editAction.visualFocus ? 1 : 0
+            opacity: header.groupKey === "shortcuts" || header.rowHovered || header.visualFocus || editAction.visualFocus ? 1 : 0
             implicitWidth: 24
             implicitHeight: 24
-            padding: 5
-            glyph: "edit"
-            text: qsTr("编辑%1分组").arg(header.text)
+            padding: header.groupKey === "shortcuts" ? 6 : 5
+            glyph: header.groupKey === "shortcuts" ? "plus" : "edit"
+            text: header.groupKey === "shortcuts" ? qsTr("添加常用功能") : qsTr("编辑%1分组").arg(header.text)
             onClicked: header.editRequested(editAction)
         }
     }

@@ -185,6 +185,28 @@ public:
 class FavoritesServiceTestAccess
 {
 public:
+    static bool followsShareSqlSource(const FavoritesService &s)
+    {
+        if (!s.m_followStore || !s.m_followStore->persisted(s.m_followSource))
+            return false;
+        for (auto *model : {&s.m_singers, &s.m_users})
+            for (const auto &record : model->m_records)
+                if (record.snapshot != s.m_followSource)
+                    return false;
+        for (const auto &value : s.m_followRows) {
+            const auto row = value.toObject();
+            if (row.contains("avatar_url") || row.contains("description") ||
+                row.contains("provider_extension"))
+                return false;
+        }
+        return s.m_singers.m_hot.statistics().entries <= 64 &&
+               s.m_users.m_hot.statistics().entries <= 64;
+    }
+    static void coolFollowRows(FavoritesService &s)
+    {
+        s.m_singers.m_hot.clear();
+        s.m_users.m_hot.clear();
+    }
     static void prepareLiked(FavoritesService &s)
     {
         FavoriteSongIndexTestAccess::start(*s.m_library.favoriteSongs(), s.likedListId());
@@ -255,6 +277,10 @@ public:
     static void acceptFollow(FavoritesService &s, const QJsonArray &users)
     {
         const quint64 id = 900101;
+        s.m_followToken =
+            s.m_followRefresh
+                .begin(s.m_api.sessionRevision(), "favorites:follow", !s.m_followRows.isEmpty())
+                .token;
         s.m_pending.insert(id, {FavoritesService::PendingKind::Follow, s.m_api.sessionRevision()});
         s.accept(id, QJsonDocument(QJsonObject{{"users", users}}).toJson(QJsonDocument::Compact));
     }
@@ -369,6 +395,20 @@ public:
 class PurchasedServiceTestAccess
 {
 public:
+    static bool storing(const PurchasedService &s)
+    {
+        return s.m_storingSongs;
+    }
+    static bool hasRichRefresh(const PurchasedService &s)
+    {
+        return !s.m_refreshSongs.isEmpty();
+    }
+    static void failPage(PurchasedService &s, quint64 id, quint32 page)
+    {
+        s.m_pending.insert(id,
+                           {PurchasedService::PendingKind::Songs, s.m_api.sessionRevision(), page});
+        s.fail(id, {});
+    }
     static quint64 request(const PurchasedService &s, bool albums = false)
     {
         for (auto it = s.m_pending.cbegin(); it != s.m_pending.cend(); ++it)
@@ -390,6 +430,11 @@ public:
     static void accept(PurchasedService &s, bool albums, const QJsonArray &items, qint64 total,
                        quint32 page, quint64 id)
     {
+        if (page == 1 && albums && !s.m_albumRefresh.active())
+            s.m_albumToken = s.m_albumRefresh
+                                 .begin(s.m_api.sessionRevision(), "purchased:albums",
+                                        s.m_albums.totalCount() > 0)
+                                 .token;
         if (!id)
             id = albums ? 920102 : 920101;
         else
@@ -1610,6 +1655,39 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
+    void favoriteAlbumsTitlebarRefreshReadsCanonicalCatalog()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "offline-domain-fixture"));
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        UserPlaylistModel library(api);
+        UserPlaylistModelTestAccess::seedAlbums(library, api, 2);
+        PlaylistMutationService mutations(api);
+        PlaylistOrderModel order(api, mutations);
+        SongMetadataService metadata(api);
+        RouteController router;
+        FavoritesService favorites(api, playback, library, order, metadata, router, true);
+        favorites.registerRoutes(router);
+        QVERIFY(router.navigate("favorites", {{"tab", "albums"}}));
+        QCOMPARE(favorites.albums()->count(), 2);
+        QCOMPARE(library.state(), UserPlaylistModel::State::Ready);
+        const auto instance = router.current()->instanceId();
+        router.refresh();
+        QVERIFY(router.current()->instanceId() != instance);
+        QCOMPARE(library.state(), UserPlaylistModel::State::Loading);
+        QCOMPARE(favorites.albums()->count(), 2);
+        favorites.shutdown();
+        metadata.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+
     void favoriteOptimisticRefreshAndRollback_data()
     {
         QTest::addColumn<bool>("initiallyLiked");
@@ -4451,6 +4529,184 @@ Window {
         database.shutdown();
         QTRY_COMPARE(closed.size(), 1);
     }
+    void purchasedWarmRefreshRetainsCompleteSnapshot_data()
+    {
+        QTest::addColumn<bool>("sql");
+        QTest::newRow("standalone") << false;
+        QTest::newRow("session-sql") << true;
+    }
+    void purchasedWarmRefreshRetainsCompleteSnapshot()
+    {
+        QFETCH(bool, sql);
+        QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "isolated-test-token"));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        if (sql)
+            playback.attachMetadata(metadata);
+        RouteController router;
+        PurchasedService purchased(api, playback, router, false);
+        purchased.registerRoutes(router);
+        QVERIFY(router.navigate("purchased"));
+        auto *route = router.current();
+        const auto page = [](int first, int last) {
+            QJsonArray rows;
+            for (int i = first; i <= last; ++i)
+                rows.append(
+                    QJsonObject{{"id", QString::number(i)},
+                                {"title", QString("Song %1").arg(i)},
+                                {"hash", QString(32, 'a')},
+                                {"metadata", QJsonObject{{"opaque", QJsonArray{1, 2, 3}}}}});
+            return rows;
+        };
+        PurchasedServiceTestAccess::acceptSongs(purchased, page(1, 35), 35);
+        QTRY_VERIFY(purchased.songs()->storageReady());
+        purchased.songs()->toggleSelected("2");
+        const QPersistentModelIndex retained(purchased.songs()->index(1));
+        QSignalSpy resets(purchased.songs(), &QAbstractItemModel::modelReset);
+        const auto instance = route->instanceId();
+        router.refresh();
+        QVERIFY(router.current()->instanceId() != instance);
+        QCOMPARE(purchased.songs()->totalCount(), 35);
+        PurchasedServiceTestAccess::acceptSongs(purchased, page(2, 31), 34);
+        QTRY_VERIFY(!PurchasedServiceTestAccess::storing(purchased));
+        QCOMPARE(purchased.songs()->totalCount(), 35);
+        if (sql)
+            QVERIFY(!PurchasedServiceTestAccess::hasRichRefresh(purchased));
+        PurchasedServiceTestAccess::failPage(purchased, 998001, 2);
+        QCOMPARE(purchased.songs()->totalCount(), 35);
+        QVERIFY(!purchased.errorMessage().isEmpty());
+        router.refresh();
+        PurchasedServiceTestAccess::acceptSongs(purchased, page(2, 35), 34);
+        QTRY_COMPARE(purchased.songs()->totalCount(), 34);
+        QVERIFY(retained.isValid());
+        QCOMPARE(retained.row(), 0);
+        QVERIFY(retained.data(SongCatalogModel::Selected).toBool());
+        QCOMPARE(resets.count(), 0);
+        const auto tracks = readCatalogTracks(purchased.songs());
+        QCOMPARE(tracks.size(), 34);
+        QCOMPARE(tracks.first().catalogMetadata.value("opaque"), QJsonValue(QJsonArray{1, 2, 3}));
+        QVERIFY(api.setAccount(200, "other-test-token"));
+        QCOMPARE(purchased.songs()->totalCount(), 0);
+        purchased.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+    void favoritePeopleShareOneSqlSnapshotThroughFiltering()
+    {
+        QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "isolated-test-token"));
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        UserPlaylistModel library(api);
+        PlaylistMutationService mutations(api);
+        PlaylistOrderModel order(api, mutations);
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        RouteController router;
+        FavoritesService favorites(api, playback, library, order, metadata, router, false);
+        favorites.registerRoutes(router);
+        QVERIFY(router.navigate("favorites", {{"tab", "singers"}}));
+        QJsonArray people;
+        for (int i = 1; i <= 300; ++i)
+            people.append(QJsonObject{{"key", QString::number(i)},
+                                      {"artist_id", i % 2 ? i : 0},
+                                      {"user_id", i},
+                                      {"nickname", QString("Person %1").arg(i)},
+                                      {"avatar_url", "https://example.test/avatar.jpg"},
+                                      {"description", QString(500, 'x')},
+                                      {"identity_facts", QJsonObject{{"identity_type", i % 2}}},
+                                      {"provider_extension", QJsonObject{{"opaque", i}}}});
+        FavoritesServiceTestAccess::acceptFollow(favorites, people);
+        QCOMPARE(favorites.singers()->count(), 150);
+        QCOMPARE(favorites.users()->count(), 150);
+        QTRY_VERIFY(FavoritesServiceTestAccess::followsShareSqlSource(favorites));
+        favorites.setSingerQuery("Person 299");
+        QCOMPARE(favorites.singers()->count(), 1);
+        QCOMPARE(favorites.singerTotal(), 150);
+        QVERIFY(FavoritesServiceTestAccess::followsShareSqlSource(favorites));
+        FavoritesServiceTestAccess::coolFollowRows(favorites);
+        QJsonObject loaded;
+        favorites.singers()->readEntry("299", [&](auto row) { loaded = row; });
+        QTRY_VERIFY(!loaded.isEmpty());
+        QCOMPARE(loaded.value("description").toString().size(), 500);
+        QCOMPARE(loaded.value("provider_extension").toObject().value("opaque").toInt(), 299);
+        router.refresh();
+        QCOMPARE(favorites.singers()->count(), 1);
+        connect(favorites.singers(), &QAbstractItemModel::modelReset, &api, [&] {
+            if (api.currentAccountUserId() == 100)
+                QVERIFY(api.setAccount(200, "other-test-token"));
+        });
+        FavoritesServiceTestAccess::acceptFollow(favorites, people);
+        QCOMPARE(favorites.singers()->count(), 0);
+        QCOMPARE(favorites.users()->count(), 0);
+        favorites.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+    void collectedVideoAckCannotReturnThroughRefreshOrLazyPages()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "isolated-test-token"));
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        UserPlaylistModel library(api);
+        PlaylistMutationService mutations(api);
+        PlaylistOrderModel order(api, mutations);
+        SongMetadataService metadata(api);
+        RouteController router;
+        FavoritesService favorites(api, playback, library, order, metadata, router, false);
+        favorites.registerRoutes(router);
+        QVERIFY(router.navigate("favorites", {{"tab", "videos"}}));
+        const auto video = [](int id) {
+            return QJsonObject{{"id", QString::number(id)}, {"title", QString("Video %1").arg(id)}};
+        };
+        FavoritesServiceTestAccess::acceptVideos(favorites, {video(1), video(2)}, 2);
+        QCOMPARE(favorites.videos()->totalCount(), 2);
+        auto *route = router.current();
+        const auto instance = route->instanceId();
+        router.refresh();
+        QVERIFY(router.current()->instanceId() != instance);
+        QCOMPARE(favorites.videos()->totalCount(), 2);
+        favorites.invalidateVideos("1", false);
+        QCOMPARE(favorites.videos()->totalCount(), 1);
+        FavoritesServiceTestAccess::acceptVideos(favorites, {video(1), video(2)}, 31);
+        QCOMPARE(favorites.videos()->totalCount(), 1);
+        FavoritesServiceTestAccess::acceptVideos(favorites, {video(1), video(3)}, 31);
+        QCOMPARE(favorites.videos()->totalCount(), 2);
+        FavoritesServiceTestAccess::acceptVideos(favorites, {}, 31);
+        QCOMPARE(favorites.videos()->totalCount(), 2);
+        router.refresh();
+        FavoritesServiceTestAccess::acceptVideos(favorites, {video(1), video(2)}, 2);
+        QCOMPARE(favorites.videos()->totalCount(), 1);
+        favorites.invalidateVideos("1", true);
+        FavoritesServiceTestAccess::acceptVideos(favorites, {video(1), video(2)}, 2);
+        QCOMPARE(favorites.videos()->totalCount(), 2);
+        QVERIFY(api.setAccount(200, "other-test-token"));
+        QCOMPARE(favorites.videos()->totalCount(), 0);
+        favorites.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void purchasedDomainRowsPopulateSongsAndAlbumCards()
     {
         QTemporaryDir dir;
@@ -4505,10 +4761,10 @@ Window {
         QCOMPARE(purchased.albums()->item(0).value("resourceId").toString(), QString("789"));
         QVERIFY(!purchased.hasMore());
         purchased.refresh();
-        QCOMPARE(purchased.songsTotal(), quint64(0));
-        QCOMPARE(purchased.albumsTotal(), quint64(0));
-        QCOMPARE(purchased.songs()->count(), 0);
-        QCOMPARE(purchased.albums()->count(), 0);
+        QCOMPARE(purchased.songsTotal(), quint64(2));
+        QCOMPARE(purchased.albumsTotal(), quint64(2));
+        QCOMPARE(purchased.songs()->count(), 1);
+        QCOMPARE(purchased.albums()->count(), 2);
     }
     void purchasedSongsContinueInBackgroundAndFenceCanceledPages()
     {
@@ -4577,7 +4833,7 @@ Window {
         QVERIFY(router.navigate("home")); // Cancel before the queued next-page callback.
         QCoreApplication::sendPostedEvents();
         QVERIFY(!PurchasedServiceTestAccess::request(purchased));
-        QCOMPARE(purchased.songs()->count(), 30);
+        QCOMPARE(purchased.songs()->count(), 35);
         router.back();
         QCoreApplication::sendPostedEvents(&purchased, QEvent::MetaCall);
         QVERIFY(PurchasedServiceTestAccess::request(purchased));
@@ -4717,11 +4973,17 @@ Window {
             return item;
         };
         for (int cycle = 1; cycle <= 6; ++cycle) {
+            QTRY_VERIFY(firstCard());
+            const auto retainedId = firstCard()->property("resourceId").toString();
+            QSignalSpy modelChanges(grid, SIGNAL(modelChanged()));
             QVERIFY(grid->setProperty("loading", true));
             QVERIFY(QMetaObject::invokeMethod(grid, "forceLayout"));
             QTRY_VERIFY(firstCard());
-            QVERIFY(!firstCard()->property("resourceId").isValid());
+            QCOMPARE(firstCard()->property("resourceId").toString(), retainedId);
+            QCOMPARE(modelChanges.count(), 0);
             cards.clear();
+            QVERIFY(QMetaObject::invokeMethod(grid, "forceLayout"));
+            QTRY_VERIFY(firstCard() && !firstCard()->property("resourceId").isValid());
             theme.setMode(cycle % 2 ? ThemeStore::Dark : ThemeStore::Light);
             window->setWidth(cycle % 2 ? 520 : 800);
             root->setProperty("zoom", cycle % 2 ? 1.25 : 1.0);
@@ -5120,11 +5382,17 @@ Window {
             return item;
         };
         for (int cycle = 1; cycle <= 6; ++cycle) {
+            QTRY_VERIFY(first());
+            const auto retained = first()->property("nickname");
+            QSignalSpy changes(grid, SIGNAL(modelChanged()));
             QVERIFY(grid->setProperty("loading", true));
             QVERIFY(QMetaObject::invokeMethod(grid, "forceLayout"));
             QTRY_VERIFY(first());
-            QVERIFY(!first()->property("nickname").isValid());
+            QCOMPARE(first()->property("nickname"), retained);
+            QCOMPARE(changes.count(), 0);
             people.replace({});
+            QVERIFY(QMetaObject::invokeMethod(grid, "forceLayout"));
+            QTRY_VERIFY(first() && !first()->property("nickname").isValid());
             window->setWidth(cycle % 2 ? 520 : 800);
             root->setProperty("zoom", cycle % 2 ? 1.25 : 1.0);
             theme.setMode(cycle % 2 ? ThemeStore::Dark : ThemeStore::Light);

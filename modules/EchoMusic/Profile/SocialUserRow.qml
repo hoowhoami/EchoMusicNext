@@ -57,26 +57,12 @@ Item {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 spacing: 3
-                RowLayout {
-                    Layout.fillHeight: false
+                Label {
                     Layout.fillWidth: true
-                    spacing: 8
-                    Label {
-                        Layout.fillWidth: true
-                        text: row.nickname
-                        elide: Text.ElideRight
-                        color: Theme.floatingText
-                        font: Theme.font(13, Theme.blackWeight)
-                    }
-                    Label {
-                        // Singer identity is already represented by its shared tag.
-                        visible: row.meta.length > 0 && row.meta.trim() !== qsTr("歌手")
-                        text: row.meta
-                        elide: Text.ElideRight
-                        Layout.maximumWidth: 100
-                        color: Theme.floatingSecondaryText
-                        font: Theme.font(10, Theme.boldWeight)
-                    }
+                    text: row.nickname
+                    elide: Text.ElideRight
+                    color: Theme.floatingText
+                    font: Theme.font(13, Theme.blackWeight)
                 }
                 UserIdentityBadges {
                     Layout.fillWidth: true
@@ -92,6 +78,18 @@ Item {
                     color: Theme.floatingSecondaryText
                     font: Theme.font(11, Theme.boldWeight)
                 }
+            }
+            EchoTextLine {
+                objectName: "socialMetadata"
+                // Relationship/time belongs to the whole row, independently
+                // of the name's description and identity-badge height.
+                Layout.fillWidth: false
+                Layout.fillHeight: true
+                Layout.maximumWidth: 100
+                visible: row.meta.length > 0 && row.meta.trim() !== qsTr("歌手")
+                text: row.meta
+                color: Theme.floatingSecondaryText
+                font: Theme.font(10, Theme.boldWeight)
             }
             RowLayout {
                 Layout.fillWidth: false

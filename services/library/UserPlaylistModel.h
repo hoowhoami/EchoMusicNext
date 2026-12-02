@@ -1,6 +1,8 @@
 #pragma once
+#include "SnapshotRefresh.h"
 #include "ApiClient.h"
 #include <QAbstractListModel>
+#include <QJsonArray>
 #include <QList>
 #include <QPointer>
 #include "StorageService.h"
@@ -140,6 +142,11 @@ private:
     quint64 m_coverAccount = 0;
     QHash<quint64, StoredPlaylistCover> m_autoCovers;
     QList<Row> m_rows;
+    SnapshotRefresh m_refresh;
+    SnapshotRefresh::Token m_refreshToken = 0;
+    QJsonArray m_refreshItems;
+    std::optional<quint64> m_refreshRevision;
+    bool m_refreshing = false, m_refreshRevisionsKnown = true;
     State m_state = State::SignedOut;
     QString m_error;
     quint64 m_request = 0, m_sessionRevision = 0, m_total = 0;
