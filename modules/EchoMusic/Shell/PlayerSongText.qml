@@ -5,7 +5,7 @@ import EchoMusic.Playback
 import EchoMusic.Theme
 
 // The player bar uses a bounded two-cycle marquee.
-// The playback page elides text and supports copying the whole row.
+// The playback page elides text; only the title copies song information.
 Item {
     id: song
     required property PlaybackService playback
@@ -17,10 +17,12 @@ Item {
     clip: true
     readonly property real travel: Math.min(180, Math.max(0, textRow.implicitWidth - width))
     property real offset: 0
+    property bool marqueeRestartPending: false
     readonly property bool hasTrack: playback !== null && playback.hasTrack
     readonly property string songTitle: playback ? playback.title : qsTr("未在播放")
     readonly property string artist: playback ? playback.artist : ""
     readonly property string identity: songTitle + "\n" + artist
+    readonly property real remainingArtistWidth: width - title.width - separator.width - 8
     readonly property bool motionEnabled: Theme.store.motionEnabled
     // EchoTextTagRow's default children are badges. Keep input handlers in
     // explicit properties so its tag layout cannot adopt their hit region.
@@ -32,28 +34,49 @@ Item {
     property TapHandler albumTap: TapHandler {
         id: titleTap
         parent: title
-        enabled: !song.lyricStyle && song.playback && song.playback.albumId.length > 0 && song.playback.album.trim().length > 0
-        onTapped: song.albumRequested(song.playback.albumId)
+        enabled: song.hasTrack && (song.lyricStyle || song.playback.albumId.length > 0 && song.playback.album.trim().length > 0)
+        onTapped: {
+            if (song.lyricStyle)
+                song.copyRequested();
+            else
+                song.albumRequested(song.playback.albumId);
+        }
     }
     function restartMarquee(): void {
+        if (artistLine.overflowVisible) {
+            marqueeRestartPending = true;
+            synchronizeMarqueePause();
+            return;
+        }
+        marqueeRestartPending = false;
         marquee.stop();
         offset = 0;
-        if (visible && !lyricStyle && Theme.store.motionEnabled && travel > 8)
+        if (visible && !lyricStyle && Theme.store.motionEnabled && travel > 0)
             marquee.start();
+    }
+    function synchronizeMarqueePause(): void {
+        if (!marquee || !artistLine)
+            return;
+        if (artistLine.overflowVisible) {
+            if (marquee.running && !marquee.paused)
+                marquee.pause();
+        } else if (marqueeRestartPending || !visible || lyricStyle || !motionEnabled || travel <= 0) {
+            restartTimer.restart();
+        } else if (marquee.paused) {
+            marquee.resume();
+        }
     }
     onWidthChanged: restartTimer.restart()
     onVisibleChanged: restartTimer.restart()
     onLyricStyleChanged: restartTimer.restart()
     onIdentityChanged: restartTimer.restart()
+    onTravelChanged: if (restartTimer)
+        restartTimer.restart()
     onMotionEnabledChanged: restartTimer.restart()
     HoverHandler {
         id: hover
         onHoveredChanged: if (hovered && !marquee.running)
             song.restartMarquee()
-    }
-    TapHandler {
-        enabled: song.lyricStyle
-        onTapped: song.copyRequested()
     }
     EchoToolTip {
         parent: song
@@ -86,11 +109,14 @@ Item {
             id: artistLine
             objectName: "playerbarArtistLinks"
             visible: song.hasTrack
-            width: song.lyricStyle ? Math.max(0, Math.min(implicitWidth, song.width * 0.52, song.width - title.width - separator.width - 8)) : Math.max(0, Math.min(implicitWidth, song.width * 0.52))
+            // Fit names independently of the title in the scrolling bar, so
+            // hidden credits contribute to its overflow instead of vanishing.
+            availableWidth: Math.max(0, song.lyricStyle ? Math.min(song.width * 0.52, song.remainingArtistWidth) : song.width * 0.52)
+            width: Math.ceil(contentWidth)
             lineHeight: song.height
             artists: song.playback ? song.playback.artistLinks : []
             separatorSpacing: 2
-            linksEnabled: !song.lyricStyle
+            onOverflowVisibleChanged: song.synchronizeMarqueePause()
             onArtistRequested: id => song.artistRequested(id)
             font: Theme.font(13, Theme.regularWeight)
             color: song.colors.secondaryText

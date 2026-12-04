@@ -42,7 +42,6 @@ Item {
             links.visible = true;
             links.scale = 1;
             links.resourceActive = true;
-            links.linksEnabled = true;
             links.requireCompleteName = false;
             links.width = 240;
             links.artists = [
@@ -153,7 +152,7 @@ Item {
             root.Window.window.height = 800;
             root.height = 800;
             links.scale = data.scale;
-            links.width = 50;
+            links.width = 80;
             const artists = [];
             for (let i = 0; i < 23; ++i)
                 artists.push({
@@ -208,8 +207,10 @@ Item {
         }
         function test_resizeAndSourceChange() {
             links.width = 30;
-            compare(links.visibleCount, 0);
-            compare(links.hiddenCount, 3);
+            compare(links.visibleCount, 1);
+            compare(links.hiddenCount, 2);
+            verify(findChild(links, "artistLink-0").width > 0);
+            compare(findChild(links, "artistOverflowButton").visible, false);
             links.width = 500;
             compare(links.visibleCount, 3);
             compare(links.hiddenCount, 0);
@@ -223,6 +224,59 @@ Item {
                     id: "25"
                 }
             ];
+            tryVerify(() => findChild(links, "artistOverflowMenu") === null);
+        }
+        function test_longFirstArtistKeepsCounterContext_data() {
+            return [
+                {
+                    tag: "latin",
+                    name: "Simon & Garfunkel"
+                },
+                {
+                    tag: "cjk",
+                    name: "非常长的首位歌手姓名"
+                }
+            ];
+        }
+        function test_longFirstArtistKeepsCounterContext(data) {
+            links.width = 85;
+            links.textObjectName = "firstArtistText";
+            links.artists = [
+                {
+                    id: "33351",
+                    name: data.name
+                },
+                {
+                    id: "819321",
+                    name: "澤野弘之"
+                }
+            ];
+            verify(waitForRendering(links));
+            compare(links.visibleCount, 1);
+            compare(links.hiddenCount, 1);
+            const first = findChild(links, "artistLink-0");
+            const label = findChild(links, "firstArtistText");
+            const counter = findChild(links, "artistOverflowButton");
+            verify(first.width < first.implicitWidth);
+            verify(label.text.startsWith(data.name[0]));
+            verify(label.text.endsWith("…"));
+            verify(counter.visible);
+            compare(counter.text, "+1");
+            verify(counter.x >= first.width);
+            verify(counter.x + counter.width <= links.width);
+            mouseClick(first);
+            compare(picked.signalArguments[0][0], "33351");
+            counter.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            tryVerify(() => findChild(links, "artistOverflowMenu") !== null);
+            const menu = findChild(links, "artistOverflowMenu");
+            tryCompare(menu, "opened", true);
+            compare(findChild(menu, "artistOverflowEntry-0").text, data.name);
+            const second = findChild(menu, "artistOverflowEntry-1");
+            second.forceActiveFocus();
+            keyClick(Qt.Key_Space);
+            tryCompare(picked, "count", 2);
+            compare(picked.signalArguments[1][0], "819321");
             tryVerify(() => findChild(links, "artistOverflowMenu") === null);
         }
         function test_highlightEscapesAndClipsServerRanges() {

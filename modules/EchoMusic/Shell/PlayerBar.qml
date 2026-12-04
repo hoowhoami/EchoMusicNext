@@ -21,6 +21,7 @@ EchoUiPartHost {
     required property RouteController router
     required property real uiScale
     signal playbackPageRequested
+    signal metadataPageOpened
     readonly property alias coverItem: playerCover
     property Item lastActionAnchor: bar
     property bool lyricStyle: false
@@ -151,7 +152,10 @@ EchoUiPartHost {
                     playback: bar.playback
                     colors: bar.colors
                     lyricStyle: bar.lyricStyle
-                    onArtistRequested: id => bar.router.navigate("artist-detail", {}, id)
+                    onArtistRequested: id => {
+                        if (bar.router.navigate("artist-detail", {}, id) && bar.lyricStyle)
+                            bar.metadataPageOpened();
+                    }
                     onAlbumRequested: id => bar.router.navigate("album-detail", {}, id)
                     onCopyRequested: bar.controller.copyCurrentSongInfo()
                 }

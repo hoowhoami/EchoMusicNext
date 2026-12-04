@@ -61,6 +61,22 @@ public:
         emit playback.changed();
         emit playback.positionChanged();
     }
+    static void seedLongArtists(PlaybackService &playback, bool longTitle = false)
+    {
+        seedPlayerBar(playback);
+        playback.m_track.title =
+            longTitle ? "Wake (Live) - A very long concert recording title" : "Wake (Live)";
+        playback.m_track.artist = "Simon & Garfunkel / Benjamin";
+        playback.m_track.catalogMetadata.insert(
+            "artist_refs", QJsonArray{QJsonObject{{"id", "33351"}, {"name", "Simon & Garfunkel"}},
+                                      QJsonObject{{"id", "177130"}, {"name", "Benjamin"}}});
+        emit playback.changed();
+    }
+    static void setPlayerTitle(PlaybackService &playback, const QString &title)
+    {
+        playback.m_track.title = title;
+        emit playback.changed();
+    }
 };
 // Canonical UI-only catalog rows; no provider response or account is fabricated.
 class UserPlaylistModelTestAccess
@@ -3632,6 +3648,239 @@ Window {
             QCOMPARE(popups.first().first().toString(), QString("volume"));
         }
     }
+    void playerSongKeepsFirstArtist_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<qreal>("scale");
+        for (bool dark : {false, true})
+            for (qreal scale : {1., 1.25})
+                QTest::newRow(qPrintable(QString("%1-%2").arg(dark).arg(scale))) << dark << scale;
+    }
+    void playerSongKeepsFirstArtist()
+    {
+        QFETCH(bool, dark);
+        QFETCH(qreal, scale);
+        QTemporaryDir temp;
+        SettingsStore preferences(temp.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, preferences, nullptr, temp.filePath("queue.sqlite"));
+        ThemeStore theme(preferences);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.setMotionEnabled(false);
+        QTRY_VERIFY(!PlaybackServiceTestAccess::restoring(playback));
+        PlaybackServiceTestAccess::seedLongArtists(playback);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import EchoMusic.Shell
+            import EchoMusic.Playback
+            import EchoMusic.Theme
+            Window {
+                id: host
+                required property PlaybackService playback
+                property real uiScale: 1
+                width: 360; height: 120; visible: true; color: Theme.main
+                PlayerSongText {
+                    objectName: "songText"
+                    x: 20; y: 20; width: 230; height: 28
+                    scale: uiScale; transformOrigin: Item.TopLeft
+                    playback: host.playback
+                }
+            }
+        )",
+                          QUrl());
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"playback", QVariant::fromValue(&playback)}, {"uiScale", scale}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && Test::prepareNativeInput(window));
+        Test::moveNativePointer(window, {2, 2});
+        auto *song = findVisual(window->contentItem(), "songText");
+        auto *artists = findVisual(song, "playerbarArtistLinks");
+        QVERIFY(song && artists);
+        QSignalSpy copies(song, SIGNAL(copyRequested()));
+        QSignalSpy requests(song, SIGNAL(artistRequested(QString)));
+        QVERIFY(artists->setProperty("textObjectName", "firstArtistText"));
+        for (bool lyric : {false, true}) {
+            song->setProperty("lyricStyle", lyric);
+            for (int width : {230, 180}) {
+                song->setWidth(width);
+                Test::FrameSpy frames(window);
+                window->update();
+                QTRY_VERIFY(!frames.isEmpty());
+                QCOMPARE(artists->property("visibleCount").toInt(), 1);
+                QCOMPARE(artists->property("hiddenCount").toInt(), 1);
+                auto *first = findVisual(artists, "artistLink-0");
+                QVERIFY(first);
+                auto *label = findVisual(first, "firstArtistText");
+                auto *counter = findVisual(artists, "artistOverflowButton");
+                QVERIFY(first && label && counter);
+                QVERIFY(counter->isVisible());
+                QVERIFY(label->property("text").toString().startsWith("S"));
+                QVERIFY(label->property("text").toString().endsWith(QChar(0x2026)));
+                QCOMPARE(counter->property("text").toString(), QString("+1"));
+                QVERIFY(first->isEnabled());
+                QVERIFY(first->width() < first->implicitWidth());
+                if (lyric)
+                    QVERIFY(counter->mapToItem(song, {counter->width(), 0}).x() <=
+                            song->width() + .01);
+                else
+                    QVERIFY(counter->mapToItem(song, {counter->width(), 0}).x() -
+                                song->property("travel").toReal() <=
+                            song->width() + .01);
+                const auto image = window->grabWindow();
+                QVERIFY(!image.isNull());
+                QVERIFY(Test::renderedInkCenter(image, window, first, theme.secondaryText()));
+                const auto captures = qEnvironmentVariable("ECHO_ARTIST_CONTEXT_CAPTURE_DIR");
+                if (!captures.isEmpty()) {
+                    QVERIFY(QDir().mkpath(captures));
+                    QVERIFY(image.save(captures + QString("/first-artist-%1-%2-%3-%4.png")
+                                                      .arg(dark)
+                                                      .arg(scale)
+                                                      .arg(lyric)
+                                                      .arg(width)));
+                }
+            }
+            auto *title = findVisual(song, "playerbarSongTitle");
+            auto *first = findVisual(artists, "artistLink-0");
+            auto *counter = findVisual(artists, "artistOverflowButton");
+            QVERIFY(title && first && counter);
+            const auto firstCenter =
+                first->mapToScene({first->width() / 2, first->height() / 2}).toPoint();
+            Test::moveNativePointer(window, firstCenter);
+            QTRY_COMPARE(window->cursor().shape(), Qt::PointingHandCursor);
+            requests.clear();
+            const auto copiedBefore = copies.size();
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, firstCenter);
+            QTRY_COMPARE(requests.size(), 1);
+            QCOMPARE(requests.first().first().toString(), QString("33351"));
+            QCOMPARE(copies.size(), copiedBefore);
+            if (lyric) {
+                const auto titleCenter =
+                    title->mapToScene({title->width() / 2, title->height() / 2}).toPoint();
+                Test::moveNativePointer(window, titleCenter);
+                QTRY_COMPARE(window->cursor().shape(), Qt::PointingHandCursor);
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, titleCenter);
+                QTRY_COMPARE(copies.size(), copiedBefore + 1);
+                QCOMPARE(requests.size(), 1);
+            }
+            counter->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(window, Qt::Key_Space);
+            QObject *menu = nullptr;
+            QTRY_VERIFY((menu = song->findChild<QObject *>("artistOverflowMenu")));
+            QTRY_VERIFY(menu->property("opened").toBool());
+            auto *entry =
+                qobject_cast<QQuickItem *>(menu->findChild<QObject *>("artistOverflowEntry-1"));
+            QVERIFY(entry && entry->isEnabled());
+            QCOMPARE(entry->property("text").toString(), QString("Benjamin"));
+            entry->forceActiveFocus(Qt::TabFocusReason);
+            QPointer<QObject> retired = menu;
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_COMPARE(requests.size(), 2);
+            QCOMPARE(requests.last().first().toString(), QString("177130"));
+            QCOMPARE(copies.size(), copiedBefore + (lyric ? 1 : 0));
+            QTRY_VERIFY(retired.isNull());
+            if (!lyric) {
+                PlaybackServiceTestAccess::seedLongArtists(playback, true);
+                theme.setMotionEnabled(true);
+                QTRY_VERIFY2_WITH_TIMEOUT(
+                    song->property("offset").toReal() > 0,
+                    qPrintable(
+                        QString("travel=%1 width=%2 artists=%3 title=%4 motion=%5 visible=%6")
+                            .arg(song->property("travel").toReal())
+                            .arg(song->width())
+                            .arg(artists->width())
+                            .arg(title->width())
+                            .arg(theme.motionEnabled())
+                            .arg(song->isVisible())),
+                    4000);
+                for (int cycle = 0; cycle < 2; ++cycle) {
+                    counter->forceActiveFocus(Qt::TabFocusReason);
+                    QTest::keyClick(window, Qt::Key_Space);
+                    QObject *pausedMenu = nullptr;
+                    QTRY_VERIFY((pausedMenu = song->findChild<QObject *>("artistOverflowMenu")));
+                    QTRY_VERIFY(pausedMenu->property("opened").toBool());
+                    QVERIFY(artists->property("overflowVisible").toBool());
+                    const auto frozen = song->property("offset").toReal();
+                    QVERIFY(frozen > 0);
+                    const auto anchor = counter->mapToScene({0, 0});
+                    QTest::qWait(250);
+                    QCOMPARE(song->property("offset").toReal(), frozen);
+                    QCOMPARE(counter->mapToScene({0, 0}), anchor);
+                    QPointer<QObject> pausedRetired = pausedMenu;
+                    QTest::keyClick(window, Qt::Key_Escape);
+                    QTRY_VERIFY(pausedRetired.isNull());
+                    QVERIFY(!artists->property("overflowVisible").toBool());
+                    QVERIFY(song->property("offset").toReal() >= frozen);
+                    QTRY_VERIFY(song->property("offset").toReal() > frozen);
+                }
+                theme.setMotionEnabled(false);
+                QTRY_COMPARE(song->property("offset").toReal(), 0.);
+                PlaybackServiceTestAccess::seedLongArtists(playback);
+                Test::moveNativePointer(window, {2, 2});
+            }
+        }
+        song->setProperty("lyricStyle", false);
+        auto *title = findVisual(song, "playerbarSongTitle");
+        auto *counter = findVisual(artists, "artistOverflowButton");
+        QVERIFY(title && counter);
+        for (bool tinyOverflow : {false, true}) {
+            PlaybackServiceTestAccess::setPlayerTitle(
+                playback, tinyOverflow ? QStringLiteral("Wake (Live)")
+                                       : QStringLiteral("北京欢迎你 (网友改编)"));
+            QVERIFY(Test::settleNativeItem(title));
+            const auto artistStart = artists->mapToItem(song, {0, 0}).x();
+            // A four-pixel remaining slot used to collapse the names and
+            // erase overflow. For the 52% name budget, this second viewport
+            // leaves a small real overflow while retaining the +N button.
+            song->setWidth(tinyOverflow ? (artistStart - 4) / .48 : artistStart + 4);
+            window->setWidth(qCeil(song->width() * scale + 40));
+            QVERIFY(Test::settleNativeItem(song));
+            QVERIFY(song->property("remainingArtistWidth").toReal() > 0);
+            QVERIFY(artists->width() > 4);
+            const auto travel = song->property("travel").toReal();
+            QVERIFY(travel > 0);
+            if (tinyOverflow)
+                QVERIFY(travel <= 8);
+            theme.setMotionEnabled(true);
+            QTRY_VERIFY_WITH_TIMEOUT(song->property("offset").toReal() > 0, 4000);
+            if (tinyOverflow) {
+                QVERIFY(counter->isVisible());
+                counter->forceActiveFocus(Qt::TabFocusReason);
+                QTest::keyClick(window, Qt::Key_Space);
+                QObject *menu = nullptr;
+                QTRY_VERIFY((menu = song->findChild<QObject *>("artistOverflowMenu")));
+                QTRY_VERIFY(menu->property("opened").toBool());
+                const auto frozen = song->property("offset").toReal();
+                QTest::qWait(100);
+                QCOMPARE(song->property("offset").toReal(), frozen);
+                QPointer<QObject> retired = menu;
+                QTest::keyClick(window, Qt::Key_Escape);
+                QTRY_VERIFY(retired.isNull());
+                QVERIFY(song->property("offset").toReal() >= frozen);
+                QTRY_VERIFY(song->property("offset").toReal() > frozen);
+            } else {
+                QTRY_VERIFY_WITH_TIMEOUT(song->property("offset").toReal() >= travel - .5, 11000);
+                QVERIFY(artists->mapToItem(song, {0, 0}).x() < song->width());
+                QVERIFY(counter->mapToItem(song, {counter->width(), 0}).x() <= song->width() + .6);
+                const auto captures = qEnvironmentVariable("ECHO_MARQUEE_EDGE_CAPTURES");
+                if (!captures.isEmpty()) {
+                    QVERIFY(QDir().mkpath(captures));
+                    Test::FrameSpy revealed(window);
+                    window->update();
+                    QTRY_VERIFY(!revealed.isEmpty());
+                    QVERIFY(window->grabWindow().save(
+                        captures + QString("/revealed-%1-%2.png").arg(dark).arg(scale)));
+                }
+            }
+            theme.setMotionEnabled(false);
+            QTRY_COMPARE(song->property("offset").toReal(), 0.);
+        }
+        QCOMPARE(warnings.size(), 0);
+    }
     void playerBarGroupsCenter_data()
     {
         QTest::addColumn<bool>("dark");
@@ -3813,6 +4062,33 @@ Window {
         QTRY_COMPARE(left->y(), 28.);
         QTRY_COMPARE(transport->y(), 0.);
         QVERIFY(!progress->isVisible());
+        QVERIFY(routes.registerPage({"artist-detail", "/main/artist/:id",
+                                     QUrl("qrc:/qt/qml/EchoMusic/ShellTests/ProbePage.qml")}));
+        QSignalSpy metadataOpened(bar, SIGNAL(metadataPageOpened()));
+        PlaybackServiceTestAccess::seedLongArtists(playback);
+        song->setWidth(180);
+        Test::FrameSpy artistFrames(window);
+        window->update();
+        QTRY_VERIFY(!artistFrames.isEmpty());
+        auto *artistLinks = findVisual(song, "playerbarArtistLinks");
+        auto *artistOverflow = findVisual(artistLinks, "artistOverflowButton");
+        QVERIFY(artistOverflow && artistOverflow->isVisible());
+        artistOverflow->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Space);
+        QObject *artistMenu = nullptr;
+        QTRY_VERIFY((artistMenu = song->findChild<QObject *>("artistOverflowMenu")));
+        QTRY_VERIFY(artistMenu->property("opened").toBool());
+        auto *artistEntry =
+            qobject_cast<QQuickItem *>(artistMenu->findChild<QObject *>("artistOverflowEntry-1"));
+        QVERIFY(artistEntry && artistEntry->isEnabled());
+        artistEntry->forceActiveFocus(Qt::TabFocusReason);
+        QPointer<QObject> retiredArtistMenu = artistMenu;
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(metadataOpened.size(), 1);
+        QVERIFY(routes.current());
+        QCOMPARE(routes.current()->name(), QString("artist-detail"));
+        QCOMPARE(routes.current()->resourceId(), QString("177130"));
+        QTRY_VERIFY(retiredArtistMenu.isNull());
         QCOMPARE(warnings.size(), 0);
         playback.shutdown();
         controller.shutdown();

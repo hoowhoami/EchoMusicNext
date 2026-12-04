@@ -224,6 +224,16 @@ ItemDelegate {
                     readonly property real suffixWidth: Math.max(0, width - titleLabel.implicitWidth - 6)
                     implicitWidth: titleLabel.implicitWidth + (suffixLabel.text.length > 0 ? suffixLabel.implicitWidth + 6 : 0)
                     implicitHeight: titleLabel.lineHeight
+                    HoverHandler {
+                        id: titleHover
+                        parent: titleLabel.textItem
+                    }
+                    EchoToolTip {
+                        objectName: "songTitleToolTip"
+                        parent: titleLabel.textItem
+                        requestedVisible: row.resourceActive && titleHover.hovered && titleLabel.truncated
+                        text: titleLabel.text
+                    }
                     RowLayout {
                         anchors.fill: parent
                         spacing: 0

@@ -91,6 +91,102 @@ class SongPlaybackUiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void elidedSongTitleShowsFullToolTip_data()
+    {
+        compactSearchPresentation_data();
+    }
+    void elidedSongTitleShowsFullToolTip()
+    {
+        QFETCH(bool, dark);
+        QFETCH(double, scale);
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.setMotionEnabled(false);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Music
+import EchoMusic.Theme
+Window {
+    id: host
+    property real zoom: 1
+    width: 960; height: 220; visible: true; color: Theme.main
+    SongRow {
+        objectName: "tooltipSongRow"
+        x: 20; y: 60; width: (host.width - 40) / host.zoom
+        scale: host.zoom; transformOrigin: Item.TopLeft
+        geometry: SongListGeometry { rowCount: 1 }
+        index: 0
+        title: "Boom Clap (From the Motion Picture Das Schicksal ist ein mieser Verraeter) - Live & Encore"
+        artistText: "Charli xcx"; artistLinks: []
+        albumText: "The Fault in Our Stars"; albumId: ""
+        coverUrl: ""; durationText: "2:49"; extraText: ""; resourceId: "tooltip-song"
+        playbackAvailable: true; actionsAvailable: true
+    }
+})",
+                          QUrl("qrc:/elided-song-title-tooltip.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties({{"zoom", scale}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && Test::prepareNativeInput(window));
+        auto *row = find(window->contentItem(), "tooltipSongRow");
+        QVERIFY(row);
+        auto *title = find(row, "songTitleRow");
+        auto *label = find(row, "songTitleText");
+        auto *tip = row->findChild<QObject *>("songTitleToolTip");
+        QVERIFY(title && label && tip);
+        const auto fullTitle = row->property("title").toString();
+        Test::moveNativePointer(window, {2, 2});
+        Test::FrameSpy frames(window);
+        window->update();
+        QTRY_VERIFY(!frames.isEmpty());
+        QTRY_VERIFY(title->property("truncated").toBool());
+        QCOMPARE(tip->property("popup").value<QObject *>(), nullptr);
+        const auto hoverTitle = [&] {
+            Test::moveNativePointer(
+                window, label->mapToScene({label->width() / 2, label->height() / 2}).toPoint());
+        };
+        hoverTitle();
+        QObject *popup = nullptr;
+        QTRY_VERIFY((popup = tip->property("popup").value<QObject *>()));
+        QTRY_VERIFY(tip->property("visible").toBool());
+        QCOMPARE(popup->property("text").toString(), fullTitle);
+        const auto captures = qEnvironmentVariable("ECHO_SONG_TITLE_TOOLTIP_CAPTURES");
+        if (!captures.isEmpty()) {
+            QVERIFY(QDir().mkpath(captures));
+            Test::FrameSpy shown(window);
+            window->update();
+            QTRY_VERIFY(!shown.isEmpty());
+            QVERIFY(window->grabWindow().save(
+                captures + QString("/song-title-tip-%1-%2.png").arg(dark).arg(scale)));
+        }
+        QPointer<QObject> retired = popup;
+        row->setProperty("title", QStringLiteral("短歌名"));
+        QTRY_VERIFY(!title->property("truncated").toBool());
+        QTRY_VERIFY(retired.isNull());
+        hoverTitle();
+        QTest::qWait(tip->property("delay").toInt() + 100);
+        QCOMPARE(tip->property("requestedVisible").toBool(), false);
+        QCOMPARE(tip->property("popup").value<QObject *>(), nullptr);
+        Test::moveNativePointer(window, {2, 2});
+        row->setProperty("title", fullTitle);
+        QTRY_VERIFY(title->property("truncated").toBool());
+        Test::FrameSpy restored(window);
+        window->update();
+        QTRY_VERIFY(!restored.isEmpty());
+        hoverTitle();
+        QTRY_VERIFY((popup = tip->property("popup").value<QObject *>()));
+        QTRY_VERIFY(tip->property("visible").toBool());
+        retired = popup;
+        row->setProperty("resourceActive", false);
+        QTRY_VERIFY(retired.isNull());
+        QCOMPARE(warnings.size(), 0);
+    }
     void sharedRowKeepsTitlesAndContextCompact_data()
     {
         compactSearchPresentation_data();

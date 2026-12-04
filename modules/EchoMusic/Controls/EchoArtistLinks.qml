@@ -5,7 +5,8 @@ import QtQml.Models
 import EchoMusic.Theme
 
 // Domain references remain intact: complete names fit first, remaining artists
-// are read/navigated through one disposable menu. Never split a band name.
+// are read/navigated through one disposable menu. Elide the first name when
+// necessary so a counter never replaces the entire artist identity.
 Item {
     id: links
     property var artists: []
@@ -16,7 +17,6 @@ Item {
     property real lineHeight: font.pixelSize * 1.5
     property string textObjectName: ""
     property real separatorSpacing: 4
-    property bool linksEnabled: true
     property bool requireCompleteName: false
     property bool resourceActive: true
     property bool componentReady: false
@@ -25,9 +25,10 @@ Item {
     // A caller may budget names independently of the compact rendered width.
     property real availableWidth: width
     readonly property var fitted: EchoTextPresentation.fitArtists(artists, font, availableWidth, separatorSpacing)
-    readonly property real contentWidth: Math.min(availableWidth, fitted.displayedWidth)
+    readonly property real contentWidth: Math.max(0, Math.min(availableWidth, fitted.displayedWidth))
     readonly property int visibleCount: fitted.visibleCount
     readonly property int hiddenCount: fitted.hiddenCount
+    readonly property bool overflowVisible: overflowOwner.visible
     readonly property bool truncated: fitted.naturalWidth > availableWidth
     signal artistRequested(string id)
     // Intrinsic width must not depend on allocated width: several callers bind
@@ -36,7 +37,7 @@ Item {
     implicitHeight: lineHeight
     clip: true
     function navigable(artist: var): bool {
-        return links.linksEnabled && Number(artist.id) > 0 && String(artist.name).trim().length > 0;
+        return Number(artist.id) > 0 && String(artist.name).trim().length > 0;
     }
     function toggleOverflow(): void {
         if (!links.componentReady || !links.resourceActive)
@@ -88,10 +89,10 @@ Item {
                     id: button
                     objectName: "artistLink-" + entry.index
                     text: entry.artist.name
-                    width: links.artists.length === 1 ? Math.max(0, Math.min(implicitWidth, links.width)) : implicitWidth
+                    width: entry.index === 0 ? Math.max(0, Math.min(implicitWidth, links.width, links.fitted.firstWidth)) : implicitWidth
                     height: links.height
                     implicitWidth: label.implicitWidth
-                    enabled: links.navigable(entry.artist) && (!links.requireCompleteName || links.artists.length > 1 || !links.truncated)
+                    enabled: links.navigable(entry.artist) && (!links.requireCompleteName || width >= implicitWidth)
                     focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
                     hoverEnabled: true
                     padding: 0
@@ -114,7 +115,7 @@ Item {
         AbstractButton {
             id: overflowButton
             objectName: "artistOverflowButton"
-            visible: links.hiddenCount > 0
+            visible: links.hiddenCount > 0 && links.fitted.overflowWidth > 0
             enabled: links.resourceActive
             width: visible ? Math.min(links.width, implicitWidth) : 0
             height: links.height
@@ -141,8 +142,8 @@ Item {
     }
     EchoToolTip {
         parent: links
-        requestedVisible: hoverNames.hovered && links.artists.length === 1 && links.truncated
-        text: links.artists.length === 1 ? links.artists[0].name : ""
+        requestedVisible: hoverNames.hovered && links.visibleCount === 1 && links.truncated
+        text: requestedVisible ? links.artists.map(artist => artist.name).join(" / ") : ""
     }
     EchoPopupLoader {
         id: overflowOwner

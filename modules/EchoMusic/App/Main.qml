@@ -629,6 +629,7 @@ ApplicationWindow {
                         uiScale: mainWindow.shellSettings.uiScale
                         lyricStyle: true
                         colors: playbackPageLoader.item ? (playbackPageLoader.item as PlaybackPage).colors : Theme.colors
+                        onMetadataPageOpened: playbackPageLoader.close()
                         onLastActionAnchorChanged: playerBar.lastActionAnchor = lastActionAnchor
                     }
                 }
