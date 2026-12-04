@@ -200,9 +200,13 @@ QVariantList SidebarLayoutModel::recentPlaylists() const
     QVariantList result;
     if (!m_playback)
         return result;
+    const auto account = m_resourceApi->currentAccountUserId();
     auto queues = m_playback->queueCatalog()->snapshot();
-    std::stable_sort(queues.begin(), queues.end(),
-                     [](const auto &a, const auto &b) { return a.lastUsed > b.lastUsed; });
+    queues.removeIf(
+        [account](const auto &queue) { return !queue.usageByAccount.contains(account); });
+    std::stable_sort(queues.begin(), queues.end(), [account](const auto &a, const auto &b) {
+        return a.usageByAccount.value(account) > b.usageByAccount.value(account);
+    });
     QSet<QString> seen;
     for (const auto &queue : queues) {
         if (queue.tracks.isEmpty() || queue.title.trimmed().isEmpty())

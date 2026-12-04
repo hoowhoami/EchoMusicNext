@@ -3265,6 +3265,99 @@ private slots:
         catalog.activateViewed();
         QCOMPARE(catalog.activeIndex(), catalog.viewIndex());
     }
+    void historyReadsRejectPreviousAccountAndRestoreOwnEntries()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("playback.sqlite");
+        {
+            PlaybackRepository repository(path);
+            QSignalSpy closed(&repository, &PlaybackRepository::closed);
+            repository.record(101, track(1));
+            repository.record(202, track(2));
+            repository.shutdown();
+            QTRY_COMPARE(closed.size(), 1);
+        }
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(101, "offline-fixture"));
+        PlaybackService playback(api, settings, nullptr, path);
+        QSignalSpy history(&playback, &PlaybackService::historyLoaded);
+        QSignalSpy failed(&playback, &PlaybackService::historyFailed);
+        playback.requestHistory();
+        // Switch before the SQL worker can deliver A's queued read to the GUI.
+        QVERIFY(api.setAccount(202, "offline-fixture"));
+        QTRY_VERIFY(!history.isEmpty() && !history.last()[0].toJsonArray().isEmpty());
+        for (const auto &event : history)
+            for (const auto &value : event[0].toJsonArray())
+                QCOMPARE(value.toObject()["track"].toObject()["id"].toString(), QString("2"));
+        history.clear();
+        QVERIFY(api.setAccount(101, "offline-fixture"));
+        QTRY_VERIFY(!history.isEmpty() && !history.last()[0].toJsonArray().isEmpty());
+        QCOMPARE(
+            history.last()[0].toJsonArray().first().toObject()["track"].toObject()["id"].toString(),
+            QString("1"));
+        history.clear();
+        QVERIFY(api.setAccount(0, {}));
+        playback.requestHistory();
+        QTest::qWait(100);
+        for (const auto &event : history)
+            QVERIFY(event[0].toJsonArray().isEmpty());
+        QVERIFY(failed.isEmpty());
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+    void queueAccountUsageSurvivesRestoreWithoutAdoptingSharedHistory()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("playback.sqlite");
+        PlaybackQueueCatalog catalog(nullptr);
+        catalog.setAccount(101);
+        catalog.activate("queue:playlist:1", "One", {track(1)}, 0);
+        catalog.activate("queue:playlist:2", "Two", {track(2)}, 0);
+        const auto before = catalog.snapshot();
+        catalog.setAccount(202);
+        catalog.appendTo("queue:playlist:1", {track(3)});
+        QCOMPARE(catalog.snapshot().first().usageByAccount, before.first().usageByAccount);
+        catalog.restore(before, "queue:playlist:2");
+        QCOMPARE(catalog.snapshot().last().usageByAccount, before.last().usageByAccount);
+        catalog.markActiveUsed();
+        catalog.activate("queue:playlist:1", "One", {track(1)}, 0);
+        const auto states = catalog.snapshot();
+        QVERIFY(states[0].usageByAccount[101] < states[1].usageByAccount[101]);
+        QVERIFY(states[0].usageByAccount[202] > states[1].usageByAccount[202]);
+        {
+            PlaybackRepository repository(path);
+            QSignalSpy failed(&repository, &PlaybackRepository::failed);
+            QSignalSpy closed(&repository, &PlaybackRepository::closed);
+            repository.save(PlaybackRepository::SharedQueueScope, states, catalog.activeKey());
+            repository.shutdown();
+            QTRY_COMPARE(closed.size(), 1);
+            QCOMPARE(failed.size(), 0);
+        }
+        PlaybackRepository repository(path);
+        QSignalSpy loaded(&repository, &PlaybackRepository::loaded);
+        QSignalSpy failed(&repository, &PlaybackRepository::failed);
+        QSignalSpy closed(&repository, &PlaybackRepository::closed);
+        repository.load(PlaybackRepository::SharedQueueScope, 1);
+        QTRY_COMPARE(loaded.size(), 1);
+        const auto restored = qvariant_cast<PlaybackQueueStates>(loaded[0][2]);
+        QCOMPARE(restored.size(), 2);
+        for (int i = 0; i < 2; ++i)
+            QCOMPARE(restored[i].usageByAccount, states[i].usageByAccount);
+        // Replacing the snapshot also retires usage rows through the queue FK.
+        repository.save(PlaybackRepository::SharedQueueScope,
+                        {{"queue:playlist:1", "Legacy", {track(1)}, 0, {}, 99}},
+                        "queue:playlist:1");
+        repository.load(PlaybackRepository::SharedQueueScope, 2);
+        QTRY_COMPARE(loaded.size(), 2);
+        QVERIFY(qvariant_cast<PlaybackQueueStates>(loaded[1][2]).first().usageByAccount.isEmpty());
+        QCOMPARE(failed.size(), 0);
+        repository.shutdown();
+        QTRY_COMPARE(closed.size(), 1);
+    }
     void sqlRoundtripAccountIsolationAndDrain()
     {
         QTemporaryDir dir;

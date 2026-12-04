@@ -281,6 +281,47 @@ private slots:
         }
         QVERIFY(records.isEmpty());
     }
+    void playbackV7UpgradePreservesQueuesWithoutGuessingTheirAccount()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("playback.sqlite");
+        {
+            PlaybackStorageWorker storage;
+            QSignalSpy errors(&storage, &PlaybackStorageWorker::failed);
+            storage.initialize(path);
+            storage.save(0, {{"queue:playlist:1", "Legacy", {sampleTrack()}, 0, {}, 42}},
+                         "queue:playlist:1");
+            QCOMPARE(errors.size(), 0);
+            storage.close();
+        }
+        {
+            Database database(path);
+            QVERIFY(database.db.open());
+            QSqlQuery query(database.db);
+            QVERIFY(query.exec("DROP TABLE playback_queue_usage"));
+            QVERIFY(query.exec("PRAGMA user_version=7"));
+        }
+        PlaybackStorageWorker storage;
+        QSignalSpy errors(&storage, &PlaybackStorageWorker::failed);
+        QSignalSpy loaded(&storage, &PlaybackStorageWorker::loaded);
+        storage.initialize(path);
+        storage.load(0, 1);
+        QCOMPARE(errors.size(), 0);
+        QCOMPARE(loaded.size(), 1);
+        const auto states = loaded.first()[2].value<PlaybackQueueStates>();
+        QCOMPARE(states.size(), 1);
+        QCOMPARE(states.first().lastUsed, quint64(42));
+        QCOMPARE(states.first().tracks.first().id, sampleTrack().id);
+        QVERIFY(states.first().usageByAccount.isEmpty());
+        Database database(path);
+        QVERIFY(database.db.open());
+        QSqlQuery query(database.db);
+        QVERIFY(query.exec("PRAGMA user_version"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toInt(), 8);
+        storage.close();
+        QVERIFY(records.isEmpty());
+    }
     void playbackVersionReadFailure_data()
     {
         QTest::addColumn<bool>("locked");
@@ -363,12 +404,12 @@ private slots:
             worker.close();
         }
         QVERIFY(message.contains("999"));
-        QVERIFY(message.contains(playback ? "7" : "6"));
+        QVERIFY(message.contains(playback ? "8" : "6"));
         QCOMPARE(records.size(), 1);
         QCOMPARE(records.first()["database"].toString(), filename);
         QCOMPARE(records.first()["operation"].toString(), QString("check_user_version"));
         QCOMPARE(records.first()["actual_version"].toInt(), 999);
-        QCOMPARE(records.first()["supported_version"].toInt(), playback ? 7 : 6);
+        QCOMPARE(records.first()["supported_version"].toInt(), playback ? 8 : 6);
         Database database(path);
         QVERIFY(database.db.open());
         QSqlQuery query(database.db);

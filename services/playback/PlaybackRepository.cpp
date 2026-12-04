@@ -103,9 +103,9 @@ void PlaybackStorageWorker::initialize(const QString &path)
     }
     const auto schemaVersion = q.value(0).toInt();
     q.finish();
-    if (schemaVersion > 7) {
-        SqlDiagnostics::unsupportedVersion(m_database, schemaVersion, 7);
-        emit failed(tr("播放数据库版本不受支持（实际版本 %1，当前支持至 7）").arg(schemaVersion));
+    if (schemaVersion > 8) {
+        SqlDiagnostics::unsupportedVersion(m_database, schemaVersion, 8);
+        emit failed(tr("播放数据库版本不受支持（实际版本 %1，当前支持至 8）").arg(schemaVersion));
         return;
     }
     if (!m_database.transaction()) {
@@ -308,6 +308,18 @@ void PlaybackStorageWorker::initialize(const QString &path)
         emit failed(SqlDiagnostics::failure(m_database, "initialize.playback_position", error));
         return;
     }
+    // Legacy shared queues have no trustworthy listening account. Leave their
+    // usage empty until an account explicitly plays them; never infer ownership.
+    if (!q.exec("CREATE TABLE IF NOT EXISTS playback_queue_usage(scope_id TEXT NOT NULL,"
+                "queue_key TEXT NOT NULL,account_id TEXT NOT NULL,last_used INTEGER NOT NULL,"
+                "PRIMARY KEY(scope_id,queue_key,account_id),FOREIGN KEY(scope_id,queue_key) "
+                "REFERENCES playback_queues(account_id,queue_key) ON DELETE CASCADE)") ||
+        !q.exec("PRAGMA user_version=8")) {
+        const auto error = q.lastError();
+        m_database.rollback();
+        emit failed(SqlDiagnostics::failure(m_database, "initialize.queue_usage", error));
+        return;
+    }
     if (!m_database.commit()) {
         emit failed(
             SqlDiagnostics::failure(m_database, "initialize.commit", m_database.lastError()));
@@ -365,6 +377,22 @@ void PlaybackStorageWorker::load(quint64 account, quint64 revision, bool project
         PlaybackQueueState state{
             q.value(0).toString(), q.value(1).toString(), {}, q.value(2).toInt(), {}};
         state.lastUsed = q.value(3).toULongLong();
+        QSqlQuery usage(m_database);
+        usage.prepare("SELECT account_id,last_used FROM playback_queue_usage WHERE scope_id=? "
+                      "AND queue_key=?");
+        usage.addBindValue(user);
+        usage.addBindValue(state.key);
+        if (!usage.exec()) {
+            emit failed(SqlDiagnostics::failure(m_database, "load_queue_usage", usage.lastError()));
+            return;
+        }
+        while (usage.next())
+            state.usageByAccount.insert(usage.value(0).toULongLong(), usage.value(1).toULongLong());
+        if (usage.lastError().isValid()) {
+            emit failed(
+                SqlDiagnostics::failure(m_database, "load_queue_usage.fetch", usage.lastError()));
+            return;
+        }
         QSqlQuery tracks(m_database);
         tracks.prepare(
             "SELECT "
@@ -482,7 +510,9 @@ void PlaybackStorageWorker::save(quint64 account, const PlaybackQueueStates &sta
     ok = q.exec();
     QSqlError writeError = q.lastError();
     const char *operation = "save_queues.delete";
-    QSqlQuery queues(m_database), tracks(m_database);
+    QSqlQuery queues(m_database), tracks(m_database), usage(m_database);
+    usage.prepare("INSERT INTO playback_queue_usage(scope_id,queue_key,account_id,last_used) "
+                  "VALUES(?,?,?,?)");
     queues.prepare("INSERT INTO playback_queues VALUES(?,?,?,?,?,?)");
     tracks.prepare("INSERT INTO "
                    "playback_tracks(account_id,queue_key,ordinal,catalog_id,hash,title,artist,"
@@ -505,6 +535,17 @@ void PlaybackStorageWorker::save(quint64 account, const PlaybackQueueStates &sta
         if (!ok) {
             writeError = queues.lastError();
             operation = "save_queues.insert_queue";
+        }
+        for (auto it = s.usageByAccount.cbegin(); ok && it != s.usageByAccount.cend(); ++it) {
+            usage.bindValue(0, user);
+            usage.bindValue(1, s.key);
+            usage.bindValue(2, QString::number(it.key()));
+            usage.bindValue(3, qint64(it.value()));
+            ok = usage.exec();
+            if (!ok) {
+                writeError = usage.lastError();
+                operation = "save_queues.insert_usage";
+            }
         }
         for (int row = 0; ok && row < s.tracks.size(); ++row) {
             const auto &t = s.tracks[row];

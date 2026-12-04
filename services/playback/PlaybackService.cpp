@@ -559,6 +559,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
             emit closed();
     });
     m_account = api.currentAccountUserId();
+    m_catalog.setAccount(m_account);
     connect(&m_artwork, &PlaybackArtwork::ready, this,
             [this](quint64 sequence, const QByteArray &png, const QColor &color) {
                 if (m_closing || sequence != m_sequence)
@@ -781,6 +782,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         publishMedia();
         m_revision = m_api.sessionRevision();
         m_account = m_api.currentAccountUserId();
+        m_catalog.setAccount(m_account);
         m_restoreSequence = m_sequence;
         m_queueRestorePending = restorePending;
         if (m_repository && restorePending)
@@ -940,6 +942,7 @@ void PlaybackService::startIndex(int index, bool preserveFailureChain)
     const auto *track = queue()->at(index);
     if (m_closing || !track)
         return;
+    m_catalog.markActiveUsed();
     const QPointer<PlaybackQueueModel> model(queue());
     const auto key = track->stableKey(), payload = track->payloadKey;
     hydrateForPlayback(

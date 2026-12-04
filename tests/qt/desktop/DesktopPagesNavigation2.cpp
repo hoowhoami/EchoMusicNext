@@ -894,8 +894,8 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     const auto coverPath = session.directory.filePath("shortcut-track-cover.png");
     QVERIFY(trackCover.save(coverPath));
     track.cover = QUrl::fromLocalFile(coverPath).toString();
-    playback.queueCatalog()->restore({{"queue:favorites", "我最喜爱", {track}, 0, {}, 13}},
-                                     "queue:favorites");
+    playback.queueCatalog()->restore(
+        {{"queue:favorites", "我最喜爱", {track}, 0, {}, 13, {{900001, 13}}}}, "queue:favorites");
     // The queue alone cannot invent a public playlist identity. A late catalog
     // must populate the already open production picker without replaying music.
     QCOMPARE(layout->recentPlaylists().size(), 0);
@@ -940,25 +940,28 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     playback.historyLoaded(history);
     QCOMPARE(layout->frequentArtists().size(), 6);
     QCOMPARE(layout->frequentArtists()[0].toMap()["resourceId"].toString(), QString("2"));
-    playback.queueCatalog()->restore({{"queue:playlist:901", "歌单 901", {track}, 0, {}, 9},
-                                      {"queue:playlist:902", "歌单 902", {track}, 0, {}, 10},
-                                      {"queue:album:903", "专辑", {track}, 0, {}, 11},
-                                      {"queue:playlist:904", "空歌单", {}, -1, {}, 12}},
-                                     "queue:playlist:902");
+    playback.queueCatalog()->restore(
+        {{"queue:playlist:901", "歌单 901", {track}, 0, {}, 9, {{900001, 9}}},
+         {"queue:playlist:902", "歌单 902", {track}, 0, {}, 10, {{900001, 10}}},
+         {"queue:album:903", "专辑", {track}, 0, {}, 11, {{900001, 11}}},
+         {"queue:playlist:904", "空歌单", {}, -1, {}, 12, {{900001, 12}}}},
+        "queue:playlist:902");
     QCOMPARE(layout->recentPlaylists().size(), 2);
     QCOMPARE(layout->recentPlaylists()[0].toMap()["resourceId"].toString(), QString("902"));
     // Both playback entrances represent one real playlist. Keep the newest
     // usage position regardless of which entrance was used last.
     for (const bool favoritesNewest : {false, true}) {
-        playback.queueCatalog()->restore({{"queue:playlist:902", "歌单 902", {track}, 0, {}, 10},
-                                          {"queue:playlist:display-playlist-2",
-                                           "详情旧标题",
-                                           {track},
-                                           0,
-                                           {},
-                                           favoritesNewest ? quint64(14) : quint64(16)},
-                                          {"queue:favorites", "我最喜爱", {track}, 0, {}, 15}},
-                                         "queue:favorites");
+        playback.queueCatalog()->restore(
+            {{"queue:playlist:902", "歌单 902", {track}, 0, {}, 10, {{900001, 10}}},
+             {"queue:playlist:display-playlist-2",
+              "详情旧标题",
+              {track},
+              0,
+              {},
+              favoritesNewest ? quint64(14) : quint64(16),
+              {{900001, favoritesNewest ? quint64(14) : quint64(16)}}},
+             {"queue:favorites", "我最喜爱", {track}, 0, {}, 15, {{900001, 15}}}},
+            "queue:favorites");
         QCOMPARE(layout->recentPlaylists().size(), 2);
         QCOMPARE(layout->recentPlaylists().first().toMap(), liked);
     }
@@ -1045,8 +1048,16 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     QTRY_VERIFY(popup.isNull());
     QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900002)));
     QCOMPARE(layout->frequentArtists().size(), 0);
-    playback.queueCatalog()->restore({{"queue:favorites", "我最喜爱", {track}, 0, {}, 15}},
-                                     "queue:favorites");
+    QCOMPARE(layout->recentPlaylists().size(), 0);
+    UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 3);
+    QCOMPARE(layout->recentPlaylists().size(), 0);
+    playback.queueCatalog()->activate("queue:playlist:905", "账号 B 歌单", {track}, 0);
+    QCOMPARE(layout->recentPlaylists().size(), 1);
+    QCOMPARE(layout->recentPlaylists().first().toMap()["resourceId"].toString(), QString("905"));
+    QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900001)));
+    UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 2);
+    QCOMPARE(layout->recentPlaylists().size(), 2);
+    session.accounts.account.signOut();
     QCOMPARE(layout->recentPlaylists().size(), 0);
     playback.historyLoaded({});
     playback.queueCatalog()->clear();

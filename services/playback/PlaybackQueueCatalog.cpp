@@ -195,6 +195,7 @@ void PlaybackQueueCatalog::activateViewed()
         return;
     m_active = m_view;
     m_entries[size_t(m_active)].lastUsed = ++m_usage;
+    m_entries[size_t(m_active)].usageByAccount[m_account] = m_usage;
     if (localSource(activeKey()))
         m_lastLocal = activeKey();
     removeInactiveTransient();
@@ -223,10 +224,19 @@ PlaybackQueueModel *PlaybackQueueCatalog::activate(const QString &key, const QSt
     auto &e = m_entries[size_t(found)];
     e.title = title;
     e.lastUsed = ++m_usage;
+    if (!m_restoring)
+        e.usageByAccount[m_account] = e.lastUsed;
     e.model->replace(tracks, current);
     emit dataChanged(index(found), index(found));
     emit changed();
     return e.model.get();
+}
+void PlaybackQueueCatalog::markActiveUsed()
+{
+    if (m_restoring || m_active < 0 || !activeModel()->rowCount())
+        return;
+    m_entries[size_t(m_active)].usageByAccount[m_account] = ++m_usage;
+    emit changed();
 }
 bool PlaybackQueueCatalog::appendTo(const QString &key, const PlaybackTracks &tracks)
 {
@@ -253,7 +263,7 @@ PlaybackQueueStates PlaybackQueueCatalog::snapshot() const
     for (const auto &e : m_entries)
         if (e.key != "default" || m_defaultPresent)
             states.append({e.key, e.title, e.model->tracks(), e.model->currentIndex(),
-                           e.model->nextKeys(), e.lastUsed});
+                           e.model->nextKeys(), e.lastUsed, e.usageByAccount});
     return states;
 }
 void PlaybackQueueCatalog::restore(const PlaybackQueueStates &states, const QString &activeKey,
@@ -271,7 +281,10 @@ void PlaybackQueueCatalog::restore(const PlaybackQueueStates &states, const QStr
         auto *model = activate(state.key, state.title, state.tracks, state.current);
         model->restoreNext(state.next);
         m_entries[size_t(m_active)].lastUsed = state.lastUsed;
+        m_entries[size_t(m_active)].usageByAccount = state.usageByAccount;
         m_usage = qMax(m_usage, state.lastUsed);
+        for (const auto usage : state.usageByAccount)
+            m_usage = qMax(m_usage, usage);
     }
     QString preferred = activeKey;
     if (discardTransient && !modelForKey(preferred)) {

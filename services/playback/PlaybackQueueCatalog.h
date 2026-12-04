@@ -1,6 +1,7 @@
 #pragma once
 #include "PlaybackQueueModel.h"
 #include <QAbstractListModel>
+#include <QMap>
 #include <memory>
 #include <vector>
 namespace EchoMusic
@@ -12,6 +13,7 @@ struct PlaybackQueueState
     int current = -1;
     QStringList next;
     quint64 lastUsed = 0;
+    QMap<quint64, quint64> usageByAccount = {};
 };
 using PlaybackQueueStates = QList<PlaybackQueueState>;
 /// Each queue has exactly one mutable model. Drawer browsing does not change
@@ -95,6 +97,12 @@ public:
     }
     Q_INVOKABLE void setViewIndex(int index);
     void activateViewed();
+    /// Account usage is independent of the shared queue's global recency.
+    void setAccount(quint64 account)
+    {
+        m_account = account;
+    }
+    void markActiveUsed();
     bool appendTo(const QString &key, const PlaybackTracks &tracks);
     void clear();
     void removeInactiveRoomQueue();
@@ -118,12 +126,14 @@ private:
         QString key, title;
         std::unique_ptr<PlaybackQueueModel> model;
         quint64 lastUsed = 0;
+        QMap<quint64, quint64> usageByAccount = {};
     };
     std::vector<Entry> m_entries;
     int m_active = -1, m_view = -1;
     QString m_lastLocal = "default";
     bool m_restoring = false;
     quint64 m_usage = 0;
+    quint64 m_account = 0;
     bool m_defaultPresent = false;
 };
 } // namespace EchoMusic
