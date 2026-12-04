@@ -23,6 +23,8 @@ private slots:
     void initTestCase();
     void cleanup();
     void startupUsesRealFailuresAndReleasesItsEntirePage();
+    void databaseVersionFailureUsesProductionStartupUi();
+    void automaticDatabaseRecoveryShowsNoticeAfterRealStartup();
     void recoveryStartupWindowRetriesAndExitsWithoutBusinessOwners();
     void settingsSearchClearRestoresCategoriesAndKeepsFocus();
     void playbackFallbackControlsUseProductionUi();

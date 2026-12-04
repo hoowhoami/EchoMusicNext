@@ -10,6 +10,14 @@
 
 namespace EchoMusic
 {
+DatabaseSchema DatabaseWorker::schema(const QString &path)
+{
+    return {path, CurrentSchemaVersion, tr("数据库")};
+}
+void DatabaseWorker::acknowledgeRecovery()
+{
+    m_recovery->acknowledge();
+}
 DatabaseWorker::~DatabaseWorker()
 {
     Q_ASSERT(QThread::currentThread() == thread());
@@ -35,6 +43,13 @@ void DatabaseWorker::initialize(const QString &path)
         emit failed(QStringLiteral("无法创建应用数据目录"));
         return;
     }
+    const auto prepared = m_recovery->prepare(
+        [this](const QString &message) { emit preparationProgress(message); }, schema(path));
+    if (!prepared.error.isEmpty()) {
+        emit failed(prepared.error);
+        return;
+    }
+    emit recovered(prepared.notice);
     m_database =
         QSqlDatabase::addDatabase(QStringLiteral("QSQLITE"), QUuid::createUuid().toString());
     m_database.setDatabaseName(path);
@@ -60,9 +75,12 @@ void DatabaseWorker::initialize(const QString &path)
     }
     const int version = query.value(0).toInt();
     query.finish();
-    if (version > 6) {
-        SqlDiagnostics::unsupportedVersion(m_database, version, 6);
-        emit failed(tr("数据库版本比当前应用更新（实际版本 %1，当前支持至 6）").arg(version));
+    if (version > CurrentSchemaVersion) {
+        SqlDiagnostics::unsupportedVersion(m_database, version, CurrentSchemaVersion);
+        emit failed(tr("本地数据由较新版本的应用创建或升级，当前版本无法读取（实际版本 %1，"
+                       "当前支持至 %2）。请使用新版应用，或恢复升级前的数据备份。")
+                        .arg(version)
+                        .arg(CurrentSchemaVersion));
         return;
     }
     if (version < 6) {

@@ -4,6 +4,8 @@
 #include <QStringList>
 #include "StoredAccount.h"
 #include "StoredPlaylistCover.h"
+#include "DatabaseRecovery.h"
+#include <memory>
 
 namespace EchoMusic
 {
@@ -13,8 +15,16 @@ class DatabaseWorker final : public QObject
 {
     Q_OBJECT
 public:
-    explicit DatabaseWorker(QObject *parent = nullptr) : QObject(parent) {}
+    static constexpr int CurrentSchemaVersion = 6;
+    explicit DatabaseWorker(QObject *parent = nullptr,
+                            std::shared_ptr<DatabaseRecovery> recovery = {})
+        : QObject(parent),
+          m_recovery(recovery ? std::move(recovery) : std::make_shared<DatabaseRecovery>())
+    {
+    }
     ~DatabaseWorker() override;
+    static DatabaseSchema schema(const QString &path);
+    void acknowledgeRecovery();
 public slots:
     void initialize(const QString &path);
     void recordSearch(const QString &query);
@@ -29,6 +39,8 @@ public slots:
     void close();
 signals:
     void initialized();
+    void preparationProgress(const QString &message);
+    void recovered(const QString &notice);
     void failed(const QString &message);
     void historyReady(const QStringList &queries);
     void historyFailed(const QString &message);
@@ -46,5 +58,6 @@ private:
     bool readAccounts(StoredAccounts &accounts, quint64 &active);
     void commitAccounts(quint64 operation, bool statementsSucceeded);
     QSqlDatabase m_database;
+    std::shared_ptr<DatabaseRecovery> m_recovery;
 };
 } // namespace EchoMusic

@@ -169,7 +169,8 @@ public:
     }
     explicit PlaybackService(ApiClient &api, EchoMusic::SettingsStore &settings,
                              QObject *parent = nullptr, const QString &storagePath = {},
-                             NetworkPreferences *network = nullptr);
+                             NetworkPreferences *network = nullptr,
+                             std::shared_ptr<DatabaseRecovery> recovery = {});
     ~PlaybackService() override;
     void attachMetadata(SongMetadataService &metadata);
     SongMetadataService *metadata() const;
@@ -507,6 +508,24 @@ public:
         return m_initializationError;
     }
     void retryEngineInitialization();
+    /// Startup must not enter with an unreadable playback database.
+    bool storageReady() const
+    {
+        return !m_repository || m_storageReady;
+    }
+    QString storageInitializationError() const
+    {
+        return m_storageInitializationError;
+    }
+    QString storagePreparationMessage() const
+    {
+        return m_storagePreparationMessage;
+    }
+    QString recoveryNotice() const
+    {
+        return m_recoveryNotice;
+    }
+    void acknowledgeRecovery();
     void setStartupHeld(bool held);
     void shutdown();
 signals:
@@ -516,6 +535,7 @@ signals:
     void notice(const QString &message, int tone);
     void sharingChanged();
     void engineInitializationChanged();
+    void storageInitializationChanged();
     void sleepActionRequested(const QString &action);
     void changed();
     void positionChanged();
@@ -635,6 +655,9 @@ private:
     QString m_embeddedCover;
     PlaybackQueueCatalog m_catalog;
     std::unique_ptr<PlaybackRepository> m_repository;
+    bool m_storageReady = false;
+    QString m_storageInitializationError;
+    QString m_storagePreparationMessage, m_recoveryNotice;
     QTimer m_saveTimer;
     QTimer m_positionSaveTimer;
     QTimer m_checkpointTimer;

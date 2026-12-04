@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
@@ -12,6 +11,9 @@ ColumnLayout {
     required property SearchModel service
     property ThemeColors colors: Theme.floating
     property bool pageActive: true
+    property bool historyExpanded: false
+    onPageActiveChanged: if (!pageActive)
+        historyExpanded = false
     signal keywordPicked(string keyword)
     signal historyEdited
     spacing: 16
@@ -34,6 +36,7 @@ ColumnLayout {
             }
             EchoIconButton {
                 colors: discovery.colors
+                objectName: "searchHistoryClear"
                 glyph: "trash"
                 text: qsTr("清空搜索历史")
                 padding: 6
@@ -46,68 +49,127 @@ ColumnLayout {
                 }
             }
         }
-        Flow {
-            id: chips
-
+        Item {
+            id: historyViewport
+            objectName: "searchHistoryViewport"
             Layout.fillWidth: true
-            spacing: 8
-            // History is bounded at twenty domain records, not a result list.
-            Repeater {
-                model: discovery.service.searchHistory
-                delegate: EchoActionButton {
-                    id: chip
-                    required property string modelData
-                    text: modelData
-                    implicitHeight: 32
-                    implicitWidth: Math.min(chips.width, chipContent.implicitWidth + 18)
-                    leftPadding: 10
-                    rightPadding: 8
-                    hoverEnabled: true
-                    Accessible.name: text
-                    onClicked: discovery.keywordPicked(modelData)
-                    transform: Translate {
-                        y: discovery.pageActive && chip.hovered && Theme.normalDuration > 0 ? -1 : 0
-                        Behavior on y {
-                            enabled: discovery.pageActive
-                            NumberAnimation {
-                                duration: Theme.normalDuration
+            readonly property real rowHeight: 28
+            readonly property real rowSpacing: 8
+            readonly property real collapsedHeight: rowHeight * 2 + rowSpacing
+            readonly property bool canExpand: chips.implicitHeight > collapsedHeight + 0.5
+            implicitHeight: discovery.historyExpanded ? chips.implicitHeight : Math.min(chips.implicitHeight, collapsedHeight)
+            // Hidden rows are transparent and disabled; keep corner actions
+            // outside the row bounds without clipping their hit area.
+            onCanExpandChanged: if (!canExpand)
+                discovery.historyExpanded = false
+            Flow {
+                id: chips
+                objectName: "searchHistoryFlow"
+                // Keep the action lane independent of measured Flow geometry.
+                // This avoids width/height feedback at the two-row boundary.
+                width: Math.max(0, historyViewport.width - (discovery.service.searchHistory.length > 2 ? 36 : 0))
+                spacing: historyViewport.rowSpacing
+                // History is bounded at twenty domain records, not a result list.
+                Repeater {
+                    model: discovery.service.searchHistory
+                    delegate: EchoActionButton {
+                        id: chip
+                        objectName: "searchHistoryChip"
+                        required property string modelData
+                        readonly property bool shown: discovery.historyExpanded || y + height <= historyViewport.collapsedHeight + 0.5
+                        text: modelData
+                        implicitHeight: historyViewport.rowHeight
+                        implicitWidth: Math.max(0, Math.min(chips.width, 240, chipContent.implicitWidth + leftPadding + rightPadding))
+                        leftPadding: 12
+                        rightPadding: 4
+                        topPadding: 4
+                        bottomPadding: 4
+                        hoverEnabled: true
+                        opacity: shown ? 1 : 0
+                        enabled: discovery.pageActive && shown
+                        Accessible.name: text
+                        Accessible.ignored: !shown
+                        onClicked: discovery.keywordPicked(modelData)
+                        background: Rectangle {
+                            color: chip.hovered || chip.visualFocus ? discovery.colors.hover : "transparent"
+                            radius: Theme.controlRadius
+                            border.width: chip.visualFocus ? 1 : 0
+                            border.color: discovery.colors.accentText
+                        }
+                        contentItem: RowLayout {
+                            id: chipContent
+                            spacing: 4
+                            EchoTextLine {
+                                id: historyLabel
+                                objectName: "searchHistoryText"
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: chip.text
+                                color: discovery.colors.text
+                                font: Theme.font(12, Theme.mediumWeight)
+                                lineHeight: 20
                             }
                         }
-                    }
-                    background: Rectangle {
-                        color: Theme.withAlpha(discovery.colors.text, chip.hovered ? 0.14 : 0.10)
-                        radius: Theme.controlRadius
-                    }
-                    contentItem: RowLayout {
-                        id: chipContent
-                        spacing: 6
-                        EchoIcon {
-                            name: "clock"
-                            Layout.preferredWidth: 14
-                            Layout.preferredHeight: 14
-                            color: discovery.colors.iconMain
-                        }
-                        Text {
-                            textFormat: Text.PlainText
-                            Layout.fillWidth: true
-                            text: chip.text
-                            color: discovery.colors.text
-                            font: Theme.font(12, Theme.mediumWeight)
-                            elide: Text.ElideRight
-                        }
                         EchoIconButton {
+                            id: historyDelete
+                            objectName: "searchHistoryDelete"
+                            x: chip.width - width / 2
+                            y: -height / 2
+                            width: 18
+                            height: 18
+                            visible: chip.shown && (chip.hovered || chip.visualFocus || hovered || visualFocus)
                             colors: discovery.colors
                             glyph: "x"
                             text: qsTr("删除历史 %1").arg(chip.text)
-                            Layout.preferredWidth: 16
-                            Layout.preferredHeight: 16
-                            padding: 3
+                            padding: 4
+                            Accessible.ignored: !visible
+                            background: Rectangle {
+                                radius: height / 2
+                                color: historyDelete.hovered ? discovery.colors.card : discovery.colors.elevated
+                                border.width: 1
+                                border.color: historyDelete.visualFocus ? discovery.colors.accentText : discovery.colors.controlBorder
+                            }
                             onClicked: {
                                 discovery.service.removeHistory(chip.modelData);
                                 discovery.historyEdited();
                             }
                         }
+                        HoverHandler {
+                            id: historyHover
+                            parent: historyLabel
+                        }
+                        EchoToolTip {
+                            parent: historyLabel
+                            requestedVisible: chip.enabled && historyHover.hovered && historyLabel.isTruncated()
+                            text: chip.text
+                        }
                     }
+                }
+            }
+            EchoIconButton {
+                id: historyToggle
+                objectName: "searchHistoryToggle"
+                x: parent.width - width
+                y: Math.max(0, Math.min(historyViewport.collapsedHeight, parent.height) - height)
+                width: 28
+                height: 28
+                visible: historyViewport.canExpand
+                enabled: discovery.pageActive
+                colors: discovery.colors
+                glyph: discovery.historyExpanded ? "chevron-up" : "chevron-down"
+                text: discovery.historyExpanded ? qsTr("收起搜索历史") : qsTr("展开全部搜索历史（%1项）").arg(discovery.service.searchHistory.length)
+                Accessible.description: discovery.historyExpanded ? qsTr("已展开") : qsTr("当前显示前两行")
+                padding: 7
+                background: Rectangle {
+                    radius: height / 2
+                    color: historyToggle.hovered || historyToggle.visualFocus ? discovery.colors.hover : "transparent"
+                    border.width: 1
+                    border.color: historyToggle.visualFocus ? discovery.colors.accentText : discovery.colors.controlBorder
+                }
+                onClicked: {
+                    discovery.historyExpanded = !discovery.historyExpanded;
+                    if (!activeFocus)
+                        forceActiveFocus(Qt.MouseFocusReason);
                 }
             }
         }

@@ -83,7 +83,8 @@ bool databaseFile(const QString &path, const QSet<QString> &databases)
             return true;
     return false;
 }
-QString snapshotDatabase(const QString &source, const QString &destination)
+} // namespace
+QString StorageSnapshot::captureDatabase(const QString &source, const QString &destination)
 {
     const auto connection = QUuid::createUuid().toString();
     QString error;
@@ -95,10 +96,15 @@ QString snapshotDatabase(const QString &source, const QString &destination)
             error = db.lastError().text();
         else {
             QSqlQuery query(db);
-            query.prepare("VACUUM INTO ?");
-            query.addBindValue(destination);
-            if (!query.exec())
+            // FULL also flushes the VACUUM INTO output before publication.
+            if (!query.exec("PRAGMA synchronous=FULL"))
                 error = query.lastError().text();
+            else {
+                query.prepare("VACUUM INTO ?");
+                query.addBindValue(destination);
+                if (!query.exec())
+                    error = query.lastError().text();
+            }
         }
         db.close();
         if (error.isEmpty()) {
@@ -109,7 +115,7 @@ QString snapshotDatabase(const QString &source, const QString &destination)
                 QSqlQuery query(db);
                 if (!query.exec("PRAGMA quick_check") || !query.next() ||
                     query.value(0).toString() != "ok")
-                    error = "Plugin database snapshot integrity check failed";
+                    error = "Database snapshot integrity check failed";
             }
             db.close();
         }
@@ -117,6 +123,8 @@ QString snapshotDatabase(const QString &source, const QString &destination)
     QSqlDatabase::removeDatabase(connection);
     return error;
 }
+namespace
+{
 QString copyTree(const QString &source, const QString &destination,
                  const QSet<QString> &databases = {}, const QSet<QString> &ignored = {})
 {
@@ -198,7 +206,7 @@ QString StorageSnapshot::capture(const QString &data, const QString &backup)
     for (const auto &relative : databases) {
         if (!error.isEmpty())
             break;
-        error = snapshotDatabase(data + '/' + relative, staging + '/' + relative);
+        error = captureDatabase(data + '/' + relative, staging + '/' + relative);
     }
     if (error.isEmpty() && !QDir().rename(staging, backup))
         error = "Cannot publish plugin data snapshot";

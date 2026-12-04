@@ -87,7 +87,7 @@ void AppContext::createAccount()
     auto &qrLogin = *m_qrLogin;
     m_deviceRegistration = std::make_unique<DeviceRegistrationService>(api, settings);
     auto &deviceRegistration = *m_deviceRegistration;
-    m_storage = std::make_unique<StorageService>();
+    m_storage = std::make_unique<StorageService>(nullptr, m_databaseRecovery);
     auto &storage = *m_storage;
     userPlaylists.attachStorage(storage);
     m_savedAccounts = std::make_unique<SavedAccountModel>(api, account, storage);

@@ -3,7 +3,10 @@
 
 namespace EchoMusic
 {
-StorageService::StorageService(QObject *parent) : QObject(parent), m_worker(new DatabaseWorker)
+StorageService::StorageService(QObject *parent, std::shared_ptr<DatabaseRecovery> recovery)
+    : QObject(parent),
+      m_recovery(recovery ? std::move(recovery) : std::make_shared<DatabaseRecovery>()),
+      m_worker(new DatabaseWorker(nullptr, m_recovery))
 {
     qRegisterMetaType<StoredAccount>();
     qRegisterMetaType<StoredAccounts>();
@@ -13,8 +16,15 @@ StorageService::StorageService(QObject *parent) : QObject(parent), m_worker(new 
     connect(this, &StorageService::initializeRequested, m_worker, &DatabaseWorker::initialize);
     connect(m_worker, &DatabaseWorker::initialized, this, [this] {
         m_state = State::Ready;
+        m_preparationMessage.clear();
         emit initialized();
     });
+    connect(m_worker, &DatabaseWorker::preparationProgress, this, [this](const QString &message) {
+        m_preparationMessage = message;
+        emit preparationChanged();
+    });
+    connect(m_worker, &DatabaseWorker::recovered, this,
+            [this](const QString &notice) { m_recoveryNotice = notice; });
     connect(m_worker, &DatabaseWorker::failed, this, [this](const QString &message) {
         if (m_state == State::Initializing)
             m_state = State::Error;
@@ -64,11 +74,22 @@ StorageService::~StorageService()
     // This fallback only joins the worker; it never waits for GUI-bound replies.
     m_thread.wait();
 }
+DatabaseSchema StorageService::schema(const QString &path)
+{
+    return DatabaseWorker::schema(path);
+}
+void StorageService::acknowledgeRecovery()
+{
+    if (!m_closing)
+        QMetaObject::invokeMethod(m_worker, &DatabaseWorker::acknowledgeRecovery);
+}
 void StorageService::initialize(const QString &path)
 {
     if (m_closing || m_state == State::Initializing || m_state == State::Ready)
         return;
     m_state = State::Initializing;
+    m_preparationMessage.clear();
+    m_recoveryNotice.clear();
     emit initializeRequested(path);
 }
 void StorageService::loadPlaylistCovers(quint64 request, quint64 account)

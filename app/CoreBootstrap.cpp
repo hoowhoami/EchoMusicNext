@@ -106,7 +106,7 @@ void AppContext::createNetworkPlayback()
         (smoke ? smokeDirectory.path()
                : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)) +
             QStringLiteral("/playback.sqlite"),
-        &network);
+        &network, m_databaseRecovery);
     auto &playback = *m_playback;
     playback.setStartupHeld(useStartup);
     window.attachPlayback(playback);

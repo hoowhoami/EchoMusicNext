@@ -144,6 +144,9 @@ void AppContext::wireShutdown()
             });
         }});
     bind(&startup, &StartupController::quitRequested, &m_callbacks, beginShutdown);
+    bind(&startup, &StartupController::restartApplicationRequested, &relaunch,
+         &RelaunchService::restartForStartupRecovery);
+    bind(&relaunch, &RelaunchService::notice, &startup, &StartupController::reportRestartFailure);
     bind(&relaunch, &RelaunchService::readyToQuit, &m_callbacks, beginShutdown);
     bind(&about, &AboutService::readyToQuit, &m_callbacks, beginShutdown);
     bind(&playback, &PlaybackService::listeningReportsDrained, &api, &ApiClient::shutdown);

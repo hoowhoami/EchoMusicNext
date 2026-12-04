@@ -4,9 +4,12 @@
 #include <QJsonArray>
 #include <QThread>
 #include <functional>
+#include <memory>
 namespace EchoMusic
 {
 class PlaybackStorageWorker;
+class DatabaseRecovery;
+struct DatabaseSchema;
 
 class PlaybackRepository final : public QObject
 {
@@ -14,7 +17,10 @@ class PlaybackRepository final : public QObject
 public:
     // Queue state is shared; history and rooms retain their real account scopes.
     static constexpr quint64 SharedQueueScope = 0;
-    explicit PlaybackRepository(const QString &path, QObject *parent = nullptr);
+    explicit PlaybackRepository(const QString &path, QObject *parent = nullptr,
+                                std::shared_ptr<DatabaseRecovery> recovery = {});
+    static DatabaseSchema schema(const QString &path);
+    void acknowledgeRecovery();
     ~PlaybackRepository() override;
     void load(quint64 account, quint64 revision, bool projectionsOnly = false);
     void requestTrack(PlaybackTrack, QObject *, std::function<void(PlaybackTrack, QString)>);
@@ -40,6 +46,8 @@ public:
     void saveRooms(quint64 account, const QJsonArray &rooms, const QStringList &dissolved);
     void shutdown();
 signals:
+    void preparationProgress(const QString &message);
+    void recovered(const QString &notice);
     void loaded(quint64 account, quint64 revision, const EchoMusic::PlaybackQueueStates &states,
                 const QString &active, const QString &lastLocal, qint64 positionMs);
     void historyLoaded(quint64 account, quint64 revision, const QJsonArray &entries,
@@ -53,6 +61,7 @@ signals:
     void closed();
 
 private:
+    std::shared_ptr<DatabaseRecovery> m_recovery;
     QThread m_thread;
     PlaybackStorageWorker *m_worker;
     bool m_closing = false;

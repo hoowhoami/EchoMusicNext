@@ -71,6 +71,11 @@ QString PlaybackService::cover() const
                ? m_embeddedCover
                : m_track.cover;
 }
+void PlaybackService::acknowledgeRecovery()
+{
+    if (m_repository)
+        m_repository->acknowledgeRecovery();
+}
 void PlaybackService::attachMetadata(SongMetadataService &metadata)
 {
     if (m_metadata == &metadata)
@@ -149,7 +154,8 @@ void PlaybackService::attachLibrary(UserPlaylistModel &library, PlaylistMutation
 }
 PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &settings,
                                  QObject *parent, const QString &storagePath,
-                                 NetworkPreferences *network)
+                                 NetworkPreferences *network,
+                                 std::shared_ptr<DatabaseRecovery> recovery)
     : QObject(parent), m_sleepTimer(this), m_api(api), m_settings(settings),
       m_preferences(settings, this), m_enginePreferences(settings, this),
       m_networkPreferences(network), m_membership(api, this),
@@ -634,7 +640,17 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
     connect(&m_catalog, &PlaybackQueueCatalog::modelAdded, this, bindQueue);
     bindQueue(queue());
     if (!storagePath.isEmpty()) {
-        m_repository = std::make_unique<PlaybackRepository>(storagePath);
+        m_repository =
+            std::make_unique<PlaybackRepository>(storagePath, nullptr, std::move(recovery));
+        connect(m_repository.get(), &PlaybackRepository::preparationProgress, this,
+                [this](const QString &message) {
+                    if (!m_closing && !m_storageReady) {
+                        m_storagePreparationMessage = message;
+                        emit storageInitializationChanged();
+                    }
+                });
+        connect(m_repository.get(), &PlaybackRepository::recovered, this,
+                [this](const QString &notice) { m_recoveryNotice = notice; });
         const auto bindPayloads = [this](PlaybackQueueModel *model) {
             model->attachRepository(m_repository.get());
         };
@@ -704,9 +720,21 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                     emit changed();
                     tryStartupAutoPlay();
                 });
-        connect(m_repository.get(), &PlaybackRepository::failed, this, [](const QString &message) {
-            qWarning().noquote() << "Playback storage:" << message;
+        connect(m_repository.get(), &PlaybackRepository::loaded, this, [this] {
+            if (!m_closing && !m_storageReady) {
+                m_storageReady = true;
+                m_storagePreparationMessage.clear();
+                emit storageInitializationChanged();
+            }
         });
+        connect(m_repository.get(), &PlaybackRepository::failed, this,
+                [this](const QString &message) {
+                    qWarning().noquote() << "Playback storage:" << message;
+                    if (!m_closing && !m_storageReady && m_storageInitializationError.isEmpty()) {
+                        m_storageInitializationError = message;
+                        emit storageInitializationChanged();
+                    }
+                });
         connect(m_repository.get(), &PlaybackRepository::historyLoaded, this,
                 [this](quint64 account, quint64 revision, const QJsonArray &entries,
                        HistoryPayloadLease lease) {

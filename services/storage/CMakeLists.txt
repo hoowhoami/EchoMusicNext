@@ -1,5 +1,7 @@
 add_library(
     echo_storage STATIC
+    DatabaseRecovery.h
+    DatabaseRecovery.cpp
     StorageSnapshot.h
     StorageSnapshot.cpp
     StorageService.cpp

@@ -249,9 +249,12 @@ Rectangle {
         }
     }
     Text {
+        objectName: "startupFooter"
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 40
+        // Error text can grow with font/scale; keep the recovery actions clear.
+        visible: !page.startup.failed
         text: qsTr("EchoMusic • 音为你而生").toUpperCase()
         lineHeightMode: Text.FixedHeight
         lineHeight: 18

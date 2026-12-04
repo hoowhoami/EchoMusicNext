@@ -15,6 +15,8 @@ StartupController::StartupController(QObject *parent) : QObject(parent)
     m_finish.setSingleShot(true);
     m_finish.setInterval(200); // EchoMusic's completed-state handoff, never fake progress.
     connect(&m_deadline, &QTimer::timeout, this, [this] {
+        if (m_stage == Stage::Storage && m_playback && !m_playback->storageReady())
+            m_restartForStorage = true;
         const auto hint = m_stage == Stage::Device     ? tr("可继续进入，部分在线功能受限。")
                           : m_stage == Stage::Playback ? tr("可继续进入，播放功能暂不可用。")
                                                        : QString();
@@ -44,13 +46,17 @@ StartupController::StartupController(StorageService &storage, ApiClient &api,
     m_playback = &playback;
     m_network = &network;
     m_databasePath = std::move(databasePath);
-    connect(&storage, &StorageService::initialized, this, [this] {
-        if (m_stage == Stage::Storage)
-            beginRuntime();
-    });
+    connect(&storage, &StorageService::initialized, this, &StartupController::observeStorage);
+    connect(&storage, &StorageService::preparationChanged, this,
+            &StartupController::observeStorage);
+    connect(&playback, &PlaybackService::storageInitializationChanged, this,
+            &StartupController::observeStorage);
     connect(&storage, &StorageService::failed, this, [this](const QString &message) {
-        if (m_stage == Stage::Storage)
-            fail(tr("本地存储初始化失败：%1").arg(message));
+        if (m_stage == Stage::Storage) {
+            if (!m_playback->storageReady())
+                m_restartForStorage = true;
+            fail(tr("无法打开本地数据：%1").arg(message));
+        }
     });
     connect(&network, &NetworkPreferences::changed, this, [this] {
         // Transport recovery can synchronously clear a preference error. Queue
@@ -117,10 +123,35 @@ void StartupController::start()
 void StartupController::beginStorage()
 {
     setStage(Stage::Storage, tr("正在初始化本地存储..."));
-    if (m_storage->state() == StorageService::State::Ready)
-        beginRuntime();
-    else
+    if (m_storage->state() != StorageService::State::Ready)
         m_storage->initialize(m_databasePath);
+    observeStorage();
+}
+void StartupController::observeStorage()
+{
+    if (m_stage != Stage::Storage)
+        return;
+    const auto error = m_playback->storageInitializationError();
+    if (!error.isEmpty()) {
+        m_restartForStorage = true;
+        fail(tr("无法打开本地数据：%1").arg(error));
+    } else if (m_storage->state() == StorageService::State::Ready && m_playback->storageReady())
+        beginRuntime();
+    else {
+        const auto message =
+            !m_playback->storageReady() && !m_playback->storagePreparationMessage().isEmpty()
+                ? m_playback->storagePreparationMessage()
+                : m_storage->preparationMessage();
+        if (!message.isEmpty()) {
+            // A real snapshot/migration is allowed to take longer than the
+            // network startup deadline; worker errors still terminate it.
+            m_deadline.stop();
+            if (m_message != message) {
+                m_message = message;
+                emit changed();
+            }
+        }
+    }
 }
 void StartupController::beginRuntime()
 {
@@ -216,7 +247,7 @@ void StartupController::retry()
     if (!failed())
         return;
     ++m_attempt;
-    if (!m_recoveryError.isEmpty()) {
+    if (!m_recoveryError.isEmpty() || m_restartForStorage) {
         setStage(Stage::Storage, tr("正在重新启动..."));
         emit restartApplicationRequested();
         return;
@@ -244,6 +275,15 @@ void StartupController::enter()
     m_hint.clear();
     emit changed();
     emit enteredMain();
+    if (m_storage && m_playback) {
+        const auto notice = !m_storage->recoveryNotice().isEmpty() ? m_storage->recoveryNotice()
+                                                                   : m_playback->recoveryNotice();
+        if (!notice.isEmpty()) {
+            emit recoveryNotice(notice);
+            m_storage->acknowledgeRecovery();
+            m_playback->acknowledgeRecovery();
+        }
+    }
 }
 void StartupController::forceEnter()
 {
@@ -257,7 +297,7 @@ void StartupController::requestQuit()
 }
 void StartupController::reportRestartFailure(const QString &message)
 {
-    if (!m_recoveryError.isEmpty() && m_stage == Stage::Storage)
+    if ((!m_recoveryError.isEmpty() || m_restartForStorage) && m_stage == Stage::Storage)
         fail(message);
 }
 void StartupController::shutdown()

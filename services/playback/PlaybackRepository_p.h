@@ -12,7 +12,11 @@ class PlaybackStorageWorker final : public QObject
 {
     Q_OBJECT
 public:
-    explicit PlaybackStorageWorker(QObject *parent = nullptr);
+    static constexpr int CurrentSchemaVersion = 8;
+    explicit PlaybackStorageWorker(QObject *parent = nullptr,
+                                   std::shared_ptr<DatabaseRecovery> recovery = {});
+    static DatabaseSchema schema(const QString &path);
+    void acknowledgeRecovery();
     ~PlaybackStorageWorker() override;
     void initialize(const QString &path);
     void load(quint64 account, quint64 revision, bool projectionsOnly = false);
@@ -36,6 +40,8 @@ public:
     void saveRooms(quint64 account, const QJsonArray &rooms, const QStringList &dissolved);
     void close();
 signals:
+    void preparationProgress(const QString &message);
+    void recovered(const QString &notice);
     void loaded(quint64 account, quint64 revision, const EchoMusic::PlaybackQueueStates &states,
                 const QString &active, const QString &lastLocal, qint64 positionMs);
     void historyLoaded(quint64 account, quint64 revision, const QJsonArray &entries,
@@ -49,6 +55,7 @@ signals:
     void drained();
 
 private:
+    std::shared_ptr<DatabaseRecovery> m_recovery;
     PlaybackPayloadLease queueLease(const QStringList &keys);
     void collectQueuePayloads();
     void scheduleQueueCollection();

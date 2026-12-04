@@ -83,6 +83,9 @@ int AppContext::prepare()
         return runRecoveryFailure(app, settings, restoreError, m_instance,
                                   RelaunchService::persistentArguments(app.arguments()));
     }
+    m_databaseRecovery = std::make_shared<DatabaseRecovery>(
+        QList<DatabaseSchema>{StorageService::schema(applicationData + "/music.sqlite"),
+                              PlaybackRepository::schema(applicationData + "/playback.sqlite")});
     return 0;
 }
 } // namespace EchoMusic

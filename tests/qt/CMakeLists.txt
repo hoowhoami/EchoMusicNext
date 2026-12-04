@@ -923,6 +923,8 @@ add_test(
     NAME desktop-pages-settings
     COMMAND
         echo-desktop-pages-test startupUsesRealFailuresAndReleasesItsEntirePage
+        databaseVersionFailureUsesProductionStartupUi
+        automaticDatabaseRecoveryShowsNoticeAfterRealStartup
         recoveryStartupWindowRetriesAndExitsWithoutBusinessOwners
         settingsSearchClearRestoresCategoriesAndKeepsFocus
         lyricFontSettingsApplyToProductionWindows
@@ -2492,6 +2494,10 @@ add_test(NAME settings-storage COMMAND echo-settings-storage-test)
 set_tests_properties(settings-storage PROPERTIES TIMEOUT 45)
 
 qt_add_executable(echo-database-diagnostics-test DatabaseDiagnosticsTest.cpp)
+qt_add_executable(echo-database-recovery-test DatabaseRecoveryTest.cpp)
+target_link_libraries(echo-database-recovery-test PRIVATE echo_storage Qt6::Sql Qt6::Test)
+add_test(NAME database-recovery COMMAND echo-database-recovery-test)
+set_tests_properties(database-recovery PROPERTIES TIMEOUT 60)
 target_link_libraries(
     echo-database-diagnostics-test PRIVATE echo_storage echo_playback_service Qt6::Sql Qt6::Test
 )

@@ -1,4 +1,5 @@
 #include "PlaybackRepository_p.h"
+#include "DatabaseRecovery.h"
 #include "EmbeddedCoverPresentation.h"
 #include "ArtistCoverPresentation.h"
 #include "SqlDiagnostics.h"
@@ -45,8 +46,11 @@ PlaybackPayloadSnapshot::~PlaybackPayloadSnapshot()
     if (m_retirement->notify)
         m_retirement->notify();
 }
-PlaybackStorageWorker::PlaybackStorageWorker(QObject *parent)
-    : QObject(parent), m_queueRetirement(std::make_shared<PlaybackPayloadSnapshot::Retirement>()),
+PlaybackStorageWorker::PlaybackStorageWorker(QObject *parent,
+                                             std::shared_ptr<DatabaseRecovery> recovery)
+    : QObject(parent),
+      m_recovery(recovery ? std::move(recovery) : std::make_shared<DatabaseRecovery>()),
+      m_queueRetirement(std::make_shared<PlaybackPayloadSnapshot::Retirement>()),
       m_retirement(std::make_shared<HistoryPayloadSnapshot::Retirement>())
 {
     m_historyCollection.setSingleShot(true);
@@ -65,6 +69,14 @@ PlaybackStorageWorker::PlaybackStorageWorker(QObject *parent)
         QMetaObject::invokeMethod(
             this, [this] { scheduleQueueCollection(); }, Qt::QueuedConnection);
     };
+}
+DatabaseSchema PlaybackStorageWorker::schema(const QString &path)
+{
+    return {path, CurrentSchemaVersion, tr("播放数据库")};
+}
+void PlaybackStorageWorker::acknowledgeRecovery()
+{
+    m_recovery->acknowledge();
 }
 PlaybackStorageWorker::~PlaybackStorageWorker()
 {
@@ -85,6 +97,13 @@ void PlaybackStorageWorker::initialize(const QString &path)
         emit failed(tr("无法创建播放数据目录"));
         return;
     }
+    const auto prepared = m_recovery->prepare(
+        [this](const QString &message) { emit preparationProgress(message); }, schema(path));
+    if (!prepared.error.isEmpty()) {
+        emit failed(prepared.error);
+        return;
+    }
+    emit recovered(prepared.notice);
     m_database = QSqlDatabase::addDatabase("QSQLITE", QUuid::createUuid().toString());
     m_database.setDatabaseName(path);
     m_database.setConnectOptions("QSQLITE_BUSY_TIMEOUT=5000");
@@ -103,9 +122,12 @@ void PlaybackStorageWorker::initialize(const QString &path)
     }
     const auto schemaVersion = q.value(0).toInt();
     q.finish();
-    if (schemaVersion > 8) {
-        SqlDiagnostics::unsupportedVersion(m_database, schemaVersion, 8);
-        emit failed(tr("播放数据库版本不受支持（实际版本 %1，当前支持至 8）").arg(schemaVersion));
+    if (schemaVersion > CurrentSchemaVersion) {
+        SqlDiagnostics::unsupportedVersion(m_database, schemaVersion, CurrentSchemaVersion);
+        emit failed(tr("播放数据由较新版本的应用创建或升级，当前版本无法读取（实际版本 %1，"
+                       "当前支持至 %2）。请使用新版应用，或恢复升级前的数据备份。")
+                        .arg(schemaVersion)
+                        .arg(CurrentSchemaVersion));
         return;
     }
     if (!m_database.transaction()) {
@@ -1237,14 +1259,22 @@ void PlaybackStorageWorker::saveRooms(quint64 account, const QJsonArray &rooms,
         emit failed(
             SqlDiagnostics::failure(m_database, "save_rooms.commit", m_database.lastError()));
 }
-PlaybackRepository::PlaybackRepository(const QString &path, QObject *parent)
-    : QObject(parent), m_worker(new PlaybackStorageWorker)
+PlaybackRepository::PlaybackRepository(const QString &path, QObject *parent,
+                                       std::shared_ptr<DatabaseRecovery> recovery)
+    : QObject(parent),
+      m_recovery(recovery
+                     ? std::move(recovery)
+                     : std::make_shared<DatabaseRecovery>(QList<DatabaseSchema>{schema(path)})),
+      m_worker(new PlaybackStorageWorker(nullptr, m_recovery))
 {
     qRegisterMetaType<PlaybackQueueStates>();
     qRegisterMetaType<HistoryPayloadLease>();
     qRegisterMetaType<PlaybackPayloadLease>();
     m_worker->moveToThread(&m_thread);
     m_thread.setObjectName("echo-playback-storage");
+    connect(m_worker, &PlaybackStorageWorker::preparationProgress, this,
+            &PlaybackRepository::preparationProgress);
+    connect(m_worker, &PlaybackStorageWorker::recovered, this, &PlaybackRepository::recovered);
     connect(m_worker, &PlaybackStorageWorker::loaded, this, &PlaybackRepository::loaded);
     connect(m_worker, &PlaybackStorageWorker::saved, this, &PlaybackRepository::saved);
     connect(m_worker, &PlaybackStorageWorker::historyLoaded, this,
@@ -1266,6 +1296,15 @@ PlaybackRepository::~PlaybackRepository()
 {
     shutdown();
     m_thread.wait();
+}
+DatabaseSchema PlaybackRepository::schema(const QString &path)
+{
+    return PlaybackStorageWorker::schema(path);
+}
+void PlaybackRepository::acknowledgeRecovery()
+{
+    if (!m_closing)
+        QMetaObject::invokeMethod(m_worker, &PlaybackStorageWorker::acknowledgeRecovery);
 }
 void PlaybackRepository::load(quint64 a, quint64 r, bool projectionsOnly)
 {

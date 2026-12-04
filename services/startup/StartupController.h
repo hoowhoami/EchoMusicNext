@@ -80,12 +80,14 @@ signals:
     void enteredMain();
     void quitRequested();
     void restartApplicationRequested();
+    void recoveryNotice(const QString &message);
 
 private:
     explicit StartupController(QObject *parent);
     void setStage(Stage, const QString &);
     void fail(const QString &, const QString &hint = {});
     void beginStorage();
+    void observeStorage();
     void beginRuntime();
     void beginDevice();
     void observeDevice();
@@ -106,5 +108,6 @@ private:
     QTimer m_deadline, m_finish;
     quint64 m_request = 0, m_attempt = 0;
     bool m_entered = false, m_allowContinue = false, m_retryDevice = false, m_retryEngine = false;
+    bool m_restartForStorage = false;
 };
 } // namespace EchoMusic

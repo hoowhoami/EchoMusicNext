@@ -437,7 +437,7 @@ private slots:
         QVERIFY(initialized.isEmpty());
         QCOMPARE(records.size(), 1);
         QCOMPARE(records.first()["database"].toString(), QString("music.sqlite"));
-        QCOMPARE(records.first()["operation"].toString(), QString("initialize.configure_wal"));
+        QCOMPARE(records.first()["operation"].toString(), QString("read_user_version"));
         QCOMPARE(records.first()["primary_code"].toInt(), 26);
         QVERIFY(!records.first()["driver_text"].toString().isEmpty());
         worker.close();

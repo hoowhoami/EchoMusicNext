@@ -218,7 +218,7 @@ Item {
             visible: viewport.service.repetitions > 1
             count: "×" + viewport.service.repetitions
             colors: Theme.floating
-            tone: EchoBadge.Neutral
+            tone: EchoBadge.Accent
             placement: EchoBadge.Floating
         }
     }

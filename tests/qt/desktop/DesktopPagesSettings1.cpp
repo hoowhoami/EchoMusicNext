@@ -1,6 +1,192 @@
 #include "DesktopPagesTest.h"
 #include "DesktopPagesTestFixture.h"
 #include <QLockFile>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QUuid>
+#include "DatabaseWorker.h"
+#include "PlaybackRepository_p.h"
+
+void DesktopPagesTest::automaticDatabaseRecoveryShowsNoticeAfterRealStartup()
+{
+    Session session(true);
+    auto identity = session.api.deviceIdentitySnapshot();
+    identity.dfid = "stored-device-state-fixture";
+    QVERIFY(session.api.setDeviceIdentity(identity));
+    const auto musicPath = session.directory.filePath("music.sqlite");
+    const auto playbackPath = session.directory.filePath("playback.sqlite");
+    {
+        DatabaseWorker music;
+        music.initialize(musicPath);
+        music.recordSearch("Before upgrade");
+        music.close();
+        PlaybackStorageWorker playback;
+        playback.initialize(playbackPath);
+        playback.close();
+    }
+    auto schemas = QList<DatabaseSchema>{StorageService::schema(musicPath),
+                                         PlaybackRepository::schema(playbackPath)};
+    auto nextSchemas = schemas;
+    for (auto &schema : nextSchemas)
+        ++schema.version;
+    DatabaseRecovery next(nextSchemas);
+    QVERIFY(next.prepare().error.isEmpty());
+    for (const auto &schema : nextSchemas) {
+        const auto name = QUuid::createUuid().toString();
+        {
+            auto database = QSqlDatabase::addDatabase("QSQLITE", name);
+            database.setDatabaseName(schema.path);
+            QVERIFY(database.open());
+            QSqlQuery query(database);
+            QVERIFY(query.exec(QString("PRAGMA user_version=%1").arg(schema.version)));
+        }
+        QSqlDatabase::removeDatabase(name);
+    }
+    auto recovery = std::make_shared<DatabaseRecovery>(schemas);
+    NetworkPreferences network(session.preferences, session.api);
+    PlaybackService playback(session.api, session.preferences, nullptr, playbackPath, &network,
+                             recovery);
+    StorageService storage(nullptr, recovery);
+    DeviceRegistrationService device(session.api, session.preferences);
+    StartupController startup(storage, session.api, device, playback, network,
+                              session.accounts.saved, musicPath);
+    connect(&startup, &StartupController::recoveryNotice, session.commands.toasts(),
+            [&](const QString &message) {
+                session.commands.toasts()->show(message, ToastService::Info, 8000,
+                                                ToastService::Standard);
+            });
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create(&playback, &network, nullptr, nullptr, &startup));
+    const auto cleanup = qScopeGuard([&session] {
+        session.root.reset();
+        session.window = nullptr;
+    });
+    session.window->resize(1150, 750);
+    QVERIFY(Test::prepareNativeInput(session.window));
+    startup.start();
+    QTRY_VERIFY_WITH_TIMEOUT(startup.entered(), 15000);
+    QTRY_VERIFY(!visual(session.window->contentItem(), "startupPage"));
+    QVERIFY(session.commands.toasts()->visible());
+    QVERIFY(session.commands.toasts()->message().contains(QStringLiteral("已恢复至")));
+    QCOMPARE(storage.searchHistory(), QStringList{"Before upgrade"});
+    const auto artifacts = qEnvironmentVariable("ECHO_STARTUP_ARTIFACTS");
+    for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        auto *message = visual(session.window->contentItem(), "toastMessage");
+        QTRY_VERIFY(message && message->isVisible());
+        Test::FrameSpy frames(session.window);
+        session.window->update();
+        QTRY_VERIFY(!frames.isEmpty());
+        if (!artifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifacts));
+            QVERIFY(session.window->grabWindow().save(
+                artifacts + (mode == ThemeStore::Dark ? "/database-restored-dark.png"
+                                                      : "/database-restored-light.png")));
+        }
+    }
+    QVERIFY(warnings.isEmpty());
+    startup.shutdown();
+    QSignalSpy closed(&playback, &PlaybackService::closed);
+    playback.shutdown();
+    QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+    QSignalSpy storageClosed(&storage, &StorageService::closed);
+    storage.shutdown();
+    QTRY_COMPARE(storageClosed.size(), 1);
+}
+
+void DesktopPagesTest::databaseVersionFailureUsesProductionStartupUi()
+{
+    const auto artifacts = qEnvironmentVariable("ECHO_STARTUP_ARTIFACTS");
+    if (!artifacts.isEmpty())
+        QVERIFY(QDir().mkpath(artifacts));
+    for (const bool playbackFailure : {false, true}) {
+        Session session(true);
+        const auto path =
+            session.directory.filePath(playbackFailure ? "playback.sqlite" : "music.sqlite");
+        const auto name = QUuid::createUuid().toString();
+        {
+            auto database = QSqlDatabase::addDatabase("QSQLITE", name);
+            database.setDatabaseName(path);
+            QVERIFY(database.open());
+            QSqlQuery query(database);
+            QVERIFY(
+                query.exec(playbackFailure ? "PRAGMA user_version=9" : "PRAGMA user_version=7"));
+        }
+        QSqlDatabase::removeDatabase(name);
+        NetworkPreferences network(session.preferences, session.api);
+        PlaybackService playback(session.api, session.preferences, nullptr,
+                                 session.directory.filePath("playback.sqlite"), &network);
+        StorageService storage;
+        DeviceRegistrationService device(session.api, session.preferences);
+        StartupController startup(storage, session.api, device, playback, network,
+                                  session.accounts.saved,
+                                  session.directory.filePath("music.sqlite"));
+        QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+        QSignalSpy entered(&startup, &StartupController::enteredMain);
+        QVERIFY(session.create(&playback, &network, nullptr, nullptr, &startup));
+        const auto cleanup = qScopeGuard([&session] {
+            session.root.reset();
+            session.window = nullptr;
+        });
+        session.window->resize(960, 680);
+        QVERIFY(Test::prepareNativeInput(session.window));
+        startup.start();
+        QTRY_VERIFY(startup.failed());
+        QVERIFY(!startup.canForceEnter());
+        auto *page = visual(session.window->contentItem(), "startupPage");
+        QVERIFY(page);
+        QVERIFY(!visual(session.window->contentItem(), "shellFrame"));
+        auto *message = visual(page, "startupErrorMessage");
+        auto *retry = visual(page, "startupRetry");
+        auto *exit = visual(page, "startupExit");
+        auto *force = visual(page, "startupForceEnter");
+        QVERIFY(message && retry && exit && force);
+        QVERIFY(!force->isVisible());
+        auto *footer = visual(page, "startupFooter");
+        QVERIFY(footer);
+        QVERIFY(!footer->isVisible());
+        QVERIFY(message->property("text").toString().contains(QStringLiteral("请使用新版应用")));
+        QVERIFY(
+            message->property("text").toString().contains(QStringLiteral("恢复升级前的数据备份")));
+        for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+            session.theme.setMode(mode);
+            for (int zoom : {100, 125}) {
+                session.shell.resetZoom();
+                for (int i = 100; i < zoom; i += 5)
+                    session.shell.zoomIn();
+                Test::FrameSpy frames(session.window);
+                session.window->update();
+                QTRY_VERIFY(!frames.isEmpty());
+                for (auto *item : {message, retry, exit}) {
+                    const auto bounds = item->mapRectToScene(item->boundingRect());
+                    QVERIFY(bounds.left() >= 0 && bounds.right() <= session.window->width());
+                    QVERIFY(bounds.top() >= 0 && bounds.bottom() <= session.window->height());
+                }
+                if (!artifacts.isEmpty())
+                    QVERIFY(session.window->grabWindow().save(
+                        artifacts + QString("/database-%1-%2-%3.png")
+                                        .arg(playbackFailure ? "playback" : "music")
+                                        .arg(mode == ThemeStore::Dark ? "dark" : "light")
+                                        .arg(zoom)));
+            }
+        }
+        QVERIFY(entered.isEmpty());
+        QSignalSpy quit(&startup, &StartupController::quitRequested);
+        const auto point = exit->mapToScene({exit->width() / 2, exit->height() / 2}).toPoint();
+        Test::moveNativePointer(session.window, point);
+        QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, point);
+        QCOMPARE(quit.size(), 1);
+        QVERIFY(entered.isEmpty());
+        QVERIFY(warnings.isEmpty());
+        startup.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        QSignalSpy storageClosed(&storage, &StorageService::closed);
+        storage.shutdown();
+        QTRY_COMPARE(storageClosed.size(), 1);
+    }
+}
 
 void DesktopPagesTest::startupUsesRealFailuresAndReleasesItsEntirePage()
 {

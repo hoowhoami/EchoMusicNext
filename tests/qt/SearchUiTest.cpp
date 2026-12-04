@@ -269,6 +269,216 @@ class SearchUiTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void searchHistoryCollapsesToTwoRows_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<qreal>("zoom");
+        for (bool dark : {false, true})
+            for (qreal zoom : {1., 1.25})
+                QTest::newRow(qPrintable(QString("%1-%2").arg(dark).arg(zoom))) << dark << zoom;
+    }
+    void searchHistoryCollapsesToTwoRows()
+    {
+        QFETCH(bool, dark);
+        QFETCH(qreal, zoom);
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.setMotionEnabled(false);
+        StorageService storage;
+        storage.initialize(dir.filePath("history.sqlite"));
+        QTRY_VERIFY(storage.state() == StorageService::State::Ready);
+        const QStringList terms{QStringLiteral("北京欢迎你"),
+                                QStringLiteral("陈奕迅"),
+                                QStringLiteral("借山词二两风"),
+                                QStringLiteral("再唱梅花谣 王宇"),
+                                QStringLiteral("再唱梅花谣"),
+                                QStringLiteral("王宇"),
+                                QStringLiteral("等一分钟"),
+                                QStringLiteral("寂静之声"),
+                                QStringLiteral("机动战士高达ZZ"),
+                                QStringLiteral("周杰伦"),
+                                QStringLiteral("平淡日子里的刺"),
+                                QStringLiteral("儿歌多多经典儿歌大全"),
+                                QStringLiteral("handclap"),
+                                QStringLiteral("QQ飞车"),
+                                QStringLiteral("hands up"),
+                                QStringLiteral("三生石下"),
+                                QStringLiteral("三生石"),
+                                QStringLiteral("预谋 dj皮卡丘"),
+                                QStringLiteral("预谋"),
+                                QStringLiteral("超长搜索词 <Live & Encore> ").repeated(8)};
+        for (auto it = terms.crbegin(); it != terms.crend(); ++it)
+            storage.recordSearch(*it);
+        QTRY_COMPARE(storage.searchHistory().size(), 20);
+        ApiClient api(DeviceIdentity::temporary());
+        SearchModel search(api);
+        search.setHistoryStore(storage);
+        SearchModelTestAccess::populateDiscovery(search);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Search
+import EchoMusic.Theme
+Window {
+    id: host
+    required property SearchModel service
+    property real zoom: 1
+    width: 900; height: 1050; visible: true; color: Theme.main
+    SearchDiscovery {
+        x: 20; y: 20; width: (host.width - 40) / host.zoom
+        scale: host.zoom; transformOrigin: Item.TopLeft
+        service: host.service
+    }
+})",
+                          QUrl("qrc:/search-history-folding.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"service", QVariant::fromValue(&search)}, {"zoom", zoom}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && Test::prepareNativeInput(window));
+        Test::moveNativePointer(window, {2, 2});
+        auto *panel = findVisual(window->contentItem(), "searchDiscoveryPanel");
+        auto *viewport = findVisual(panel, "searchHistoryViewport");
+        auto *flow = findVisual(panel, "searchHistoryFlow");
+        auto *toggle = findVisual(panel, "searchHistoryToggle");
+        QVERIFY(panel && viewport && flow && toggle);
+        const auto historyItems = [&] {
+            QList<QQuickItem *> items;
+            // Repeater delegates belong to the visual Flow, not necessarily
+            // to its QObject ownership subtree.
+            for (auto *item : flow->childItems())
+                if (item->objectName() == "searchHistoryChip")
+                    items.append(item);
+            return items;
+        };
+        QSignalSpy picked(panel, SIGNAL(keywordPicked(QString)));
+        const auto captures = qEnvironmentVariable("ECHO_SEARCH_HISTORY_CAPTURES");
+        const auto capture = [&](int width, const QString &state) {
+            if (captures.isEmpty())
+                return true;
+            QDir().mkpath(captures);
+            const auto frame = window->grabWindow();
+            const auto area = viewport->parentItem()
+                                  ->mapRectToScene(viewport->parentItem()->boundingRect())
+                                  .adjusted(-6, -6, 6, 6);
+            const auto dpr = frame.devicePixelRatio();
+            const auto pixels = QRectF(area.topLeft() * dpr, area.size() * dpr)
+                                    .toAlignedRect()
+                                    .intersected(frame.rect());
+            return frame.copy(pixels).save(
+                captures +
+                QString("/history-%1-%2-%3-%4.png").arg(dark).arg(zoom).arg(width).arg(state));
+        };
+        for (int width : {900, 360}) {
+            window->setWidth(width);
+            QVERIFY(Test::settleNativeItem(panel));
+            QVERIFY(!panel->property("historyExpanded").toBool());
+            QVERIFY(viewport->height() <= 64.01);
+            QVERIFY(toggle->isVisible());
+            const auto chips = historyItems();
+            QCOMPARE(chips.size(), 20);
+            int shown = 0, hidden = 0;
+            for (auto *chip : chips) {
+                QVERIFY(chip->width() <= flow->width() + .01);
+                if (chip->property("shown").toBool()) {
+                    ++shown;
+                    QVERIFY(chip->isEnabled());
+                    QVERIFY(chip->y() + chip->height() <= viewport->height() + .5);
+                    QCOMPARE(chip->opacity(), 1.);
+                } else {
+                    ++hidden;
+                    QVERIFY(!chip->isEnabled());
+                    QCOMPARE(chip->opacity(), 0.);
+                    QQmlProperty ignored(chip, "Accessible.ignored", qmlContext(chip));
+                    QVERIFY(ignored.isValid());
+                    QVERIFY(ignored.read().toBool());
+                }
+            }
+            QVERIFY(shown > 0 && hidden > 0);
+            QVERIFY(capture(width, "collapsed"));
+            auto *first = chips.first();
+            auto *remove = findVisual(first, "searchHistoryDelete");
+            QVERIFY(remove && !remove->isVisible());
+            Test::moveNativePointer(window, first->mapToScene({12, first->height() / 2}).toPoint());
+            QTRY_VERIFY(remove->isVisible());
+            QCOMPARE(remove->x() + remove->width() / 2, first->width());
+            QCOMPARE(remove->y() + remove->height() / 2, 0.);
+            QVERIFY(Test::settleNativeItem(panel));
+            QVERIFY(capture(width, "hover"));
+            Test::moveNativePointer(window, {2, 2});
+            QTRY_VERIFY(!remove->isVisible());
+            const auto controlPosition = toggle->position();
+            toggle->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_VERIFY(panel->property("historyExpanded").toBool());
+            QVERIFY(Test::settleNativeItem(panel));
+            QVERIFY(viewport->height() > 64);
+            QCOMPARE(toggle->position(), controlPosition);
+            for (auto *chip : chips)
+                QVERIFY(chip->isEnabled() && chip->property("shown").toBool());
+            QVERIFY(capture(width, "expanded"));
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_VERIFY(!panel->property("historyExpanded").toBool());
+            QVERIFY(toggle->hasActiveFocus());
+            QTRY_VERIFY(viewport->height() <= 64.01);
+            QTest::keyClick(window, Qt::Key_Space);
+            QTRY_VERIFY(panel->property("historyExpanded").toBool());
+            panel->setProperty("pageActive", false);
+            QTRY_VERIFY(!panel->property("historyExpanded").toBool());
+            panel->setProperty("pageActive", true);
+        }
+        QVERIFY(Test::settleNativeItem(panel));
+        auto *first = historyItems().first();
+        const auto keyword = first->property("modelData").toString();
+        const auto point = first->mapToScene({12, first->height() / 2}).toPoint();
+        Test::moveNativePointer(window, point);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_COMPARE(picked.size(), 1);
+        QCOMPARE(picked.first().first().toString(), keyword);
+        QCOMPARE(search.searchHistory().size(), 20);
+        picked.clear();
+        auto *remove = findVisual(first, "searchHistoryDelete");
+        QVERIFY(remove && remove->isVisible());
+        const auto deletePoint =
+            remove->mapToScene({remove->width() / 2, remove->height() / 2}).toPoint();
+        Test::moveNativePointer(window, deletePoint);
+        QTRY_VERIFY(remove->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, deletePoint);
+        QTRY_COMPARE(search.searchHistory().size(), 19);
+        QVERIFY(!search.searchHistory().contains(keyword));
+        QCOMPARE(picked.size(), 0);
+        QVERIFY(Test::settleNativeItem(panel));
+        QVERIFY(viewport->height() <= 64.01);
+        Test::moveNativePointer(window, {2, 2});
+        first = historyItems().first();
+        remove = findVisual(first, "searchHistoryDelete");
+        QVERIFY(remove);
+        first->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(remove->isVisible());
+        remove->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_COMPARE(search.searchHistory().size(), 18);
+        QCOMPARE(picked.size(), 0);
+        auto *clear = findVisual(panel, "searchHistoryClear");
+        clear->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(window, Qt::Key_Space);
+        QTRY_VERIFY(search.searchHistory().isEmpty());
+        QTRY_VERIFY(!viewport->isVisible());
+        storage.recordSearch(QStringLiteral("知我"));
+        storage.recordSearch(QStringLiteral("故里逢春"));
+        QTRY_COMPARE(search.searchHistory().size(), 2);
+        QVERIFY(Test::settleNativeItem(panel));
+        QVERIFY(!toggle->isVisible());
+        QVERIFY(viewport->height() <= 64.01);
+        QCOMPARE(warnings.size(), 0);
+        search.shutdown();
+        api.shutdown();
+    }
     void searchConstructionShowsSharedSkeletons_data()
     {
         QTest::addColumn<QString>("tab");

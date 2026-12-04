@@ -12,6 +12,7 @@ class QQmlApplicationEngine;
 
 namespace EchoMusic
 {
+class DatabaseRecovery;
 class AboutService;
 class AccountController;
 class AccountService;
@@ -113,6 +114,7 @@ private:
     QTemporaryDir smokeDirectory;
     std::unique_ptr<EchoMusic::SettingsStore> preferences;
     QString applicationData;
+    std::shared_ptr<DatabaseRecovery> m_databaseRecovery;
     std::unique_ptr<ThemeStore> m_theme;
     std::unique_ptr<ShellSettings> m_shell;
     std::unique_ptr<WindowController> m_window;

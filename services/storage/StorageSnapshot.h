@@ -7,6 +7,9 @@ namespace EchoMusic
 /// until the runtime commits catalog + rollback-journal removal in one sync.
 struct StorageSnapshot
 {
+    /// Worker-only consistent SQLite file image, including committed WAL pages.
+    /// Destination must not exist. Validates the standalone result with quick_check.
+    static QString captureDatabase(const QString &source, const QString &destination);
     /// Called by the database owner on successful open, before any writes.
     static QString claimSqlite(const QString &file);
     static bool forgetSqlite(const QString &file);

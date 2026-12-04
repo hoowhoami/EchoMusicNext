@@ -119,6 +119,14 @@ void AppContext::mountUi()
         playback.setStartupHeld(false);
         startBusiness();
     });
+    bind(&startup, &StartupController::recoveryNotice, &shellController,
+         [&shellController, &window](const QString &message) {
+             // A restored local-data generation must not be acknowledged only
+             // by an expiring toast in an otherwise hidden background startup.
+             window.showWindow();
+             shellController.toasts()->show(message, ToastService::Info, 8000,
+                                            ToastService::Standard);
+         });
     // Store the initial appearance before the hidden Windows HWND is attached;
     // attachment applies it before publishing first-presentation readiness.
     window.setAppearance(theme.windowFrosted(), theme.dark(), theme.transparency());

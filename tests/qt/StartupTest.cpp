@@ -1,11 +1,13 @@
 #include "StartupController.h"
 #include "StorageService.h"
+#include "DatabaseWorker.h"
 #include "AccountService.h"
 #include "SavedAccountModel.h"
 #include "ApiClient.h"
 #include "DeviceRegistrationService.h"
 #include "NetworkPreferences.h"
 #include "PlaybackService.h"
+#include "PlaybackRepository_p.h"
 #include "AudioEngine.h"
 #include <QTemporaryDir>
 #include "SettingsStore.h"
@@ -67,17 +69,25 @@ struct Fixture
     EchoMusic::SettingsStore settings;
     ApiClient api;
     NetworkPreferences network{settings, api};
+    std::shared_ptr<DatabaseRecovery> recovery;
     StorageService storage;
     DeviceRegistrationService device{api, settings};
     AccountService account{api};
     SavedAccountModel accounts{api, account, storage};
-    PlaybackService playback{api, settings, nullptr, dataDirectory + "/playback.sqlite", &network};
+    PlaybackService playback;
     StartupController startup;
     Fixture(bool cachedDevice = true, const QString &suffix = "music.sqlite",
             const QString &sharedDirectory = {})
         : dataDirectory(sharedDirectory.isEmpty() ? directory.path() : sharedDirectory),
           settings(dataDirectory + "/settings.ini"),
           api(cachedDevice ? registeredDevice() : DeviceIdentity::temporary()),
+          recovery(suffix == "music.sqlite"
+                       ? std::make_shared<DatabaseRecovery>(QList<DatabaseSchema>{
+                             StorageService::schema(dataDirectory + "/music.sqlite"),
+                             PlaybackRepository::schema(dataDirectory + "/playback.sqlite")})
+                       : nullptr),
+          storage(nullptr, recovery),
+          playback(api, settings, nullptr, dataDirectory + "/playback.sqlite", &network, recovery),
           startup(storage, api, device, playback, network, accounts, dataDirectory + "/" + suffix)
     {
     }
@@ -405,6 +415,7 @@ private slots:
     void realSqlFailureRetriesOnTheSameOwner()
     {
         Fixture f(true, "blocked/music.sqlite");
+        QTRY_VERIFY(f.playback.storageReady());
         QFile obstruction(f.directory.filePath("blocked"));
         QVERIFY(obstruction.open(QIODevice::WriteOnly));
         obstruction.close();
@@ -421,8 +432,9 @@ private slots:
     }
     void failedOpenSqlConnectionIsRetiredBeforeRetry()
     {
-        Fixture f;
-        const auto path = f.directory.filePath("music.sqlite");
+        Fixture f(true, "music-retry.sqlite");
+        QTRY_VERIFY(f.playback.storageReady());
+        const auto path = f.directory.filePath("music-retry.sqlite");
         QVERIFY(writeDatabaseVersion(path, 999));
         f.startup.start();
         QTRY_VERIFY(f.startup.failed());
@@ -431,6 +443,120 @@ private slots:
         f.startup.retry();
         QTRY_VERIFY_WITH_TIMEOUT(f.startup.entered(), 15000);
         QVERIFY(f.close());
+    }
+    void sharedDatabaseRecoveryEntersWithRestoredDataAndOneNotice()
+    {
+        QTemporaryDir directory;
+        const auto musicPath = directory.filePath("music.sqlite");
+        const auto playbackPath = directory.filePath("playback.sqlite");
+        {
+            DatabaseWorker music;
+            QSignalSpy musicErrors(&music, &DatabaseWorker::failed);
+            music.initialize(musicPath);
+            music.recordSearch("before-upgrade");
+            QVERIFY(musicErrors.isEmpty());
+            music.close();
+            PlaybackStorageWorker playback;
+            QSignalSpy playbackErrors(&playback, &PlaybackStorageWorker::failed);
+            playback.initialize(playbackPath);
+            PlaybackTrack track;
+            track.id = "42";
+            track.hash = QString(32, 'a');
+            track.title = "Saved before upgrade";
+            playback.save(0, {{"default", "Before upgrade", {track}, 0, {}}}, "default");
+            QVERIFY(playbackErrors.isEmpty());
+            playback.close();
+        }
+        auto futureSchemas = QList<DatabaseSchema>{StorageService::schema(musicPath),
+                                                   PlaybackRepository::schema(playbackPath)};
+        for (auto &schema : futureSchemas)
+            ++schema.version;
+        DatabaseRecovery future(futureSchemas);
+        QVERIFY(future.prepare().error.isEmpty());
+        QVERIFY(writeDatabaseVersion(musicPath, futureSchemas[0].version));
+        QVERIFY(writeDatabaseVersion(playbackPath, futureSchemas[1].version));
+        Fixture f(true, "music.sqlite", directory.path());
+        QStringList stages;
+        connect(&f.startup, &StartupController::changed, this,
+                [&] { stages.append(f.startup.statusMessage()); });
+        QSignalSpy notices(&f.startup, &StartupController::recoveryNotice);
+        f.startup.start();
+        QTRY_VERIFY_WITH_TIMEOUT(f.startup.entered(), 15000);
+        QVERIFY(f.playback.storageReady());
+        QCOMPARE(f.storage.searchHistory(), QStringList{"before-upgrade"});
+        QCOMPARE(f.playback.queue()->rowCount(), 1);
+        QCOMPARE(f.playback.title(), QString("Saved before upgrade"));
+        QCOMPARE(notices.size(), 1);
+        QVERIFY(notices.first()[0].toString().contains(QStringLiteral("已恢复至")));
+        QVERIFY(!notices.first()[0].toString().contains(QStringLiteral("备份管理")));
+        QVERIFY(stages.contains(QStringLiteral("正在备份本地数据...")));
+        QVERIFY(stages.contains(QStringLiteral("正在恢复适用于当前版本的本地数据...")));
+        QVERIFY(f.close());
+        QVERIFY(!QFile::exists(directory.filePath(".database-snapshots/notice.json")));
+    }
+    void playbackStorageFailureBlocksEntryAndRetriesThroughRestart_data()
+    {
+        QTest::addColumn<bool>("futureVersion");
+        QTest::newRow("newer-database") << true;
+        QTest::newRow("invalid-database") << false;
+    }
+    void playbackStorageFailureBlocksEntryAndRetriesThroughRestart()
+    {
+        QFETCH(bool, futureVersion);
+        QTemporaryDir directory;
+        const auto path = directory.filePath("playback.sqlite");
+        if (futureVersion)
+            QVERIFY(writeDatabaseVersion(path, 9));
+        else {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QCOMPARE(file.write(QByteArray(512, 'x')), 512);
+        }
+        Fixture f(true, "music.sqlite", directory.path());
+        QSignalSpy entered(&f.startup, &StartupController::enteredMain);
+        QSignalSpy restarted(&f.startup, &StartupController::restartApplicationRequested);
+        f.startup.start();
+        QTRY_VERIFY(f.startup.failed());
+        QVERIFY(!f.playback.storageReady());
+        QVERIFY(!f.playback.storageInitializationError().isEmpty());
+        QVERIFY(f.startup.statusMessage().contains(QStringLiteral("无法打开本地数据")));
+        if (futureVersion) {
+            QVERIFY(f.startup.statusMessage().contains(QStringLiteral("请使用新版应用")));
+            QVERIFY(f.startup.statusMessage().contains(QStringLiteral("恢复升级前的数据备份")));
+        }
+        QVERIFY(!f.startup.canForceEnter());
+        f.startup.forceEnter();
+        QVERIFY(entered.isEmpty());
+        f.startup.retry();
+        QCOMPARE(restarted.size(), 1);
+        QVERIFY(entered.isEmpty());
+        // The existing relaunch owner reports failure back to the same page.
+        f.startup.reportRestartFailure(QStringLiteral("无法重新启动应用"));
+        QVERIFY(f.startup.failed());
+        QCOMPARE(f.startup.statusMessage(), QStringLiteral("无法重新启动应用"));
+        f.startup.retry();
+        QCOMPARE(restarted.size(), 2);
+        QVERIFY(f.close());
+        if (futureVersion) {
+            const auto name = QUuid::createUuid().toString();
+            {
+                auto database = QSqlDatabase::addDatabase("QSQLITE", name);
+                database.setDatabaseName(path);
+                QVERIFY(database.open());
+                QSqlQuery query(database);
+                QVERIFY(query.exec("PRAGMA user_version"));
+                QVERIFY(query.next());
+                QCOMPARE(query.value(0).toInt(), 9);
+                QVERIFY(query.exec("SELECT count(*) FROM sqlite_master WHERE type='table'"));
+                QVERIFY(query.next());
+                QCOMPARE(query.value(0).toInt(), 0);
+            }
+            QSqlDatabase::removeDatabase(name);
+        } else {
+            QFile file(path);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(file.readAll(), QByteArray(512, 'x'));
+        }
     }
     void realAudioClaimFailureDestroysAndRecreatesTheEngine()
     {

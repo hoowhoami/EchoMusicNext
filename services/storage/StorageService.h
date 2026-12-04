@@ -4,6 +4,8 @@
 #include <QStringList>
 #include "StoredAccount.h"
 #include "StoredPlaylistCover.h"
+#include "DatabaseRecovery.h"
+#include <memory>
 
 namespace EchoMusic
 {
@@ -13,7 +15,8 @@ class StorageService final : public QObject
 {
     Q_OBJECT
 public:
-    explicit StorageService(QObject *parent = nullptr);
+    explicit StorageService(QObject *parent = nullptr,
+                            std::shared_ptr<DatabaseRecovery> recovery = {});
     ~StorageService() override;
     enum class State
     {
@@ -27,6 +30,16 @@ public:
         return m_state;
     }
     void initialize(const QString &path);
+    static DatabaseSchema schema(const QString &path);
+    QString preparationMessage() const
+    {
+        return m_preparationMessage;
+    }
+    QString recoveryNotice() const
+    {
+        return m_recoveryNotice;
+    }
+    void acknowledgeRecovery();
     void shutdown();
     QStringList searchHistory() const
     {
@@ -43,6 +56,7 @@ public:
     void removeAccount(quint64 operation, quint64 userId);
 signals:
     void initialized();
+    void preparationChanged();
     void failed(const QString &message);
     void closed();
     void initializeRequested(const QString &path);
@@ -67,9 +81,11 @@ signals:
     void removeAccountRequested(quint64 operation, quint64 userId);
 
 private:
+    std::shared_ptr<DatabaseRecovery> m_recovery;
     QThread m_thread;
     DatabaseWorker *m_worker;
     QStringList m_searchHistory;
+    QString m_preparationMessage, m_recoveryNotice;
     State m_state = State::Idle;
     bool m_closing = false;
 };
