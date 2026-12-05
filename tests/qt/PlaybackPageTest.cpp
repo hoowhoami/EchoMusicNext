@@ -807,163 +807,19 @@ void PlaybackPageTest::lyricPreviewUsesTimedPresentation()
     model.setPosition(6000);
     QSignalSpy moved(&model, &LyricModel::currentChanged);
     QCOMPARE(model.previewTextAt(1499, true, true), QString());
-    QCOMPARE(model.previewTextAt(1500, false, false), QStringLiteral("歌词：第一句"));
-    QCOMPARE(model.previewTextAt(2500, true, true),
-             QStringLiteral("歌词：第一句\n音译：di yi ju\n翻译：First"));
-    QCOMPARE(model.previewAt(2500, true, true), (QVariantMap{{"text", QStringLiteral("第一句")},
-                                                             {"romanization", "di yi ju"},
-                                                             {"translation", "First"}}));
-    QVERIFY(!model.previewAt(2500, false, false).contains("translation"));
-    QVERIFY(!model.previewAt(2500, false, false).contains("romanization"));
-    QCOMPARE(model.previewTextAt(2500, true, false), QStringLiteral("歌词：第一句\n翻译：First"));
-    QCOMPARE(model.previewTextAt(2500, false, true),
-             QStringLiteral("歌词：第一句\n音译：di yi ju"));
+    QCOMPARE(model.previewTextAt(1500, false, false), QStringLiteral("第一句"));
+    QCOMPARE(model.previewTextAt(2500, true, true), QStringLiteral("第一句\ndi yi ju\nFirst"));
+    QCOMPARE(model.previewTextAt(2500, true, false), QStringLiteral("第一句\nFirst"));
+    QCOMPARE(model.previewTextAt(2500, false, true), QStringLiteral("第一句\ndi yi ju"));
     model.setFilter(true, "广告");
-    QCOMPARE(model.previewTextAt(4000, true, true),
-             QStringLiteral("歌词：第一句\n音译：di yi ju\n翻译：First"));
-    QCOMPARE(model.previewAt(4000, true, true).value("text").toString(), QStringLiteral("第一句"));
-    QCOMPARE(model.previewTextAt(5500, true, true), QStringLiteral("歌词：第二句"));
+    QCOMPARE(model.previewTextAt(4000, true, true), QStringLiteral("第一句\ndi yi ju\nFirst"));
+    QCOMPARE(model.previewTextAt(5500, true, true), QStringLiteral("第二句"));
     QCOMPARE(model.currentIndex(), 2);
     QCOMPARE(moved.count(), 0);
     QVERIFY(model.replace({{"lines", lines}, {"scrollable", false}}));
     QCOMPARE(model.previewTextAt(6000, true, true), QString());
-    QVERIFY(model.previewAt(6000, true, true).isEmpty());
     model.clear();
     QCOMPARE(model.previewTextAt(6000, true, true), QString());
-    QVERIFY(model.previewAt(6000, true, true).isEmpty());
-}
-void PlaybackPageTest::progressPreviewKeepsTimeAnchored_data()
-{
-    QTest::addColumn<bool>("below");
-    QTest::addColumn<bool>("narrow");
-    QTest::addColumn<qreal>("scale");
-    for (const auto scale : {1., 1.25})
-        for (const auto below : {false, true})
-            for (const auto narrow : {false, true})
-                QTest::newRow(qPrintable(QString("%1-%2-%3")
-                                             .arg(below ? "below" : "above")
-                                             .arg(narrow ? "narrow" : "wide")
-                                             .arg(scale)))
-                    << below << narrow << scale;
-}
-void PlaybackPageTest::progressPreviewKeepsTimeAnchored()
-{
-    QFETCH(bool, below);
-    QFETCH(bool, narrow);
-    QFETCH(qreal, scale);
-    QStringList warnings;
-    Session session;
-    session.api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
-        return std::function<void()>([] {});
-    });
-    connect(&session.engine, &QQmlEngine::warnings, &session.engine,
-            [&](const QList<QQmlError> &errors) {
-                for (const auto &error : errors)
-                    warnings.append(error.toString());
-            });
-    QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
-    QObject::disconnect(PlaybackServiceTestAccess::engine(session.playback),
-                        &AudioEngine::eventReceived, &session.playback, nullptr);
-    session.theme.setMotionEnabled(false);
-    const auto qml = session.directory.filePath("preview-edges.qml");
-    QFile file(qml);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    file.write(R"(
-import QtQuick
-import EchoMusic.Playback
-import EchoMusic.Shell
-Window {
-    id: window
-    required property PlaybackService playback
-    required property ShellController controller
-    required property RouteController router
-    property real uiScale: 1
-    property bool below: false
-    property bool narrow: false
-    visible: true
-    width: narrow ? 180 : 420
-    height: narrow ? 160 : 320
-    Item {
-        width: parent.width / window.uiScale
-        height: parent.height / window.uiScale
-        scale: window.uiScale
-        transformOrigin: Item.TopLeft
-        PlaybackProgress {
-            y: window.below ? (window.narrow ? 12 : 115) / window.uiScale : parent.height - 40
-            width: parent.width
-            compact: false
-            edgeToEdge: true
-            playback: window.playback
-        }
-    }
-})");
-    file.close();
-    QVERIFY(session.create(false, QUrl::fromLocalFile(qml).toString()));
-    session.root->setProperty("uiScale", scale);
-    session.root->setProperty("below", below);
-    session.root->setProperty("narrow", narrow);
-    PlaybackTrack track;
-    track.id = "preview-edges";
-    track.hash = QString(32, QLatin1Char('b'));
-    track.durationMs = 60000;
-    PlaybackServiceTestAccess::repository(session.playback)
-        ->save(0, {{"edges", "Edges", {track}, 0, {}}}, "edges");
-    PlaybackServiceTestAccess::reloadQueue(session.playback);
-    session.playback.lyricText()->setWantTranslation(true);
-    session.playback.lyricText()->setWantRomanization(true);
-    const auto replace = [&](const QString &text) {
-        return session.playback.lyrics()->replace(
-            {{"lines", QJsonArray{QJsonObject{{"text", text},
-                                              {"start_ms", 0},
-                                              {"duration_ms", 60000},
-                                              {"words", QJsonArray{}},
-                                              {"translation", "Translation"},
-                                              {"romanization", "Romanization"}}}}});
-    };
-    QVERIFY(replace(QStringLiteral("一句歌词")));
-    auto *slider = session.item("playbackSeekSlider");
-    QVERIFY(slider && Test::prepareNativeInput(session.window) && Test::settleNativeItem(slider));
-    auto *tip = slider->findChild<QObject *>("playbackSeekPreview");
-    QVERIFY(tip);
-    Test::moveNativePointer(session.window, {0, 0});
-    QTRY_VERIFY(!tip->property("popup").value<QObject *>());
-    Test::moveNativePointer(
-        session.window,
-        slider->mapToScene({slider->width() * (below ? .04 : .96), slider->height() / 2})
-            .toPoint());
-    QTRY_VERIFY(tip->property("visible").toBool());
-    const QPointer<QObject> popup = tip->property("popup").value<QObject *>();
-    QVERIFY(popup);
-    QCOMPARE(popup->property("placedAbove").toBool(), !below);
-    auto *content = popup->property("contentItem").value<QQuickItem *>();
-    auto *time = findVisual(content, "progressPreviewTime");
-    auto *lyric = findVisual(content, "progressPreviewLyric");
-    QVERIFY(time && lyric && Test::settleNativeItem(time));
-    const auto center = time->mapToGlobal(time->boundingRect().center());
-    const auto width = popup->property("width").toDouble();
-    for (const QString &text :
-         {QStringLiteral("长歌词 Long lyric ").repeated(16), QStringLiteral("短句")}) {
-        QVERIFY(replace(text));
-        QTRY_COMPARE(lyric->property("text").toString(), text);
-        QVERIFY(Test::settleNativeItem(time));
-        QCOMPARE(tip->property("popup").value<QObject *>(), popup.data());
-        QCOMPARE(popup->property("width").toDouble(), width);
-        QCOMPARE(popup->property("placedAbove").toBool(), !below);
-        const auto now = time->mapToGlobal(time->boundingRect().center());
-        QVERIFY(qAbs(now.x() - center.x()) <= 1 && qAbs(now.y() - center.y()) <= 1);
-        const auto rect = time->mapRectToScene(time->boundingRect());
-        QVERIFY(rect.top() >= 0 && rect.bottom() <= session.window->height());
-    }
-    session.playback.lyricText()->setWantTranslation(false);
-    session.playback.lyricText()->setWantRomanization(false);
-    QTRY_VERIFY(!tip->property("text").toString().contains("Translation"));
-    QVERIFY(Test::settleNativeItem(time));
-    QCOMPARE(popup->property("placedAbove").toBool(), !below);
-    const auto now = time->mapToGlobal(time->boundingRect().center());
-    QVERIFY(qAbs(now.x() - center.x()) <= 1 && qAbs(now.y() - center.y()) <= 1);
-    if (below && !narrow)
-        QVERIFY(popup->property("naturalAbove").toBool()); // A dynamic placement would flip.
-    QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
 }
 void PlaybackPageTest::progressHoverPreview_data()
 {
@@ -1120,8 +976,7 @@ Window {
     QVERIFY(tip->property("text").toString().contains(" / 01:00\n"));
     QVERIFY(tip->property("text").toString().startsWith(
         QString("00:%1").arg(int(preview / 1000), 2, 10, QLatin1Char('0'))));
-    QVERIFY(
-        tip->property("text").toString().contains("音译：Romanization\n翻译：Translation / 翻译"));
+    QVERIFY(tip->property("text").toString().contains("Romanization\nTranslation / 翻译"));
     hoverAt(.65);
     QTRY_VERIFY2(tip->property("previewMs").toDouble() > 38000,
                  qPrintable(QString("preview=%1 hover=%2 slider=%3x%4 native=%5,%6")
@@ -1141,42 +996,38 @@ Window {
     QTRY_VERIFY(!tip->property("text").toString().contains("Romanization"));
     session.playback.lyricText()->setWantTranslation(true);
     session.playback.lyricText()->setWantRomanization(true);
-    auto *previewContent = popup()->property("contentItem").value<QQuickItem *>();
-    QVERIFY(previewContent);
-    auto *previewTime = findVisual(previewContent, "progressPreviewTime");
-    auto *previewLyric = findVisual(previewContent, "progressPreviewLyric");
-    QVERIFY(previewTime && previewLyric);
-    QVERIFY(Test::settleNativeItem(previewTime));
-    const auto timeCenter = previewTime->mapToGlobal(previewTime->boundingRect().center());
-    const auto previewWidth = first->property("width").toDouble();
-    const auto previewSide = first->property("placedAbove").toBool();
-    QVERIFY(first->property("placementSide").toInt() != 0);
-    QCOMPARE(previewWidth, surface == "mini" ? 280 * scale : 280.);
+    auto *content = popup()->property("contentItem").value<QQuickItem *>();
+    auto *previewText = findVisual(content, "toolTipText");
+    QVERIFY(previewText);
+    QCOMPARE(previewText->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
     QVERIFY(!tip->property("text").toString().contains(QStringLiteral("时间：")));
     QVERIFY(!tip->property("text").toString().contains(QStringLiteral("歌词：")));
-    for (const QString &text :
-         {QStringLiteral("短句"), QStringLiteral("长歌词与 Latin words ").repeated(12),
-          QStringLiteral("歌词：这是原始歌词的一部分 <b>&")}) {
+    session.playback.lyricText()->setWantTranslation(false);
+    session.playback.lyricText()->setWantRomanization(false);
+    const auto replacePreviewLine = [&](const QString &text) {
         auto changed = lines;
         auto line = changed[9].toObject();
         line.insert("text", text);
         line.insert("words", QJsonArray{});
         changed[9] = line;
-        QVERIFY(session.playback.lyrics()->replace({{"lines", changed}}));
-        QTRY_COMPARE(previewLyric->property("text").toString(), text);
-        QVERIFY(Test::settleNativeItem(previewTime));
-        QCOMPARE(popup(), first.data());
-        QCOMPARE(first->property("width").toDouble(), previewWidth);
-        QCOMPARE(first->property("placedAbove").toBool(), previewSide);
-        const auto now = previewTime->mapToGlobal(previewTime->boundingRect().center());
-        QVERIFY(qAbs(now.x() - timeCenter.x()) <= 1);
-        QVERIFY(qAbs(now.y() - timeCenter.y()) <= 1);
-        QCOMPARE(previewTime->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
-        QCOMPARE(previewLyric->property("horizontalAlignment").toInt(), int(Qt::AlignHCenter));
-        QVERIFY(previewLyric->property("lineCount").toInt() <= 2);
-    }
+        return session.playback.lyrics()->replace({{"lines", changed}});
+    };
+    QVERIFY(replacePreviewLine(QStringLiteral("短句")));
+    QTRY_VERIFY(tip->property("text").toString().endsWith(QStringLiteral("\n短句")));
+    QVERIFY(Test::settleNativeItem(previewText));
+    const auto shortWidth = first->property("width").toDouble();
+    const auto contentScale = surface == "mini" ? scale : 1.;
+    QVERIFY(shortWidth < 200 * contentScale); // No fixed-width empty panel.
+    QVERIFY(replacePreviewLine(QStringLiteral("Oh Jenny you got me on my knees")));
+    QTRY_VERIFY(tip->property("text").toString().endsWith("Oh Jenny you got me on my knees"));
+    QVERIFY(Test::settleNativeItem(previewText));
+    QVERIFY(first->property("width").toDouble() > shortWidth + 20 * contentScale);
+    QCOMPARE(previewText->property("lineCount").toInt(), 2); // Time plus one lyric line.
+    QCOMPARE(popup(), first.data());
     QVERIFY(session.playback.lyrics()->replace({{"lines", lines}}));
     session.playback.lyrics()->setPosition(position);
+    session.playback.lyricText()->setWantTranslation(true);
+    session.playback.lyricText()->setWantRomanization(true);
     QTRY_COMPARE(session.playback.lyrics()->currentIndex(), current);
     Qt::WindowFlags previewWindowFlags;
     if (surface == "mini") {
@@ -1293,8 +1144,8 @@ Window {
             QString("%1:%2 / 01:00")
                 .arg(seconds / 60, 2, 10, QLatin1Char('0'))
                 .arg(seconds % 60, 2, 10, QLatin1Char('0'))));
-        QCOMPARE(tip->property("previewLine").toMap(),
-                 session.playback.lyrics()->previewAt(qRound64(target), true, true));
+        QCOMPARE(tip->property("lyricPreview").toString(),
+                 session.playback.lyrics()->previewTextAt(qRound64(target), true, true));
         QCOMPARE(seeks.count(), 0);
         QCOMPARE(session.playback.positionMs(), position);
         QCOMPARE(session.playback.lyrics()->currentIndex(), current);

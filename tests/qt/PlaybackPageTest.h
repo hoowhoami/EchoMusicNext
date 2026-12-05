@@ -22,8 +22,6 @@ private slots:
     void simpleSkinPreferencesLayoutAndLifecycle();
     void progressHoverPreview_data();
     void progressHoverPreview();
-    void progressPreviewKeepsTimeAnchored_data();
-    void progressPreviewKeepsTimeAnchored();
     void lyricPreviewUsesTimedPresentation();
     void progressReleaseWaitsForSeekConfirmation_data();
     void progressReleaseWaitsForSeekConfirmation();

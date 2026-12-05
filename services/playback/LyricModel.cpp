@@ -533,34 +533,22 @@ int LyricModel::visibleIndexAt(qint64 positionMs) const
         return nextVisible(-1);
     return visibleIndex(indexAt(positionMs));
 }
-QVariantMap LyricModel::previewAt(qint64 positionMs, bool translation, bool romanization) const
+QString LyricModel::previewTextAt(qint64 positionMs, bool translation, bool romanization) const
 {
     const int row = visibleIndex(indexAt(positionMs));
     if (row < 0)
         return {};
     const auto &line = m_lines[row];
-    // Keep presentation fields separate from UI labels and omit the much larger
-    // word/ruby payload. QString values retain implicit sharing with this model.
-    QVariantMap preview;
-    if (!line.text.trimmed().isEmpty())
-        preview.insert("text", line.text);
-    if (romanization && !line.romanization.trimmed().isEmpty())
-        preview.insert("romanization", line.romanization);
-    if (translation && !line.translation.trimmed().isEmpty())
-        preview.insert("translation", line.translation);
-    return preview;
-}
-QString LyricModel::previewTextAt(qint64 positionMs, bool translation, bool romanization) const
-{
-    const auto preview = previewAt(positionMs, translation, romanization);
     QStringList text;
-    const auto append = [&](const QString &label, const QString &value) {
+    const auto append = [&](const QString &value) {
         if (!value.trimmed().isEmpty())
-            text.append(label + value);
+            text.append(value);
     };
-    append(tr("歌词："), preview.value("text").toString());
-    append(tr("音译："), preview.value("romanization").toString());
-    append(tr("翻译："), preview.value("translation").toString());
+    append(line.text);
+    if (romanization)
+        append(line.romanization);
+    if (translation)
+        append(line.translation);
     return text.join('\n');
 }
 void LyricModel::setPosition(qint64 positionMs)

@@ -55,7 +55,6 @@ public:
     /// timeline to follow. One call, so call sites never walk the model.
     Q_INVOKABLE int visibleIndexAt(qint64 positionMs) const;
     /// Read-only timed lyric preview; never moves the playback/current-line cursor.
-    Q_INVOKABLE QVariantMap previewAt(qint64 positionMs, bool translation, bool romanization) const;
     Q_INVOKABLE QString previewTextAt(qint64 positionMs, bool translation, bool romanization) const;
     Q_INVOKABLE qint64 startAt(int index) const;
     Q_INVOKABLE qint64 durationAt(int index) const;

@@ -995,8 +995,13 @@ void ControlsUiTest::tooltipPopupsExistOnlyDuringTheirTrigger()
     QTRY_VERIFY(hint->property("visible").toBool());
     phase("triggered-one");
     const auto triggeredCount = nativeTips().size();
-    for (auto *tip : nativeTips())
+    for (auto *tip : nativeTips()) {
         QVERIFY(!tip->inherits("QQuickToolTip"));
+        auto *content = tip->property("contentItem").value<QQuickItem *>();
+        auto *text = content ? content->findChild<QObject *>("toolTipText") : nullptr;
+        QVERIFY(text);
+        QCOMPARE(text->property("horizontalAlignment").toInt(), int(Qt::AlignLeft));
+    }
     QList<QPointer<QObject>> retired;
     for (auto *tip : nativeTips())
         if (tip->property("visible").toBool())
