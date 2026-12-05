@@ -16268,8 +16268,8 @@
     </message>
     <message>
         <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="229"/>
-        <source>裁剪后的区域将拉伸铺满页面。</source>
-        <translation>裁剪后的区域将拉伸铺满页面。</translation>
+        <source>裁剪区域将保持比例居中铺满，超出窗口的部分会被裁去。</source>
+        <translation>裁剪区域将保持比例居中铺满，超出窗口的部分会被裁去。</translation>
     </message>
     <message>
         <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="265"/>

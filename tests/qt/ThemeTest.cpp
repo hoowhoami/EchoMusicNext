@@ -873,6 +873,117 @@ ThemeBackground { width: 320; height: 240 }
         QVERIFY(QFile::exists(stored.toLocalFile()));
         QCOMPARE(warnings.size(), 0);
     }
+    void backgroundResizePreservesImageProportions_data()
+    {
+        QTest::addColumn<QRectF>("crop");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<qreal>("zoom");
+        for (bool dark : {false, true})
+            for (qreal zoom : {1.0, 1.25})
+                for (const auto &kind : {QString("automatic"), QString("whole"),
+                                         QString("landscape"), QString("portrait")}) {
+                    const auto crop = kind == "whole"       ? QRectF(0, 0, 360, 240)
+                                      : kind == "landscape" ? QRectF(60, 40, 240, 160)
+                                      : kind == "portrait"  ? QRectF(120, 20, 120, 200)
+                                                            : QRectF();
+                    QTest::newRow(qPrintable(QString("%1-%2-%3").arg(kind).arg(dark).arg(zoom)))
+                        << crop << dark << zoom;
+                }
+    }
+    void backgroundResizePreservesImageProportions()
+    {
+        QFETCH(QRectF, crop);
+        QFETCH(bool, dark);
+        QFETCH(qreal, zoom);
+        QTemporaryDir directory;
+        SettingsStore preferences(directory.filePath("preferences.ini"));
+        ThemeStore theme(preferences, nullptr, directory.filePath("images"));
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.setCoverAtmosphere(false);
+        QImage source(360, 240, QImage::Format_RGB32);
+        source.fill(Qt::magenta);
+        const QColor surface("#305070");
+        QPainter painter(&source);
+        painter.fillRect(crop.isEmpty() ? QRectF(source.rect()) : crop, surface);
+        painter.fillRect(QRect(160, 100, 40, 40), Qt::red);
+        painter.end();
+        const auto path = directory.filePath("proportions.png");
+        QVERIFY(source.save(path));
+        theme.importBackground(QUrl::fromLocalFile(path));
+        QTRY_VERIFY(!theme.imageImporting());
+        QVERIFY2(theme.imageError().isEmpty(), qPrintable(theme.imageError()));
+        if (!crop.isEmpty())
+            theme.setBackgroundCrop(crop);
+        QVERIFY(theme.applyBackground());
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Theme
+Window {
+    id: window
+    property real zoom: 1
+    width: 360; height: 240
+    visible: true
+    Item {
+        width: window.width / window.zoom
+        height: window.height / window.zoom
+        scale: window.zoom
+        transformOrigin: Item.TopLeft
+        ThemeBackground { anchors.fill: parent }
+    }
+}
+)",
+                          QUrl());
+        QScopedPointer<QObject> object(component.createWithInitialProperties({{"zoom", zoom}}));
+        QVERIFY2(object, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(object.data());
+        QVERIFY(window);
+        auto *image = visual(window->contentItem(), "themeBackgroundImage");
+        QVERIFY(image);
+        QTRY_COMPARE(image->property("status").toInt(), 1);
+        for (const auto size :
+             {QSize(360, 240), QSize(480, 240), QSize(240, 480), QSize(360, 240)}) {
+            window->resize(size);
+            render(window);
+            const auto pixels = window->grabWindow();
+            QVERIFY(!pixels.isNull());
+            QCOMPARE(pixels.size(), size * window->devicePixelRatio());
+            const auto red = [](const QColor &color) {
+                return color.red() > 220 && color.green() < 30 && color.blue() < 30;
+            };
+            int horizontal = 0, vertical = 0;
+            for (int x = 0; x < pixels.width(); ++x)
+                horizontal += red(pixels.pixelColor(x, pixels.height() / 2));
+            for (int y = 0; y < pixels.height(); ++y)
+                vertical += red(pixels.pixelColor(pixels.width() / 2, y));
+            QVERIFY(horizontal > 20 && vertical > 20);
+            QVERIFY2(qAbs(horizontal - vertical) <= 2,
+                     qPrintable(QString("%1x%2: square rendered as %3x%4")
+                                    .arg(size.width())
+                                    .arg(size.height())
+                                    .arg(horizontal)
+                                    .arg(vertical)));
+            // The image fills every corner without exposing pixels outside the
+            // user's selection, even when the window has a different aspect.
+            for (const auto point :
+                 {QPoint(8, 8), QPoint(pixels.width() - 9, 8), QPoint(8, pixels.height() - 9),
+                  QPoint(pixels.width() - 9, pixels.height() - 9)})
+                QCOMPARE(pixels.pixelColor(point), surface);
+            const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
+            if (!captures.isEmpty()) {
+                QVERIFY(QDir().mkpath(captures));
+                QVERIFY(pixels.save(captures + QString("/background-%1-%2x%3.png")
+                                                   .arg(QTest::currentDataTag())
+                                                   .arg(size.width())
+                                                   .arg(size.height())));
+            }
+            QCOMPARE(theme.backgroundCrop(), crop);
+        }
+        QCOMPARE(warnings.size(), 0);
+    }
     void managedImagesConvertTaggedColorAndPruneOnlyUnappliedAssets()
     {
         QTemporaryDir directory;
@@ -2689,6 +2800,8 @@ elif sys.argv[1] == 'dispatch':
         QVERIFY(Test::prepareNativeInput(session.window));
         QQuickItem *page = nullptr;
         QTRY_VERIFY((page = session.item("themeCenterPage")));
+        // The item can be discoverable before asynchronous page initialization.
+        QTRY_VERIFY(page->isEnabled() && page->property("pageActive").toBool());
         page->setProperty("tab", 2);
         QImage source(200, 600, QImage::Format_RGB32);
         source.fill(QColor("#3a70aa"));

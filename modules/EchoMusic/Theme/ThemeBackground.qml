@@ -37,7 +37,9 @@ Item {
             source: background.imageSelected ? Theme.store.backgroundImage : ""
             sourceSize: dimensions
             sourceClipRect: cropped ? Theme.store.backgroundCrop : Qt.rect(0, 0, 0, 0)
-            fillMode: Image.Stretch
+            // A saved crop is a source region, not a fixed window aspect ratio.
+            // Keep it proportional as the window changes shape.
+            fillMode: Image.PreserveAspectCrop
             asynchronous: true
             cache: false
         }

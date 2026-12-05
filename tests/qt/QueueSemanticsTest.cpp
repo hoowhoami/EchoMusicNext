@@ -755,6 +755,28 @@ private slots:
         provider->unbindFeed(&owner);
         QVERIFY(!provider->handlesCurrent());
     }
+    void classicDiscoverFallbackUsesOriginalFourSongRequest()
+    {
+        Fixture f;
+        f.settings.setValue("discovery/freeListenMode", "classic");
+        QList<QJsonObject> requests;
+        const auto interceptor = f.api.addInterceptor(
+            1, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone) {
+                requests.append(request);
+                return std::function<void()>{};
+            });
+        f.playback->playTracks({track("a")}, 0, "概念免费听", DiscoverQueueController::queueKey());
+        QTRY_COMPARE(requests.size(), 1);
+        QCOMPARE(requests.first()["operation"].toString(), QString("home_discover"));
+        QCOMPARE(requests.first()["query"].toObject()["page_size"].toInt(), 4);
+        auto *provider = f.playback->discoverQueue();
+        DiscoverQueueControllerTestAccess::complete(
+            *provider, {track("b").toCatalog(), track("c").toCatalog(), track("d").toCatalog(),
+                        track("e").toCatalog()});
+        QCOMPARE(f.playback->queue()->rowCount(), 5);
+        QCOMPARE(f.playback->trackId(), QString("a"));
+        f.api.removeInterceptor(interceptor);
+    }
     void discoverReplenishesOffPageAndRejectsStaleResults()
     {
         Fixture f;

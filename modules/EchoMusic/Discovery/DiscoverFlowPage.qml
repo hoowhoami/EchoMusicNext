@@ -107,11 +107,14 @@ RoutePage {
         page.actionBusy = false;
     }
     function refresh(): void {
+        page.prepareSourceChange();
+        page.service.loadDiscoverFlow(false);
+    }
+    function prepareSourceChange(): void {
         page.refreshPending = true;
         page.followActiveQueue = false;
         page.m_activeIndex = 0;
         page.appendTarget = -1;
-        page.service.loadDiscoverFlow(false);
     }
 
     onPageActiveChanged: page.followActiveQueue = page.service.followDiscoverQueue
@@ -156,6 +159,8 @@ RoutePage {
     Connections {
         target: page.service
         function onChanged(): void {
+            if (page.service.listenMode === "classic")
+                sceneOwner.close();
             page.finishAppend();
             if (page.followActiveQueue && page.service.followDiscoverQueue && page.service.discoverFlowActive) {
                 const index = page.collection.indexOf(page.service.playback.trackId);
@@ -217,27 +222,50 @@ RoutePage {
         anchors.leftMargin: page.narrow ? 18 : Theme.pageHorizontalInset
         anchors.rightMargin: page.narrow ? 18 : Theme.pageHorizontalInset
         height: 36
-        Text {
-            objectName: "discoverFlowHeading"
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("概念免费听")
-            height: 25.2
-            verticalAlignment: Text.AlignVCenter
-            color: Theme.text
-            font: Theme.font(18, Theme.boldWeight)
+        RowLayout {
+            anchors.fill: parent
+            spacing: 12
+            Text {
+                objectName: "discoverFlowHeading"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
+                text: qsTr("概念免费听")
+                height: 25.2
+                verticalAlignment: Text.AlignVCenter
+                color: Theme.text
+                font: Theme.font(18, Theme.boldWeight)
+            }
+            EchoFilterButton {
+                objectName: "freeListenScenePickerButton"
+                visible: page.service.listenMode === "standard"
+                text: page.service.sceneLabel
+                expanded: sceneOwner.item?.visible ?? false
+                onClicked: sceneOwner.open()
+            }
+            EchoSelect {
+                id: modeSelect
+                objectName: "freeListenModeSelect"
+                Layout.preferredWidth: 128
+                value: page.service.listenMode
+                options: [
+                    {
+                        label: qsTr("标准模式"),
+                        value: "standard"
+                    },
+                    {
+                        label: qsTr("经典模式"),
+                        value: "classic"
+                    }
+                ]
+                onValueEdited: nextValue => {
+                    if (nextValue === page.service.listenMode)
+                        return;
+                    page.prepareSourceChange();
+                    page.service.selectListenMode(String(nextValue));
+                }
+            }
         }
-    }
-
-    EchoFilterButton {
-        objectName: "freeListenScenePickerButton"
-        anchors.top: parent.top
-        anchors.right: parent.right
-        anchors.topMargin: page.narrow ? 16 : 20
-        anchors.rightMargin: page.narrow ? 18 : Theme.pageHorizontalInset
-        text: page.service.sceneLabel
-        expanded: sceneOwner.item?.visible ?? false
-        onClicked: sceneOwner.open()
     }
     EchoPopupLoader {
         id: sceneOwner
@@ -262,10 +290,7 @@ RoutePage {
                     page.service.selectScene(id);
                     return;
                 }
-                page.refreshPending = true;
-                page.followActiveQueue = false;
-                page.m_activeIndex = 0;
-                page.appendTarget = -1;
+                page.prepareSourceChange();
                 page.service.selectScene(id);
             }
         }

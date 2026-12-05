@@ -233,7 +233,7 @@ ColumnLayout {
                     }
                 }
                 Label {
-                    text: qsTr("裁剪后的区域将拉伸铺满页面。")
+                    text: qsTr("裁剪区域将保持比例居中铺满，超出窗口的部分会被裁去。")
                     font: Theme.font(12, Theme.regularWeight)
                     color: Theme.secondaryText
                     wrapMode: Text.Wrap

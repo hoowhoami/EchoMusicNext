@@ -14,6 +14,7 @@ QtObject {
     property int delay: 500
     property real anchorPosition: 0.5
     property bool screenBounded: false
+    property bool dismissOnPress: true
     property bool dismissedUntilHoverEnds: false
     readonly property HoverSession session: requests.count > 0 ? requests.objectAt(0) as HoverSession : null
     readonly property var hostWindow: session ? session.hostWindow : null
@@ -56,6 +57,7 @@ QtObject {
         // Observe the window press without taking the button's exclusive grab.
         // This also cancels a pending hint; holding the same hover cannot reopen it.
         PointHandler {
+            enabled: hover.controller.dismissOnPress
             acceptedButtons: Qt.AllButtons
             target: null
             onActiveChanged: if (active)
@@ -63,7 +65,8 @@ QtObject {
         }
         function dismissAfterPress() {
             // Keep Popup teardown outside Qt's traversal of pointer targets.
-            controller.dismissedUntilHoverEnds = true;
+            if (controller.dismissOnPress)
+                controller.dismissedUntilHoverEnds = true;
         }
         property Timer requestDelay: Timer {
             interval: Math.max(1, hover.controller.delay)

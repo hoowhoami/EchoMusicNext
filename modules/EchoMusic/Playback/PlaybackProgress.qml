@@ -69,12 +69,21 @@ RowLayout {
         enabled: root.playback && root.playback.hasTrack && root.playback.seekable && !root.playback.loading
         property bool held: false
         property bool submitted: false
+        property bool previewHeld: false
+        property real releasedPreviewMs: 0
+        property real releasedPreviewAnchor: 0.5
+        readonly property real handlePosition: handle ? (handle.x + handle.width / 2) / Math.max(1, width) : 0.5
         property string heldTrackSequence: ""
         readonly property bool previewing: pressed || held || submitted && root.playback !== null && root.playback.clock.displayState === "seeking"
         function commitSeek(): void {
             submitted = true;
             root.playback.seek(Math.round(value));
         }
+        function releasePreview(): void {
+            if (!pressed && (!hovered || seekHover && seekHover.hovered))
+                previewHeld = false;
+        }
+        onHoveredChanged: releasePreview()
         Connections {
             target: root.playback
             function onClockChanged(): void {
@@ -90,15 +99,24 @@ RowLayout {
         implicitHeight: root.compact ? 16 : 24
         onPressedChanged: {
             if (pressed) {
+                previewHeld = true;
                 heldTrackSequence = root.playback ? root.playback.clock.trackSeq : "";
                 held = true;
             } else if (held) {
+                // Keep the last drag candidate until hover coordinates resume;
+                // the real playback clock may advance immediately after seek.
+                releasedPreviewMs = value;
+                releasedPreviewAnchor = handlePosition;
                 // Keep the drag value until seek() has synchronously published
                 // its pending state. Native confirmation resumes the binding.
                 if (enabled && visible && root.playback && heldTrackSequence === root.playback.clock.trackSeq)
                     commitSeek();
                 held = false;
             }
+            // The native Control hover is current before HoverHandler resumes.
+            // Retain this candidate until hover catches up or the pointer leaves.
+            if (!pressed)
+                Qt.callLater(slider.releasePreview);
         }
         onMoved: if (!pressed && root.playback)
             commitSeek()
@@ -106,6 +124,7 @@ RowLayout {
         HoverHandler {
             id: seekHover
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+            onHoveredChanged: slider.releasePreview()
         }
         EchoToolTip {
             id: seekTip
@@ -113,9 +132,13 @@ RowLayout {
             parent: slider
             delay: 0
             screenBounded: root.screenBoundedPreview
-            requestedVisible: seekHover.hovered && slider.enabled && slider.visible && root.playback !== null && root.playback.durationMs > 0
+            dismissOnPress: false
+            requestedVisible: (slider.hovered || slider.pressed || slider.previewHeld) && slider.enabled && slider.visible && root.playback !== null && root.playback.durationMs > 0
             readonly property real pointerPosition: Math.max(0, Math.min(1, (seekHover.point.position.x - slider.leftPadding) / Math.max(1, slider.availableWidth)))
-            readonly property real previewMs: slider.from + (slider.to - slider.from) * (slider.mirrored ? 1 - pointerPosition : pointerPosition)
+            // The Slider owns the pointer grab and clamps its drag target even
+            // outside the track. Hover coordinates are only valid before/after
+            // that gesture; never move the playback clock just to preview it.
+            readonly property real previewMs: slider.pressed ? slider.value : slider.previewHeld ? slider.releasedPreviewMs : slider.from + (slider.to - slider.from) * (slider.mirrored ? 1 - pointerPosition : pointerPosition)
             property string lyricPreview: ""
             function updateLyrics(): void {
                 lyricPreview = requestedVisible && root.playback ? root.playback.lyrics.previewTextAt(Math.round(previewMs), root.playback.lyricText.wantTranslation, root.playback.lyricText.wantRomanization) : "";
@@ -123,7 +146,7 @@ RowLayout {
             onPreviewMsChanged: updateLyrics()
             onRequestedVisibleChanged: updateLyrics()
             text: qsTr("时间：%1 / %2").arg(root.time(previewMs)).arg(root.time(root.playback ? root.playback.durationMs : 0)) + (lyricPreview.length ? "\n" + lyricPreview : "")
-            anchorPosition: pointerPosition
+            anchorPosition: slider.pressed ? slider.handlePosition : slider.previewHeld ? slider.releasedPreviewAnchor : pointerPosition
         }
         Connections {
             target: seekTip.requestedVisible && root.playback ? root.playback.lyrics : null

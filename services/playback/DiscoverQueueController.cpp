@@ -1,5 +1,6 @@
 #include "DiscoverQueueController.h"
 #include "PlaybackService.h"
+#include "SettingsKeys.h"
 #include <QJsonDocument>
 #include <utility>
 namespace EchoMusic
@@ -139,7 +140,10 @@ bool DiscoverQueueController::replenish()
 void DiscoverQueueController::request()
 {
     ++m_attempt;
-    m_request = m_api.freeListenSongs();
+    const bool classic =
+        m_playback.m_settings.value(SettingsKeys::Discovery::FreeListenMode).toString() ==
+        "classic";
+    m_request = classic ? m_api.discoverRecommendations(4) : m_api.freeListenSongs();
     if (!m_request)
         finish(false);
 }

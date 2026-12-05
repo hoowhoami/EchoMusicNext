@@ -221,6 +221,8 @@ void DiscoveryService::reset()
     if (m_sceneRequest)
         m_api.cancel(std::exchange(m_sceneRequest, 0));
     m_scenesLoaded = false;
+    ++m_discoverSourceRevision;
+    m_awaitingScenes = false;
     m_scenes.clear();
     m_scenePage = 1;
     m_sceneFilter.clear();
@@ -348,8 +350,8 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
             m_discoverMirror.clear();
             syncDiscoverQueue();
             auto *preview = m_recommendationCards.find("3107");
-            if (!discoverFlowActive() && m_sceneId.isEmpty() && preview &&
-                preview->status() == Ready && preview->collection()->totalCount() > 0 &&
+            if (!discoverFlowActive() && m_listenMode == "standard" && m_sceneId.isEmpty() &&
+                preview && preview->status() == Ready && preview->collection()->totalCount() > 0 &&
                 preview->collection()->storageReady()) {
                 m_discoverFlow.replaceSourceRange(*preview->collection(), 0,
                                                   preview->collection()->totalCount());
@@ -377,7 +379,8 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
             request(FreeListen);
         if (name == "discover-flow") {
             loadScenes();
-            if (m_states[DiscoverFlow] == Idle && (m_sceneId.isEmpty() || m_scenesLoaded))
+            if (m_states[DiscoverFlow] == Idle &&
+                (m_listenMode == "classic" || m_sceneId.isEmpty() || m_scenesLoaded))
                 request(DiscoverFlow);
         }
     }
@@ -423,7 +426,7 @@ void DiscoveryService::beginSnapshot(Part part)
     if (part == RankSongs)
         scope += ":" + QString::number(m_selectedRank);
     if (part == DiscoverFlow)
-        scope += ":" + m_sceneId;
+        scope += ":" + m_listenMode + (m_listenMode == "standard" ? ":" + m_sceneId : QString{});
     const auto start = m_publications[part].begin(m_api.sessionRevision(), scope,
                                                   model && model->totalCount() > 0);
     m_tokens[part] = start.token;
@@ -446,6 +449,14 @@ void DiscoveryService::request(Part part, bool append)
         part == DiscoverFlow && (m_activePage == "discover-flow" || discoverFlowActive());
     if (!home && !daily && !ranking && !freeListen && !discoverFlow)
         return;
+    if (part == DiscoverFlow && m_listenMode == "standard" && !m_sceneId.isEmpty() &&
+        !m_scenesLoaded) {
+        m_awaitingScenes = true;
+        m_states[DiscoverFlow] = Loading;
+        loadScenes();
+        emit changed();
+        return;
+    }
     cancel(part);
     if ((part == Daily || part == Style) &&
         (m_activePage == "home" || m_activePage == "recommendation-detail")) {
@@ -494,7 +505,9 @@ void DiscoveryService::request(Part part, bool append)
             m_scenePage = 1;
             m_sceneFilter.clear();
         }
-        if (m_sceneId.isEmpty())
+        if (m_listenMode == "classic")
+            id = m_api.discoverRecommendations(4);
+        else if (m_sceneId.isEmpty())
             id = m_api.freeListenSongs(m_scenePage);
         else if (m_sceneId == "red_heart_radio" || m_sceneId == "niche_radio") {
             ApiClient::FmRequest query;
@@ -578,34 +591,37 @@ void DiscoveryService::syncDiscoverQueue()
         m_discoverMirrorRevision = queue->revision();
         const auto revision = queue->revision();
         const auto session = m_api.sessionRevision();
+        const auto sourceRevision = m_discoverSourceRevision;
         const QPointer<PlaybackQueueModel> source = queue;
-        queue->requestTracks(
-            this, [this, source, revision, session](PlaybackTracks tracks, QString error) {
-                if (m_closed || !source || session != m_api.sessionRevision() ||
-                    !m_discoverFollowQueue || !discoverFlowActive() ||
-                    source != m_playback.queue() || source->revision() != revision)
-                    return;
-                if (!error.isEmpty()) {
-                    m_discoverMirror.clear();
-                    m_states[DiscoverFlow] = Error;
-                    m_errors[DiscoverFlow] = error;
-                    emit changed();
-                    return;
-                }
-                QJsonArray rows;
-                for (const auto &track : tracks)
-                    rows.append(track.toCatalog());
-                m_discoverFlow.replaceSongs(rows);
+        queue->requestTracks(this, [this, source, revision, session,
+                                    sourceRevision](PlaybackTracks tracks, QString error) {
+            if (m_closed || !source || session != m_api.sessionRevision() ||
+                sourceRevision != m_discoverSourceRevision || !m_discoverFollowQueue ||
+                !discoverFlowActive() || source != m_playback.queue() ||
+                source->revision() != revision)
+                return;
+            if (!error.isEmpty()) {
+                m_discoverMirror.clear();
+                m_states[DiscoverFlow] = Error;
+                m_errors[DiscoverFlow] = error;
                 emit changed();
-            });
+                return;
+            }
+            QJsonArray rows;
+            for (const auto &track : tracks)
+                rows.append(track.toCatalog());
+            m_discoverFlow.replaceSongs(rows);
+            emit changed();
+        });
     }
     if (!m_discoverAppendWait)
         m_states[DiscoverFlow] = Ready;
 }
 void DiscoveryService::playDiscover(const QString &id)
 {
-    m_discoverFlow.requestTracks(false, this, [this, id](PlaybackTracks tracks) {
-        if (m_closed)
+    const auto sourceRevision = m_discoverSourceRevision;
+    m_discoverFlow.requestTracks(false, this, [this, id, sourceRevision](PlaybackTracks tracks) {
+        if (m_closed || sourceRevision != m_discoverSourceRevision || m_awaitingScenes)
             return;
         for (int index = 0; index < tracks.size(); ++index)
             if (tracks[index].id == id) {
@@ -642,7 +658,11 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
             if (m_preferences)
                 m_preferences->setValue(SettingsKeys::Discovery::FreeListenScene, m_sceneId);
         }
-        if (m_activePage == "discover-flow" && m_states[DiscoverFlow] == Idle)
+        const bool resume = m_awaitingScenes;
+        m_awaitingScenes = false;
+        if (m_listenMode == "standard" &&
+            (m_activePage == "discover-flow" || discoverFlowActive()) &&
+            (m_states[DiscoverFlow] == Idle || resume))
             request(DiscoverFlow);
         emit changed();
         return;
@@ -795,7 +815,11 @@ void DiscoveryService::failed(quint64 id, const QString &error)
         m_scenesLoaded = true;
         m_scenes.clear();
         m_sceneId.clear();
-        if (m_activePage == "discover-flow" && m_states[DiscoverFlow] == Idle)
+        const bool resume = m_awaitingScenes;
+        m_awaitingScenes = false;
+        if (m_listenMode == "standard" &&
+            (m_activePage == "discover-flow" || discoverFlowActive()) &&
+            (m_states[DiscoverFlow] == Idle || resume))
             request(DiscoverFlow);
         emit changed();
         return;

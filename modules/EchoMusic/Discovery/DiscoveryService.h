@@ -41,6 +41,7 @@ class DiscoveryService final : public QObject
     Q_PROPERTY(QVariantList scenes READ scenes NOTIFY changed)
     Q_PROPERTY(QString sceneId READ sceneId NOTIFY changed)
     Q_PROPERTY(QString sceneLabel READ sceneLabel NOTIFY changed)
+    Q_PROPERTY(QString listenMode READ listenMode NOTIFY changed)
     Q_PROPERTY(bool followDiscoverQueue READ followDiscoverQueue NOTIFY changed)
     Q_PROPERTY(bool discoverFlowActive READ discoverFlowActive NOTIFY changed)
     Q_PROPERTY(QVariantList states READ states NOTIFY changed)
@@ -194,6 +195,11 @@ public:
         return m_sceneId;
     }
     QString sceneLabel() const;
+    QString listenMode() const
+    {
+        return m_listenMode;
+    }
+    Q_INVOKABLE void selectListenMode(const QString &mode);
     bool followDiscoverQueue() const
     {
         return m_discoverFollowQueue;
@@ -282,14 +288,18 @@ private:
     void loadScenes();
     bool requestDiscoverTail();
     void bindDiscoverQueue();
+    void restartDiscoverSource();
     SettingsStore *m_preferences = nullptr;
     QVariantList m_scenes;
     QString m_sceneId;
+    QString m_listenMode = "standard";
     QStringList m_sceneFilter;
     quint64 m_sceneRequest = 0, m_sceneSession = 0;
+    quint64 m_discoverSourceRevision = 0;
     quint32 m_scenePage = 1;
     bool m_scenesLoaded = false, m_sceneReplaceQueue = false, m_discoverMerging = false,
-         m_discoverHasMore = true, m_discoverTailFailed = false, m_sceneHandoff = false;
+         m_discoverHasMore = true, m_discoverTailFailed = false, m_sceneHandoff = false,
+         m_awaitingScenes = false;
 
     QString queueKey(const SongCatalogModel *model) const;
     QString queueTitle(const SongCatalogModel *model) const;

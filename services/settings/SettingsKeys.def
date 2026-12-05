@@ -260,5 +260,6 @@ ECHO_FIELD(TaskbarFields, SecondaryColor, "secondaryColor")
 ECHO_FIELD(TaskbarFields, SecondaryFollowCoverColor, "secondaryFollowCoverColor")
 
 ECHO_SETTING(Discovery, FreeListenScene, "discovery/freeListenScene", Portable)
+ECHO_SETTING(Discovery, FreeListenMode, "discovery/freeListenMode", Portable)
 ECHO_SETTING(Discovery, Cards, "discovery/cards", Portable)
 ECHO_SETTING(Discovery, CardsDefaultsVersion, "discovery/cardsDefaultsVersion", Portable)

@@ -965,7 +965,7 @@ Window {
     QTRY_VERIFY(!popup());
     hoverAt(.25);
     QTRY_VERIFY(popup() && popup()->property("visible").toBool());
-    auto *first = popup();
+    const QPointer<QObject> first = popup();
     QPointer<QObject> retired = first;
     QTRY_VERIFY2(qAbs(tip->property("previewMs").toDouble() - 15000) < 300,
                  qPrintable(QString("preview=%1 hover=%2 slider=%3x%4 native=%5,%6")
@@ -990,7 +990,7 @@ Window {
                                 .arg(slider->height())
                                 .arg(QCursor::pos().x())
                                 .arg(QCursor::pos().y())));
-    QCOMPARE(popup(), first);
+    QCOMPARE(popup(), first.data());
     QCOMPARE(session.playback.positionMs(), position);
     QCOMPARE(session.playback.lyrics()->currentIndex(), current);
     session.playback.lyricText()->setWantTranslation(false);
@@ -1070,6 +1070,105 @@ Window {
         QVERIFY(content->window()->grabWindow().save(
             captures + "/" + QString::fromLatin1(QTest::currentDataTag()) + ".png"));
     }
+    // Exercise the real shared progress control on every production surface.
+    // Dragging previews the Slider's clamped target, including outside its
+    // rectangle, while the paused service and current lyric remain untouched.
+    QSignalSpy seeks(&session.playback, &PlaybackService::seekCompleted);
+    const auto dragAt = [&](qreal x, qreal y) {
+        Test::moveNativePointer(
+            session.window,
+            slider->mapToScene({slider->width() * x, slider->height() * y}).toPoint());
+    };
+    const auto press = slider->mapToScene({slider->width() * .65, slider->height() / 2}).toPoint();
+    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, press);
+    QTRY_VERIFY(slider->property("pressed").toBool());
+    QTest::qWait(20); // Drain the shared hint's deferred press cancellation.
+    QCOMPARE(popup(), first.data());
+    QVERIFY(tip->property("visible").toBool());
+    auto *handle = slider->property("handle").value<QQuickItem *>();
+    QVERIFY(handle);
+    for (const auto &point :
+         {QPointF(.3, -2), QPointF(1.2, -2), QPointF(-.2, -2), QPointF(.72, -2)}) {
+        dragAt(point.x(), point.y());
+        QTRY_VERIFY(slider->property("pressed").toBool());
+        QVERIFY2(
+            first && popup() == first.data(),
+            qPrintable(
+                QString("drag x=%1 pressed=%2 requested=%3 dismissed=%4 eligible=%5 visible=%6")
+                    .arg(point.x())
+                    .arg(slider->property("pressed").toBool())
+                    .arg(tip->property("requestedVisible").toBool())
+                    .arg(tip->property("dismissedUntilHoverEnds").toBool())
+                    .arg(tip->property("eligible").toBool())
+                    .arg(tip->property("visible").toBool())));
+        QVERIFY(tip->property("visible").toBool());
+        const auto target = slider->property("value").toDouble();
+        QTRY_VERIFY(qAbs(tip->property("previewMs").toDouble() - target) < 1);
+        if (point.x() > 1)
+            QCOMPARE(target, 60000.);
+        else if (point.x() < 0)
+            QCOMPARE(target, 0.);
+        const auto anchor = (handle->x() + handle->width() / 2) / slider->width();
+        QVERIFY(qAbs(tip->property("anchorPosition").toDouble() - anchor) < .001);
+        const auto seconds = int(target / 1000);
+        QVERIFY(tip->property("text").toString().startsWith(
+            QString("时间：%1:%2 / 01:00")
+                .arg(seconds / 60, 2, 10, QLatin1Char('0'))
+                .arg(seconds % 60, 2, 10, QLatin1Char('0'))));
+        QCOMPARE(tip->property("lyricPreview").toString(),
+                 session.playback.lyrics()->previewTextAt(qRound64(target), true, true));
+        QCOMPARE(seeks.count(), 0);
+        QCOMPARE(session.playback.positionMs(), position);
+        QCOMPARE(session.playback.lyrics()->currentIndex(), current);
+        QVERIFY(!session.playback.playing());
+    }
+    // Outlast ordinary hint delays while the pointer is outside the track.
+    QTest::qWait(600);
+    QCOMPARE(popup(), first.data());
+    QVERIFY(tip->property("visible").toBool());
+    QCOMPARE(seeks.count(), 0);
+    const QPointF popupPosition(first->property("x").toDouble(), first->property("y").toDouble());
+    dragAt(.72, 3);
+    QCOMPARE(popup(), first.data());
+    QVERIFY(qAbs(first->property("x").toDouble() - popupPosition.x()) <= 1);
+    QVERIFY(qAbs(first->property("y").toDouble() - popupPosition.y()) <= 1);
+    if (!captures.isEmpty()) {
+        auto *content = first->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content &&
+                content->window()->grabWindow().save(
+                    captures + "/" + QString::fromLatin1(QTest::currentDataTag()) + "-drag.png"));
+    }
+    // Releasing inside keeps this instance in hover mode and commits once.
+    dragAt(.72, .5);
+    const auto target = qRound64(slider->property("value").toDouble());
+    const auto release =
+        slider->mapToScene({slider->width() * .72, slider->height() / 2}).toPoint();
+    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, release);
+    QTRY_VERIFY(!slider->property("pressed").toBool());
+    QTest::qWait(50); // Let release/hover notifications settle before acceptance.
+    QCOMPARE(seeks.count(), 1);
+    QCOMPARE(session.playback.positionMs(), target);
+    QVERIFY(!session.playback.playing());
+    QCOMPARE(popup(), first.data());
+    QVERIFY(tip->property("visible").toBool());
+    QVERIFY2(qAbs(tip->property("previewMs").toDouble() - 43200) < 1000,
+             qPrintable(QString("released preview=%1").arg(tip->property("previewMs").toDouble())));
+    // Releasing outside commits the last target and destroys the whole hint.
+    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, release);
+    dragAt(.4, -2);
+    QCOMPARE(popup(), first.data());
+    QCOMPARE(seeks.count(), 1);
+    const auto outsideTarget = qRound64(slider->property("value").toDouble());
+    const auto outside =
+        slider->mapToScene({slider->width() * .4, -2 * slider->height()}).toPoint();
+    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, outside);
+    QTRY_VERIFY(retired.isNull());
+    QCOMPARE(seeks.count(), 2);
+    QCOMPARE(session.playback.positionMs(), outsideTarget);
+    QVERIFY(!session.playback.playing());
+    hoverAt(.65);
+    QTRY_VERIFY(popup() && tip->property("visible").toBool());
+    retired = popup();
     if (surface == "mini") {
         floating.setPanel("lyric");
         QTRY_COMPARE(session.window->height(), qRound(360 * scale));
@@ -1093,7 +1192,8 @@ Window {
         QTRY_VERIFY(slider->property("pressed").toBool());
         QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, click);
         QTRY_VERIFY(!slider->property("pressed").toBool());
-        QTRY_VERIFY(retired.isNull());
+        QCOMPARE(popup(), retired.data());
+        QVERIFY(tip->property("visible").toBool());
     }
     hoverAt(-.5);
     QTRY_VERIFY(retired.isNull());
