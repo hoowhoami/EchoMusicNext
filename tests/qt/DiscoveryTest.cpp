@@ -3273,10 +3273,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         }
         QVERIFY(Test::settleNativeItem(panel));
         const auto loadingHeight = panel->height();
-        if (key == "3107")
-            QCOMPARE(panel->property("bodyHeight").toReal(), 84.);
-        else
-            QVERIFY(loadingHeight >= 252);
+        QVERIFY(loadingHeight >= 252);
         QJsonArray songs;
         for (int i = 1; i <= 6; ++i)
             songs.append(domainSong(i));
@@ -3297,9 +3294,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         card->accept({{"songs", QJsonArray{domainSong(1)}}});
         QTest::qWait(20);
         const auto retainedHeight = panel->height();
-        if (key == "3107")
-            QCOMPARE(retainedHeight, loadingHeight); // A carousel always occupies one row.
-        else if (key != "3004" && key != "3006" && key != "3102" && key != "3103")
+        if (key != "3004" && key != "3006" && key != "3102" && key != "3103")
             QVERIFY(retainedHeight <
                     loadingHeight); // A ready one-song section remains naturally short.
         card->setState(DiscoveryService::Loading);
@@ -4392,9 +4387,9 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
         api.shutdown();
     }
-    // Browse the production card through its complete SQL-backed source, then
-    // verify the last row still carries its original playback context.
-    void conceptCardBrowsesAllThirtySongs_data()
+    // Keep the original six-song card density while its commands and unified
+    // detail page retain the complete SQL-backed thirty-song source.
+    void conceptCardKeepsSixSongLayoutAndThirtySongSource_data()
     {
         QTest::addColumn<int>("windowWidth");
         QTest::addColumn<bool>("dark");
@@ -4404,7 +4399,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QTest::newRow("narrow-light-125") << 600 << false << 1.25;
         QTest::newRow("narrow-dark-100") << 600 << true << 1.;
     }
-    void conceptCardBrowsesAllThirtySongs()
+    void conceptCardKeepsSixSongLayoutAndThirtySongSource()
     {
         QFETCH(int, windowWidth);
         QFETCH(bool, dark);
@@ -4414,8 +4409,14 @@ ApplicationWindow { id:host; required property RouteController router; required 
         prefs.setValue("discovery/cards", QStringList{"3107"});
         prefs.setValue("discovery/cardsDefaultsVersion", 1);
         ApiClient api(DeviceIdentity::temporary());
+        const auto interceptor = api.addInterceptor(
+            1, [&api](const QJsonObject &, ApiInterceptNext, ApiInterceptDone done) {
+                QTimer::singleShot(0, &api, [done = std::move(done)] { done({1, "{}"}); });
+                return std::function<void()>{};
+            });
         AccountService account(api);
         PlaybackService playback(api, prefs, nullptr, directory.filePath("playback.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(playback.engineReady(), 15000);
         PlaybackServiceTestAccess::hold(playback);
         SessionDatabase database(directory.filePath("session"));
         SongMetadataService metadata(api);
@@ -4446,7 +4447,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
             import EchoMusic.Shell
             import EchoMusic.Theme
             ApplicationWindow {
-                id: host; visible: true; width: 1100; height: 700
+                id: host; visible: true; width: 1100; height: 900
                 background: Rectangle { color: Theme.main }
                 required property RouteController router
                 required property ShellSettings settings
@@ -4468,80 +4469,96 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QVERIFY(router.navigate("home"));
         card->accept({{"songs", songs}, {"title", "AI免费听"}});
         QCOMPARE(card->title(), QString("概念免费听"));
-        QQuickItem *view = nullptr;
-        QTRY_VERIFY((view = findVisual(window->contentItem(), "recommendationConceptCarousel")));
+        QQuickItem *panel = nullptr, *view = nullptr;
+        QTRY_VERIFY((panel = findVisual(window->contentItem(), "recommendationPanel-3107")));
+        QTRY_VERIFY((view = findVisual(panel, "recommendationPreview")));
         QTRY_COMPARE(view->property("count").toInt(), 30);
         QVERIFY(Test::prepareNativeInput(window));
+        QVERIFY(Test::settleNativeItem(panel));
+        const int columns = panel->property("contentWidth").toReal() >= 652 ? 2 : 1;
+        QCOMPARE(panel->property("bodyHeight").toReal(), 6. / columns * 84);
         const auto rowAt = [&](int index) {
             QQuickItem *row = nullptr;
             QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row),
                                       Q_ARG(int, index));
             return row;
         };
-        int peakDelegates = 0;
-        for (int index = 0; index < 30; ++index) {
-            if (index == 1) {
-                Test::moveNativePointer(window,
-                                        view->mapToScene(view->boundingRect().center()).toPoint());
-                auto *next = findVisual(window->contentItem(), "recommendationCarouselNext-3107");
-                QVERIFY(next);
-                QTRY_VERIFY(next->isVisible());
-                const auto point = next->mapToScene(next->boundingRect().center()).toPoint();
-                Test::moveNativePointer(window, point);
-                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
-            } else if (index) {
-                view->forceActiveFocus();
-                QTest::keyClick(window, Qt::Key_Right);
-            }
-            QTRY_COMPARE(view->property("currentIndex").toInt(), index);
+        for (int index = 0; index < 6; ++index) {
             QQuickItem *row = nullptr;
             QTRY_VERIFY((row = rowAt(index)) && row->isVisible() &&
                         row->property("presentationReady").toBool());
             QCOMPARE(row->property("resourceId").toString(), QString::number(index + 1));
             QCOMPARE(row->property("title").toString(),
                      QString("概念歌曲 %1 / Song %1").arg(index + 1));
-            QVERIFY(row->mapRectToItem(view, row->boundingRect()).intersects(view->boundingRect()));
-            peakDelegates = qMax(peakDelegates, countVisual(view, "homeSongCard"));
-            QVERIFY(peakDelegates <= 12);
+            const auto mapped = row->mapRectToItem(view, row->boundingRect());
+            if (!view->boundingRect().contains(mapped))
+                qInfo() << "scaled mapping" << index << mapped << "native slot" << row->position()
+                        << row->size() << "viewport" << view->boundingRect();
+            // GridView slots share content coordinates. Avoid an unnecessary
+            // scene transform round trip when testing an edge at exactly zero.
+            QVERIFY(view->boundingRect().contains(QRectF(row->position(), row->size())));
+            QCOMPARE(qRound(row->x()), qRound(index % columns * view->width() / columns));
+            QCOMPARE(qRound(row->y()), index / columns * 84);
         }
-        qInfo() << "30 songs browsed, peak native delegates" << peakDelegates;
-        QTRY_VERIFY(view->property("atXEnd").toBool());
-        auto *next = findVisual(window->contentItem(), "recommendationCarouselNext-3107");
-        QVERIFY(next);
-        QTRY_VERIFY(!next->isVisible());
-        const auto artifacts = qEnvironmentVariable("ECHO_CONCEPT_THIRTY_ARTIFACTS");
+        QVERIFY(!rowAt(6) || !rowAt(6)->isVisible());
+        QVERIFY(countVisual(view, "homeSongCard") <= 8);
+        QVERIFY(!findVisual(panel, "recommendationConceptCarousel"));
+        const auto artifacts = qEnvironmentVariable("ECHO_CONCEPT_CARD_ARTIFACTS");
         if (!artifacts.isEmpty()) {
             QVERIFY(QDir().mkpath(artifacts));
             QVERIFY(window->grabWindow().save(artifacts + "/" + QTest::currentDataTag() + ".png"));
         }
-        // The old AI-specific detail feed must not be resurrected by a caller.
-        QVERIFY(router.navigate("recommendation-detail", {}, "3107"));
-        QVERIFY(!service.recommendationFeed(router.current()));
-        router.back();
-        QTRY_VERIFY((view = findVisual(window->contentItem(), "recommendationConceptCarousel")));
-        QTRY_COMPARE(view->property("currentIndex").toInt(), 29);
-        QTRY_VERIFY(rowAt(29) && rowAt(29)->property("presentationReady").toBool());
-        auto *play = findVisual(rowAt(29), "recommendationSongPlay");
+        // A visible preview row still adopts all thirty songs, at that row.
+        auto *play = findVisual(rowAt(5), "recommendationSongPlay");
         QVERIFY(play);
         const auto point = play->mapToScene(play->boundingRect().center()).toPoint();
         Test::moveNativePointer(window, point);
         QTRY_VERIFY(play->isVisible());
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
-        QTRY_COMPARE(playback.trackId(), QString("30"));
+        QTRY_COMPARE(playback.trackId(), QString("6"));
         QCOMPARE(playback.sourceKey(), DiscoverQueueController::queueKey());
         QCOMPARE(playback.queue()->rowCount(), 30);
-        auto *more = findVisual(window->contentItem(), "recommendationViewAll");
+        QCOMPARE(playback.queue()->at(29)->id, QString("30"));
+        // The title's play action starts the same complete source from its head.
+        auto *playAll = findVisual(panel, "recommendationPlayAll");
+        QVERIFY(playAll);
+        const auto allPoint = playAll->mapToScene(playAll->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, allPoint);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, allPoint);
+        QTRY_COMPARE(playback.trackId(), QString("1"));
+        QCOMPARE(playback.queue()->rowCount(), 30);
+        auto *more = findVisual(panel, "recommendationViewAll");
         QVERIFY(more);
         const auto morePoint = more->mapToScene(more->boundingRect().center()).toPoint();
         Test::moveNativePointer(window, morePoint);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, morePoint);
         QTRY_COMPARE(router.current()->name(), QString("discover-flow"));
+        QQuickItem *page = nullptr;
+        QTRY_VERIFY((page = findVisual(window->contentItem(), "discoverFlowPage")));
+        QTRY_COMPARE(service.discoverFlow()->totalCount(), 30);
+        QTRY_COMPARE(page->property("currentId").toString(), QString("1"));
+        auto *next = findVisual(page, "discoverFlowNext");
+        QVERIFY(next);
+        QVERIFY(Test::settleNativeItem(next));
+        const auto nextPoint = next->mapToScene(next->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, nextPoint);
+        for (int index = 1; index < 30; ++index) {
+            QVERIFY(next->isEnabled());
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, nextPoint);
+            QTRY_COMPARE(playback.trackId(), QString::number(index + 1));
+            QTRY_COMPARE(page->property("currentId").toString(), QString::number(index + 1));
+        }
+        QCOMPARE(playback.queue()->rowCount(), 30);
+        router.back();
+        QTRY_VERIFY((view = findVisual(window->contentItem(), "recommendationPreview")));
+        QTRY_VERIFY(rowAt(5) && rowAt(5)->property("presentationReady").toBool());
         QCOMPARE(warnings.size(), 0);
         root.reset();
         service.shutdown();
         QSignalSpy drained(&playback, &PlaybackService::closed);
         playback.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        api.removeInterceptor(interceptor);
         api.shutdown();
     }
     void conceptPreviewSeparatesNavigationDoubleClickAndButtons()
