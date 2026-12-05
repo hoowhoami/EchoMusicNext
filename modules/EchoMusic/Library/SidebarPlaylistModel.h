@@ -1,7 +1,6 @@
 #pragma once
 #include "UserPlaylistModel.h"
 #include <QSortFilterProxyModel>
-#include <QSet>
 #include <QtQml/qqmlregistration.h>
 namespace EchoMusic
 {
@@ -19,8 +18,6 @@ public:
         return rowCount();
     }
     void setCollected(bool value);
-    /// Derived layout filter only; canonical catalog and server data stay intact.
-    void setHiddenDefaultKinds(const QSet<quint32> &kinds);
     int sourceRow(quint64 cloudId) const;
 signals:
     void changed();
@@ -31,6 +28,5 @@ protected:
 
 private:
     bool m_collected = false;
-    QSet<quint32> m_hiddenDefaultKinds;
 };
 } // namespace EchoMusic

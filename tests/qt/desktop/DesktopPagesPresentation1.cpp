@@ -2445,5 +2445,122 @@ void DesktopPagesTest::productionAddToGroupCollapse()
     QCOMPARE(restored.sectionCount(), 1);
     QCOMPARE(restored.visibleTargets()->index(0, 0).data(keyRole).toString(), QString("playlists"));
     QCOMPARE(restored.visibleTargetCount(), restored.rowCount());
+    // The actual sidebar preference controls destinations without removing
+    // canonical catalog data or favorite identity used by other commands.
+    auto *layout = session.shell.sidebarLayout();
+    QCOMPARE(layout->libraryController(), &session.accounts.library);
+    actions->toggleSection("playlists");
+    actions->prepareTracks({track}, false);
+    QPointer<QObject> destinationDialog;
+    QTRY_VERIFY((destinationDialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
+    QTRY_VERIFY(destinationDialog->property("opened").toBool());
+    actions->setMultiple(true);
+    QCOMPARE(actions->rowCount(), 12);
+    QCOMPARE(actions->index(0).data(keyRole).toString(), QString("playlist/1"));
+    QCOMPARE(actions->index(1).data(keyRole).toString(), QString("playlist/2"));
+    actions->choose(1);
+    QCOMPARE(actions->selectedCount(), 1);
+    PlaybackLibraryActionsTestAccess::failAdd(*actions, QStringLiteral("默认目标失败展示"), 1);
+    QVERIFY(actions->hasFailures());
+    layout->toggleHidden("playlist:created:default");
+    QTRY_COMPARE(actions->rowCount(), 11);
+    QCOMPARE(actions->selectedCount(), 1);
+    layout->toggleHidden("playlist:created:liked");
+    QTRY_COMPARE(actions->rowCount(), 10);
+    QCOMPARE(session.accounts.library.ownedPlaylists()->rowCount(), 10);
+    QCOMPARE(session.accounts.playlists.rowCount(), 12);
+    QCOMPARE(session.accounts.playlists.likedRow(), 1);
+    QCOMPARE(actions->selectedCount(), 0);
+    QVERIFY(!actions->hasFailures());
+    for (int row = 0; row < actions->rowCount(); ++row) {
+        const auto key = actions->index(row).data(keyRole).toString();
+        QVERIFY(key != "playlist/1" && key != "playlist/2");
+    }
+    actions->selectAll(true);
+    QCOMPARE(actions->selectedCount(), 10);
+    layout->toggleHidden("playlist:created:default");
+    QTRY_COMPARE(actions->rowCount(), 11);
+    QCOMPARE(actions->selectedCount(), 10);
+    layout->toggleHidden("playlist:created:liked");
+    QTRY_COMPARE(actions->rowCount(), 12);
+    QCOMPARE(actions->selectedCount(), 10);
+    // Only defaults are hidden: normal rows keep their existing selection.
+    layout->toggleHidden("playlist:created:default");
+    layout->toggleHidden("playlist:created:liked");
+    QVERIFY(QMetaObject::invokeMethod(destinationDialog, "close"));
+    QTRY_VERIFY(destinationDialog.isNull());
+    actions->prepareTracks({track}, false);
+    QTRY_VERIFY((destinationDialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
+    QTRY_VERIFY(destinationDialog->property("opened").toBool());
+    QCOMPARE(actions->rowCount(), 10);
+    // A fresh layout owner reapplies persisted preference to the same catalog.
+    session.preferences.sync();
+    SettingsStore restoredPreferences(session.preferences.fileName());
+    SidebarLayoutModel restoredLayout(restoredPreferences, nullptr);
+    restoredLayout.setLibraryController(&session.accounts.library);
+    QCOMPARE(actions->rowCount(), 10);
+    UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 2);
+    QTRY_COMPARE(actions->rowCount(), 0);
+    QCOMPARE(actions->visibleTargets()->rowCount(), 0);
+    QCOMPARE(actions->sectionCount(), 0);
+    layout->restoreDefaults();
+    QTRY_COMPARE(actions->rowCount(), 2);
+    QCOMPARE(session.accounts.library.ownedPlaylists()->rowCount(), 2);
+    QVERIFY(QMetaObject::invokeMethod(destinationDialog, "close"));
+    QTRY_VERIFY(destinationDialog.isNull());
+    UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 12);
+    actions->prepareTracks({track}, false);
+    QTRY_VERIFY((destinationDialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
+    QTRY_VERIFY(destinationDialog->property("opened").toBool());
+    const auto destinationKeys = [&] {
+        QStringList keys;
+        for (int row = 0; row < actions->rowCount(); ++row) {
+            const auto key = actions->index(row).data(keyRole).toString();
+            if (key.startsWith("playlist/"))
+                keys.append(key);
+        }
+        return keys;
+    };
+    const auto sidebarKeys = [&] {
+        QStringList keys;
+        auto *sidebar = session.accounts.library.ownedPlaylists();
+        for (int row = 0; row < sidebar->rowCount(); ++row)
+            keys.append("playlist/" +
+                        sidebar->index(row, 0).data(UserPlaylistModel::CloudListIdRole).toString());
+        return keys;
+    };
+    QCOMPARE(destinationKeys(), sidebarKeys());
+    UserPlaylistModelTestAccess::setSortIndices(
+        session.accounts.playlists, {50, 60, 30, 10, 10, 20, 70, 80, 90, 100, 110, 120});
+    const QStringList reordered{"playlist/1", "playlist/2",  "playlist/4",  "playlist/5",
+                                "playlist/6", "playlist/3",  "playlist/7",  "playlist/8",
+                                "playlist/9", "playlist/10", "playlist/11", "playlist/12"};
+    QTRY_COMPARE(destinationKeys(), reordered);
+    QCOMPARE(sidebarKeys(), reordered);
+    actions->setMultiple(true);
+    actions->choose(5);
+    QCOMPARE(actions->index(5).data(keyRole).toString(), QString("playlist/3"));
+    QCOMPARE(actions->selectedCount(), 1);
+    UserPlaylistModelTestAccess::setSortIndices(session.accounts.playlists,
+                                                {50, 60, 5, 10, 10, 20, 70, 80, 90, 100, 110, 120});
+    QTRY_COMPARE(destinationKeys(), sidebarKeys());
+    QCOMPARE(actions->index(2).data(keyRole).toString(), QString("playlist/3"));
+    QVERIFY(actions->index(2).data(selectedRole).toBool());
+    QCOMPARE(actions->selectedCount(), 1);
+    layout->toggleHidden("playlist:created:default");
+    QTRY_COMPARE(destinationKeys(), sidebarKeys());
+    QCOMPARE(destinationKeys().first(), QString("playlist/2"));
+    layout->toggleHidden("playlist:created:default");
+    QTRY_COMPARE(destinationKeys(), sidebarKeys());
+    QCOMPARE(destinationKeys().first(), QString("playlist/1"));
+    QVERIFY(QMetaObject::invokeMethod(destinationDialog, "close"));
+    QTRY_VERIFY(destinationDialog.isNull());
+    actions->prepareTracks({track});
+    QTRY_VERIFY((destinationDialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
+    QTRY_VERIFY(destinationDialog->property("opened").toBool());
+    QCOMPARE(destinationKeys(), sidebarKeys());
+    QVERIFY(actions->index(0).data(keyRole).toString().startsWith("queue/"));
+    QVERIFY(QMetaObject::invokeMethod(destinationDialog, "close"));
+    QTRY_VERIFY(destinationDialog.isNull());
     QCOMPARE(warnings.size(), 0);
 }

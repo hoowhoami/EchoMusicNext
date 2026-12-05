@@ -4,6 +4,7 @@
 #include <QAbstractListModel>
 #include <QJsonArray>
 #include <QList>
+#include <QSet>
 #include <QPointer>
 #include "StorageService.h"
 #include <memory>
@@ -86,6 +87,13 @@ public:
     /// Account default-favorite playlist row shared by player and favorites UI.
     /// Returns -1 when no eligible row exists.
     int likedRow() const;
+    /// Shared layout policy for default playlists. Catalog rows and favorite
+    /// membership remain available even when destination/sidebar views hide them.
+    void setHiddenDefaultKinds(const QSet<quint32> &kinds);
+    bool defaultPlaylistVisibleAt(int row) const;
+    /// Shared display order: owned defaults first, saved position next, and
+    /// canonical source row as the stable tie-breaker. Inputs are catalog rows.
+    bool displayLessThan(int left, int right) const;
     /// Choose source from canonical list provenance before sending a request;
     /// never switch routes because a cloud endpoint happened to return empty.
     quint64 requestTracksAt(int row, quint32 page = 1, quint32 pageSize = 30);
@@ -114,6 +122,7 @@ public:
 signals:
     void changed();
     void coverChanged(const QString &globalId);
+    void defaultPlaylistVisibilityChanged();
 
 private:
     std::unique_ptr<FavoriteSongIndex> m_favoriteSongs;
@@ -142,6 +151,7 @@ private:
     quint64 m_coverAccount = 0;
     QHash<quint64, StoredPlaylistCover> m_autoCovers;
     QList<Row> m_rows;
+    QSet<quint32> m_hiddenDefaultKinds;
     SnapshotRefresh m_refresh;
     SnapshotRefresh::Token m_refreshToken = 0;
     QJsonArray m_refreshItems;

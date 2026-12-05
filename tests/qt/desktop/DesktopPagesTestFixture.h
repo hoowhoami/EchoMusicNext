@@ -89,9 +89,9 @@ namespace EchoMusic
 class PlaybackLibraryActionsTestAccess
 {
 public:
-    static void failAdd(PlaybackLibraryActions &actions, const QString &message)
+    static void failAdd(PlaybackLibraryActions &actions, const QString &message, int row = 0)
     {
-        actions.m_currentTarget = actions.m_targets.first().key;
+        actions.m_currentTarget = actions.m_targets.at(row).key;
         actions.m_remaining = actions.m_songs;
         actions.writeFailed(message);
     }
@@ -323,6 +323,16 @@ public:
         model.m_exhausted = true;
         model.m_state = UserPlaylistModel::State::Ready;
         model.endResetModel();
+        emit model.changed();
+    }
+    static void setSortIndices(UserPlaylistModel &model, const QList<qint64> &positions)
+    {
+        Q_ASSERT(positions.size() == model.m_rows.size());
+        for (int row = 0; row < positions.size(); ++row)
+            model.m_rows[row].sortIndex = positions[row];
+        if (!positions.isEmpty())
+            emit model.dataChanged(model.index(0), model.index(positions.size() - 1),
+                                   {UserPlaylistModel::SortIndexRole});
         emit model.changed();
     }
     static void collectSecond(UserPlaylistModel &model)

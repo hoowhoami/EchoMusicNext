@@ -28,6 +28,30 @@ UserPlaylistModel::~UserPlaylistModel()
     if (m_request)
         m_api.cancel(m_request);
 }
+void UserPlaylistModel::setHiddenDefaultKinds(const QSet<quint32> &kinds)
+{
+    if (m_hiddenDefaultKinds == kinds)
+        return;
+    m_hiddenDefaultKinds = kinds;
+    emit defaultPlaylistVisibilityChanged();
+}
+bool UserPlaylistModel::defaultPlaylistVisibleAt(int row) const
+{
+    if (row < 0 || row >= m_rows.size())
+        return false;
+    const auto &entry = m_rows[row];
+    return entry.kind == "collected" ||
+           !m_hiddenDefaultKinds.contains(entry.defaultKind.value_or(0));
+}
+bool UserPlaylistModel::displayLessThan(int left, int right) const
+{
+    const auto &a = m_rows.at(left), &b = m_rows.at(right);
+    const bool aPinned = a.kind != "collected" && a.defaultKind.value_or(0) > 0;
+    const bool bPinned = b.kind != "collected" && b.defaultKind.value_or(0) > 0;
+    if (aPinned != bPinned)
+        return aPinned;
+    return a.sortIndex != b.sortIndex ? a.sortIndex < b.sortIndex : left < right;
+}
 void UserPlaylistModel::attachStorage(StorageService &storage)
 {
     Q_ASSERT(!m_storage);

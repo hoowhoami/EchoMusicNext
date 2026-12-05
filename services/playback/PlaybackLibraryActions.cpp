@@ -6,6 +6,7 @@
 #include <QJsonDocument>
 #include <QTimer>
 #include <utility>
+#include <algorithm>
 namespace EchoMusic
 {
 namespace
@@ -43,6 +44,18 @@ PlaybackLibraryActions::PlaybackLibraryActions(PlaybackService &playback, ApiCli
         if (m_favoriteIntent && m_library.cloudIdAt(likedRow()) &&
             !m_favorites.contains(favoriteIdentity(*m_favoriteIntent)))
             QTimer::singleShot(0, this, &PlaybackLibraryActions::resumeFavorite);
+    });
+    connect(&library, &UserPlaylistModel::defaultPlaylistVisibilityChanged, this, [this] {
+        if (!m_busy) {
+            for (int row = 0; row < m_library.rowCount(); ++row)
+                if (!m_library.defaultPlaylistVisibleAt(row))
+                    if (const auto id = m_library.cloudIdAt(row)) {
+                        const auto key = "playlist/" + QString::number(id->value);
+                        m_selected.remove(key);
+                        m_results.remove(key);
+                    }
+        }
+        rebuild();
     });
     connect(playback.queueCatalog(), &PlaybackQueueCatalog::changed, this,
             &PlaybackLibraryActions::rebuild);
@@ -198,19 +211,19 @@ void PlaybackLibraryActions::rebuild()
         rows.append({"queue/" + key, catalog->data(i, Qt::UserRole + 2).toString(), tr("播放队列"),
                      0, catalog->data(i, Qt::UserRole + 3).toInt()});
     }
-    QList<Target> playlists;
-    const auto favoriteRow = likedRow();
+    QList<int> playlistRows;
     for (int row = 0; row < m_library.rowCount(); ++row)
-        if (const auto id = m_library.cloudIdAt(row)) {
-            const auto i = m_library.index(row);
-            playlists.append({"playlist/" + QString::number(id->value),
-                              m_library.data(i, UserPlaylistModel::TitleRole).toString(),
-                              tr("歌单"), id->value,
-                              m_library.data(i, UserPlaylistModel::SongCountRole).toInt()});
-            if (row == favoriteRow)
-                playlists.move(playlists.size() - 1, 0);
-        }
-    rows.append(playlists);
+        if (m_library.defaultPlaylistVisibleAt(row) && m_library.cloudIdAt(row))
+            playlistRows.append(row);
+    std::sort(playlistRows.begin(), playlistRows.end(),
+              [this](int left, int right) { return m_library.displayLessThan(left, right); });
+    for (const int row : playlistRows) {
+        const auto id = m_library.cloudIdAt(row);
+        const auto i = m_library.index(row);
+        rows.append({"playlist/" + QString::number(id->value),
+                     m_library.data(i, UserPlaylistModel::TitleRole).toString(), tr("歌单"),
+                     id->value, m_library.data(i, UserPlaylistModel::SongCountRole).toInt()});
+    }
     beginResetModel();
     m_sectionCount = 0;
     QString previousSection;

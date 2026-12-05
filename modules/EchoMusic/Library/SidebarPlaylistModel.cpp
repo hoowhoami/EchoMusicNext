@@ -5,6 +5,11 @@ SidebarPlaylistModel::SidebarPlaylistModel(UserPlaylistModel &source, QObject *p
     : QSortFilterProxyModel(parent)
 {
     setSourceModel(&source);
+    connect(&source, &UserPlaylistModel::defaultPlaylistVisibilityChanged, this, [this] {
+        beginFilterChange();
+        endFilterChange(Direction::Rows);
+        emit changed();
+    });
     setDynamicSortFilter(true);
     setSortRole(UserPlaylistModel::SortIndexRole);
     sort(0);
@@ -21,36 +26,18 @@ void SidebarPlaylistModel::setCollected(bool value)
     endFilterChange(Direction::Rows);
     emit changed();
 }
-void SidebarPlaylistModel::setHiddenDefaultKinds(const QSet<quint32> &kinds)
-{
-    if (m_hiddenDefaultKinds == kinds)
-        return;
-    beginFilterChange();
-    m_hiddenDefaultKinds = kinds;
-    endFilterChange(Direction::Rows);
-    emit changed();
-}
 bool SidebarPlaylistModel::filterAcceptsRow(int row, const QModelIndex &parent) const
 {
     const auto index = sourceModel()->index(row, 0, parent);
     return index.data(UserPlaylistModel::SourceCodeRole).toUInt() != 2 &&
            (index.data(UserPlaylistModel::KindRole).toString() == QStringLiteral("collected")) ==
                m_collected &&
-           (m_collected || !m_hiddenDefaultKinds.contains(
-                               index.data(UserPlaylistModel::DefaultKindRole).toUInt()));
+           static_cast<UserPlaylistModel *>(sourceModel())->defaultPlaylistVisibleAt(row);
 }
 bool SidebarPlaylistModel::lessThan(const QModelIndex &left, const QModelIndex &right) const
 {
-    const bool aPinned = !m_collected && left.data(UserPlaylistModel::DefaultKindRole).toUInt() > 0;
-    const bool bPinned =
-        !m_collected && right.data(UserPlaylistModel::DefaultKindRole).toUInt() > 0;
-    if (aPinned != bPinned)
-        return aPinned;
-    const auto a = left.data(UserPlaylistModel::SortIndexRole).toLongLong(),
-               b = right.data(UserPlaylistModel::SortIndexRole).toLongLong();
-    if (a != b)
-        return a < b;
-    return left.row() < right.row();
+    return static_cast<UserPlaylistModel *>(sourceModel())
+        ->displayLessThan(left.row(), right.row());
 }
 int SidebarPlaylistModel::sourceRow(quint64 cloudId) const
 {

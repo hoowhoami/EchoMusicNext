@@ -67,7 +67,7 @@ QVariantList LibraryController::pinnedLayoutEntries() const
 }
 void LibraryController::setHiddenDefaultKinds(const QSet<quint32> &kinds)
 {
-    m_ownedProjection.setHiddenDefaultKinds(kinds);
+    m_source.setHiddenDefaultKinds(kinds);
 }
 void LibraryController::setTab(int tab)
 {
