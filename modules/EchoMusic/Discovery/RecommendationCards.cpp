@@ -119,6 +119,16 @@ RecommendationCard::RecommendationCard(QString key, QString title, PlaybackServi
     : QObject(parent), m_playback(playback), m_key(std::move(key)), m_title(std::move(title)),
       m_collection(borrowed), m_actions(actions), m_previewActions(m_preview, playback, this)
 {
+    if (m_key == "new") {
+        for (int i = 0; i < 4; ++i) {
+            auto child = std::make_unique<RecommendationCard>("new:" + QString::number(i + 1),
+                                                              m_title, playback);
+            connect(child.get(), &RecommendationCard::changed, this, &RecommendationCard::changed);
+            connect(child.get(), &RecommendationCard::songsRequested, this,
+                    &RecommendationCard::songsRequested);
+            m_newTabs[i] = std::move(child);
+        }
+    }
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
     QQmlEngine::setObjectOwnership(&m_groups, QQmlEngine::CppOwnership);
     connect(&m_groups, &RecommendationItemsModel::readFailed, this, [this](const QString &error) {
@@ -135,6 +145,17 @@ RecommendationCard::RecommendationCard(QString key, QString title, PlaybackServi
     }
     if (m_ownedCollection)
         m_collection->enableSessionStorage();
+    if (m_key == "new" || m_key.startsWith("new:")) {
+        connect(m_collection, &SongCatalogModel::cacheInvalidated, this, [this] {
+            m_status = 0;
+            emit changed();
+            emit songsRequested(this, false);
+        });
+        connect(this, &RecommendationCard::changed, m_collection, [this] {
+            if (m_status == 2 || m_status == 3)
+                m_collection->finishCacheRecovery();
+        });
+    }
     if (auto *metadata = playback.metadata()) {
         m_groups.attach(metadata->sessionDatabase());
     }
@@ -148,6 +169,89 @@ RecommendationCard::RecommendationCard(QString key, QString title, PlaybackServi
     m_preview.setMetadataActive(false); // Network supplementation belongs to the source owner.
     m_previewActions.copyQueueContext(*m_actions);
 }
+RecommendationCard *RecommendationCard::tabCard() const
+{
+    return m_key == "new" && m_tab > 0 ? m_newTabs[m_tab - 1].get()
+                                       : const_cast<RecommendationCard *>(this);
+}
+quint32 RecommendationCard::rankId() const
+{
+    static constexpr std::array<quint32, 5> ranks{0, 21608, 28, 24045, 24047};
+    const int index = m_key.startsWith("new:") ? m_key.mid(4).toInt() : 0;
+    return ranks[qBound(0, index, 4)];
+}
+QStringList RecommendationCard::tabCounts() const
+{
+    QStringList result;
+    if (m_key != "new")
+        return result;
+    result.append(m_total ? QString::number(*m_total) : QString{});
+    for (const auto &card : m_newTabs)
+        result.append(card->m_total ? QString::number(*card->m_total) : QString{});
+    return result;
+}
+void RecommendationCard::selectTab(int index)
+{
+    if (m_key != "new" || index < 0 || index > 4 || index == m_tab)
+        return;
+    collection()->setMetadataActive(false);
+    m_tab = index;
+    emit changed();
+    if (tabCard()->m_status == 0)
+        emit songsRequested(tabCard(), false);
+}
+void RecommendationCard::loadMore()
+{
+    auto *card = tabCard();
+    if (!card->m_loadingMore && card->m_status == 2 && card->m_hasMore)
+        emit songsRequested(card, true);
+}
+void RecommendationCard::retryPage()
+{
+    auto *card = tabCard();
+    if (card->m_status == 3)
+        emit songsRequested(card, card->m_page > 0 && card->m_hasMore);
+}
+void RecommendationCard::beginPage(bool append)
+{
+    m_loadingMore = append;
+    m_error.clear();
+    if (!append)
+        m_status = 1;
+    emit changed();
+}
+void RecommendationCard::cancelPage()
+{
+    m_loadingMore = false;
+    if (m_status == 1)
+        m_status = m_page ? 2 : 0;
+    emit changed();
+}
+void RecommendationCard::acceptPage(const QJsonObject &o, quint64 session)
+{
+    const bool append = m_loadingMore;
+    QJsonArray rows;
+    QSet<QString> seen;
+    for (const auto &value : o["songs"].toArray()) {
+        const auto id = value.toObject()["id"].toString();
+        if (!seen.contains(id) && (!append || m_collection->sourceIndexOf(id) < 0)) {
+            seen.insert(id);
+            rows.append(value);
+        }
+    }
+    if (o["total"].isDouble())
+        m_total = quint64(o["total"].toInteger());
+    else if (!append)
+        m_total.reset();
+    if (append)
+        m_collection->appendSongs(rows);
+    else
+        accept(o, session);
+    m_page = append ? m_page + 1 : 1;
+    m_hasMore = !rows.isEmpty() && (!m_total || quint64(m_collection->totalCount()) < *m_total);
+    m_loadingMore = false;
+    setState(2);
+}
 void RecommendationCard::setPreviewActive(bool active)
 {
     m_previewActive = active;
@@ -156,12 +260,12 @@ void RecommendationCard::setPreviewActive(bool active)
 }
 void RecommendationCard::syncPreview()
 {
-    if ((!m_previewActive && !m_preview.totalCount()) || !m_collection->storageReady())
+    if ((!m_previewActive && !m_preview.totalCount()) || !collection()->storageReady())
         return;
     // Share immutable SQL records in provider order. Detail query/sort/selection
     // belongs to the canonical catalog's view, never to the home preview.
-    m_preview.replaceSourceRange(*m_collection, 0, m_collection->totalCount());
-    m_previewActions.copyQueueContext(*m_actions);
+    m_preview.replaceSourceRange(*collection(), 0, collection()->totalCount());
+    m_previewActions.copyQueueContext(*actions());
 }
 QString RecommendationCard::groupQueueKey(int index) const
 {
@@ -289,6 +393,8 @@ void RecommendationCard::playGroup(int index)
 }
 void RecommendationCard::setState(int state, QString error)
 {
+    if (state == 3)
+        m_loadingMore = false;
     m_status = state;
     m_error = std::move(error);
     emit changed();
@@ -347,6 +453,14 @@ void RecommendationCard::accept(const QJsonObject &o, quint64 session)
 }
 void RecommendationCard::clear()
 {
+    for (auto &card : m_newTabs)
+        if (card)
+            card->clear();
+    m_tab = 0;
+    m_page = 0;
+    m_total.reset();
+    m_hasMore = false;
+    m_loadingMore = false;
     m_publication.reset();
     m_collection->clear();
     m_groups.replace({});

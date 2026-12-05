@@ -1,0 +1,205 @@
+From e0af0200ffbb30e926d0f0c586599cc1ffcf786a Mon Sep 17 00:00:00 2001
+From: Jarkko Koivikko <jarkko.koivikko@code-q.fi>
+Date: Tue, 17 Nov 2026 20:22:58 +0200
+Subject: [PATCH] rhi: d3d: Do not lose update requests when a display is
+ replaced
+
+When the display a window is on is replaced by another, the window
+stays registered with the old output, whose vblank thread no longer
+calls back, so the window's update request is never delivered. The
+stale DXGI factory was only noticed in beginFrame(), which needs that
+delivery, so a Qt Quick window kept showing its last frame while still
+handling input.
+
+Check the factory when a window's screen changes as well. A window may
+have no output after the re-creation, so invoke the callbacks once for
+those windows when it is complete, so that a pending request is
+delivered. That can happen on the GUI thread, hence QWindowsWindow now
+queues its delivery explicitly. The factory can also be re-created
+from two threads now, so detach it under the lock first.
+
+Add an autotest for a window that loses its output.
+
+Amends 6b598235b7bee40dd25896f7f54dd5edf6deef95.
+
+Fixes: QTBUG-152348
+Task-number: QTBUG-127267
+Assisted-by: Claude Code
+Change-Id: I08e2c2ac95f494101104d15cde372f9b702d9c55
+Reviewed-by: Laszlo Agocs <laszlo.agocs@qt.io>
+(cherry picked from commit 11a1dad7d8a01d3d0ad4d2b0b8203745b21bc0ef)
+Reviewed-by: Qt Cherry-pick Bot <cherrypick_bot@qt-project.org>
+---
+ src/gui/rhi/qdxgivsyncservice.cpp             | 32 +++++++++++++++-
+ src/gui/rhi/qdxgivsyncservice_p.h             |  9 +++--
+ .../platforms/windows/qwindowswindow.cpp      |  2 +-
+ .../tst_qdxgivsyncservice.cpp                 | 38 +++++++++++++++++++
+ 4 files changed, 75 insertions(+), 6 deletions(-)
+
+diff --git a/src/gui/rhi/qdxgivsyncservice.cpp b/src/gui/rhi/qdxgivsyncservice.cpp
+index 365a18e53be6..3b69e3451c2b 100644
+--- a/src/gui/rhi/qdxgivsyncservice.cpp
++++ b/src/gui/rhi/qdxgivsyncservice.cpp
+@@ -163,6 +163,11 @@ void QDxgiVSyncService::beginFrame(LUID)
+     // needed. Keep the adapter IDs with their ref counts (one per QRhi) and
+     // the registered windows, drop everything else, then start from scratch.
+ 
++    recreateDxgiIfStale(lock);
++}
++
++void QDxgiVSyncService::recreateDxgiIfStale(QMutexLocker<QMutex> &lock)
++{
+     if (dxgiFactory && !dxgiFactory->IsCurrent()) {
+         qCDebug(lcQpaScreenUpdates, "QDxgiVSyncService: DXGI Factory is no longer Current");
+         recreateDxgi(lock);
+@@ -174,15 +179,37 @@ void QDxgiVSyncService::recreateDxgi(QMutexLocker<QMutex> &lock)
+     QVarLengthArray<std::pair<LUID, int>, 8> luids;
+     for (auto it = adapters.begin(), end = adapters.end(); it != end; ++it)
+         luids.append({ it->luid, it->ref });
+-    for (auto it = windows.begin(), end = windows.end(); it != end; ++it)
++    CallbackWindowList windowsWithOutput;
++    for (auto it = windows.begin(), end = windows.end(); it != end; ++it) {
++        if (it->output)
++            windowsWithOutput.append(it.key());
+         cleanupWindowData(&*it);
++    }
++    QVector<AdapterData> staleAdapters = std::exchange(adapters, {});
++    IDXGIFactory2 *staleFactory = std::exchange(dxgiFactory, nullptr);
+     lock.unlock();
+-    teardownDxgi();
++    for (AdapterData &a : staleAdapters)
++        cleanupAdapterData(&a);
++    staleFactory->Release();
+     for (const auto &[luid, ref] : luids)
+         refAdapter(luid, ref);
+     lock.relock();
+     for (auto it = windows.begin(), end = windows.end(); it != end; ++it)
+         updateWindowData(it.key(), &*it);
++
++    CallbackWindowList windowsThatLostTheirOutput;
++    for (QWindow *window : std::as_const(windowsWithOutput)) {
++        const auto it = windows.constFind(window);
++        if (it != windows.cend() && !it->output)
++            windowsThatLostTheirOutput.append(window);
++    }
++    if (!windowsThatLostTheirOutput.isEmpty()) {
++        const qint64 noVBlankTimestamp = 0;
++        for (const Callback &cb : std::as_const(callbacks)) {
++            if (cb)
++                cb(windowsThatLostTheirOutput, noVBlankTimestamp);
++        }
++    }
+ }
+ 
+ #ifdef QT_BUILD_INTERNAL
+@@ -422,6 +449,7 @@ void QDxgiVSyncService::registerWindow(QWindow *window)
+     QObject::connect(window, &QWindow::screenChanged, window, [this, window](QScreen *screen) {
+         qCDebug(lcQpaScreenUpdates) << "QDxgiVSyncService: screen changed for window:" << window << screen;
+         QMutexLocker lock(&mutex);
++        recreateDxgiIfStale(lock);
+         auto it = windows.find(window);
+         if (it != windows.end())
+             updateWindowData(window, &*it);
+diff --git a/src/gui/rhi/qdxgivsyncservice_p.h b/src/gui/rhi/qdxgivsyncservice_p.h
+index b68ea5ce76c3..a5e4d03e6fcc 100644
+--- a/src/gui/rhi/qdxgivsyncservice_p.h
++++ b/src/gui/rhi/qdxgivsyncservice_p.h
+@@ -67,9 +67,11 @@ class Q_GUI_EXPORT QDxgiVSyncService
+     // For windows not registered the result is always false.
+     bool supportsWindow(QWindow *window);
+ 
+-    // Callbacks are invoked on a vsync watcher thread. Whatever is done in
+-    // there, it must be fast and cheap. Ideally fire a notification for the
+-    // main thread somehow, and nothing else.
++    // Callbacks are invoked on a vsync watcher thread, or, for windows that
++    // lost their output, on the thread that re-created the DXGI factory, which
++    // may be the main thread. Whatever is done in there, it must be fast and
++    // cheap. Ideally fire a notification for the main thread somehow, and
++    // nothing else.
+     using CallbackWindowList = QVarLengthArray<QWindow *, 16>;
+     using Callback = std::function<void(const CallbackWindowList &windowList, qint64 timestampNs)>;
+     qsizetype registerCallback(Callback cb); // result is an id, always >= 1
+@@ -81,6 +83,7 @@ class Q_GUI_EXPORT QDxgiVSyncService
+     void destroy();
+     void teardownDxgi();
+     void recreateDxgi(QMutexLocker<QMutex> &lock);
++    void recreateDxgiIfStale(QMutexLocker<QMutex> &lock);
+     static void global_destroy();
+ 
+     struct AdapterData {
+diff --git a/src/plugins/platforms/windows/qwindowswindow.cpp b/src/plugins/platforms/windows/qwindowswindow.cpp
+index ac396ee00df5..a549d8f895ca 100644
+--- a/src/plugins/platforms/windows/qwindowswindow.cpp
++++ b/src/plugins/platforms/windows/qwindowswindow.cpp
+@@ -4141,7 +4141,7 @@ void QWindowsWindow::requestUpdate()
+                                 self->m_vsyncUpdatePending.storeRelease(UpdateState::Ready);
+                                 self->deliverUpdateRequest();
+                             }
+-                        });
++                        }, Qt::QueuedConnection); // the callback may run on this thread
+                     }
+                 }
+             });
+diff --git a/tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp b/tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp
+index a1a8a9960d9f..42883f8de8ae 100644
+--- a/tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp
++++ b/tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp
+@@ -3,6 +3,8 @@
+ 
+ #include <QTest>
+ #include <QWindow>
++#include <QtCore/qscopeguard.h>
++#include <QtCore/qthread.h>
+ #include <rhi/qrhi.h>
+ #include <QtGui/private/qdxgivsyncservice_p.h>
+ 
+@@ -85,6 +87,7 @@ private slots:
+     void initTestCase();
+     void closeOneOfTwoWindows_data();
+     void closeOneOfTwoWindows();
++    void notifiesWindowThatLosesItsOutput();
+ };
+ 
+ void tst_QDxgiVSyncService::initTestCase()
+@@ -144,6 +147,41 @@ void tst_QDxgiVSyncService::closeOneOfTwoWindows()
+     QVERIFY(service->supportsWindow(&a.window));
+ }
+ 
++void tst_QDxgiVSyncService::notifiesWindowThatLosesItsOutput()
++{
++#ifndef QT_BUILD_INTERNAL
++    QSKIP("Simulating a stale DXGI factory requires a developer build");
++#else
++    RhiWindow a;
++    QVERIFY(a.create(QPoint(100, 100)));
++
++    QDxgiVSyncService *service = QDxgiVSyncService::instance();
++
++    QWindow neverCreated;
++    neverCreated.setGeometry(a.window.geometry());
++    service->registerWindow(&neverCreated);
++    const auto unregisterWindow = qScopeGuard([&] { service->unregisterWindow(&neverCreated); });
++    if (!service->supportsWindow(&neverCreated))
++        QSKIP("No DXGI output for the window (e.g. WARP)");
++
++    const QThread *thisThread = QThread::currentThread();
++    int notificationsOnThisThread = 0;
++    const qsizetype callbackId = service->registerCallback(
++            [&](const QDxgiVSyncService::CallbackWindowList &windows, qint64) {
++                if (QThread::currentThread() == thisThread && windows.contains(&neverCreated))
++                    ++notificationsOnThisThread;
++            });
++    const auto unregisterCallback = qScopeGuard([&] { service->unregisterCallback(callbackId); });
++
++    const QPoint outsideEveryOutput(-100000, -100000);
++    neverCreated.setGeometry(QRect(outsideEveryOutput, neverCreated.size()));
++    service->simulateStaleFactory();
++
++    QVERIFY(!service->supportsWindow(&neverCreated));
++    QCOMPARE(notificationsOnThisThread, 1);
++#endif
++}
++
+ QTEST_MAIN(tst_QDxgiVSyncService)
+ 
+ #include "tst_qdxgivsyncservice.moc"

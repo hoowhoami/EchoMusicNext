@@ -51,6 +51,11 @@ void DiscoverQueueController::bindFeed(const QString &key, QObject *owner,
         cancelWait();
         m_feedBusy = false;
     }
+    // Retire the default fallback when the application source takes ownership.
+    if (m_request) {
+        m_api.cancel(m_request);
+        m_request = 0;
+    }
     m_feedKey = key;
     m_feedOwner = owner;
     m_feedRequest = std::move(request);
@@ -134,7 +139,7 @@ bool DiscoverQueueController::replenish()
 void DiscoverQueueController::request()
 {
     ++m_attempt;
-    m_request = m_api.discoverRecommendations(4);
+    m_request = m_api.freeListenSongs();
     if (!m_request)
         finish(false);
 }

@@ -18,7 +18,7 @@ QString DiscoveryService::preparingFeed() const
 RecommendationFeed *DiscoveryService::feed(quint32 card, const QString &tag, const QString &title,
                                            const QString &description)
 {
-    if (m_closed || (card != 3107 && (card != 3103 || tag.isEmpty())))
+    if (m_closed || (card != 3103 || tag.isEmpty()))
         return nullptr;
     const auto key = feedQueueKey(card, tag);
     m_feedUsage[key] = ++m_feedClock;
@@ -41,8 +41,7 @@ RecommendationFeed *DiscoveryService::feed(quint32 card, const QString &tag, con
         delete m_feeds.take(victim);
         m_feedUsage.remove(victim);
     }
-    const auto label =
-        title.isEmpty() ? (card == 3107 ? tr("AI 免费听") : tr("曲风盲盒·随机心动")) : title;
+    const auto label = title.isEmpty() ? tr("曲风盲盒·随机心动") : title;
     auto *result = new RecommendationFeed(m_api, m_playback, card, tag, label, description, this);
     m_feeds.insert(key, result);
     connect(result, &RecommendationFeed::changed, this, &DiscoveryService::changed);
@@ -84,7 +83,7 @@ void DiscoveryService::initializeCards()
             card->setState(Idle);
             refreshCard(card->key());
         });
-        if (!model)
+        if (!model && key != "new")
             connect(card->collection(), &SongCatalogModel::cacheInvalidated, this, [this, card] {
                 card->setState(Idle);
                 refreshCard(card->key());
@@ -99,6 +98,17 @@ void DiscoveryService::initializeCards()
     add("3001", tr("私人专属好歌"));
     add("style", tr("风格推荐"), &m_styleSongs, &m_styleActions);
     add("new", tr("新歌速递"));
+    connect(newSongsCard(), &RecommendationCard::changed, this, [this] {
+        newSongsCard()->collection()->setMetadataActive(m_networkEnabled &&
+                                                        (m_activePage == "new-song" ||
+                                                         m_activePage == "recommendation-detail" ||
+                                                         m_cardDemand.contains("new")));
+    });
+    connect(newSongsCard(), &RecommendationCard::songsRequested, this,
+            [this](RecommendationCard *card, bool append) {
+                if (newSongsCard()->tabCard() == card)
+                    requestCard(card, append);
+            });
     for (const auto &[id, title] :
          QList<QPair<QString, QString>>{{"3014", tr("喜欢这首歌的 TA 也喜欢")},
                                         {"3005", tr("潮流尝鲜")},
@@ -106,7 +116,7 @@ void DiscoveryService::initializeCards()
                                         {"3006", tr("VIP 专属推荐")},
                                         {"3103", tr("曲风盲盒·随机心动")},
                                         {"3102", tr("喜欢「…」的 TA 也喜欢")},
-                                        {"3107", tr("AI 免费听")},
+                                        {"3107", tr("概念免费听")},
                                         {"3101", tr("概念 er 新推")}})
         add(id, title);
     m_recommendationCards.setPreferences(nullptr);
@@ -141,7 +151,7 @@ void DiscoveryService::activateCard(const QString &key, bool active)
         m_cardDemand.insert(key);
         card->collection()->setMetadataActive(m_networkEnabled);
         if (card->status() == Idle)
-            requestCard(card);
+            requestCard(card->tabCard());
     } else {
         m_cardDemand.remove(key);
         card->collection()->setMetadataActive(false);
@@ -152,18 +162,20 @@ void DiscoveryService::refreshCard(const QString &key)
     auto *card = m_recommendationCards.find(key);
     if (!card || m_closed)
         return;
+    card = card->tabCard();
     bool recovered = card->groups()->retryRead();
     recovered = card->collection()->retryStorage() || recovered;
     if (recovered) {
         card->setState(Ready);
         return;
     }
-    requestCard(card);
+    requestCard(card->tabCard());
 }
-void DiscoveryService::requestCard(RecommendationCard *card)
+void DiscoveryService::requestCard(RecommendationCard *card, bool append)
 {
     if (m_closed || !m_networkEnabled ||
-        (m_activePage != "home" && m_activePage != "recommendation-detail"))
+        (m_activePage != "home" && m_activePage != "recommendation-detail" &&
+         m_activePage != "new-song"))
         return;
     if (card->key() == "fm") {
         card->setState(Ready);
@@ -194,9 +206,13 @@ void DiscoveryService::requestCard(RecommendationCard *card)
         card->setState(Idle);
         return;
     }
-    card->setState(Loading);
-    const auto id = card->key() == "new" ? m_api.newSongCatalog()
-                                         : m_api.discoveryCard(card->key().toUInt(), {});
+    const bool newSongs = card->key() == "new" || card->key().startsWith("new:");
+    if (newSongs)
+        card->beginPage(append);
+    else
+        card->setState(Loading);
+    const auto id = newSongs ? m_api.newSongCatalog(card->rankId(), append ? card->nextPage() : 1)
+                             : m_api.discoveryCard(card->key().toUInt(), {});
     if (id)
         m_cardPending.insert(id, {card, m_api.sessionRevision()});
     else
@@ -207,8 +223,7 @@ void DiscoveryService::cancelCardRequests()
     for (auto id : m_cardPending.keys()) {
         auto *card = m_cardPending[id].first;
         m_api.cancel(id);
-        if (card->status() == Loading)
-            card->setState(Idle);
+        card->cancelPage();
     }
     m_cardPending.clear();
 }
@@ -220,11 +235,14 @@ bool DiscoveryService::acceptCard(quint64 id, const QByteArray &bytes)
     if (m_closed || pending.second != m_api.sessionRevision())
         return true;
     auto o = QJsonDocument::fromJson(bytes).object();
-    pending.first->accept(o, pending.second);
+    if (pending.first->key() == "new" || pending.first->key().startsWith("new:"))
+        pending.first->acceptPage(o, pending.second);
+    else
+        pending.first->accept(o, pending.second);
     for (const auto &key : m_cardDemand) {
         auto *card = m_recommendationCards.find(key);
         if (card && card->status() == Idle)
-            requestCard(card);
+            requestCard(card->tabCard());
     }
     return true;
 }
@@ -238,7 +256,7 @@ bool DiscoveryService::failCard(quint64 id, const QString &message)
     for (const auto &key : m_cardDemand) {
         auto *card = m_recommendationCards.find(key);
         if (card && card->status() == Idle)
-            requestCard(card);
+            requestCard(card->tabCard());
     }
     return true;
 }

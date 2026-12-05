@@ -18,6 +18,8 @@ qt_add_qml_module(
     URI
     EchoMusic.Controls
     SOURCES
+    EchoHintPopup.h
+    EchoHintPopup.cpp
     EchoActionCursor.h
     EchoActionCursor.cpp
     EchoItemTranslation.h
@@ -395,6 +397,7 @@ target_link_libraries(
             Qt6::Qml
             Qt6::Quick
             Qt6::QuickPrivate
+            Qt6::QuickTemplates2Private
             Qt6::CorePrivate
             Qt6::QuickEffects
             Qt6::Svg

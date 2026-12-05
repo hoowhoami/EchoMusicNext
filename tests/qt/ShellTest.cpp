@@ -4984,6 +4984,27 @@ Window {
         routes.shutdown();
         drain();
     }
+    void conceptShortcutsPreserveTheConfiguredHome()
+    {
+        QTemporaryDir directory;
+        SettingsStore prefs(directory.filePath("prefs.ini"));
+        prefs.setValue("sidebar/shortcuts", QStringList{"free-listen", "home", "discover-flow"});
+        SidebarLayoutModel layout(prefs, nullptr);
+        const auto shortcuts = layout.shortcuts();
+        QCOMPARE(shortcuts.size(), 2);
+        QCOMPARE(shortcuts.first().toMap()["route"].toString(), QString("discover-flow"));
+        QCOMPARE(shortcuts.first().toMap()["title"].toString(), QString("概念免费听"));
+        QCOMPARE(layout.homeRoute(), QString("discover-flow"));
+        QCOMPARE(prefs.value("sidebar/shortcuts").toStringList(),
+                 (QStringList{"discover-flow", "home"}));
+        bool foundNewSong = false;
+        for (const auto &candidate : layout.shortcutCatalog()) {
+            QVERIFY(candidate.toMap()["key"] != "free-listen");
+            if (candidate.toMap()["key"] == "new-song")
+                foundNewSong = true;
+        }
+        QVERIFY(foundNewSong);
+    }
     void shortcutPickerUsesOneContinuousScroll_data()
     {
         QTest::addColumn<bool>("dark");
@@ -5069,8 +5090,7 @@ Window {
         }
         QCOMPARE(bars, 1);
         QQuickItem *candidate = nullptr;
-        QTRY_VERIFY(
-            (candidate = findVisual(window->contentItem(), "shortcutCandidate-free-listen")));
+        QTRY_VERIFY((candidate = findVisual(window->contentItem(), "shortcutCandidate-new-song")));
         auto *artists = findVisual(window->contentItem(), "shortcutArtistsHeading");
         QVERIFY(artists);
         const auto before = artists->mapToScene(QPointF()).y();
@@ -5091,10 +5111,10 @@ Window {
         QVERIFY(QMetaObject::invokeMethod(view, "positionViewAtBeginning"));
         QQuickItem *toggle = nullptr;
         QTRY_VERIFY(
-            (toggle = findVisual(window->contentItem(), "shortcutCandidateToggle-free-listen")));
+            (toggle = findVisual(window->contentItem(), "shortcutCandidateToggle-new-song")));
         const auto hasExplore = [&] {
             for (const auto &entry : layout.shortcuts())
-                if (entry.toMap()["key"] == "free-listen")
+                if (entry.toMap()["key"] == "new-song")
                     return true;
             return false;
         };

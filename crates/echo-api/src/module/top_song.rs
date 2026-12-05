@@ -430,18 +430,33 @@ pub fn convert(bytes: &[u8]) -> Result<NewSongs, ApiError> {
         songs,
     })
 }
-pub async fn execute(c: &ApiClient, id: &Identity) -> Result<Vec<u8>, ApiError> {
-    let body = serde_json::to_vec(
-        &serde_json::json!({"rank_id":21608,"userid":id.userid,"page":1,"pagesize":30,"tags":[]}),
-    )
-    .map_err(|_| ApiError::encoding())?;
+#[derive(Deserialize)]
+#[serde(default, deny_unknown_fields)]
+pub struct Query {
+    pub rank_id: u32,
+    pub page: u32,
+}
+impl Default for Query {
+    fn default() -> Self {
+        Self {
+            rank_id: 0,
+            page: 1,
+        }
+    }
+}
+pub fn body(id: &Identity, query: &Query) -> serde_json::Value {
+    serde_json::json!({"show_video":1,"filter_original_remarks":1,"user_id":id.userid,
+        "page":query.page.max(1),"pagesize":100,"rank_id":query.rank_id,"area_code":"1"})
+}
+pub async fn execute(c: &ApiClient, id: &Identity, query: Query) -> Result<Vec<u8>, ApiError> {
+    let body = serde_json::to_vec(&body(id, &query)).map_err(|_| ApiError::encoding())?;
     let bytes = c
         .request(
             id,
             "/musicadservice/container/v1/newsong_publish",
             None,
             reqwest::Method::POST,
-            BTreeMap::new(),
+            BTreeMap::from([("clientver".into(), "11621".into())]),
             body,
         )
         .await?;

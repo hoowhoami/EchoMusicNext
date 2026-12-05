@@ -46,6 +46,7 @@ void PlaybackService::retryEngineInitialization()
 void PlaybackService::setStartupHeld(bool held)
 {
     m_startupHeld = held;
+    m_sessionController->ensureRestoredMetadata();
     tryStartupAutoPlay();
 }
 void PlaybackService::tryStartupAutoPlay()
@@ -146,8 +147,8 @@ void PlaybackService::attachLibrary(UserPlaylistModel &library, PlaylistMutation
 {
     if (m_libraryActions)
         return;
-    m_libraryActions =
-        std::make_unique<PlaybackLibraryActions>(*this, m_api, library, mutations, this);
+    m_libraryActions = std::make_unique<PlaybackLibraryActions>(*this, m_api, library, mutations,
+                                                                m_settings, this);
     connect(m_libraryActions.get(), &PlaybackLibraryActions::favoriteWritten, m_personalFm.get(),
             &PersonalFmController::favoriteFeedback);
     emit changed();
@@ -679,21 +680,6 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                     if (const auto *track = queue()->at(queue()->currentIndex())) {
                         m_track = *track;
                         m_duration = qint64(track->durationMs);
-                        const auto sequence = m_sequence;
-                        const auto key = track->payloadKey;
-                        m_repository->requestTrack(*track, this,
-                                                   [this, sequence, key](auto full, auto error) {
-                                                       if (m_closing || sequence != m_sequence ||
-                                                           m_track.payloadKey != key)
-                                                           return;
-                                                       if (!error.isEmpty()) {
-                                                           m_error = error;
-                                                           emit changed();
-                                                           return;
-                                                       }
-                                                       m_track = std::move(full);
-                                                       emit changed();
-                                                   });
                     }
                     // Only the exact active queue can own the stored timeline.
                     // Dynamic queues discarded on startup cannot lend their position.
@@ -717,6 +703,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                         }))
                         m_saveTimer.start();
                     m_loaded = false;
+                    m_sessionController->restoreCurrentMetadata();
                     emit changed();
                     tryStartupAutoPlay();
                 });
@@ -815,8 +802,10 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         m_queueRestorePending = restorePending;
         if (m_repository && restorePending)
             m_repository->load(PlaybackRepository::SharedQueueScope, m_restoreSequence, true);
-        else
+        else {
             persist();
+            m_sessionController->restoreCurrentMetadata();
+        }
         // Account-owned history is never shared across sessions.
         emit historyLoaded({});
         requestHistory();
@@ -875,12 +864,12 @@ void PlaybackService::publishProgressStatus()
         emit progressBusyReasonChanged();
     }
 }
-void PlaybackService::invalidate(bool preserveLyrics)
+void PlaybackService::invalidate(bool preserveLyrics, bool preserveMetadata)
 {
     cancelPauseFade();
     ++m_queueReadIntent;
     delete m_queueRead.data();
-    m_sessionController->invalidate(preserveLyrics);
+    m_sessionController->invalidate(preserveLyrics, preserveMetadata);
 }
 void PlaybackService::playTracks(const PlaybackTracks &tracks, int index, const QString &title,
                                  const QString &sourceKey)
@@ -1049,8 +1038,9 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
         m_qualityOverridden = false;
         m_quality = m_preferences.defaultQuality();
     }
+    const bool reuseMetadata = !m_loaded && m_sessionController->canReuseRestoredMetadata(resolved);
     m_startupAutoPlayPending = false;
-    invalidate();
+    invalidate(false, reuseMetadata);
     // A manual skip retires the decoder, not the audio device. A full Stop here
     // closes the output before resolving the next URL and can yield multipoint audio.
     if (m_ready && !m_cast->remoteMedia())
@@ -1095,8 +1085,10 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     m_loading = true;
     m_autoplay = true;
     publishMedia();
-    m_lyricText.clear();
-    m_lyricState = "loading";
+    if (!reuseMetadata) {
+        m_lyricText.clear();
+        m_lyricState = "loading";
+    }
     m_revision = m_api.sessionRevision();
     emit changed();
     emit timelineReset();

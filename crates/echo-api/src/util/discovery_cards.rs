@@ -84,7 +84,12 @@ pub fn build(id: u32, q: &Query, identity: &Identity, time: u64) -> Result<SubRe
         }
         3107 => (
             "/concepts/v1/ai/recommend_song",
-            Some(json!({"page":q.page.unwrap_or(1),"pagesize":q.pagesize.unwrap_or(6),"source":1})),
+            Some(crate::util::ai_free_listen::body(
+                identity,
+                q.page.unwrap_or(1),
+                q.pagesize.unwrap_or(30),
+                2,
+            )),
         ),
         _ => {
             params.insert("ver".into(), "v2".into());
@@ -107,10 +112,14 @@ pub fn build(id: u32, q: &Query, identity: &Identity, time: u64) -> Result<SubRe
         .transpose()
         .map_err(|_| ApiError::encoding())?
         .unwrap_or_default();
-    params.insert(
-        "signature".into(),
-        signature::android(&params, body.as_bytes()),
-    );
+    if id == 3107 {
+        params = crate::util::ai_free_listen::params(identity, time, body.as_bytes());
+    } else {
+        params.insert(
+            "signature".into(),
+            signature::android(&params, body.as_bytes()),
+        );
+    }
     let mut url = reqwest::Url::parse(&format!("https://gateway.kugou.com{path}"))
         .map_err(|_| ApiError::encoding())?;
     url.query_pairs_mut().extend_pairs(params);
@@ -438,8 +447,8 @@ mod tests {
             }
             if *cid == 3107 {
                 let body: Value = serde_json::from_str(&sub.body).unwrap();
-                assert_eq!(body["source"], 1);
-                assert_eq!(body["pagesize"], 6);
+                assert_eq!(body["source"], 2);
+                assert_eq!(body["pagesize"], 30);
             }
         }
         for removed in [3104, 3105, 3106, 9999] {
@@ -478,7 +487,7 @@ mod tests {
         let body: Value = serde_json::from_str(&sub.body).unwrap();
         assert_eq!(body["page"], 2);
         assert_eq!(body["pagesize"], 30);
-        assert_eq!(body["source"], 1);
+        assert_eq!(body["source"], 2);
     }
     #[test]
     fn unknown_song_fields_survive() {

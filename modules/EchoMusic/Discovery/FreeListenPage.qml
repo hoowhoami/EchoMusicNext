@@ -14,9 +14,10 @@ RoutePage {
     objectName: "freeListenPage"
     required property DiscoveryService service
     property bool recommendationMode: false
-    readonly property RecommendationCard parentCard: recommendationMode ? service.recommendationCard(context.resourceId) : null
+    readonly property bool newSongs: context.name === "new-song" || context.resourceId === "new"
+    readonly property RecommendationCard parentCard: recommendationMode ? service.recommendationCard(newSongs ? "new" : context.resourceId) : null
     readonly property bool groupMode: recommendationMode && context.query.group !== undefined
-    readonly property RecommendationFeed feed: recommendationMode && (context.resourceId === "3107" || context.resourceId === "3103" && context.query.tag !== undefined) ? service.recommendationFeed(context) : null
+    readonly property RecommendationFeed feed: recommendationMode && (context.resourceId === "3103" && context.query.tag !== undefined) ? service.recommendationFeed(context) : null
     readonly property RecommendationCard card: !feed && groupMode && parentCard ? parentCard.groupCard(Number(context.query.group), context) : parentCard
     readonly property SongCatalogModel collection: feed ? feed.collection : card ? card.collection : service.freeListen
     readonly property SongCatalogActions actions: feed ? feed.actions : card ? card.actions : service.actions(page.collection)
@@ -113,17 +114,35 @@ RoutePage {
         songTabLabel: qsTr("歌曲")
         menuSongId: page.menuSongId
         showSortHeader: false
-        showToolbar: page.hasResult
+        showToolbar: page.newSongs || page.hasResult
+        showSongTab: !page.newSongs
+        extraTabs: page.newSongs ? newSongTabs : null
+        scrollStateKey: page.newSongs ? "new-song-tab-" + page.card.tab : "page-scroll"
         loading: page.loading
-        hasMore: page.feed ? page.feed.hasMore && !page.searching : false
-        loadingMore: page.feed ? page.feed.loadingMore : false
+        hasMore: !page.searching && (page.feed ? page.feed.hasMore : page.newSongs && page.card.hasMore)
+        loadingMore: page.feed ? page.feed.loadingMore : page.newSongs && page.card.loadingMore
         onLoadMoreRequested: if (page.feed)
             page.feed.loadMore()
+        else if (page.newSongs)
+            page.card.loadMore()
         errorMessage: page.errorMessage
         resourceActive: page.pageActive
         emptyComponent: emptyCard
-        onRetryRequested: page.feed ? page.feed.retry() : page.refresh()
+        onRetryRequested: page.feed ? page.feed.retry() : page.newSongs ? page.card.retryPage() : page.refresh()
         onMoreRequested: (id, sceneX, sceneY) => page.openSongMenu(id, sceneX, sceneY)
+    }
+
+    Component {
+        id: newSongTabs
+        EchoDetailTabs {
+            objectName: "newSongTabs"
+            implicitHeight: 56
+            labels: [qsTr("全部"), qsTr("华语"), qsTr("欧美"), qsTr("韩国"), qsTr("日本")]
+            counts: page.card.tabCounts
+            objectNames: ["newSongTabAll", "newSongTabChinese", "newSongTabWestern", "newSongTabKorean", "newSongTabJapanese"]
+            currentIndex: page.card.tab
+            onPicked: index => page.card.selectTab(index)
+        }
     }
 
     // Page-specific empty card; other catalog pages keep the shared default.

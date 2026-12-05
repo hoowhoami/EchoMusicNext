@@ -1,4 +1,4 @@
-"""Explicitly build exact Qt sources on the target host when requested.
+"""Explicitly build pinned Qt sources and Windows backports on the target host.
 
 Includes Multimedia for optional album video; verification uses the system browser.
 The source superproject pins its module commits. This
@@ -11,6 +11,13 @@ import subprocess
 import os
 import sys
 from qt_sdk import VERSION, source_prefix
+from qt_windows_patch import (
+    apply_patches,
+    compiler_environment,
+    feature_headers,
+    native_arch,
+    write_receipt,
+)
 
 root = pathlib.Path(__file__).resolve().parent.parent
 source = root / "build/qt-sources" / VERSION
@@ -71,6 +78,8 @@ run(
     *modules,
     cwd=source,
 )
+if sys.platform == "win32":
+    apply_patches(source / "qtbase")
 jobs = int(os.environ.get("QT_BUILD_JOBS", str(min(os.cpu_count() or 2, 6))))
 if jobs < 1:
     raise RuntimeError("QT_BUILD_JOBS must be a positive integer")
@@ -103,5 +112,9 @@ run(
     str(jobs),
 )
 run("cmake", "--install", str(binary))
+if sys.platform == "win32":
+    write_receipt(
+        prefix, compiler_environment(native_arch()), feature_headers(prefix), "source-sdk"
+    )
 
 print("Qt SDK:", prefix)

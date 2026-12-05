@@ -13,6 +13,7 @@ qt_add_qml_module(
     RecognitionService.cpp
     DiscoveryService.h
     DiscoveryService.cpp
+    ConceptFreeListen.cpp
     DiscoveryRecommendations.cpp
     RecommendationCards.h
     RecommendationCards.cpp

@@ -106,13 +106,26 @@ jobs:
         with:
           key: ${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('tools/qt/linux-packages.txt') }}
           cache-on-failure: true
+      - name: Set up C and C++ compiler cache
+        uses: mozilla-actions/sccache-action@v0.0.11
+        with:
+          version: 'v0.16.0'
+      - name: Identify Qt patch and toolchain cache
+        id: qt-identity
+        shell: bash
+        run: |
+          if [[ "$RUNNER_OS" == Windows ]]; then
+            echo "identity=$(python scripts/qt_windows_patch.py --cache-key)" >> "$GITHUB_OUTPUT"
+          else
+            echo "identity=official" >> "$GITHUB_OUTPUT"
+          fi
       - name: Restore pinned Qt SDK
         id: qt-cache
         uses: actions/cache/restore@v4
         with:
           path: |
             build/qt-official
-          key: qt-prebuilt-6.12.1-${{ matrix.runner }}-${{ matrix.arch }}-${{ hashFiles('scripts/qt_sdk.py', 'scripts/qt_download.py', 'scripts/install-qt.py', 'scripts/build-qt.py', 'tools/qt/requirements.txt', 'tools/qt/linux-packages.txt', 'tools/release/licenses.mjs', 'tools/release/qt-licenses.mjs', 'tools/release/license-files.mjs') }}
+          key: qt-prebuilt-6.12.1-${{ matrix.runner }}-${{ matrix.arch }}-${{ steps.qt-identity.outputs.identity }}-${{ hashFiles('scripts/qt_sdk.py', 'scripts/qt_download.py', 'scripts/qt_windows_patch.py', 'scripts/install-qt.py', 'scripts/build-qt.py', 'tools/qt/windows-vsync/**', 'tools/qt/requirements.txt', 'tools/qt/linux-packages.txt', 'tools/release/licenses.mjs', 'tools/release/qt-licenses.mjs', 'tools/release/qt-windows-patch.mjs', 'tools/release/license-files.mjs') }}
       - name: Prepare and validate pinned Qt SDK
         run: python scripts/install-qt.py
       # Save only a validated SDK, before an unrelated compile/package failure.
@@ -127,10 +140,6 @@ jobs:
         shell: bash
         run: |
           python -c "from scripts.qt_sdk import preferred_prefix; import os; p=preferred_prefix(); open(os.environ['GITHUB_PATH'], 'a').write(str(p / 'bin') + '\n'); open(os.environ['GITHUB_ENV'], 'a').write('QT_PREFIX=' + p.as_posix() + '\n')"
-      - name: Set up C and C++ compiler cache
-        uses: mozilla-actions/sccache-action@v0.0.11
-        with:
-          version: 'v0.16.0'
       - name: Restore pinned word-only ICU
         id: icu-cache
         uses: actions/cache/restore@v4

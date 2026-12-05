@@ -16,6 +16,7 @@ RowLayout {
     property ThemeColors colors: Theme.colors
     property bool edgeToEdge: false
     property bool liveAlignLeft: false
+    property bool screenBoundedPreview: false
     readonly property bool live: playback !== null && playback.live
     implicitHeight: compact ? 16 : 24
     spacing: 12
@@ -102,12 +103,39 @@ RowLayout {
         onMoved: if (!pressed && root.playback)
             commitSeek()
         Accessible.name: !root.playback || root.playback.progressBusyReason === PlaybackService.ProgressReady ? qsTr("播放进度") : root.playback.progressBusyReason === PlaybackService.ProgressSeeking ? qsTr("播放进度，定位中") : qsTr("播放进度，缓冲中")
+        HoverHandler {
+            id: seekHover
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
+        }
         EchoToolTip {
+            id: seekTip
+            objectName: "playbackSeekPreview"
             parent: slider
             delay: 0
-            requestedVisible: root.edgeToEdge && (slider.hovered || slider.pressed)
-            text: root.time(slider.previewing ? slider.value : root.playback ? root.playback.positionMs : 0) + " / " + root.time(root.playback ? root.playback.durationMs : 0)
-            anchorPosition: slider.visualPosition
+            screenBounded: root.screenBoundedPreview
+            requestedVisible: seekHover.hovered && slider.enabled && slider.visible && root.playback !== null && root.playback.durationMs > 0
+            readonly property real pointerPosition: Math.max(0, Math.min(1, (seekHover.point.position.x - slider.leftPadding) / Math.max(1, slider.availableWidth)))
+            readonly property real previewMs: slider.from + (slider.to - slider.from) * (slider.mirrored ? 1 - pointerPosition : pointerPosition)
+            property string lyricPreview: ""
+            function updateLyrics(): void {
+                lyricPreview = requestedVisible && root.playback ? root.playback.lyrics.previewTextAt(Math.round(previewMs), root.playback.lyricText.wantTranslation, root.playback.lyricText.wantRomanization) : "";
+            }
+            onPreviewMsChanged: updateLyrics()
+            onRequestedVisibleChanged: updateLyrics()
+            text: qsTr("时间：%1 / %2").arg(root.time(previewMs)).arg(root.time(root.playback ? root.playback.durationMs : 0)) + (lyricPreview.length ? "\n" + lyricPreview : "")
+            anchorPosition: pointerPosition
+        }
+        Connections {
+            target: seekTip.requestedVisible && root.playback ? root.playback.lyrics : null
+            function onChanged(): void {
+                seekTip.updateLyrics();
+            }
+        }
+        Connections {
+            target: seekTip.requestedVisible && root.playback ? root.playback.lyricText : null
+            function onChanged(): void {
+                seekTip.updateLyrics();
+            }
         }
     }
     Label {

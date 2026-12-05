@@ -17,8 +17,17 @@ Item {
     property real uiScale: 1
     property int previewIndex: 0
     property string demandKey: ""
+    readonly property bool concept: card.key === "3107"
     readonly property bool grouped: card.groups.count > 0 || card.key === "3102" || card.key === "3103"
     readonly property bool singleGroup: grouped && card.groups.count === 1
+    function openDetail(): void {
+        if (panel.card.key === "3107")
+            panel.router.navigate("discover-flow");
+        else if (panel.card.key === "new")
+            panel.router.navigate("new-song");
+        else
+            panel.router.navigate("recommendation-detail", {}, panel.card.key);
+    }
     property Action singleGroupAction: null
     readonly property bool hasContent: card.collection.totalCount > 0 || card.groups.count > 0
     readonly property bool emptyBody: !hasContent && (card.status === 2 || card.status === 3)
@@ -35,7 +44,7 @@ Item {
     readonly property real vipPreviewWidth: Math.min(206, Math.floor(contentWidth * .48))
     readonly property real vipSleeveHeight: Math.ceil(vipPreviewWidth * 1.34)
     readonly property real vipCaptionHeight: Theme.font(12, Theme.regularWeight).pixelSize * 1.5 + 4 + Theme.font(10, Theme.regularWeight).pixelSize * 1.5
-    readonly property real bodyHeight: emptyBody ? 96 : grouped ? 240 : card.key === "3006" ? vipSleeveHeight + 8 + vipCaptionHeight : card.key === "3004" ? 240 : Math.ceil(previewSongs / songColumns) * 84
+    readonly property real bodyHeight: emptyBody ? 96 : grouped ? 240 : concept ? 84 : card.key === "3006" ? vipSleeveHeight + 8 + vipCaptionHeight : card.key === "3004" ? 240 : Math.ceil(previewSongs / songColumns) * 84
     readonly property real contentWidth: Math.max(0, width - 32)
     implicitHeight: contentLayout.implicitHeight + 32
     HoverHandler {
@@ -171,7 +180,7 @@ Item {
                                 }
                                 onClicked: {
                                     if (panel.card.key === "3107")
-                                        panel.service.playFeed(3107);
+                                        panel.service.playConceptPreview();
                                     else
                                         panel.card.previewActions.play();
                                 }
@@ -209,7 +218,7 @@ Item {
             Layout.maximumHeight: panel.bodyHeight
             active: panel.resourceActive
             asynchronous: true
-            sourceComponent: panel.card.groups.count > 0 ? groupContent : panel.card.key === "3004" || panel.card.key === "3006" ? featureContent : songContent
+            sourceComponent: panel.card.groups.count > 0 ? groupContent : panel.concept ? conceptContent : panel.card.key === "3004" || panel.card.key === "3006" ? featureContent : songContent
         }
     }
     component HeaderInformation: Item {
@@ -273,7 +282,7 @@ Item {
                 if (panel.singleGroupAction && panel.singleGroup)
                     panel.singleGroupAction.trigger();
                 else if (!panel.grouped)
-                    panel.router.navigate("recommendation-detail", {}, panel.card.key);
+                    panel.openDetail();
             }
         }
     }
@@ -291,10 +300,11 @@ Item {
         required property var recommendation
         required property bool presentationReady
         property int presentationMode: 0
+        property bool browsable: false
         property bool pooled: false
         readonly property SongCatalogModel collection: panel.card.previewCollection
         property SongCatalogModel presentationCollection: null
-        readonly property bool resourceActive: panel.resourceActive && !pooled && (presentationMode !== 0 || index < 6)
+        readonly property bool resourceActive: panel.resourceActive && !pooled && (browsable || presentationMode !== 0 || index < 6)
         readonly property var entry: ({
                 title: preview.title,
                 artistText: preview.artistText,
@@ -318,7 +328,7 @@ Item {
         Component.onCompleted: syncPresentation()
         Component.onDestruction: if (presentationCollection)
             presentationCollection.clearPresentationWindow(preview)
-        visible: presentationReady && (presentationMode !== 0 || index < 6)
+        visible: presentationReady && (browsable || presentationMode !== 0 || index < 6)
         GridView.onPooled: pooled = true
         GridView.onReused: pooled = false
         ListView.onPooled: pooled = true
@@ -329,15 +339,17 @@ Item {
             // Native view reuse keeps a bounded presentation tree. Pooling
             // retires its images/motion via resourceActive instead of tearing
             // down and rebuilding the same controls during each slide.
-            active: panel.resourceActive && (preview.presentationMode !== 0 || preview.index < 6)
+            active: panel.resourceActive && (preview.browsable || preview.presentationMode !== 0 || preview.index < 6)
             asynchronous: true
             sourceComponent: preview.presentationMode === 0 ? songRow : preview.presentationMode === 1 ? vipSong : featureSong
         }
         Component {
             id: songRow
             RecommendationSongRow {
+                openOnClick: panel.card.key === "3107"
+                onOpenRequested: panel.openDetail()
                 customPlayback: panel.card.key === "3107"
-                onPlayRequested: panel.service.playFeed(3107, "", "", "", 0, 6, preview.index)
+                onPlayRequested: panel.service.playConceptPreview(preview.index)
                 entry: preview.entry
                 commands: panel.card.previewActions
                 resourceActive: panel.resourceActive && !preview.pooled
@@ -402,6 +414,30 @@ Item {
         navigationKey: panel.card.key
         initialIndex: panel.previewIndex
         onIndexRemembered: index => panel.rememberIndex(index)
+    }
+    Component {
+        id: conceptContent
+        Item {
+            Carousel {
+                id: concepts
+                objectName: "recommendationConceptCarousel"
+                anchors.fill: parent
+                footer: null
+                // The entire source stays browsable; the native view owns a
+                // bounded set of rows and neighboring presentation requests.
+                model: width > 0 && previewWidth > 0 ? panel.card.previewCollection : null
+                delegate: SongPreview {
+                    width: concepts.previewWidth
+                    height: concepts.height
+                    browsable: true
+                }
+                Loader {
+                    anchors.fill: parent
+                    active: panel.card.collection.totalCount === 0
+                    sourceComponent: emptyContent
+                }
+            }
+        }
     }
     Component {
         id: featureContent

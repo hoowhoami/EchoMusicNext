@@ -8,6 +8,8 @@
 #include <QAbstractListModel>
 #include <QtQml/qqmlregistration.h>
 #include <memory>
+#include <array>
+#include <optional>
 namespace EchoMusic
 {
 /// Immutable theme-group payloads share the session SQL owner. Only the visible
@@ -67,11 +69,15 @@ class RecommendationCard final : public QObject
     Q_PROPERTY(QString subtitle READ subtitle NOTIFY changed)
     Q_PROPERTY(int status READ status NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
-    Q_PROPERTY(EchoMusic::SongCatalogModel *collection READ collection CONSTANT)
-    Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
+    Q_PROPERTY(EchoMusic::SongCatalogModel *collection READ collection NOTIFY changed)
+    Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions NOTIFY changed)
     Q_PROPERTY(EchoMusic::SongCatalogModel *previewCollection READ previewCollection CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogActions *previewActions READ previewActions CONSTANT)
     Q_PROPERTY(EchoMusic::RecommendationItemsModel *groups READ groups CONSTANT)
+    Q_PROPERTY(int tab READ tab NOTIFY changed)
+    Q_PROPERTY(QStringList tabCounts READ tabCounts NOTIFY changed)
+    Q_PROPERTY(bool hasMore READ hasMore NOTIFY changed)
+    Q_PROPERTY(bool loadingMore READ loadingMore NOTIFY changed)
 public:
     RecommendationCard(QString key, QString title, PlaybackService &,
                        SongCatalogModel *borrowed = nullptr, SongCatalogActions *actions = nullptr,
@@ -82,27 +88,27 @@ public:
     }
     QString title() const
     {
-        return !m_providerTitle.isEmpty() ? m_providerTitle : m_title;
+        return m_key == "3107" ? m_title : !m_providerTitle.isEmpty() ? m_providerTitle : m_title;
     }
     QString subtitle() const
     {
-        return m_subtitle;
+        return tabCard()->m_subtitle;
     }
     int status() const
     {
-        return m_status;
+        return tabCard()->m_status;
     }
     QString errorMessage() const
     {
-        return m_error;
+        return tabCard()->m_error;
     }
     SongCatalogModel *collection() const
     {
-        return m_collection;
+        return tabCard()->m_collection;
     }
     SongCatalogActions *actions() const
     {
-        return m_actions;
+        return tabCard()->m_actions;
     }
     SongCatalogModel *previewCollection()
     {
@@ -124,14 +130,44 @@ public:
     {
         return m_preparingGroup;
     }
+    int tab() const
+    {
+        return m_tab;
+    }
+    QStringList tabCounts() const;
+    Q_INVOKABLE void selectTab(int index);
+    Q_INVOKABLE void loadMore();
+    Q_INVOKABLE void retryPage();
+    bool hasMore() const
+    {
+        return tabCard()->m_hasMore;
+    }
+    bool loadingMore() const
+    {
+        return tabCard()->m_loadingMore;
+    }
+    RecommendationCard *tabCard() const;
+    quint32 rankId() const;
+    int nextPage() const
+    {
+        return m_page + 1;
+    }
+    void beginPage(bool append);
+    void acceptPage(const QJsonObject &, quint64 session);
+    void cancelPage();
     void setState(int state, QString error = {});
     void accept(const QJsonObject &, quint64 session = 0);
     void clear();
 signals:
     void changed();
     void groupPlaybackChanged();
+    void songsRequested(EchoMusic::RecommendationCard *card, bool append);
 
 private:
+    std::array<std::unique_ptr<RecommendationCard>, 4> m_newTabs;
+    int m_tab = 0, m_page = 0;
+    std::optional<quint64> m_total;
+    bool m_hasMore = false, m_loadingMore = false;
     void syncPreview();
     void syncGroup();
     void cancelGroupPlay();

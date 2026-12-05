@@ -29,6 +29,7 @@ Item {
     // pages retain their centered 56px row. Both share the same toolbar.
     property bool compactSongToolbar: false
     /// Shared song tab label; FreeListen follows the user's 歌曲 correction.
+    property bool showSongTab: true
     property string songTabLabel: qsTr("歌曲")
     /// Song-tab variants:
     /// - "tab": 36px tab box centered in the 56px toolbar, with a 2px underline.
@@ -141,7 +142,7 @@ Item {
                     spacing: 8
                     Item {
                         id: songTabSlot
-                        visible: page.secondaryBody === null
+                        visible: page.showSongTab && page.secondaryBody === null
                         readonly property bool exploreTab: page.songTabVariant === "explore"
                         objectName: "songCatalogTabSlot"
                         implicitWidth: tab.implicitWidth

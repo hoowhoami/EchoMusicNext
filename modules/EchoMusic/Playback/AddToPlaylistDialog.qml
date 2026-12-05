@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQml.Models
 import EchoMusic.Controls
 import EchoMusic.Theme
 import EchoMusic.Playback
@@ -13,8 +14,9 @@ EchoDialog {
     heading: qsTr("添加到")
     preferredWidth: 420
     readonly property real targetSpacing: 10
-    // Resolve the intrinsic extent outside the ListView/layout construction.
-    readonly property real targetViewportHeight: Math.max(80, dialog.actions.targetCount * 40 + Math.max(0, dialog.actions.targetCount - 1) * dialog.targetSpacing + dialog.actions.sectionCount * (Math.ceil(sectionMetrics.height) + 8))
+    readonly property real sectionHeight: Math.max(28, Math.ceil(sectionMetrics.height) + 8)
+    // Count only visible targets plus persistent headers, never ListView estimates.
+    readonly property real targetViewportHeight: dialog.actions.visibleTargetCount * 40 + Math.max(0, dialog.actions.visibleTargetCount + dialog.actions.sectionCount - 1) * dialog.targetSpacing + dialog.actions.sectionCount * dialog.sectionHeight
     flushBody: true
     headerActions: Component {
         RowLayout {
@@ -85,102 +87,135 @@ EchoDialog {
                     }
                 }
             }
-            ListView {
+            EchoBoundedListView {
                 id: targets
                 objectName: "playlistAddTargets"
                 Layout.fillWidth: true
                 Layout.fillHeight: true
-                // Virtual ListView.contentHeight is a changing estimate. Its viewport
-                // must not shrink itself after model reset/reuse on the next open.
-                implicitHeight: dialog.targetViewportHeight
-                Layout.minimumHeight: 80
+                maximumViewportHeight: Math.min(dialog.targetViewportHeight, Math.max(0, dialog.bodyHeightLimit - (dialog.actions.queueActionsVisible ? 50 : 0)))
+                minimumViewportHeight: Math.min(80, dialog.targetViewportHeight)
+                Layout.minimumHeight: minimumViewportHeight
                 clip: true
                 reuseItems: true
-                EchoViewPoolGuard {
-                    targetView: targets
-                }
+                boundsBehavior: Flickable.StopAtBounds
                 cacheBuffer: 240
                 spacing: dialog.targetSpacing
-                model: dialog.actions
-                section.property: "targetSection"
-                section.delegate: Label {
-                    required property string section
-                    width: targets.width - 24
-                    topPadding: 4
-                    bottomPadding: 4
-                    height: Math.ceil(sectionMetrics.height) + 8
-                    font: sectionMetrics.font
-                    color: Theme.floatingSecondaryText
-                    text: section
-                }
-                delegate: EchoActionButton {
-                    id: target
-                    required property int index
-                    required property string targetTitle
-                    required property string targetSection
-                    required property int songCount
-                    required property bool selected
-                    required property string resultText
-                    required property bool failed
-                    width: targets.width - 24
-                    height: 40
-                    padding: 0
-                    leftPadding: 12
-                    rightPadding: 12
-                    hoverEnabled: true
-                    enabled: !dialog.actions.busy && (!dialog.actions.multiple || !dialog.actions.hasFailures)
-                    Accessible.name: targetTitle
-                    Accessible.role: dialog.actions.multiple ? Accessible.CheckBox : Accessible.Button
-                    Accessible.checked: selected
-                    onClicked: dialog.actions.choose(index)
-                    background: Rectangle {
-                        id: targetBackground
-                        radius: Theme.itemRadius
-                        color: Theme.withAlpha(Theme.floating.tone, .07)
-                        // The pixel-snapped frame keeps row outlines stable
-                        // while the window resizes; a Shape path re-tessellates
-                        // every frame and visibly jittered here. Solid rows use
-                        // the even-odd ring so straight runs stay crisp too.
-                        EchoDashedFrame {
-                            anchors.fill: parent
-                            solid: target.targetSection !== qsTr("播放队列")
-                            strokeColor: target.selected || target.hovered ? Theme.accent : Theme.floating.controlBorder
-                            radius: Theme.itemRadius
+                model: dialog.actions.visibleTargets
+                delegate: DelegateChooser {
+                    role: "sectionHeader"
+                    DelegateChoice {
+                        roleValue: true
+                        delegate: EchoActionButton {
+                            id: sectionHeader
+                            required property string targetKey
+                            required property string targetTitle
+                            required property bool sectionCollapsed
+                            objectName: "addToSection-" + targetKey
+                            width: targets.width - 24
+                            height: dialog.sectionHeight
+                            padding: 0
+                            hoverEnabled: true
+                            Accessible.name: (sectionCollapsed ? qsTr("展开%1") : qsTr("收起%1")).arg(targetTitle)
+                            onClicked: dialog.actions.toggleSection(targetKey)
+                            background: null
+                            contentItem: EchoButtonContent {
+                                text: sectionHeader.targetTitle
+                                glyph: sectionHeader.sectionCollapsed ? "chevron-right" : "chevron-down"
+                                glyphAfterText: true
+                                glyphSize: 10
+                                spacing: 6
+                                horizontalAlignment: Qt.AlignLeft
+                                font: sectionMetrics.font
+                                color: sectionHeader.visualFocus ? Theme.accentText : sectionHeader.hovered ? Theme.floatingText : Theme.floatingSecondaryText
+                            }
                         }
                     }
-                    contentItem: RowLayout {
-                        spacing: 6
-                        EchoCheckBox {
-                            visible: dialog.actions.multiple
-                            colors: Theme.floating
-                            checked: target.selected
-                            enabled: target.enabled
-                            focusPolicy: Qt.NoFocus
-                            onClicked: dialog.actions.choose(target.index)
-                        }
-                        EchoIcon {
-                            visible: target.targetSection === qsTr("播放队列")
-                            name: "list"
-                            color: Theme.floatingText
-                            Layout.preferredWidth: 16
-                            Layout.preferredHeight: 16
-                        }
-                        EchoTextTagRow {
-                            Layout.fillWidth: true
-                            text: target.targetTitle
-                            fillTextWidth: true
-                            font: Theme.font(13, Theme.semiboldWeight)
-                            color: Theme.floatingText
-                        }
-                        EchoTextTagRow {
-                            text: !target.failed && target.resultText.length ? target.resultText : qsTr("%1 首").arg(target.songCount)
-                            font: Theme.font(11, Theme.regularWeight)
-                            color: Theme.floatingSecondaryText
+                    DelegateChoice {
+                        roleValue: false
+                        delegate: EchoActionButton {
+                            id: target
+                            required property int sourceRow
+                            required property string targetKey
+                            required property string targetTitle
+                            required property string targetSection
+                            required property int songCount
+                            required property bool selected
+                            required property string resultText
+                            required property bool failed
+                            objectName: "addToTarget-" + targetKey
+                            width: targets.width - 24
+                            height: 40
+                            padding: 0
+                            leftPadding: 12
+                            rightPadding: 12
+                            hoverEnabled: true
+                            enabled: !dialog.actions.busy && (!dialog.actions.multiple || !dialog.actions.hasFailures)
+                            Accessible.name: targetTitle
+                            Accessible.role: dialog.actions.multiple ? Accessible.CheckBox : Accessible.Button
+                            Accessible.checked: selected
+                            onClicked: dialog.actions.choose(sourceRow)
+                            background: Rectangle {
+                                id: targetBackground
+                                radius: Theme.itemRadius
+                                color: Theme.withAlpha(Theme.floating.tone, .07)
+                                // The pixel-snapped frame keeps row outlines stable
+                                // while the window resizes; a Shape path re-tessellates
+                                // every frame and visibly jittered here. Solid rows use
+                                // the even-odd ring so straight runs stay crisp too.
+                                EchoDashedFrame {
+                                    anchors.fill: parent
+                                    solid: target.targetSection !== qsTr("播放队列")
+                                    strokeColor: target.selected || target.hovered ? Theme.accent : Theme.floating.controlBorder
+                                    radius: Theme.itemRadius
+                                }
+                            }
+                            contentItem: RowLayout {
+                                spacing: 6
+                                EchoCheckBox {
+                                    visible: dialog.actions.multiple
+                                    colors: Theme.floating
+                                    checked: target.selected
+                                    enabled: target.enabled
+                                    focusPolicy: Qt.NoFocus
+                                    onClicked: dialog.actions.choose(target.sourceRow)
+                                }
+                                EchoIcon {
+                                    visible: target.targetSection === qsTr("播放队列")
+                                    name: "list"
+                                    color: Theme.floatingText
+                                    Layout.preferredWidth: 16
+                                    Layout.preferredHeight: 16
+                                }
+                                EchoTextTagRow {
+                                    Layout.fillWidth: true
+                                    text: target.targetTitle
+                                    fillTextWidth: true
+                                    font: Theme.font(13, Theme.semiboldWeight)
+                                    color: Theme.floatingText
+                                }
+                                EchoTextTagRow {
+                                    text: !target.failed && target.resultText.length ? target.resultText : qsTr("%1 首").arg(target.songCount)
+                                    font: Theme.font(11, Theme.regularWeight)
+                                    color: Theme.floatingSecondaryText
+                                }
+                            }
                         }
                     }
                 }
-                onAtYEndChanged: if (atYEnd)
-                    dialog.actions.fetchMoreTargets()
+                function fetchVisibleTargets() {
+                    if (atYEnd)
+                        dialog.actions.fetchMoreTargets();
+                }
+                onAtYEndChanged: fetchVisibleTargets()
+                property Connections pagination: Connections {
+                    target: targets
+                    function onCountChanged() {
+                        Qt.callLater(targets.fetchVisibleTargets);
+                    }
+                    function onHeightChanged() {
+                        Qt.callLater(targets.fetchVisibleTargets);
+                    }
+                }
                 ScrollBar.vertical: EchoPopupScrollBar {
                     surface: dialog
                     view: targets

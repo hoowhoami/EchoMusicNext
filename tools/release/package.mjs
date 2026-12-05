@@ -7,6 +7,7 @@ import { verifyQtDeployment } from './qt-licenses.mjs';
 import { thinMacosBinaries } from './macos-architecture.mjs';
 import { deployIcu, verifyIcuDeployment } from './icu.mjs';
 import { prepareQtDeployment } from './qt-deployment.mjs';
+import { verifyWindowsQtBuild, verifyWindowsQtStage } from './qt-windows-patch.mjs';
 import {
   root,
   matrix,
@@ -38,6 +39,7 @@ if (
   throw new Error('Build and output must be managed build directories; --qt is required');
 const staging = path.join(build, 'package-staging');
 verifyReleaseBuild(build, version);
+const windowsQtPatch = platform === 'Windows' ? verifyWindowsQtBuild(build, qt, arch) : null;
 fs.rmSync(staging, { recursive: true, force: true });
 fs.mkdirSync(staging, { recursive: true });
 fs.mkdirSync(output, { recursive: true });
@@ -149,6 +151,7 @@ if (platform === 'macOS') {
     path.join(qt, 'plugins/sqldrivers/qsqlite.dll'),
     path.join(sqlite, 'qsqlite.dll'),
   );
+  verifyWindowsQtStage(stage, windowsQtPatch);
   verifyQtDeployment(stage, licenseDirectory);
   verifyIcuDeployment(icuFiles);
   verifyStage(stage, platform, arch, { smoke });

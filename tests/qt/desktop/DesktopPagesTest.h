@@ -111,6 +111,7 @@ private slots:
     void productionLyricAutomaticFallbackFromLiveNativeApi();
     void productionLyricSelectionFromLiveNativeApi();
     void productionAddToReopenStableHeight();
+    void productionAddToGroupCollapse();
     void productionAddToHeaderAlignment();
     void productionAddToQueueActions();
     void productionAddToFailureUsesOnlyToast();

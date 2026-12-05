@@ -567,7 +567,7 @@ private:
     friend class PlaybackFailureController;
     friend class PlaybackServiceTestAccess;
     void tryStartupAutoPlay();
-    void invalidate(bool preserveLyrics = false);
+    void invalidate(bool preserveLyrics = false, bool preserveMetadata = false);
     void pauseImmediately();
     void pauseImpl(bool allowFade, bool notify = true);
     bool deferManualSkip(std::function<void()> action);

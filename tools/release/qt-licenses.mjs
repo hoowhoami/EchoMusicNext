@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { root } from './contract.mjs';
 import { copyNotices } from './license-files.mjs';
+import { collectWindowsQtPatchNotices } from './qt-windows-patch.mjs';
 
 const modules = [
   'qtbase',
@@ -90,6 +91,8 @@ export function collectQtLicenses(output, qt, { repository = root } = {}) {
   fs.mkdirSync(target, { recursive: true });
   fs.cpSync(licenses, path.join(target, 'licenses'), { recursive: true });
   const inventory = { schema: 1, version, modules: [] };
+  const backports = collectWindowsQtPatchNotices(qt, target, { repository });
+  if (backports) inventory.backports = backports;
   for (const module of modules) {
     const source = path.join(repository, 'build/qt-sources', version, module);
     const cached = path.join(qt, 'share/echomusicnext-qt-notices', module);
@@ -154,7 +157,7 @@ export function collectQtLicenses(output, qt, { repository = root } = {}) {
   fs.writeFileSync(path.join(target, 'modules.json'), JSON.stringify(inventory, null, 2) + '\n');
   fs.writeFileSync(
     path.join(target, 'NOTICE.txt'),
-    `This application uses Qt ${version}.\nCopyright (C) The Qt Company Ltd. and other contributors.\nQt and its bundled third-party components retain their respective licenses and copyrights.\nLicense texts: licenses/\nModule copyright and license records: *.spdx.json and source-notices/\nUpstream build revisions and official release source archives: modules.json (ref, source, releaseArchive).\nSDK build revisions are preserved from SPDX; release archives identify the published release, not necessarily the SDK build revision.\n\n${inventory.modules.map((module) => `${module.name}: ${module.source}\nRelease source: ${module.releaseArchive}`).join('\n')}\n`,
+    `This application uses Qt ${version}.\nCopyright (C) The Qt Company Ltd. and other contributors.\nQt and its bundled third-party components retain their respective licenses and copyrights.\nLicense texts: licenses/\nModule copyright and license records: *.spdx.json and source-notices/\nUpstream build revisions and official release source archives: modules.json (ref, source, releaseArchive).\nSDK build revisions are preserved from SPDX; release archives identify the published release, not necessarily the SDK build revision.\n${backports ? 'Windows QtGui and qwindows contain upstream backports. Exact base revision, applied patches, build configuration and modified binary hashes: patches/. SDK SPDX describes the upstream inventory; modified binaries are identified by patches/build.json.\n' : ''}\n${inventory.modules.map((module) => `${module.name}: ${module.source}\nRelease source: ${module.releaseArchive}`).join('\n')}\n`,
   );
   return inventory;
 }

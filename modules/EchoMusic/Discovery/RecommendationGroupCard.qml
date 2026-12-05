@@ -31,7 +31,10 @@ Item {
                 query.label = group.entry.title || "";
                 query.description = group.entry.description || "";
             }
-            group.router.navigate("recommendation-detail", query, group.card.key);
+            if (group.card.key === "new")
+                group.router.navigate("new-song");
+            else
+                group.router.navigate("recommendation-detail", query, group.card.key);
         }
     }
     activeFocusOnTab: true

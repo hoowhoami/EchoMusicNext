@@ -12,7 +12,6 @@ use crate::{
 };
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
-use std::collections::BTreeMap;
 
 #[derive(Deserialize)]
 struct Wire {
@@ -598,23 +597,15 @@ pub async fn execute(
     identity: &Identity,
     query: Query,
 ) -> Result<Vec<u8>, ApiError> {
-    // Keep page and page size numeric; string values can return 20010.
-    let body = serde_json::to_vec(&serde_json::json!({
-        "apiver": 2,
-        "source": query.source,
-        "pagesize": query.pagesize,
-        "page": query.page
-    }))
-    .map_err(|_| ApiError::encoding())?;
-    let bytes = client
-        .request(
-            identity,
-            "/concepts/v1/ai/recommend_song",
-            None,
-            reqwest::Method::POST,
-            BTreeMap::new(),
-            body,
-        )
-        .await?;
+    let body =
+        crate::util::ai_free_listen::body(identity, query.page, query.pagesize, query.source);
+    let bytes = crate::util::ai_free_listen::send(
+        client,
+        identity,
+        "/concepts/v1/ai/recommend_song",
+        Some(body),
+        "Android16-1070-11621-130-0-AIRecommendSong",
+    )
+    .await?;
     request::encode(&convert(&bytes)?)
 }

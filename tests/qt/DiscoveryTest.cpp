@@ -42,6 +42,7 @@
 #include "SettingsStore.h"
 #include <QStandardItemModel>
 #include <QSignalSpy>
+#include <QStyleHints>
 #include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
@@ -131,6 +132,11 @@ public:
 class DiscoveryServiceTestAccess
 {
 public:
+    static void scenes(DiscoveryService &service, const QJsonArray &scenes)
+    {
+        service.m_scenes = scenes.toVariantList();
+        service.m_scenesLoaded = true;
+    }
     static RecommendationFeed *stream(DiscoveryService &s, const QString &key)
     {
         return s.m_feeds.value(key);
@@ -400,7 +406,7 @@ private slots:
         const auto cover = dir.filePath("cover.png");
         QVERIFY(artwork.save(cover));
         song["cover_url"] = QUrl::fromLocalFile(cover).toString();
-        song["title"] = QStringLiteral("刷歌视觉对照 Discover Flow");
+        song["title"] = QStringLiteral("概念免费听视觉对照 Discover Flow");
         song["album_title"] = QStringLiteral("专辑 Album");
         service.discoverFlow()->replaceSongs({song, domainSong(102)});
         DiscoveryServiceTestAccess::completeAppend(service, DiscoveryService::DiscoverFlow,
@@ -536,7 +542,9 @@ Window {
                                        : distance >= 120 ? .45 * (300 - distance) / 180
                                                          : .45 + .33 * (120 - distance) / 120;
                     const auto alpha = mask(logicalY / page->height()) * (1 - scrim);
-                    const auto pixel = image.pixelColor(qRound(x * ratio), py);
+                    // The scene trigger occupies the former top-right sample strip.
+                    const auto sampleX = logicalY < 76 ? page->width() * .5 * zoom : x;
+                    const auto pixel = image.pixelColor(qRound(sampleX * ratio), py);
                     for (int channel = 0; channel < 3; ++channel) {
                         const auto c = [channel](const QColor &color) {
                             return channel == 0   ? color.red()
@@ -608,8 +616,8 @@ Window {
                                 0., 1 - (page->height() - y) / qMin(300., page->height()), 1.);
                             const auto shade = p < .6 ? .45 * p / .6 : .45 + .33 * (p - .6) / .4;
                             const auto coverage = strength * (top * (1 - shade) + shade);
-                            const auto pixel =
-                                frame.pixelColor(qRound((page->width() - 100) * zoom * ratio), py);
+                            const auto sampleX = y < 76 ? page->width() * .5 : page->width() - 100;
+                            const auto pixel = frame.pixelColor(qRound(sampleX * zoom * ratio), py);
                             for (int c = 0; c < 3; ++c) {
                                 const auto base = strength * channel(theme.main(), c) +
                                                   (1 - strength) * channel(desktop, c);
@@ -725,7 +733,7 @@ Window {
             QVERIFY(retired);
             page->setProperty("m_activeIndex", 1);
             QPointer<QQuickItem> retiredPage(page);
-            QVERIFY(router.navigate("free-listen"));
+            QVERIFY(router.navigate("recommendation-detail", {}, "3101"));
             QTRY_VERIFY(retired.isNull());
             QTRY_VERIFY(retiredPage.isNull());
             QCOMPARE(gallery->source(), portraitUrl);
@@ -1942,7 +1950,6 @@ ApplicationWindow {
     {
         QTest::addColumn<int>("cardId");
         QTest::newRow("style") << 3103;
-        QTest::newRow("ai") << 3107;
     }
     void recommendationFeedsPageDeduplicateRetryAndCancel()
     {
@@ -2025,8 +2032,6 @@ ApplicationWindow {
         QTRY_COMPARE(replies.size(), 1); // The production near-tail hook, not a direct model call.
         feed->loadMore();                // An overlapping request is coalesced.
         QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
-        if (cardId == 3107)
-            QCOMPARE(requests.last()["query"].toObject()["page"].toInt(), 2);
         deliver({domainSong(30), domainSong(31), domainSong(31)});
         QTRY_COMPARE(feed->collection()->totalCount(), 31);
         QTRY_VERIFY(feed->collection()->storageReady());
@@ -2082,7 +2087,6 @@ ApplicationWindow {
     {
         QTest::addColumn<int>("cardId");
         QTest::newRow("style") << 3103;
-        QTest::newRow("ai") << 3107;
     }
     void recommendationHomepagePlaybackContinuesWithoutDetail()
     {
@@ -2884,8 +2888,8 @@ ApplicationWindow {
             QTest::newRow(key) << QString("recommendation-detail") << QString(key) << false;
         QTest::newRow("style-stream")
             << QString("recommendation-detail") << QString("3103") << true;
-        QTest::newRow("ai-stream") << QString("recommendation-detail") << QString("3107") << true;
-        for (const auto &name : {"recommend-songs", "free-listen", "discover-flow"})
+        QTest::newRow("new-song") << QString("new-song") << QString("new") << false;
+        for (const auto &name : {"recommend-songs", "discover-flow"})
             QTest::newRow(name) << QString(name) << QString{} << false;
     }
     void titlebarRefreshReloadsRecommendationSources()
@@ -2899,6 +2903,10 @@ ApplicationWindow {
         QList<QJsonObject> requests;
         const auto interceptor = api.addInterceptor(
             1, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                if (request["operation"] == "ai_free_scene") {
+                    QTimer::singleShot(0, &api, [done = std::move(done)] { done({0, "[]"}); });
+                    return std::function<void()>{};
+                }
                 requests.append(request);
                 const auto song = domainSong(requests.size(), "fresh recommendation");
                 const QJsonObject payload{
@@ -2925,7 +2933,6 @@ ApplicationWindow {
         auto *collection = feed                         ? feed->collection()
                            : card                       ? card->collection()
                            : route == "recommend-songs" ? service.dailySongs()
-                           : route == "free-listen"     ? service.freeListen()
                                                         : service.discoverFlow();
         QTRY_COMPARE(collection->totalCount(), 1);
         QCOMPARE(requests.size(), 1);
@@ -3036,7 +3043,10 @@ ApplicationWindow { id:host; required property RouteController router; required 
             QTest::mouseClick(
                 window, Qt::LeftButton, Qt::NoModifier,
                 more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint());
-            QTRY_COMPARE(router.current()->resourceId(), key);
+            if (key == "new")
+                QTRY_COMPARE(router.current()->name(), QString("new-song"));
+            else
+                QTRY_COMPARE(router.current()->resourceId(), key);
             identities.insert(router.current()->key());
             QQuickItem *detail = nullptr;
             QTRY_VERIFY((detail = findVisual(window->contentItem(), "freeListenPage")));
@@ -3261,8 +3271,12 @@ ApplicationWindow { id:host; required property RouteController router; required 
             QVERIFY(qAbs(more->mapToItem(panel, QPointF(more->width(), 0)).x() -
                          (panel->width() - 16)) < 1);
         }
+        QVERIFY(Test::settleNativeItem(panel));
         const auto loadingHeight = panel->height();
-        QVERIFY(loadingHeight >= 252);
+        if (key == "3107")
+            QCOMPARE(panel->property("bodyHeight").toReal(), 84.);
+        else
+            QVERIFY(loadingHeight >= 252);
         QJsonArray songs;
         for (int i = 1; i <= 6; ++i)
             songs.append(domainSong(i));
@@ -3283,7 +3297,9 @@ ApplicationWindow { id:host; required property RouteController router; required 
         card->accept({{"songs", QJsonArray{domainSong(1)}}});
         QTest::qWait(20);
         const auto retainedHeight = panel->height();
-        if (key != "3004" && key != "3006" && key != "3102" && key != "3103")
+        if (key == "3107")
+            QCOMPARE(retainedHeight, loadingHeight); // A carousel always occupies one row.
+        else if (key != "3004" && key != "3006" && key != "3102" && key != "3103")
             QVERIFY(retainedHeight <
                     loadingHeight); // A ready one-song section remains naturally short.
         card->setState(DiscoveryService::Loading);
@@ -3291,7 +3307,10 @@ ApplicationWindow { id:host; required property RouteController router; required 
         card->setState(DiscoveryService::Error, "refresh failed");
         QTRY_COMPARE(panel->height(), retainedHeight);
         card->accept({});
-        QTRY_VERIFY(panel->height() < loadingHeight);
+        if (key == "3107")
+            QTRY_COMPARE(panel->property("bodyHeight").toReal(), 96.);
+        else
+            QTRY_VERIFY(panel->height() < loadingHeight);
         card->setState(DiscoveryService::Loading);
         QTRY_COMPARE(panel->height(), loadingHeight);
         if (key == "daily" || key == "style" || key == "3014") {
@@ -3635,7 +3654,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
             if (section->property("inlineInformation").toBool()) {
                 const auto titleBounds = heading->mapRectToScene(heading->boundingRect());
                 const auto detailBounds = detail->mapRectToScene(detail->boundingRect());
-                QVERIFY(detailBounds.left() >= titleBounds.right());
+                QTRY_VERIFY(detail->mapRectToScene(detail->boundingRect()).left() >=
+                            heading->mapRectToScene(heading->boundingRect()).right());
                 QVERIFY(detailBounds.top() < titleBounds.bottom() &&
                         detailBounds.bottom() > titleBounds.top());
             }
@@ -3688,8 +3708,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QVERIFY(
             songTags->mapToScene(QPointF(0, 0)).x() >=
             songTitle->property("textBox").value<QQuickItem *>()->mapToScene(QPointF(0, 0)).x());
-        QVERIFY(std::abs(songTags->mapToScene(QPointF(0, songTags->height() / 2)).y() -
-                         songTitle->mapToScene(QPointF(0, songTitle->height() / 2)).y()) < 1);
+        QTRY_VERIFY(std::abs(songTags->mapToScene(QPointF(0, songTags->height() / 2)).y() -
+                             songTitle->mapToScene(QPointF(0, songTitle->height() / 2)).y()) < 1);
         // The style picker is created only when requested and supports multiple
         // selections without recreating the popup after each choice.
         QVERIFY(!findVisualOwnerObject(window->contentItem(), "styleRecommendationPicker"));
@@ -4290,10 +4310,10 @@ ApplicationWindow { id:host; required property RouteController router; required 
         RouteController router;
         DiscoveryRouteCoordinator routes(service, router, true);
         using A = DiscoveryServiceTestAccess;
-        for (const auto &name : {"recommend-songs", "free-listen"}) {
+        for (const auto &name : {"recommend-songs", "discover-flow"}) {
             const bool daily = QString(name) == "recommend-songs";
-            const auto part = daily ? DiscoveryService::Daily : DiscoveryService::FreeListen;
-            auto *songs = daily ? service.dailySongs() : service.freeListen();
+            const auto part = daily ? DiscoveryService::Daily : DiscoveryService::DiscoverFlow;
+            auto *songs = daily ? service.dailySongs() : service.discoverFlow();
             QVERIFY(router.navigate(name));
             auto request = A::request(service, part);
             QVERIFY(request);
@@ -4372,8 +4392,543 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
         api.shutdown();
     }
-    // FreeListen replaces its list; DiscoverFlow replaces on refresh and appends
-    // at the bottom. Failed appends retain rows; empty appends show a notice.
+    // Browse the production card through its complete SQL-backed source, then
+    // verify the last row still carries its original playback context.
+    void conceptCardBrowsesAllThirtySongs_data()
+    {
+        QTest::addColumn<int>("windowWidth");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<double>("zoom");
+        QTest::newRow("wide-light-100") << 1100 << false << 1.;
+        QTest::newRow("wide-dark-125") << 1100 << true << 1.25;
+        QTest::newRow("narrow-light-125") << 600 << false << 1.25;
+        QTest::newRow("narrow-dark-100") << 600 << true << 1.;
+    }
+    void conceptCardBrowsesAllThirtySongs()
+    {
+        QFETCH(int, windowWidth);
+        QFETCH(bool, dark);
+        QFETCH(double, zoom);
+        QTemporaryDir directory;
+        SettingsStore prefs(directory.filePath("prefs.ini"));
+        prefs.setValue("discovery/cards", QStringList{"3107"});
+        prefs.setValue("discovery/cardsDefaultsVersion", 1);
+        ApiClient api(DeviceIdentity::temporary());
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, directory.filePath("playback.sqlite"));
+        PlaybackServiceTestAccess::hold(playback);
+        SessionDatabase database(directory.filePath("session"));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        playback.attachMetadata(metadata);
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        ShellSettings settings(prefs);
+        settings.acceptUserAgreement();
+        while (settings.uiScale() + .001 < zoom)
+            settings.zoomIn();
+        DiscoveryService service(api, playback, account);
+        service.setPreferences(&prefs);
+        RouteController router;
+        DiscoveryRouteCoordinator routes(service, router, false);
+        QJsonArray songs;
+        for (int i = 1; i <= 30; ++i)
+            songs.append(domainSong(i, QString("概念歌曲 %1 / Song %1").arg(i)));
+        auto *card = service.recommendationCard("3107");
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls.Basic
+            import EchoMusic.Shell
+            import EchoMusic.Theme
+            ApplicationWindow {
+                id: host; visible: true; width: 1100; height: 700
+                background: Rectangle { color: Theme.main }
+                required property RouteController router
+                required property ShellSettings settings
+                Item {
+                    width: parent.width / host.settings.uiScale
+                    height: parent.height / host.settings.uiScale
+                    scale: host.settings.uiScale; transformOrigin: Item.TopLeft
+                    RouteHost { anchors.fill: parent; router: host.router; settings: host.settings }
+                }
+            })",
+                          QUrl("qrc:/concept-thirty-songs.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"router", QVariant::fromValue(&router)},
+                                                   {"settings", QVariant::fromValue(&settings)},
+                                                   {"width", windowWidth}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        QVERIFY(router.navigate("home"));
+        card->accept({{"songs", songs}, {"title", "AI免费听"}});
+        QCOMPARE(card->title(), QString("概念免费听"));
+        QQuickItem *view = nullptr;
+        QTRY_VERIFY((view = findVisual(window->contentItem(), "recommendationConceptCarousel")));
+        QTRY_COMPARE(view->property("count").toInt(), 30);
+        QVERIFY(Test::prepareNativeInput(window));
+        const auto rowAt = [&](int index) {
+            QQuickItem *row = nullptr;
+            QMetaObject::invokeMethod(view, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, row),
+                                      Q_ARG(int, index));
+            return row;
+        };
+        int peakDelegates = 0;
+        for (int index = 0; index < 30; ++index) {
+            if (index == 1) {
+                Test::moveNativePointer(window,
+                                        view->mapToScene(view->boundingRect().center()).toPoint());
+                auto *next = findVisual(window->contentItem(), "recommendationCarouselNext-3107");
+                QVERIFY(next);
+                QTRY_VERIFY(next->isVisible());
+                const auto point = next->mapToScene(next->boundingRect().center()).toPoint();
+                Test::moveNativePointer(window, point);
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            } else if (index) {
+                view->forceActiveFocus();
+                QTest::keyClick(window, Qt::Key_Right);
+            }
+            QTRY_COMPARE(view->property("currentIndex").toInt(), index);
+            QQuickItem *row = nullptr;
+            QTRY_VERIFY((row = rowAt(index)) && row->isVisible() &&
+                        row->property("presentationReady").toBool());
+            QCOMPARE(row->property("resourceId").toString(), QString::number(index + 1));
+            QCOMPARE(row->property("title").toString(),
+                     QString("概念歌曲 %1 / Song %1").arg(index + 1));
+            QVERIFY(row->mapRectToItem(view, row->boundingRect()).intersects(view->boundingRect()));
+            peakDelegates = qMax(peakDelegates, countVisual(view, "homeSongCard"));
+            QVERIFY(peakDelegates <= 12);
+        }
+        qInfo() << "30 songs browsed, peak native delegates" << peakDelegates;
+        QTRY_VERIFY(view->property("atXEnd").toBool());
+        auto *next = findVisual(window->contentItem(), "recommendationCarouselNext-3107");
+        QVERIFY(next);
+        QTRY_VERIFY(!next->isVisible());
+        const auto artifacts = qEnvironmentVariable("ECHO_CONCEPT_THIRTY_ARTIFACTS");
+        if (!artifacts.isEmpty()) {
+            QVERIFY(QDir().mkpath(artifacts));
+            QVERIFY(window->grabWindow().save(artifacts + "/" + QTest::currentDataTag() + ".png"));
+        }
+        // The old AI-specific detail feed must not be resurrected by a caller.
+        QVERIFY(router.navigate("recommendation-detail", {}, "3107"));
+        QVERIFY(!service.recommendationFeed(router.current()));
+        router.back();
+        QTRY_VERIFY((view = findVisual(window->contentItem(), "recommendationConceptCarousel")));
+        QTRY_COMPARE(view->property("currentIndex").toInt(), 29);
+        QTRY_VERIFY(rowAt(29) && rowAt(29)->property("presentationReady").toBool());
+        auto *play = findVisual(rowAt(29), "recommendationSongPlay");
+        QVERIFY(play);
+        const auto point = play->mapToScene(play->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, point);
+        QTRY_VERIFY(play->isVisible());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_COMPARE(playback.trackId(), QString("30"));
+        QCOMPARE(playback.sourceKey(), DiscoverQueueController::queueKey());
+        QCOMPARE(playback.queue()->rowCount(), 30);
+        auto *more = findVisual(window->contentItem(), "recommendationViewAll");
+        QVERIFY(more);
+        const auto morePoint = more->mapToScene(more->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, morePoint);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, morePoint);
+        QTRY_COMPARE(router.current()->name(), QString("discover-flow"));
+        QCOMPARE(warnings.size(), 0);
+        root.reset();
+        service.shutdown();
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        api.shutdown();
+    }
+    void conceptPreviewSeparatesNavigationDoubleClickAndButtons()
+    {
+        QTemporaryDir directory;
+        SettingsStore prefs(directory.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, directory.filePath("playback.sqlite"));
+        DiscoveryService service(api, playback, account);
+        service.dailySongs()->replaceSongs({domainSong(1)});
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import EchoMusic.Discovery
+            import EchoMusic.Music
+            Window {
+                id: host; visible: true; width: 600; height: 120
+                required property var entry
+                required property SongCatalogActions commands
+                RecommendationSongRow {
+                    objectName: "conceptPreviewRow"; anchors.centerIn: parent
+                    width: 580; height: 84
+                    entry: host.entry; commands: host.commands
+                    openOnClick: true; customPlayback: true
+                }
+            })",
+                          QUrl("qrc:/concept-preview-interaction.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"entry", service.dailySongs()->item(0)},
+             {"commands", QVariant::fromValue(service.actions(service.dailySongs()))}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QQuickItem *row = nullptr;
+        QTRY_VERIFY((row = findVisual(window->contentItem(), "conceptPreviewRow")));
+        QSignalSpy opened(row, SIGNAL(openRequested())), played(row, SIGNAL(playRequested()));
+        QVERIFY(Test::prepareNativeInput(window));
+        const auto point = row->mapToScene({260, 42}).toPoint();
+        Test::moveNativePointer(window, point);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_COMPARE(opened.size(), 1);
+        QTest::mouseDClick(window, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_COMPARE(played.size(), 1);
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 20);
+        QCOMPARE(opened.size(), 1);
+        auto *button = findVisual(row, "recommendationSongPlay");
+        QVERIFY(button);
+        const auto playPoint = button->mapToScene(button->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, playPoint);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, playPoint);
+        QTRY_COMPARE(played.size(), 2);
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 20);
+        QCOMPARE(opened.size(), 1);
+        auto *favorite = findVisual(row, "recommendationSongFavorite");
+        QVERIFY(favorite);
+        const auto favoritePoint =
+            favorite->mapToScene(favorite->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, favoritePoint);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, favoritePoint);
+        QTest::qWait(QGuiApplication::styleHints()->mouseDoubleClickInterval() + 20);
+        QCOMPARE(opened.size(), 1);
+        root.reset();
+        service.shutdown();
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        api.shutdown();
+    }
+    void conceptQueueContinuesOffPageAndSceneSwitchKeepsCurrentTrack()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        prefs.setValue("playback/autoNext", false);
+        ApiClient api(DeviceIdentity::temporary());
+        QList<QPair<QJsonObject, ApiInterceptDone>> replies;
+        const auto interceptor = api.addInterceptor(
+            1, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                if (request["operation"] == "ai_recommend_song" ||
+                    request["operation"] == "ai_free_scene_recommend")
+                    replies.append({request, std::move(done)});
+                else
+                    QTimer::singleShot(0, &api, [done = std::move(done)] { done({1, "{}"}); });
+                return std::function<void()>{};
+            });
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(playback.engineReady(), 15000);
+        PlaybackServiceTestAccess::hold(playback);
+        DiscoveryService service(api, playback, account);
+        service.setPage("home", "concept-preview", true);
+        QJsonArray preview;
+        for (int i = 1; i <= 30; ++i)
+            preview.append(domainSong(i));
+        service.recommendationCard("3107")->accept({{"songs", preview}});
+        service.playConceptPreview(0);
+        QTRY_COMPARE(playback.trackId(), QString("1"));
+        QCOMPARE(playback.queue()->rowCount(), 30);
+        QCOMPARE(playback.sourceKey(), QString("queue:home-discover"));
+        QCOMPARE(playback.queueTitle(), QString("概念免费听"));
+        service.setPage("ranking", "away",
+                        false); // Off-page service still borrows the live source.
+        service.setPage("ranking", "away", true);
+        playback.playIndex(28);
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first().first["query"].toObject()["page"].toInt(), 2);
+        replies.takeFirst().second(
+            {0, QJsonDocument(QJsonObject{{"songs", QJsonArray{domainSong(31), domainSong(32),
+                                                               domainSong(33)}}})
+                    .toJson()});
+        QTRY_COMPARE(playback.queue()->rowCount(), 33);
+        DiscoveryServiceTestAccess::scenes(
+            service, QJsonArray{QJsonObject{{"id", "focus"}, {"name", "专注"}, {"tagid", 112807}}});
+        service.setPage("discover-flow", "concept-page", true);
+        const auto current = playback.trackId();
+        const auto position = playback.positionMs();
+        service.selectScene("focus");
+        QTRY_COMPARE(replies.size(), 1);
+        QCOMPARE(replies.first().first["operation"].toString(), QString("ai_free_scene_recommend"));
+        QCOMPARE(playback.trackId(), current);
+        QJsonArray scene;
+        for (int i = 1001; i <= 1030; ++i)
+            scene.append(domainSong(i));
+        replies.takeFirst().second({0, QJsonDocument(QJsonObject{{"songs", scene}}).toJson()});
+        QTRY_COMPARE(playback.queue()->rowCount(), 31);
+        QCOMPARE(playback.trackId(), current);
+        QCOMPARE(playback.positionMs(), position);
+        QCOMPARE(playback.queue()->at(0)->id, current);
+        QCOMPARE(playback.queue()->at(1)->id, QString("1001"));
+        playback.next();
+        QTRY_COMPARE(playback.trackId(), QString("1001"));
+        service.shutdown();
+        api.removeInterceptor(interceptor);
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        api.shutdown();
+    }
+    void conceptScenePopupAndNewSongTabRendering()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        ShellSettings settings(prefs);
+        settings.acceptUserAgreement();
+        DiscoveryService service(api, playback, account);
+        RouteController router;
+        DiscoveryRouteCoordinator routes(service, router, false);
+        DiscoveryServiceTestAccess::scenes(
+            service, QJsonArray{QJsonObject{{"id", "focus"}, {"name", "专注"}, {"tagid", 112807}},
+                                QJsonObject{{"id", "sport"}, {"name", "运动"}, {"tagid", 112815}}});
+        QVERIFY(router.navigate("discover-flow"));
+        DiscoveryServiceTestAccess::complete(
+            service, DiscoveryService::DiscoverFlow,
+            QJsonObject{{"songs", QJsonArray{domainSong(1), domainSong(2)}}});
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QStringList warnings;
+        connect(&engine, &QQmlEngine::warnings, &engine, [&](const auto &messages) {
+            for (const auto &message : messages)
+                warnings.append(message.toString());
+        });
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls.Basic
+            import EchoMusic.Shell
+            import EchoMusic.Theme
+            ApplicationWindow {
+                id: root
+                required property RouteController router
+                required property ShellSettings settings
+                visible: true; width: 1150; height: 800
+                Rectangle { anchors.fill: parent; color: Theme.main }
+                Item {
+                    width: parent.width / root.settings.uiScale
+                    height: parent.height / root.settings.uiScale
+                    scale: root.settings.uiScale; transformOrigin: Item.TopLeft
+                    RouteHost { anchors.fill: parent; router: root.router; settings: root.settings }
+                }
+            })",
+                          QUrl("qrc:/concept-upgrade-test.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"router", QVariant::fromValue(&router)},
+                                                   {"settings", QVariant::fromValue(&settings)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        const auto click = [&](QQuickItem *item) {
+            const auto point = item->mapToScene({item->width() / 2, item->height() / 2}).toPoint();
+            Test::moveNativePointer(window, point);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+        };
+        const auto artifacts = qEnvironmentVariable("ECHO_CONCEPT_ARTIFACTS");
+        if (!artifacts.isEmpty())
+            QVERIFY(QDir().mkpath(artifacts));
+        for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+            theme.setMode(mode);
+            for (const auto zoom : {1., 1.25}) {
+                settings.resetZoom();
+                while (settings.uiScale() + .001 < zoom)
+                    settings.zoomIn();
+                QQuickItem *button = nullptr;
+                QTRY_VERIFY(
+                    (button = findVisual(window->contentItem(), "freeListenScenePickerButton")));
+                QVERIFY(!findVisualOwnerObject(window->contentItem(), "freeListenScenePicker"));
+                QVERIFY(Test::prepareNativeInput(window));
+                click(button);
+                QPointer<QObject> popup;
+                QTRY_VERIFY((
+                    popup = findVisualOwnerObject(window->contentItem(), "freeListenScenePicker")));
+                QTRY_VERIFY(popup->property("opened").toBool());
+                if (QGuiApplication::platformName() != "offscreen") {
+                    Test::FrameSpy frame(window);
+                    window->requestUpdate();
+                    QTRY_VERIFY(!frame.isEmpty());
+                }
+                if (!artifacts.isEmpty())
+                    QVERIFY(window->grabWindow().save(
+                        artifacts + QString("/scene-%1-%2.png").arg(int(mode)).arg(zoom)));
+                QQuickItem *option = nullptr;
+                QTRY_VERIFY((option = findVisual(window->contentItem(), "option-focus")));
+                click(option);
+                QTRY_COMPARE(service.sceneId(), QString("focus"));
+                QTRY_VERIFY(popup.isNull());
+                click(button);
+                QTRY_VERIFY((
+                    popup = findVisualOwnerObject(window->contentItem(), "freeListenScenePicker")));
+                QTRY_VERIFY(popup->property("opened").toBool());
+                if (QGuiApplication::platformName() != "offscreen") {
+                    Test::FrameSpy frame(window);
+                    window->requestUpdate();
+                    QTRY_VERIFY(!frame.isEmpty());
+                }
+                QTest::keyClick(window, Qt::Key_Escape);
+                QTRY_VERIFY(popup.isNull());
+                QVERIFY(router.navigate("new-song"));
+                QJsonArray songs;
+                for (int i = 1; i <= 30; ++i)
+                    songs.append(domainSong(i));
+                auto *card = service.newSongsCard();
+                card->tabCard()->acceptPage({{"songs", songs}, {"total", 30}},
+                                            api.sessionRevision());
+                QQuickItem *tabs = nullptr;
+                QTRY_VERIFY((tabs = findVisual(window->contentItem(), "newSongTabs")));
+                QTRY_VERIFY(findVisual(window->contentItem(), "newSongTabJapanese"));
+                if (!artifacts.isEmpty())
+                    QVERIFY(window->grabWindow().save(
+                        artifacts + QString("/new-%1-%2.png").arg(int(mode)).arg(zoom)));
+                if (QGuiApplication::platformName() != "offscreen") {
+                    Test::FrameSpy frame(window);
+                    window->requestUpdate();
+                    QTRY_VERIFY(!frame.isEmpty());
+                }
+                auto *japanese = findVisual(window->contentItem(), "newSongTabJapanese");
+                click(japanese);
+                QTRY_COMPARE(card->tab(), 4);
+                card->tabCard()->acceptPage({{"songs", songs}, {"total", 30}},
+                                            api.sessionRevision());
+                auto *all = findVisual(window->contentItem(), "newSongTabAll");
+                click(all);
+                QTRY_COMPARE(card->tab(), 0);
+                QCOMPARE(card->collection()->totalCount(), 30);
+                QVERIFY(router.navigate("discover-flow"));
+            }
+        }
+        QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        root.reset();
+        service.shutdown();
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        api.shutdown();
+    }
+    void conceptScenesPersistAndNewSongTabsKeepIndependentPages()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        prefs.setValue("discovery/freeListenScene", "focus");
+        ApiClient api(DeviceIdentity::temporary());
+        QList<QJsonObject> requests;
+        const auto interceptor = api.addInterceptor(
+            1, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                requests.append(request);
+                const auto operation = request["operation"].toString();
+                const auto query = request["query"].toObject();
+                QJsonValue value;
+                if (operation == "ai_free_scene") {
+                    value = QJsonArray{
+                        QJsonObject{{"id", "focus"}, {"name", "专注"}, {"tagid", 112807}},
+                        QJsonObject{{"id", "niche_radio"}, {"name", "小众Radio"}, {"tagid", -2}}};
+                } else {
+                    const int rank = query["rank_id"].toInt();
+                    const int page = query["page"].toInt(1);
+                    QJsonArray songs;
+                    if (operation == "top_song") {
+                        if (page == 1)
+                            songs = {domainSong(rank + 1), domainSong(rank + 2)};
+                        if (page == 2)
+                            songs = {domainSong(rank + 2), domainSong(rank + 3)};
+                    } else
+                        songs = {domainSong(operation == "ai_free_scene_recommend" ? 501 : 601)};
+                    value = QJsonObject{{"songs", songs}, {"total", 100}, {"is_end", 1}};
+                }
+                const auto payload = value.isArray() ? QJsonDocument(value.toArray()).toJson()
+                                                     : QJsonDocument(value.toObject()).toJson();
+                QTimer::singleShot(0, &api,
+                                   [done = std::move(done), payload] { done({0, payload}); });
+                return std::function<void()>{};
+            });
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        PlaybackServiceTestAccess::hold(playback);
+        DiscoveryService service(api, playback, account);
+        service.setPreferences(&prefs);
+        RouteController router;
+        DiscoveryRouteCoordinator routes(service, router, true);
+        QVERIFY(!router.available("free-listen"));
+        QVERIFY(router.navigate("discover-flow"));
+        QTRY_COMPARE(service.sceneLabel(), QString("专注"));
+        QTRY_COMPARE(service.discoverFlow()->totalCount(), 1);
+        QCOMPARE(service.scenes().size(), 3);
+        QCOMPARE(service.scenes().first().toMap()["name"].toString(), QString("默认"));
+        QCOMPARE(requests.last()["operation"].toString(), QString("ai_free_scene_recommend"));
+        QCOMPARE(requests.last()["query"].toObject()["tagid"].toInt(), 112807);
+        service.selectScene("niche_radio");
+        QTRY_COMPARE(requests.last()["operation"].toString(), QString("personal_fm"));
+        QCOMPARE(requests.last()["query"].toObject()["mode"].toString(), QString("small"));
+        QCOMPARE(prefs.value("discovery/freeListenScene").toString(), QString("niche_radio"));
+        service.selectScene("");
+        QTRY_COMPARE(requests.last()["operation"].toString(), QString("ai_recommend_song"));
+        QTRY_COMPARE(service.state(DiscoveryService::DiscoverFlow), int(DiscoveryService::Ready));
+        const auto before = requests.size();
+        service.selectScene("missing-scene");
+        QCOMPARE(requests.size(), before);
+        QCOMPARE(service.sceneId(), QString{});
+        QVERIFY(router.navigate("new-song"));
+        auto *card = service.newSongsCard();
+        QTRY_COMPARE(card->collection()->totalCount(), 2);
+        QCOMPARE(card->tab(), 0);
+        QCOMPARE(requests.last()["query"].toObject()["rank_id"].toInt(), 0);
+        card->collection()->setQuery("1");
+        card->collection()->toggleSelected("1");
+        card->selectTab(1);
+        card->selectTab(2); // Late completion of 华语 cannot replace 欧美.
+        QTRY_COMPARE(card->status(), int(DiscoveryService::Ready));
+        QCOMPARE(card->collection()->item(0)["resourceId"].toString(), QString("29"));
+        const auto loadedRequests = requests.size();
+        card->selectTab(1);
+        QTRY_COMPARE(card->collection()->totalCount(), 2);
+        QCOMPARE(card->collection()->item(0)["resourceId"].toString(), QString("21609"));
+        QCOMPARE(requests.size(), loadedRequests);
+        card->selectTab(0);
+        QCOMPARE(card->collection()->query(), QString("1"));
+        QCOMPARE(card->collection()->selectedIds(), QStringList{"1"});
+        card->collection()->setQuery("no visible match");
+        card->loadMore();
+        QTRY_COMPARE(card->collection()->totalCount(), 3);
+        QCOMPARE(requests.last()["query"].toObject()["page"].toInt(), 2);
+        card->loadMore();
+        QTRY_VERIFY(!card->hasMore());
+        QCOMPARE(requests.last()["query"].toObject()["page"].toInt(), 3);
+        const auto exhausted = requests.size();
+        card->loadMore();
+        QCOMPARE(requests.size(), exhausted);
+        for (int tab = 3; tab < 5; ++tab) {
+            card->selectTab(tab);
+            QTRY_COMPARE(card->status(), int(DiscoveryService::Ready));
+            QCOMPARE(card->collection()->totalCount(), 2);
+        }
+        auto *freeCard = service.recommendationCard("3107");
+        freeCard->accept({{"title", "免费听"}, {"songs", QJsonArray{domainSong(1)}}});
+        QCOMPARE(freeCard->title(), QString("概念免费听"));
+        service.shutdown();
+        api.removeInterceptor(interceptor);
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        api.shutdown();
+    }
     void freeListenAndDiscoverFlowPages()
     {
         QTemporaryDir dir;
@@ -4393,11 +4948,12 @@ ApplicationWindow { id:host; required property RouteController router; required 
         DiscoveryService service(api, playback, account);
         DiscoveryRouteCoordinator routes(service, router, false);
         // The two pages exist now, so both routes stop being unavailable.
-        QVERIFY(router.available("free-listen"));
+        QVERIFY(!router.available("free-listen"));
+        QVERIFY(router.available("new-song"));
         QVERIFY(router.available("discover-flow"));
 
         // FreeListen: one replace, and every distinct quality label is exposed.
-        QVERIFY(router.navigate("free-listen"));
+        QVERIFY(router.navigate("recommendation-detail", {}, "3101"));
         DiscoveryServiceTestAccess::pending(service, DiscoveryService::FreeListen, 201, true);
         DiscoveryServiceTestAccess::complete(
             service, DiscoveryService::FreeListen,
@@ -4469,6 +5025,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QCOMPARE(service.error(DiscoveryService::DiscoverFlow), QStringLiteral("暂时没有推荐歌曲"));
         QCOMPARE(service.discoverFlow()->count(), 0);
 
+        service.recommendationCard("3101")->accept(
+            {{"songs", QJsonArray{domainSong(1), domainSong(2)}}});
         // Both pages load through the real RouteHost without QML warnings.
         QQmlEngine engine;
         theme.attachToEngine(engine);
@@ -4504,7 +5062,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QVERIFY(window);
         if (QGuiApplication::platformName() != "offscreen")
             QVERIFY(QTest::qWaitForWindowExposed(window));
-        QVERIFY(router.navigate("free-listen"));
+        QVERIFY(router.navigate("recommendation-detail", {}, "3101"));
         QTRY_VERIFY(findVisual(window->contentItem(), "freeListenPage"));
         auto *freePage = findVisual(window->contentItem(), "freeListenPage");
         auto *countRow = findVisual(freePage, "songCatalogCountRow");
@@ -4515,7 +5073,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QCOMPARE(underline->height(), 2.);
         QCOMPARE(countRow->property("text").toString(), QString("歌曲"));
         QVERIFY(countBadge->isVisible());
-        QCOMPARE(countBadge->property("count").toInt(), service.freeListen()->totalCount());
+        QCOMPARE(countBadge->property("count").toInt(),
+                 service.recommendationCard("3101")->collection()->totalCount());
         const auto tabArtifacts = qEnvironmentVariable("ECHO_FREE_LISTEN_TAB_ARTIFACTS");
         if (const auto width = qEnvironmentVariableIntValue("ECHO_FREE_LISTEN_TAB_WIDTH");
             width > 0)
@@ -4600,11 +5159,12 @@ ApplicationWindow { id:host; required property RouteController router; required 
                     // geometry settle before mapping its button coordinates.
                     QTest::qWait(80);
                     QCOMPARE(popupCount(), 1);
-                    QCOMPARE(service.freeListen()->selectedCount(), 0);
+                    QCOMPARE(service.recommendationCard("3101")->collection()->selectedCount(), 0);
                     auto *select = findVisual(window->contentItem(), "batchSelectAll");
                     QVERIFY(select);
                     click(select);
-                    QTRY_COMPARE(service.freeListen()->selectedCount(), 2);
+                    QTRY_COMPARE(service.recommendationCard("3101")->collection()->selectedCount(),
+                                 2);
                     auto *footer = findVisual(window->contentItem(), "batchActions");
                     QVERIFY(footer);
                     QStringList labels;
@@ -4632,7 +5192,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
                     QTRY_VERIFY(drawer.isNull());
                     QTRY_COMPARE(popupCount(), 0);
                 }
-                QVERIFY(router.navigate("free-listen"));
+                QVERIFY(router.navigate("recommendation-detail", {}, "3101"));
                 QTRY_VERIFY(findVisual(window->contentItem(), "freeListenPage"));
             }
         QVERIFY(router.navigate("discover-flow"));
@@ -5417,9 +5977,9 @@ Window {id:host;required property RouteController router;required property Shell
         QCOMPARE(description->mapToItem(heading, QPointF()).y() -
                      title->mapToItem(heading, QPointF(0, title->height())).y(),
                  5.);
-        QCOMPARE(recommended->mapToItem(explorePage, QPointF()).y() -
-                     heading->mapToItem(explorePage, QPointF(0, heading->height())).y(),
-                 32.);
+        QTRY_COMPARE(recommended->mapToItem(explorePage, QPointF()).y() -
+                         heading->mapToItem(explorePage, QPointF(0, heading->height())).y(),
+                     32.);
         const auto capture = qEnvironmentVariable("ECHO_RECOMMENDATION_POLISH_ARTIFACTS");
         if (!capture.isEmpty()) {
             QVERIFY(QDir().mkpath(capture));

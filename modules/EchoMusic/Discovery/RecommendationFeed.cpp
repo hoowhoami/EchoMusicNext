@@ -219,8 +219,6 @@ void RecommendationFeed::accept(quint64 id, const QByteArray &bytes)
             [this](auto rows) { m_collection.replaceSongs(rows, true); });
     else
         m_collection.appendSongs(rows);
-    if (m_cardId == 3107)
-        m_page = (m_refresh ? 1 : m_page) + 1;
     m_hasMore = !rows.isEmpty(); // A repeat-only batch stops automatic request loops.
     m_error.clear();
     m_status = 2;

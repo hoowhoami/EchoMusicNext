@@ -1,0 +1,348 @@
+From 258593995f7e433276f8ff48142830de1764ad48 Mon Sep 17 00:00:00 2001
+From: Przemyslaw Nogaj <pno@spyro-soft.com>
+Date: Mon, 9 Nov 2026 09:46:22 +0100
+Subject: [PATCH] rhi: d3d: Keep adapter refcounts when the DXGI factory is
+ recreated
+
+When the DXGI factory is no longer current, for example after locking
+and unlocking the screen, QDxgiVSyncService::beginFrame() tears down
+the adapters and adds each of them back with a single refAdapter().
+Every QRhi holds its own reference to its adapter, so with more than
+one QRhi on the same adapter the count ends up too low.
+
+This had no effect while derefAdapter() was called with a cleared LUID
+and released nothing. Since deb8dcad67418210d5cc2104a97cb8cb9fd66e5e it
+does, so in a Qt Quick application with two windows, closing one of
+them after such a recreation releases the last reference and stops
+the vblank threads. The other window is still registered with its
+output, so its update request waits for a vblank notification that
+never comes, and the window stops updating.
+
+Add the adapters back with the reference counts they had.
+
+Add an autotest that closes one of two windows rendered to with their
+own QRhi on the same adapter, with and without the factory having been
+re-created in between. As there is no way to make IsCurrent() return
+false on demand, move the re-creation into recreateDxgi() and add
+simulateStaleFactory() that calls it.
+
+Amends 6b598235b7bee40dd25896f7f54dd5edf6deef95.
+
+Fixes: QTBUG-152049
+Change-Id: I41f7ee51bbf21e3b6a7f2050ea299a95c1c5b5a7
+Reviewed-by: Laszlo Agocs <laszlo.agocs@qt.io>
+(cherry picked from commit 6a2d013bd3c6d533f47434398a7397e1e66324af)
+Reviewed-by: Qt Cherry-pick Bot <cherrypick_bot@qt-project.org>
+---
+ src/gui/rhi/qdxgivsyncservice.cpp             |  48 ++++--
+ src/gui/rhi/qdxgivsyncservice_p.h             |  11 +-
+ tests/auto/gui/rhi/CMakeLists.txt             |   3 +
+ .../gui/rhi/qdxgivsyncservice/CMakeLists.txt  |  20 +++
+ .../tst_qdxgivsyncservice.cpp                 | 149 ++++++++++++++++++
+ 5 files changed, 212 insertions(+), 19 deletions(-)
+ create mode 100644 tests/auto/gui/rhi/qdxgivsyncservice/CMakeLists.txt
+ create mode 100644 tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp
+
+diff --git a/src/gui/rhi/qdxgivsyncservice.cpp b/src/gui/rhi/qdxgivsyncservice.cpp
+index 7f98591d28c4..365a18e53be6 100644
+--- a/src/gui/rhi/qdxgivsyncservice.cpp
++++ b/src/gui/rhi/qdxgivsyncservice.cpp
+@@ -160,27 +160,41 @@ void QDxgiVSyncService::beginFrame(LUID)
+     // not handle this at all (and rendering does not actually break or stop
+     // just because the factory says !IsCurrent), whereas here it makes more
+     // sense to act since we may want to get rid of threads that are no longer
+-    // needed. Keep the adapter IDs and the registered windows, drop everything
+-    // else, then start from scratch.
++    // needed. Keep the adapter IDs with their ref counts (one per QRhi) and
++    // the registered windows, drop everything else, then start from scratch.
+ 
+     if (dxgiFactory && !dxgiFactory->IsCurrent()) {
+         qCDebug(lcQpaScreenUpdates, "QDxgiVSyncService: DXGI Factory is no longer Current");
+-        QVarLengthArray<LUID, 8> luids;
+-        for (auto it = adapters.begin(), end = adapters.end(); it != end; ++it)
+-            luids.append(it->luid);
+-        for (auto it = windows.begin(), end = windows.end(); it != end; ++it)
+-            cleanupWindowData(&*it);
+-        lock.unlock();
+-        teardownDxgi();
+-        for (LUID luid : luids)
+-            refAdapter(luid);
+-        lock.relock();
+-        for (auto it = windows.begin(), end = windows.end(); it != end; ++it)
+-            updateWindowData(it.key(), &*it);
++        recreateDxgi(lock);
+     }
+ }
+ 
+-void QDxgiVSyncService::refAdapter(LUID luid)
++void QDxgiVSyncService::recreateDxgi(QMutexLocker<QMutex> &lock)
++{
++    QVarLengthArray<std::pair<LUID, int>, 8> luids;
++    for (auto it = adapters.begin(), end = adapters.end(); it != end; ++it)
++        luids.append({ it->luid, it->ref });
++    for (auto it = windows.begin(), end = windows.end(); it != end; ++it)
++        cleanupWindowData(&*it);
++    lock.unlock();
++    teardownDxgi();
++    for (const auto &[luid, ref] : luids)
++        refAdapter(luid, ref);
++    lock.relock();
++    for (auto it = windows.begin(), end = windows.end(); it != end; ++it)
++        updateWindowData(it.key(), &*it);
++}
++
++#ifdef QT_BUILD_INTERNAL
++void QDxgiVSyncService::simulateStaleFactory()
++{
++    QMutexLocker lock(&mutex);
++    if (!disableService && dxgiFactory)
++        recreateDxgi(lock);
++}
++#endif
++
++void QDxgiVSyncService::refAdapter(LUID luid, int count)
+ {
+     QMutexLocker lock(&mutex);
+     if (disableService)
+@@ -201,13 +215,13 @@ void QDxgiVSyncService::refAdapter(LUID luid)
+ 
+     for (AdapterData &a : adapters) {
+         if (a.luid.LowPart == luid.LowPart && a.luid.HighPart == luid.HighPart) {
+-            a.ref += 1;
++            a.ref += count;
+             return;
+         }
+     }
+ 
+     AdapterData a;
+-    a.ref = 1;
++    a.ref = count;
+     a.luid = luid;
+     a.adapter = nullptr;
+ 
+diff --git a/src/gui/rhi/qdxgivsyncservice_p.h b/src/gui/rhi/qdxgivsyncservice_p.h
+index 4fa31f0ba725..b68ea5ce76c3 100644
+--- a/src/gui/rhi/qdxgivsyncservice_p.h
++++ b/src/gui/rhi/qdxgivsyncservice_p.h
+@@ -36,13 +36,19 @@ class Q_GUI_EXPORT QDxgiVSyncService
+     // We want to know what adapters are in use by all the active QRhi instances
+     // at any time. This is to avoid blind EnumAdapters calls to enumerate the
+     // world every time a window is created. To be called by create()/destroy()
+-    // of the QRhi D3D11/12 backends.
+-    void refAdapter(LUID luid);
++    // of the QRhi D3D11/12 backends. refAdapter() adds 'count' references to
++    // the one adapter identified by 'luid'.
++    void refAdapter(LUID luid, int count = 1);
+     void derefAdapter(LUID luid);
+ 
+     // To be called from QRhi's beginFrame. Used to check if the factory is stale.
+     void beginFrame(LUID luid);
+ 
++#ifdef QT_BUILD_INTERNAL
++    // For autotests. Re-creates the factory as if it was no longer current.
++    void simulateStaleFactory();
++#endif
++
+     // Registering the windows can be done either by the QRhi swapchain in the
+     // backends, or e.g. in the platformwindow implementation based on the
+     // surfaceType.
+@@ -74,6 +80,7 @@ class Q_GUI_EXPORT QDxgiVSyncService
+     ~QDxgiVSyncService();
+     void destroy();
+     void teardownDxgi();
++    void recreateDxgi(QMutexLocker<QMutex> &lock);
+     static void global_destroy();
+ 
+     struct AdapterData {
+diff --git a/tests/auto/gui/rhi/CMakeLists.txt b/tests/auto/gui/rhi/CMakeLists.txt
+index 898a67d2dc98..89368045f9ff 100644
+--- a/tests/auto/gui/rhi/CMakeLists.txt
++++ b/tests/auto/gui/rhi/CMakeLists.txt
+@@ -3,3 +3,6 @@
+ 
+ add_subdirectory(qshader)
+ add_subdirectory(qrhi)
++if(WIN32)
++    add_subdirectory(qdxgivsyncservice)
++endif()
+diff --git a/tests/auto/gui/rhi/qdxgivsyncservice/CMakeLists.txt b/tests/auto/gui/rhi/qdxgivsyncservice/CMakeLists.txt
+new file mode 100644
+index 000000000000..4a456df1b53f
+--- /dev/null
++++ b/tests/auto/gui/rhi/qdxgivsyncservice/CMakeLists.txt
+@@ -0,0 +1,20 @@
++# Copyright (C) 2026 The Qt Company Ltd.
++# SPDX-License-Identifier: BSD-3-Clause
++
++#####################################################################
++## tst_qdxgivsyncservice Test:
++#####################################################################
++
++if(NOT QT_BUILD_STANDALONE_TESTS AND NOT QT_BUILDING_QT)
++    cmake_minimum_required(VERSION 3.16)
++    project(tst_qdxgivsyncservice LANGUAGES CXX)
++    find_package(Qt6BuildInternals REQUIRED COMPONENTS STANDALONE_TEST)
++endif()
++
++qt_internal_add_test(tst_qdxgivsyncservice
++    SOURCES
++        tst_qdxgivsyncservice.cpp
++    LIBRARIES
++        Qt::Gui
++        Qt::GuiPrivate
++)
+diff --git a/tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp b/tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp
+new file mode 100644
+index 000000000000..a1a8a9960d9f
+--- /dev/null
++++ b/tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp
+@@ -0,0 +1,149 @@
++// Copyright (C) 2026 The Qt Company Ltd.
++// SPDX-License-Identifier: LicenseRef-Qt-Commercial OR GPL-3.0-only
++
++#include <QTest>
++#include <QWindow>
++#include <rhi/qrhi.h>
++#include <QtGui/private/qdxgivsyncservice_p.h>
++
++#include <atomic>
++#include <memory>
++
++namespace {
++
++// A window with its own QRhi, like a QQuickWindow.
++struct RhiWindow
++{
++    bool create(const QPoint &pos)
++    {
++        window.setSurfaceType(QSurface::Direct3DSurface);
++        window.setGeometry(QRect(pos, QSize(320, 240)));
++        window.show();
++        if (!QTest::qWaitForWindowExposed(&window))
++            return false;
++        QRhiD3D11InitParams params;
++        rhi.reset(QRhi::create(QRhi::D3D11, &params));
++        if (!rhi)
++            return false;
++        swapChain.reset(rhi->newSwapChain());
++        swapChain->setWindow(&window);
++        renderPass.reset(swapChain->newCompatibleRenderPassDescriptor());
++        swapChain->setRenderPassDescriptor(renderPass.get());
++        return swapChain->createOrResize();
++    }
++
++    void destroy()
++    {
++        renderPass.reset();
++        swapChain.reset();
++        rhi.reset();
++        window.destroy();
++    }
++
++    LUID adapterLuid() const
++    {
++        const auto *h = static_cast<const QRhiD3D11NativeHandles *>(rhi->nativeHandles());
++        return { h->adapterLuidLow, h->adapterLuidHigh };
++    }
++
++    QWindow window;
++    std::unique_ptr<QRhi> rhi;
++    std::unique_ptr<QRhiSwapChain> swapChain;
++    std::unique_ptr<QRhiRenderPassDescriptor> renderPass;
++};
++
++class VBlankCounter
++{
++public:
++    explicit VBlankCounter(QWindow *window)
++        : m_window(window)
++    {
++        m_id = QDxgiVSyncService::instance()->registerCallback(
++                [this](const QDxgiVSyncService::CallbackWindowList &windows, qint64) {
++                    if (windows.contains(m_window))
++                        m_count.fetch_add(1);
++                });
++    }
++    ~VBlankCounter() { QDxgiVSyncService::instance()->unregisterCallback(m_id); }
++
++    void reset() { m_count.store(0); }
++    int count() const { return m_count.load(); }
++
++private:
++    QWindow *m_window;
++    qsizetype m_id = 0;
++    std::atomic<int> m_count = 0;
++};
++
++} // namespace
++
++class tst_QDxgiVSyncService : public QObject
++{
++    Q_OBJECT
++
++private slots:
++    void initTestCase();
++    void closeOneOfTwoWindows_data();
++    void closeOneOfTwoWindows();
++};
++
++void tst_QDxgiVSyncService::initTestCase()
++{
++    if (qEnvironmentVariableIntValue("QT_D3D_NO_VBLANK_THREAD"))
++        QSKIP("The vblank service is disabled by QT_D3D_NO_VBLANK_THREAD");
++    QRhiD3D11InitParams params;
++    if (!QRhi::probe(QRhi::D3D11, &params))
++        QSKIP("D3D11 is not available");
++}
++
++void tst_QDxgiVSyncService::closeOneOfTwoWindows_data()
++{
++    QTest::addColumn<bool>("recreateFactory");
++
++    QTest::newRow("factory unchanged") << false;
++    QTest::newRow("factory recreated") << true; // QTBUG-152049
++}
++
++void tst_QDxgiVSyncService::closeOneOfTwoWindows()
++{
++    QFETCH(const bool, recreateFactory);
++#ifndef QT_BUILD_INTERNAL
++    if (recreateFactory)
++        QSKIP("Simulating a stale DXGI factory requires a developer build");
++#endif
++
++    RhiWindow a, b;
++    QVERIFY(a.create(QPoint(100, 100)));
++    QVERIFY(b.create(QPoint(200, 200)));
++
++    const LUID luidA = a.adapterLuid();
++    const LUID luidB = b.adapterLuid();
++    if (luidA.LowPart != luidB.LowPart || luidA.HighPart != luidB.HighPart)
++        QSKIP("The two QRhi instances use different adapters");
++
++    QDxgiVSyncService *service = QDxgiVSyncService::instance();
++    if (!service->supportsWindow(&a.window))
++        QSKIP("No DXGI output for the window (e.g. WARP)");
++
++    VBlankCounter counter(&a.window);
++    QTRY_VERIFY(counter.count() > 0);
++
++    if (recreateFactory) {
++#ifdef QT_BUILD_INTERNAL
++        service->simulateStaleFactory();
++#endif
++        counter.reset();
++        QTRY_VERIFY(counter.count() > 0);
++    }
++
++    // Each QRhi holds its own reference to the adapter, so destroying one of
++    // them must not stop the vblank notifications for the other window.
++    b.destroy();
++    counter.reset();
++    QTRY_VERIFY(counter.count() > 0);
++    QVERIFY(service->supportsWindow(&a.window));
++}
++
++QTEST_MAIN(tst_QDxgiVSyncService)
++
++#include "tst_qdxgivsyncservice.moc"

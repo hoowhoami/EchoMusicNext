@@ -38,13 +38,13 @@ RoutePage {
     clip: true
     // Follow the shared queue until an explicit refresh. A fresh preview list
     // must not be replaced by the still-playing previous track.
-    property bool followActiveQueue: true
+    property bool followActiveQueue: page.service.followDiscoverQueue
     property int m_activeIndex: 0
     EchoPageState.properties: ["m_activeIndex"]
     Component.onCompleted: {
         EchoPageState.restore();
         // Playback may have advanced while this view did not exist.
-        if (page.service.discoverFlowActive) {
+        if (page.service.followDiscoverQueue && page.service.discoverFlowActive) {
             const index = page.collection.indexOf(page.service.playback.trackId);
             if (index >= 0)
                 page.m_activeIndex = index;
@@ -114,7 +114,7 @@ RoutePage {
         page.service.loadDiscoverFlow(false);
     }
 
-    onPageActiveChanged: page.followActiveQueue = true
+    onPageActiveChanged: page.followActiveQueue = page.service.followDiscoverQueue
     onPartStateChanged: {
         if (page.partState !== DiscoveryService.Loading)
             page.refreshPending = false;
@@ -149,6 +149,7 @@ RoutePage {
     Connections {
         target: page.collection
         function onChanged(): void {
+            page.followActiveQueue = page.service.followDiscoverQueue;
             page.finishAppend();
         }
     }
@@ -156,7 +157,7 @@ RoutePage {
         target: page.service
         function onChanged(): void {
             page.finishAppend();
-            if (page.followActiveQueue && page.service.discoverFlowActive) {
+            if (page.followActiveQueue && page.service.followDiscoverQueue && page.service.discoverFlowActive) {
                 const index = page.collection.indexOf(page.service.playback.trackId);
                 if (index >= 0)
                     page.m_activeIndex = index;
@@ -213,18 +214,60 @@ RoutePage {
         anchors.left: parent.left
         anchors.right: parent.right
         anchors.topMargin: page.narrow ? 16 : 20
-        anchors.leftMargin: page.narrow ? 18 : 28
-        anchors.rightMargin: page.narrow ? 18 : 28
+        anchors.leftMargin: page.narrow ? 18 : Theme.pageHorizontalInset
+        anchors.rightMargin: page.narrow ? 18 : Theme.pageHorizontalInset
         height: 36
         Text {
             objectName: "discoverFlowHeading"
             anchors.left: parent.left
             anchors.verticalCenter: parent.verticalCenter
-            text: qsTr("刷歌")
+            text: qsTr("概念免费听")
             height: 25.2
             verticalAlignment: Text.AlignVCenter
             color: Theme.text
             font: Theme.font(18, Theme.boldWeight)
+        }
+    }
+
+    EchoFilterButton {
+        objectName: "freeListenScenePickerButton"
+        anchors.top: parent.top
+        anchors.right: parent.right
+        anchors.topMargin: page.narrow ? 16 : 20
+        anchors.rightMargin: page.narrow ? 18 : Theme.pageHorizontalInset
+        text: page.service.sceneLabel
+        expanded: sceneOwner.item?.visible ?? false
+        onClicked: sceneOwner.open()
+    }
+    EchoPopupLoader {
+        id: sceneOwner
+        hostItem: page
+        sourceComponent: EchoOptionPicker {
+            objectName: "freeListenScenePicker"
+            heading: qsTr("选择场景")
+            preferredWidth: 500
+            uiScale: page.settings.uiScale
+            groups: [
+                {
+                    label: qsTr("场景"),
+                    options: page.service.scenes.map(scene => ({
+                                id: scene.id,
+                                label: scene.name
+                            }))
+                }
+            ]
+            selectedId: page.service.sceneId
+            onChosen: id => {
+                if (id === page.service.sceneId) {
+                    page.service.selectScene(id);
+                    return;
+                }
+                page.refreshPending = true;
+                page.followActiveQueue = false;
+                page.m_activeIndex = 0;
+                page.appendTarget = -1;
+                page.service.selectScene(id);
+            }
         }
     }
 

@@ -36,6 +36,8 @@ pub enum Request {
         identity: Identity,
     },
     TopSong {
+        #[serde(default)]
+        query: module::top_song::Query,
         identity: Identity,
     },
     TopAlbum {
@@ -80,6 +82,13 @@ pub enum Request {
     DiscoveryCardTag {
         #[serde(default)]
         query: util::discovery_cards::Query,
+        identity: Identity,
+    },
+    AiFreeSceneRecommend {
+        query: module::ai_free_scene_recommend::Query,
+        identity: Identity,
+    },
+    AiFreeScene {
         identity: Identity,
     },
     AiRecommendSong {
@@ -721,7 +730,9 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         Request::KrmAudio { query, identity } => {
             module::krm_audio::execute(client, &identity, query).await
         }
-        Request::TopSong { identity } => module::top_song::execute(client, &identity).await,
+        Request::TopSong { query, identity } => {
+            module::top_song::execute(client, &identity, query).await
+        }
         Request::TopAlbum { identity } => module::top_album::execute(client, &identity).await,
         Request::PlaylistTags { identity } => {
             module::playlist_tags::execute(client, &identity).await
@@ -954,6 +965,12 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         }
         Request::DiscoveryCardTag { query, identity } => {
             module::discovery_card_tag::execute(client, &identity, query).await
+        }
+        Request::AiFreeSceneRecommend { query, identity } => {
+            module::ai_free_scene_recommend::execute(client, &identity, query).await
+        }
+        Request::AiFreeScene { identity } => {
+            module::ai_free_scene::execute(client, &identity).await
         }
         Request::AiRecommendSong { query, identity } => {
             module::ai_recommend_song::execute(client, &identity, query).await

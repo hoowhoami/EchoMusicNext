@@ -12,7 +12,20 @@ ItemDelegate {
     required property SongCatalogActions commands
     property bool resourceActive: true
     property bool customPlayback: false
+    property bool openOnClick: false
+    property bool openPending: false
+    signal openRequested
     signal playRequested
+    onClicked: if (openOnClick)
+        openPending = true
+    onResourceActiveChanged: if (!resourceActive)
+        openPending = false
+    Keys.onReturnPressed: event => {
+        if (row.openOnClick)
+            row.openRequested();
+        else
+            event.accepted = false;
+    }
     readonly property var recommendation: entry.recommendation || ({})
     readonly property var curator: recommendation.curator || ({})
     readonly property string reason: String(recommendation.detail || recommendation.headline || "").replace(/\s+/g, " ").trim()
@@ -42,6 +55,7 @@ ItemDelegate {
                 resourceActive: row.resourceActive
             }
             EchoPlaybackButton {
+                objectName: "recommendationSongPlay"
                 anchors.fill: parent
                 padding: 18
                 opacity: row.hovered || row.visualFocus || row.pending ? 1 : 0
@@ -140,7 +154,15 @@ ItemDelegate {
         }
     }
     TapHandler {
+        exclusiveSignals: row.openOnClick ? TapHandler.SingleTap | TapHandler.DoubleTap : TapHandler.NotExclusive
+        onPressedChanged: if (pressed)
+            row.openPending = false
+        onSingleTapped: if (row.openOnClick && row.openPending && row.resourceActive) {
+            row.openPending = false;
+            row.openRequested();
+        }
         onDoubleTapped: if (!row.pending) {
+            row.openPending = false;
             if (row.customPlayback)
                 row.playRequested();
             else

@@ -14,6 +14,7 @@ ApplicationWindow {
     required property ShellController controller
     required property RouteController router
     property real surfaceScale: 1
+    readonly property real uiScale: surfaceScale
     readonly property alias page: playbackPage
     EchoCover {
         id: smallCover

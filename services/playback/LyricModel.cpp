@@ -1,5 +1,6 @@
 #include "LyricModel.h"
 #include <QJsonObject>
+#include <QStringList>
 #include <algorithm>
 #include <QTextBoundaryFinder>
 #include <cmath>
@@ -531,6 +532,24 @@ int LyricModel::visibleIndexAt(qint64 positionMs) const
     if (!m_scrollable)
         return nextVisible(-1);
     return visibleIndex(indexAt(positionMs));
+}
+QString LyricModel::previewTextAt(qint64 positionMs, bool translation, bool romanization) const
+{
+    const int row = visibleIndex(indexAt(positionMs));
+    if (row < 0)
+        return {};
+    const auto &line = m_lines[row];
+    QStringList text;
+    const auto append = [&](const QString &label, const QString &value) {
+        if (!value.trimmed().isEmpty())
+            text.append(label + value);
+    };
+    append(tr("歌词："), line.text);
+    if (romanization)
+        append(tr("音译："), line.romanization);
+    if (translation)
+        append(tr("翻译："), line.translation);
+    return text.join('\n');
 }
 void LyricModel::setPosition(qint64 positionMs)
 {

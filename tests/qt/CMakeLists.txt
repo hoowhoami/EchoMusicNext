@@ -994,7 +994,7 @@ add_test(
         sidebarPluginRegistrationKeepsHeaderVisible nativeOutputDeviceSelectHasOneDefaultChoice
         committedTrackClimaxFromLiveNativeApi productionEffectPanelAlignmentAndCompactContentTabs
         productionResolvedQualityMarksPickerAndToolbar productionAddToReopenStableHeight
-        productionAddToHeaderAlignment productionAddToQueueActions
+        productionAddToHeaderAlignment productionAddToGroupCollapse productionAddToQueueActions
         productionAddToFailureUsesOnlyToast
         preferencesPreserveUnknownTagsValidateAndKeepFailedDraft
         missingMembershipCodesKeepProductsWithoutInventingKnownRights
@@ -2655,6 +2655,16 @@ set_tests_properties(
 )
 
 option(ECHO_BUILD_UI_SOAK_TEST "Build the opt-in macOS UI resource comparison workload" OFF)
+qt_add_executable(echo-window-update-delivery-test WindowUpdateDeliveryTest.cpp)
+target_link_libraries(echo-window-update-delivery-test PRIVATE echo_platform Qt6::Test Qt6::Quick)
+if(TARGET echo_native_test_support)
+    target_link_libraries(echo-window-update-delivery-test PRIVATE echo_native_test_support)
+endif()
+add_test(NAME window-update-delivery COMMAND echo-window-update-delivery-test)
+set_tests_properties(
+    window-update-delivery PROPERTIES ENVIRONMENT "QSG_RENDER_LOOP=threaded" TIMEOUT 30
+)
+
 qt_add_executable(echo-quick-animation-driver-test QuickAnimationDriverTest.cpp)
 target_link_libraries(
     echo-quick-animation-driver-test PRIVATE echo_controls Qt6::Test Qt6::QuickPrivate

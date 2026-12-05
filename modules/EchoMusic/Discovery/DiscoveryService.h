@@ -38,6 +38,10 @@ class DiscoveryService final : public QObject
     /// Owns the recommendation list and follows the shared discovery playback queue.
     /// discoverFlowActive reports whether that queue is the current playback source.
     Q_PROPERTY(EchoMusic::SongCatalogModel *discoverFlow READ discoverFlow CONSTANT)
+    Q_PROPERTY(QVariantList scenes READ scenes NOTIFY changed)
+    Q_PROPERTY(QString sceneId READ sceneId NOTIFY changed)
+    Q_PROPERTY(QString sceneLabel READ sceneLabel NOTIFY changed)
+    Q_PROPERTY(bool followDiscoverQueue READ followDiscoverQueue NOTIFY changed)
     Q_PROPERTY(bool discoverFlowActive READ discoverFlowActive NOTIFY changed)
     Q_PROPERTY(QVariantList states READ states NOTIFY changed)
     Q_PROPERTY(QStringList errors READ errors NOTIFY changed)
@@ -183,10 +187,19 @@ public:
     {
         return m_recommendationCards.find("new");
     }
-    void setPreferences(SettingsStore *preferences)
+    void setPreferences(SettingsStore *preferences);
+    QVariantList scenes() const;
+    QString sceneId() const
     {
-        m_recommendationCards.setPreferences(preferences);
+        return m_sceneId;
     }
+    QString sceneLabel() const;
+    bool followDiscoverQueue() const
+    {
+        return m_discoverFollowQueue;
+    }
+    Q_INVOKABLE void selectScene(const QString &id);
+    Q_INVOKABLE void playConceptPreview(int index = 0);
     void setDetailCard(const QString &key);
     Q_INVOKABLE EchoMusic::RecommendationCard *recommendationCard(const QString &key) const
     {
@@ -233,7 +246,7 @@ signals:
 private:
     void initializeCards();
     void syncFmPreview();
-    void requestCard(RecommendationCard *);
+    void requestCard(RecommendationCard *, bool append = false);
     void cancelCardRequests();
     bool acceptCard(quint64 id, const QByteArray &);
     bool failCard(quint64 id, const QString &);
@@ -250,6 +263,8 @@ private:
         /// DiscoverFlow keeps append vs. replace distinct across the async
         /// boundary: an append that lands after a refresh must not resurrect it.
         bool append = false;
+        QPointer<PlaybackQueueModel> queue = nullptr;
+        quint64 queueRevision = 0;
     };
     void beginSnapshot(Part part);
     SongCatalogModel *partModel(Part part);
@@ -257,13 +272,25 @@ private:
     void mergeRanks();
     /// Deduplicate DiscoverFlow batches against served keys.
     /// Reset the key set before replacing the catalog.
-    QJsonArray discoverRows(const QJsonObject &payload);
+    QJsonArray discoverRows(const QJsonObject &payload, bool append = false);
     void cancel(Part part);
     void cancelAll();
     void reset();
     void succeeded(quint64 id, const QByteArray &bytes);
     void failed(quint64 id, const QString &error);
     void syncDiscoverQueue();
+    void loadScenes();
+    bool requestDiscoverTail();
+    void bindDiscoverQueue();
+    SettingsStore *m_preferences = nullptr;
+    QVariantList m_scenes;
+    QString m_sceneId;
+    QStringList m_sceneFilter;
+    quint64 m_sceneRequest = 0, m_sceneSession = 0;
+    quint32 m_scenePage = 1;
+    bool m_scenesLoaded = false, m_sceneReplaceQueue = false, m_discoverMerging = false,
+         m_discoverHasMore = true, m_discoverTailFailed = false, m_sceneHandoff = false;
+
     QString queueKey(const SongCatalogModel *model) const;
     QString queueTitle(const SongCatalogModel *model) const;
     RecommendationFeed *feed(quint32 card, const QString &tag, const QString &title,

@@ -43,6 +43,7 @@
 #include <QMediaPlayer>
 #include <QPointer>
 #include <QScopeGuard>
+#include <QProcess>
 #include <QRegularExpression>
 #include <QVideoSink>
 #include <QVideoFrame>
@@ -95,9 +96,30 @@ public:
         return gallery.m_carousel.isActive();
     }
 };
+class PlaybackClimaxModelTestAccess
+{
+public:
+    static bool pending(const PlaybackClimaxModel &model)
+    {
+        return model.m_request != 0;
+    }
+    static void complete(PlaybackClimaxModel &model, ApiClient &api)
+    {
+        const auto request = model.m_request;
+        api.cancel(request);
+        model.succeed(request, R"([{"start_ms":10000,"end_ms":20000}])");
+    }
+};
 class LyricSourceControllerTestAccess
 {
 public:
+    static void completeParsed(LyricSourceController &source, ApiClient &api,
+                               const QJsonObject &document)
+    {
+        api.cancel(source.m_download);
+        source.m_download = 0;
+        source.acceptParsed(document);
+    }
     static quint64 search(const LyricSourceController &source)
     {
         return source.m_search;
@@ -765,6 +787,348 @@ Window {
         QCOMPARE(session.item("miniPlayerProgress")->x(), 91.);
 }
 
+void PlaybackPageTest::lyricPreviewUsesTimedPresentation()
+{
+    LyricModel model(nullptr);
+    const QJsonArray lines{
+        QJsonObject{{"text", "第一句"},
+                    {"start_ms", 1000},
+                    {"duration_ms", 1000},
+                    {"words", QJsonArray{}},
+                    {"romanization", "di yi ju"},
+                    {"translation", "First"}},
+        QJsonObject{
+            {"text", "广告"}, {"start_ms", 3000}, {"duration_ms", 1000}, {"words", QJsonArray{}}},
+        QJsonObject{{"text", "第二句"},
+                    {"start_ms", 5000},
+                    {"duration_ms", 1000},
+                    {"words", QJsonArray{}}}};
+    QVERIFY(model.replace({{"lines", lines}, {"offset_ms", 500}}));
+    model.setPosition(6000);
+    QSignalSpy moved(&model, &LyricModel::currentChanged);
+    QCOMPARE(model.previewTextAt(1499, true, true), QString());
+    QCOMPARE(model.previewTextAt(1500, false, false), QStringLiteral("歌词：第一句"));
+    QCOMPARE(model.previewTextAt(2500, true, true),
+             QStringLiteral("歌词：第一句\n音译：di yi ju\n翻译：First"));
+    QCOMPARE(model.previewTextAt(2500, true, false), QStringLiteral("歌词：第一句\n翻译：First"));
+    QCOMPARE(model.previewTextAt(2500, false, true),
+             QStringLiteral("歌词：第一句\n音译：di yi ju"));
+    model.setFilter(true, "广告");
+    QCOMPARE(model.previewTextAt(4000, true, true),
+             QStringLiteral("歌词：第一句\n音译：di yi ju\n翻译：First"));
+    QCOMPARE(model.previewTextAt(5500, true, true), QStringLiteral("歌词：第二句"));
+    QCOMPARE(model.currentIndex(), 2);
+    QCOMPARE(moved.count(), 0);
+    QVERIFY(model.replace({{"lines", lines}, {"scrollable", false}}));
+    QCOMPARE(model.previewTextAt(6000, true, true), QString());
+    model.clear();
+    QCOMPARE(model.previewTextAt(6000, true, true), QString());
+}
+void PlaybackPageTest::progressHoverPreview_data()
+{
+    liveStatusProductionSurfaces_data();
+}
+void PlaybackPageTest::progressHoverPreview()
+{
+    QFETCH(QString, surface);
+    QFETCH(qreal, scale);
+    QFETCH(bool, dark);
+    QStringList warnings;
+    Session session;
+    session.api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+        return std::function<void()>([] {});
+    });
+    connect(&session.engine, &QQmlEngine::warnings, &session.engine,
+            [&](const QList<QQmlError> &errors) {
+                for (const auto &error : errors)
+                    warnings.append(error.toString());
+            });
+    session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+    FloatingPlayerController floating(session.settings, false);
+    const auto retireBeforeFloating = qScopeGuard([&] { session.root.reset(); });
+    QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
+    // Prevent asynchronous engine setup from overwriting render-only facts.
+    QObject::disconnect(PlaybackServiceTestAccess::engine(session.playback),
+                        &AudioEngine::eventReceived, &session.playback, nullptr);
+    session.theme.setMotionEnabled(false);
+    if (surface == "mini") {
+        session.theme.attachToEngine(session.engine);
+        floating.setMiniScale(scale);
+        floating.showMini();
+        QQmlComponent component(&session.engine,
+                                QUrl("qrc:/qt/qml/EchoMusic/Shell/MiniPlayerWindow.qml"));
+        session.root.reset(component.createWithInitialProperties(
+            {{"service", QVariant::fromValue(&floating)},
+             {"playback", QVariant::fromValue(&session.playback)}}));
+        QVERIFY2(session.root, qPrintable(component.errorString()));
+        session.window = qobject_cast<QQuickWindow *>(session.root.data());
+        QVERIFY(session.window && Test::prepareNativeInput(session.window));
+    } else if (surface == "page") {
+        QVERIFY(session.create(false));
+        session.root->setProperty("surfaceScale", scale);
+        QTRY_VERIFY(session.page()->property("opened").toBool());
+    } else {
+        const auto qml = session.directory.filePath("bar.qml");
+        QFile file(qml);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write(R"(
+import QtQuick
+import EchoMusic.Playback
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window {
+    id: window
+    required property PlaybackService playback
+    required property ShellController controller
+    required property RouteController router
+    property real surfaceScale: 1
+    readonly property real uiScale: surfaceScale
+    visible: true; width: 1500; height: 240
+    color: Theme.colors.card
+    PlayerBar {
+        width: parent.width / window.surfaceScale; height: implicitHeight
+        scale: window.surfaceScale; transformOrigin: Item.TopLeft
+        controller: window.controller; router: window.router
+        uiScale: window.surfaceScale
+    }
+})");
+        file.close();
+        QVERIFY(session.create(false, QUrl::fromLocalFile(qml).toString()));
+        session.root->setProperty("surfaceScale", scale);
+    }
+
+    PlaybackTrack restored;
+    restored.id = "paused-preview";
+    restored.songId = 1;
+    restored.hash = QString(32, QLatin1Char('a'));
+    restored.title = QStringLiteral("恢复歌曲 · 未播放");
+    restored.artist = "Artist";
+    restored.durationMs = 60000;
+    auto *repository = PlaybackServiceTestAccess::repository(session.playback);
+    repository->save(0, {{"preview", "恢复队列", {restored}, 0, {}}}, "preview");
+    PlaybackServiceTestAccess::reloadQueue(session.playback);
+    auto &source = *session.playback.lyricSource();
+    using Lyrics = LyricSourceControllerTestAccess;
+    QTRY_VERIFY(Lyrics::search(source));
+    Lyrics::complete(
+        source, session.api, Lyrics::search(source),
+        R"([{"source_id":"preview","access_key":"test","title":"恢复歌曲","artist":"Artist","duration_ms":60000,"word_timed":true,"scrollable":true}])");
+    QTRY_VERIFY(Lyrics::download(source));
+    QJsonArray lines;
+    for (int i = 0; i < 15; ++i) {
+        const QString text =
+            i % 3 ? QStringLiteral("听见音乐 Hear the music")
+                  : QStringLiteral("每一句歌词，都随着旋律轻轻流动 A longer lyric for wrapping");
+        lines.append(QJsonObject{
+            {"text", text},
+            {"start_ms", i * 4000},
+            {"duration_ms", 3000},
+            {"words", QJsonArray{QJsonObject{
+                          {"text", text}, {"start_ms", i * 4000}, {"duration_ms", 3000}}}},
+            {"translation", "Translation / 翻译"},
+            {"romanization", "Romanization"}});
+    }
+    Lyrics::completeParsed(source, session.api, {{"offset_ms", 0}, {"lines", lines}});
+    QTRY_VERIFY(PlaybackClimaxModelTestAccess::pending(*session.playback.climax()));
+    PlaybackClimaxModelTestAccess::complete(*session.playback.climax(), session.api);
+    QCOMPARE(session.playback.climax()->rowCount(), 1);
+    QCOMPARE(session.playback.lyricState(), QString("ready"));
+    QVERIFY(!session.playback.playing() && !session.playback.loading());
+    session.playback.lyricText()->setWantTranslation(true);
+    session.playback.lyricText()->setWantRomanization(true);
+    const auto position = session.playback.positionMs();
+    const auto current = session.playback.lyrics()->currentIndex();
+    if (surface != "mini") {
+        session.window->setPosition(session.window->screen()->availableGeometry().topLeft() +
+                                    QPoint(16, 16));
+        QVERIFY(Test::prepareNativeInput(session.window));
+    }
+    Test::FrameSpy settled(session.window);
+    session.window->update();
+    QTRY_VERIFY(!settled.isEmpty());
+    auto *slider = findVisibleVisual(session.window->contentItem(), "playbackSeekSlider");
+    QVERIFY(slider);
+    QVERIFY(Test::settleNativeItem(slider));
+    QTRY_VERIFY(findVisual(slider, "progressClimaxStart-0"));
+    QTRY_VERIFY(slider->isVisible() && slider->isEnabled() && slider->width() > 100);
+    auto *tip = slider->findChild<QObject *>("playbackSeekPreview");
+    QVERIFY(tip);
+    auto popup = [&]() { return tip->property("popup").value<QObject *>(); };
+    const auto hoverAt = [&](qreal fraction) {
+        Test::moveNativePointer(
+            session.window,
+            slider->mapToScene({slider->width() * fraction, slider->height() / 2}).toPoint());
+    };
+    // A new window can appear under the cursor left by the previous data row.
+    // Establish an actual non-hovered state before checking the cold recipe.
+    hoverAt(-.5);
+    QTRY_VERIFY(!popup());
+    hoverAt(.25);
+    QTRY_VERIFY(popup() && popup()->property("visible").toBool());
+    auto *first = popup();
+    QPointer<QObject> retired = first;
+    QTRY_VERIFY2(qAbs(tip->property("previewMs").toDouble() - 15000) < 300,
+                 qPrintable(QString("preview=%1 hover=%2 slider=%3x%4 native=%5,%6")
+                                .arg(tip->property("previewMs").toDouble())
+                                .arg(tip->property("requestedVisible").toBool())
+                                .arg(slider->width())
+                                .arg(slider->height())
+                                .arg(QCursor::pos().x())
+                                .arg(QCursor::pos().y())));
+    const auto preview = tip->property("previewMs").toDouble();
+    QVERIFY(tip->property("text").toString().contains(" / 01:00\n歌词："));
+    QVERIFY(tip->property("text").toString().startsWith(
+        QString("时间：00:%1").arg(int(preview / 1000), 2, 10, QLatin1Char('0'))));
+    QVERIFY(
+        tip->property("text").toString().contains("音译：Romanization\n翻译：Translation / 翻译"));
+    hoverAt(.65);
+    QTRY_VERIFY2(tip->property("previewMs").toDouble() > 38000,
+                 qPrintable(QString("preview=%1 hover=%2 slider=%3x%4 native=%5,%6")
+                                .arg(tip->property("previewMs").toDouble())
+                                .arg(tip->property("requestedVisible").toBool())
+                                .arg(slider->width())
+                                .arg(slider->height())
+                                .arg(QCursor::pos().x())
+                                .arg(QCursor::pos().y())));
+    QCOMPARE(popup(), first);
+    QCOMPARE(session.playback.positionMs(), position);
+    QCOMPARE(session.playback.lyrics()->currentIndex(), current);
+    session.playback.lyricText()->setWantTranslation(false);
+    QTRY_VERIFY(!tip->property("text").toString().contains("Translation / 翻译"));
+    QVERIFY(tip->property("text").toString().contains("Romanization"));
+    session.playback.lyricText()->setWantRomanization(false);
+    QTRY_VERIFY(!tip->property("text").toString().contains("Romanization"));
+    session.playback.lyricText()->setWantTranslation(true);
+    session.playback.lyricText()->setWantRomanization(true);
+    Qt::WindowFlags previewWindowFlags;
+    if (surface == "mini") {
+        auto *content = popup()->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content && content->window() && content->window() != session.window);
+        QVERIFY(content->window()->height() > session.window->height());
+        QCOMPARE(content->window()->transientParent(), session.window);
+        QVERIFY(content->window()->screen()->availableGeometry().contains(
+            content->window()->geometry()));
+        QCOMPARE(session.window->height(), qRound(64 * scale));
+        previewWindowFlags = content->window()->flags();
+        QCOMPARE(content->window()->type(), Qt::Tool);
+        QVERIFY(previewWindowFlags.testFlag(Qt::FramelessWindowHint));
+        QVERIFY(previewWindowFlags.testFlag(Qt::NoDropShadowWindowHint));
+        QVERIFY(previewWindowFlags.testFlag(Qt::WindowTransparentForInput));
+        QVERIFY(previewWindowFlags.testFlag(Qt::WindowDoesNotAcceptFocus));
+        const auto frame = content->window()->grabWindow();
+        QVERIFY(!frame.isNull() && frame.hasAlphaChannel());
+        // The entire native rectangle includes transparent shadow gutters.
+        // A shadow cut off at the body bounds leaves nonzero corner pixels.
+        for (const auto corner :
+             {QPoint(0, 0), QPoint(frame.width() - 1, 0), QPoint(0, frame.height() - 1),
+              QPoint(frame.width() - 1, frame.height() - 1)})
+            QCOMPARE(frame.pixelColor(corner).alpha(), 0);
+        auto *surfaceBody = findVisual(content->window()->contentItem(), "tooltipSurface");
+        QVERIFY(surfaceBody);
+        QCOMPARE(QQmlProperty(surfaceBody, "border.width").read().toReal(), 0);
+        const auto body = surfaceBody->mapRectToScene(surfaceBody->boundingRect());
+        QVERIFY(body.left() > 0 && body.top() > 0 && body.right() < content->window()->width() &&
+                body.bottom() < content->window()->height());
+        const qreal dpr = qreal(frame.width()) / content->window()->width();
+        const int x = qRound(body.center().x() * dpr);
+        const int y = qRound((body.bottom() + 2 * scale) * dpr);
+        QVERIFY(frame.pixelColor(x, y).alpha() > 0); // Keep the soft outer shadow.
+        QCOMPARE(frame.pixelColor(qRound(body.center().x() * dpr), qRound(body.center().y() * dpr))
+                     .alpha(),
+                 255);
+#ifdef Q_OS_MACOS
+        QTRY_VERIFY(
+            !Test::nativeWindowInputPolicy(content->window()).value("nativeShadow").toBool());
+        const auto native = Test::nativeWindowInputPolicy(content->window());
+        if (qEnvironmentVariableIsSet("ECHO_MINI_POPUP_FACTS"))
+            qInfo() << "Tooltip window facts" << content->window()->flags()
+                    << content->window()->format() << "clear" << content->window()->color()
+                    << native;
+        QCOMPARE(native.value("nativeOpaque").toBool(), false);
+        QCOMPARE(native.value("nativeViewOpaque").toBool(), false);
+        QCOMPARE(native.value("nativeLayerOpaque").toBool(), false);
+        if (const auto captures = qEnvironmentVariable("ECHO_NATIVE_TOOLTIP_CAPTURES");
+            !captures.isEmpty()) {
+            QDir().mkpath(captures);
+            qInfo() << "Mini Tooltip native" << native;
+            QCOMPARE(native.value("nativeOpaque").toBool(), false);
+            const auto path =
+                captures + "/native-" + QString::fromLatin1(QTest::currentDataTag()) + ".png";
+            QCOMPARE(QProcess::execute(
+                         "/usr/sbin/screencapture",
+                         {"-x", "-l", native.value("nativeWindowNumber").toString(), path}),
+                     0);
+        }
+#endif
+    }
+    QTest::qWait(100);
+    const auto captures = qEnvironmentVariable("ECHO_SEEK_PREVIEW_CAPTURES");
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        auto *content = popup()->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content && content->window());
+        QVERIFY(content->window()->grabWindow().save(
+            captures + "/" + QString::fromLatin1(QTest::currentDataTag()) + ".png"));
+    }
+    if (surface == "mini") {
+        floating.setPanel("lyric");
+        QTRY_COMPARE(session.window->height(), qRound(360 * scale));
+        Test::FrameSpy expanded(session.window);
+        session.window->update();
+        QTRY_VERIFY(!expanded.isEmpty());
+        hoverAt(.4);
+        QTRY_VERIFY(popup() && popup()->property("visible").toBool());
+        QVERIFY(tip->property("text").toString().contains(" / 01:00\n歌词："));
+        auto *content = popup()->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content && content->window() != session.window);
+        if (!captures.isEmpty())
+            QVERIFY(content->window()->grabWindow().save(
+                captures + "/" + QString::fromLatin1(QTest::currentDataTag()) + "-expanded.png"));
+        retired = popup();
+        // A native hint must preserve both halves of the Mini slider gesture.
+        // Popup.Window uses a different input path from the ordinary overlay.
+        const auto click =
+            slider->mapToScene({slider->width() * .4, slider->height() / 2}).toPoint();
+        QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, click);
+        QTRY_VERIFY(slider->property("pressed").toBool());
+        QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, click);
+        QTRY_VERIFY(!slider->property("pressed").toBool());
+        QTRY_VERIFY(retired.isNull());
+    }
+    hoverAt(-.5);
+    QTRY_VERIFY(retired.isNull());
+    hoverAt(.4);
+    QTRY_VERIFY(popup() && popup()->property("visible").toBool());
+    retired = popup();
+    session.playback.lyricText()->clear();
+    QTRY_VERIFY(!tip->property("text").toString().contains('\n'));
+    slider->setEnabled(false);
+    QTRY_VERIFY(retired.isNull());
+    if (surface == "mini") {
+        auto *volume = session.item("miniPlayerVolume");
+        QVERIFY(volume && volume->isVisible());
+        Test::moveNativePointer(session.window,
+                                volume->mapToScene(volume->boundingRect().center()).toPoint());
+        QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
+                          volume->mapToScene(volume->boundingRect().center()).toPoint());
+        QObject *popup = nullptr;
+        QTRY_VERIFY((popup = session.root->findChild<QObject *>("miniPlayerVolumePopup")));
+        auto *content = popup->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content && Test::settleNativeItem(content));
+        // Compare the production native carriers, not just the alpha of a Qt
+        // texture: ToolTip has different flags even when that texture is clear.
+        const auto decoration = Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint;
+        QCOMPARE(previewWindowFlags & decoration, content->window()->flags() & decoration);
+#ifdef Q_OS_MACOS
+        if (qEnvironmentVariableIsSet("ECHO_MINI_POPUP_FACTS"))
+            qInfo() << "Volume window facts" << content->window()->flags()
+                    << content->window()->format() << "clear" << content->window()->color()
+                    << Test::nativeWindowInputPolicy(content->window());
+#endif
+    }
+    QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+}
+
 void PlaybackPageTest::progressReleaseWaitsForSeekConfirmation_data()
 {
     QTest::addColumn<int>("width");
@@ -1020,8 +1384,8 @@ void PlaybackPageTest::restoredTrackLoadsLyricsWithoutStartingPlayback()
     auto &source = *session.playback.lyricSource();
     using Access = LyricSourceControllerTestAccess;
     if (!restoreWhileOpen) {
-        QCOMPARE(session.playback.lyricState(), QString("idle"));
-        QCOMPARE(Access::search(source), quint64(0));
+        QTRY_COMPARE(session.playback.lyricState(), QString("loading"));
+        QTRY_VERIFY(Access::search(source));
         QVERIFY(QMetaObject::invokeMethod(session.page(), "open"));
         QTRY_VERIFY(session.page()->property("visible").toBool());
     }

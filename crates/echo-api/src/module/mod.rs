@@ -1,3 +1,5 @@
+pub mod ai_free_scene;
+pub mod ai_free_scene_recommend;
 pub mod album_detail;
 pub mod album_dycover;
 pub mod album_songs;

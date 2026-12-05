@@ -3,10 +3,12 @@
 #include "AccountService.h"
 #include "PlaybackService.h"
 #include "PlaybackLibraryActions.h"
+#include "SettingsKeys.h"
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <algorithm>
+#include <utility>
 namespace EchoMusic
 {
 DiscoveryService::DiscoveryService(ApiClient &api, PlaybackService &playback,
@@ -17,6 +19,7 @@ DiscoveryService::DiscoveryService(ApiClient &api, PlaybackService &playback,
       m_discoverActions(m_discoverFlow, playback, this)
 {
     initializeCards();
+    m_discoverFlow.enableSessionStorage();
     for (auto *catalog : {&m_styleSongs, &m_dailySongs, &m_rankSongs, &m_freeListen})
         catalog->enableSessionStorage();
     const QList<QPair<SongCatalogModel *, Part>> recoverable{{&m_styleSongs, Style},
@@ -50,6 +53,14 @@ DiscoveryService::DiscoveryService(ApiClient &api, PlaybackService &playback,
     // DiscoverFlow follows the shared playback queue; its active flag and
     // current row are derived from PlaybackService, never duplicated here.
     connect(&playback, &PlaybackService::changed, this, [this] {
+        if (m_sceneHandoff && discoverFlowActive() &&
+            m_discoverFlow.sourceIndexOf(m_playback.trackId()) >= 0) {
+            m_sceneHandoff = false;
+            m_discoverFollowQueue = true;
+        }
+        if (!discoverFlowActive() && m_activePage != "discover-flow")
+            cancel(DiscoverFlow);
+        bindDiscoverQueue();
         syncDiscoverQueue();
         emit changed();
     });
@@ -57,8 +68,8 @@ DiscoveryService::DiscoveryService(ApiClient &api, PlaybackService &playback,
         if (!m_discoverFollowQueue || !discoverFlowActive())
             return;
         m_discoverAppendWait = false;
-        syncDiscoverQueue();
         m_states[DiscoverFlow] = Ready;
+        syncDiscoverQueue();
         emit changed();
     });
     connect(playback.discoverQueue(), &DiscoverQueueController::notice, this,
@@ -165,11 +176,17 @@ void DiscoveryService::cancel(Part part)
 {
     m_publications[part].cancel();
     const auto ids = m_pending.keys();
+    bool retired = false;
     for (auto id : ids)
         if (m_pending.value(id).part == part) {
             m_pending.remove(id);
             m_api.cancel(id);
+            retired = true;
         }
+    if (part == DiscoverFlow && retired) {
+        m_playback.discoverQueue()->unbindFeed(this);
+        bindDiscoverQueue();
+    }
     if (m_states[part] == Loading)
         m_states[part] = Idle;
 }
@@ -190,6 +207,9 @@ void DiscoveryService::shutdown()
         feed->shutdown();
     cancelAll();
     cancelCardRequests();
+    m_playback.discoverQueue()->unbindFeed(this);
+    if (m_sceneRequest)
+        m_api.cancel(std::exchange(m_sceneRequest, 0));
     disconnect(&m_api, nullptr, this, nullptr);
 }
 void DiscoveryService::reset()
@@ -198,6 +218,16 @@ void DiscoveryService::reset()
         catalog->finishCacheRecovery();
     if (m_closed)
         return;
+    if (m_sceneRequest)
+        m_api.cancel(std::exchange(m_sceneRequest, 0));
+    m_scenesLoaded = false;
+    m_scenes.clear();
+    m_scenePage = 1;
+    m_sceneFilter.clear();
+    m_sceneReplaceQueue = false;
+    m_sceneHandoff = false;
+    m_discoverHasMore = true;
+    m_discoverTailFailed = false;
     cancelCardRequests();
     for (auto *card : m_recommendationCards.all())
         card->clear();
@@ -235,7 +265,9 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
     if (m_closed)
         return;
     if (name != m_activePage) {
-        cancelAll();
+        for (int i = 0; i < PartCount; ++i)
+            if (Part(i) != DiscoverFlow || !discoverFlowActive())
+                cancel(Part(i));
         cancelCardRequests();
         m_cardDemand.clear();
         for (auto *card : m_recommendationCards.all())
@@ -312,9 +344,18 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
             m_discoverFlow.clear();
             m_discoverFlow.setQuery({});
             m_discoverKeys.clear();
-            m_discoverFollowQueue = true;
+            m_discoverFollowQueue = !m_sceneReplaceQueue;
             m_discoverMirror.clear();
             syncDiscoverQueue();
+            auto *preview = m_recommendationCards.find("3107");
+            if (!discoverFlowActive() && m_sceneId.isEmpty() && preview &&
+                preview->status() == Ready && preview->collection()->totalCount() > 0 &&
+                preview->collection()->storageReady()) {
+                m_discoverFlow.replaceSourceRange(*preview->collection(), 0,
+                                                  preview->collection()->totalCount());
+                m_scenePage = 2;
+                m_states[DiscoverFlow] = Ready;
+            }
         }
     }
     if (networkEnabled) {
@@ -334,16 +375,19 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
         }
         if (name == "free-listen" && m_states[FreeListen] == Idle)
             request(FreeListen);
-        if (name == "discover-flow" && m_states[DiscoverFlow] == Idle)
-            request(DiscoverFlow);
+        if (name == "discover-flow") {
+            loadScenes();
+            if (m_states[DiscoverFlow] == Idle && (m_sceneId.isEmpty() || m_scenesLoaded))
+                request(DiscoverFlow);
+        }
     }
-    if (name == "recommendation-detail" && m_detailCard)
+    if ((name == "recommendation-detail" || name == "new-song") && m_detailCard)
         activateCard(m_detailCard->key(), true);
     if (name == "home")
         for (const auto &key : m_cardDemand) {
             auto *card = m_recommendationCards.find(key);
             if (card && card->status() == Idle)
-                requestCard(card);
+                requestCard(card->tabCard());
         }
     emit changed();
 }
@@ -378,6 +422,8 @@ void DiscoveryService::beginSnapshot(Part part)
         scope += ":" + m_category;
     if (part == RankSongs)
         scope += ":" + QString::number(m_selectedRank);
+    if (part == DiscoverFlow)
+        scope += ":" + m_sceneId;
     const auto start = m_publications[part].begin(m_api.sessionRevision(), scope,
                                                   model && model->totalCount() > 0);
     m_tokens[part] = start.token;
@@ -396,7 +442,8 @@ void DiscoveryService::request(Part part, bool append)
                           m_activePage == "recommendation-detail");
     const bool ranking = part >= RankTop && part <= RankSongs && m_activePage == "ranking";
     const bool freeListen = part == FreeListen && m_activePage == "free-listen";
-    const bool discoverFlow = part == DiscoverFlow && m_activePage == "discover-flow";
+    const bool discoverFlow =
+        part == DiscoverFlow && (m_activePage == "discover-flow" || discoverFlowActive());
     if (!home && !daily && !ranking && !freeListen && !discoverFlow)
         return;
     cancel(part);
@@ -442,15 +489,38 @@ void DiscoveryService::request(Part part, bool append)
     case FreeListen:
         id = m_api.freeListenSongs();
         break;
-    case DiscoverFlow:
-        id = m_api.discoverRecommendations(4);
+    case DiscoverFlow: {
+        if (!append) {
+            m_scenePage = 1;
+            m_sceneFilter.clear();
+        }
+        if (m_sceneId.isEmpty())
+            id = m_api.freeListenSongs(m_scenePage);
+        else if (m_sceneId == "red_heart_radio" || m_sceneId == "niche_radio") {
+            ApiClient::FmRequest query;
+            query.mode =
+                m_sceneId == "niche_radio" ? ApiClient::FmMode::Small : ApiClient::FmMode::Normal;
+            id = m_api.personalFm(query);
+        } else {
+            for (const auto &scene : m_scenes) {
+                const auto entry = scene.toMap();
+                if (entry["id"].toString() == m_sceneId)
+                    id = m_api.freeListenSceneSongs(entry["tagid"].toUInt(), m_sceneFilter);
+            }
+        }
         break;
+    }
     case PartCount:
         break;
     }
-    if (id)
-        m_pending.insert(id, {part, m_api.sessionRevision(), append});
-    else {
+    if (id) {
+        Pending pending{part, m_api.sessionRevision(), append};
+        if (part == DiscoverFlow && discoverFlowActive()) {
+            pending.queue = m_playback.queue();
+            pending.queueRevision = pending.queue->revision();
+        }
+        m_pending.insert(id, pending);
+    } else {
         m_states[part] = Error;
         m_errors[part] = tr("请求未能启动");
     }
@@ -460,13 +530,14 @@ void DiscoveryService::loadFreeListen()
 {
     request(FreeListen);
 }
-QJsonArray DiscoveryService::discoverRows(const QJsonObject &payload)
+QJsonArray DiscoveryService::discoverRows(const QJsonObject &payload, bool append)
 {
     QJsonArray result;
     for (const auto &value : DiscoverQueueController::songs(payload)) {
         const auto key = value.toObject().value("id").toString();
         // Drop rows without a key and deduplicate repeated keys.
-        if (key.isEmpty() || m_discoverKeys.contains(key))
+        if (key.isEmpty() || m_discoverKeys.contains(key) ||
+            (append && m_discoverFlow.sourceIndexOf(key) >= 0))
             continue;
         m_discoverKeys.insert(key);
         result.append(value);
@@ -475,10 +546,14 @@ QJsonArray DiscoveryService::discoverRows(const QJsonObject &payload)
 }
 void DiscoveryService::loadDiscoverFlow(bool append)
 {
+    m_discoverTailFailed = false;
     if (!append) {
+        m_discoverHasMore = true;
         m_discoverFollowQueue = false;
         m_discoverAppendWait = false;
     }
+    if (append && !m_discoverHasMore)
+        return;
     if (append && m_discoverFollowQueue && discoverFlowActive()) {
         m_discoverAppendWait = true;
         m_states[DiscoverFlow] = Loading;
@@ -495,16 +570,34 @@ void DiscoveryService::loadDiscoverFlow(bool append)
 }
 void DiscoveryService::syncDiscoverQueue()
 {
-    if (m_closed || !m_discoverFollowQueue || !discoverFlowActive())
+    if (m_closed || m_discoverMerging || !m_discoverFollowQueue || !discoverFlowActive())
         return;
     auto *queue = m_playback.queue();
     if (m_discoverMirror != queue || m_discoverMirrorRevision != queue->revision()) {
         m_discoverMirror = queue;
         m_discoverMirrorRevision = queue->revision();
-        QJsonArray rows;
-        for (const auto &track : queue->tracks())
-            rows.append(track.toCatalog());
-        m_discoverFlow.replaceSongs(rows);
+        const auto revision = queue->revision();
+        const auto session = m_api.sessionRevision();
+        const QPointer<PlaybackQueueModel> source = queue;
+        queue->requestTracks(
+            this, [this, source, revision, session](PlaybackTracks tracks, QString error) {
+                if (m_closed || !source || session != m_api.sessionRevision() ||
+                    !m_discoverFollowQueue || !discoverFlowActive() ||
+                    source != m_playback.queue() || source->revision() != revision)
+                    return;
+                if (!error.isEmpty()) {
+                    m_discoverMirror.clear();
+                    m_states[DiscoverFlow] = Error;
+                    m_errors[DiscoverFlow] = error;
+                    emit changed();
+                    return;
+                }
+                QJsonArray rows;
+                for (const auto &track : tracks)
+                    rows.append(track.toCatalog());
+                m_discoverFlow.replaceSongs(rows);
+                emit changed();
+            });
     }
     if (!m_discoverAppendWait)
         m_states[DiscoverFlow] = Ready;
@@ -521,7 +614,7 @@ void DiscoveryService::playDiscover(const QString &id)
                 // A swipe always adopts the page's complete context, independently
                 // of the ordinary single-song queue preference.
                 m_discoverFollowQueue = true;
-                m_playback.playTracks(tracks, index, tr("刷歌"),
+                m_playback.playTracks(tracks, index, tr("概念免费听"),
                                       DiscoverQueueController::queueKey());
                 syncDiscoverQueue();
                 return;
@@ -535,6 +628,25 @@ void DiscoveryService::notify(const QString &message, int tone)
 }
 void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
 {
+    if (id == m_sceneRequest && id) {
+        m_sceneRequest = 0;
+        if (m_closed || m_sceneSession != m_api.sessionRevision())
+            return;
+        m_scenes = QJsonDocument::fromJson(bytes).array().toVariantList();
+        m_scenesLoaded = true;
+        bool found = m_sceneId.isEmpty();
+        for (const auto &scene : m_scenes)
+            found |= scene.toMap()["id"].toString() == m_sceneId;
+        if (!found) {
+            m_sceneId.clear();
+            if (m_preferences)
+                m_preferences->setValue(SettingsKeys::Discovery::FreeListenScene, m_sceneId);
+        }
+        if (m_activePage == "discover-flow" && m_states[DiscoverFlow] == Idle)
+            request(DiscoverFlow);
+        emit changed();
+        return;
+    }
     if (acceptCard(id, bytes))
         return;
     if (!m_pending.contains(id))
@@ -598,9 +710,19 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
             // Replace the whole list, including when the response is empty.
             m_freeListen.replaceSongs(o["songs"].toArray(), true);
             break;
-        case DiscoverFlow:
-            if (pending.append && m_discoverFlow.count() > 0) {
-                const auto rows = discoverRows(o);
+        case DiscoverFlow: {
+            ++m_scenePage;
+            for (const auto &song : o["songs"].toArray()) {
+                const auto object = song.toObject();
+                const auto hash = object["hash"].toString();
+                if (!hash.isEmpty())
+                    m_sceneFilter.append(hash);
+            }
+            while (m_sceneFilter.size() > 200)
+                m_sceneFilter.removeFirst();
+            if (pending.append && m_discoverFlow.totalCount() > 0) {
+                const auto rows = discoverRows(o, true);
+                m_discoverHasMore = !rows.isEmpty() && o["is_end"].toInt() != 1;
                 if (rows.isEmpty())
                     // Show an informational notice when an append batch returns no new rows.
                     emit notice(tr("暂时没有新的推荐歌曲，请稍后重试"), 0);
@@ -609,6 +731,7 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
             } else {
                 m_discoverKeys.clear();
                 const auto rows = discoverRows(o);
+                m_discoverHasMore = !rows.isEmpty() && o["is_end"].toInt() != 1;
                 m_discoverFlow.replaceSongs(rows, true);
                 if (!guard || session != m_api.sessionRevision())
                     return;
@@ -618,7 +741,36 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
                     m_errors[part] = tr("暂时没有推荐歌曲");
                 }
             }
+            if (!discoverFlowActive())
+                m_sceneReplaceQueue = false;
+            if (pending.queue && discoverFlowActive() && pending.queue == m_playback.queue() &&
+                pending.queueRevision == pending.queue->revision() &&
+                (pending.append || m_sceneReplaceQueue)) {
+                PlaybackTracks incoming;
+                for (const auto &value : DiscoverQueueController::songs(o)) {
+                    auto track = PlaybackTrack::fromDomain(value.toObject());
+                    if (track.playable())
+                        incoming.append(std::move(track));
+                }
+                m_discoverMerging = true;
+                const auto before = pending.queue->rowCount();
+                const bool replacing = m_sceneReplaceQueue;
+                if (m_sceneReplaceQueue && !incoming.isEmpty()) {
+                    const auto current = m_playback.currentTrack();
+                    incoming.removeIf([&](const auto &track) { return track.id == current.id; });
+                    incoming.prepend(current);
+                    pending.queue->replace(incoming, 0);
+                    m_sceneReplaceQueue = false;
+                    m_sceneHandoff = true;
+                } else
+                    m_playback.queueCatalog()->appendTo(DiscoverQueueController::queueKey(),
+                                                        incoming);
+                m_discoverMerging = false;
+                m_playback.discoverQueue()->completeFeed(
+                    this, pending.queue->rowCount() > before || (replacing && incoming.size() > 1));
+            }
             break;
+        }
         case PartCount:
             break;
         }
@@ -633,11 +785,22 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
     for (const auto &key : m_cardDemand) {
         auto *card = m_recommendationCards.find(key);
         if (card && card->status() == Idle)
-            requestCard(card);
+            requestCard(card->tabCard());
     }
 }
 void DiscoveryService::failed(quint64 id, const QString &error)
 {
+    if (id == m_sceneRequest && id) {
+        m_sceneRequest = 0;
+        m_scenesLoaded = true;
+        m_scenes.clear();
+        m_sceneId.clear();
+        if (m_activePage == "discover-flow" && m_states[DiscoverFlow] == Idle)
+            request(DiscoverFlow);
+        emit changed();
+        return;
+    }
+
     if (failCard(id, error))
         return;
     if (!m_pending.contains(id))
@@ -646,6 +809,8 @@ void DiscoveryService::failed(quint64 id, const QString &error)
     if (pending.session != m_api.sessionRevision() || m_closed)
         return;
     if (pending.part == DiscoverFlow && pending.append && m_discoverFlow.count() > 0) {
+        m_discoverTailFailed = true;
+        m_playback.discoverQueue()->completeFeed(this, false, error);
         // A failed append keeps existing rows usable and clears loadingMore
         // without replacing the page with an error state.
         m_states[pending.part] = Ready;
@@ -664,7 +829,7 @@ void DiscoveryService::failed(quint64 id, const QString &error)
     for (const auto &key : m_cardDemand) {
         auto *card = m_recommendationCards.find(key);
         if (card && card->status() == Idle)
-            requestCard(card);
+            requestCard(card->tabCard());
     }
 }
 void DiscoveryService::syncFmPreview()
@@ -814,8 +979,8 @@ QString DiscoveryService::queueTitle(const SongCatalogModel *m) const
 {
     return m == &m_styleSongs     ? tr("风格推荐")
            : m == &m_dailySongs   ? tr("每日推荐")
-           : m == &m_freeListen   ? tr("免费听")
-           : m == &m_discoverFlow ? tr("刷歌")
+           : m == &m_freeListen   ? tr("概念免费听")
+           : m == &m_discoverFlow ? tr("概念免费听")
                                   : selectedRank()["title"].toString();
 }
 void DiscoveryService::play(SongCatalogModel *model, const QString &id, bool replaceContext,

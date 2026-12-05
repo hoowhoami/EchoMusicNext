@@ -139,7 +139,9 @@ public:
     /// A fixed 30-song batch without pagination.
     quint64 discoveryCard(quint32 cardId, const QString &sourceMixsong = {});
     quint64 recommendationFeed(quint32 cardId, const QString &tag, quint32 page, quint32 pageSize);
-    quint64 freeListenSongs();
+    quint64 freeListenSongs(quint32 page = 1);
+    quint64 freeListenScenes();
+    quint64 freeListenSceneSongs(quint32 tagId, const QStringList &filter);
     /// Discovery feed using a device snapshot without account credentials.
     quint64 discoverRecommendations(quint32 pageSize = 4);
     enum class FmMode
@@ -172,7 +174,7 @@ public:
     quint64 listenTogetherRoom(const ListenRoomRequest &request);
     quint64 listenTogetherMusic(const ListenMusicRequest &request);
     quint64 listenTogetherChat(const ListenChatRequest &request);
-    quint64 newSongCatalog();
+    quint64 newSongCatalog(quint32 rankId = 0, quint32 page = 1);
     quint64 newAlbumCatalog();
     quint64 playlistCategories();
     quint64 artistDirectory(quint32 sex, quint32 category, quint32 musician);

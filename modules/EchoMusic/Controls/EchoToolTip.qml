@@ -13,6 +13,7 @@ QtObject {
     property bool requestedVisible: false
     property int delay: 500
     property real anchorPosition: 0.5
+    property bool screenBounded: false
     property bool dismissedUntilHoverEnds: false
     readonly property HoverSession session: requests.count > 0 ? requests.objectAt(0) as HoverSession : null
     readonly property var hostWindow: session ? session.hostWindow : null
@@ -78,6 +79,7 @@ QtObject {
                 text: controller.text
                 description: controller.description
                 anchorPosition: controller.anchorPosition
+                screenBounded: controller.screenBounded
             }
         }
         property Connections popupEvents: Connections {

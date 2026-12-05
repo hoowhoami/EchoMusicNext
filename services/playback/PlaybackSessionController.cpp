@@ -10,12 +10,17 @@
 
 namespace EchoMusic
 {
-void PlaybackSessionController::invalidate(bool preserveLyrics)
+void PlaybackSessionController::invalidate(bool preserveLyrics, bool preserveMetadata)
 {
     m_playback.cancelPauseFade();
     m_playback.m_seekCheckpoint = -1;
     m_playback.m_startPending = false;
-    m_playback.m_climax.clear();
+    m_restoredMetadataPending = false;
+    if (!preserveMetadata) {
+        m_reusableMetadataKey.clear();
+        m_reusableMetadataHash.clear();
+        m_playback.m_climax.clear();
+    }
     m_playback.m_progress.reset();
     m_playback.publishProgressStatus();
     m_playback.m_resolvedQuality.clear();
@@ -30,10 +35,12 @@ void PlaybackSessionController::invalidate(bool preserveLyrics)
     m_playback.m_engine.cancelSourceReplacement();
     m_playback.m_artwork.cancel();
     m_playback.m_embeddedCover.clear();
-    if (preserveLyrics)
-        m_playback.m_lyricSource.suspend();
-    else
-        m_playback.m_lyricSource.clear();
+    if (!preserveMetadata) {
+        if (preserveLyrics)
+            m_playback.m_lyricSource.suspend();
+        else
+            m_playback.m_lyricSource.clear();
+    }
     m_playback.m_source.cancel();
     m_playback.m_urls.clear();
     m_playback.m_urlIndex = 0;
@@ -44,10 +51,59 @@ void PlaybackSessionController::invalidate(bool preserveLyrics)
     m_playback.m_audioTrack = 0;
 }
 
+void PlaybackSessionController::restoreCurrentMetadata()
+{
+    if (m_playback.m_closing || !m_playback.hasTrack())
+        return;
+    const auto sequence = m_playback.m_sequence;
+    const auto revision = m_playback.m_api.sessionRevision();
+    const auto key = m_playback.m_track.stableKey();
+    const auto complete = [this, sequence, revision, key](PlaybackTrack full,
+                                                          const QString &error) {
+        if (m_playback.m_closing || sequence != m_playback.m_sequence ||
+            revision != m_playback.m_api.sessionRevision() || key != m_playback.m_track.stableKey())
+            return;
+        if (!error.isEmpty()) {
+            m_playback.m_error = error;
+            emit m_playback.changed();
+            return;
+        }
+        m_playback.m_track = std::move(full);
+        m_restoredMetadataPending = true;
+        ensureRestoredMetadata();
+        emit m_playback.changed();
+    };
+    if (m_playback.m_repository)
+        m_playback.m_repository->requestTrack(m_playback.m_track, &m_playback, complete);
+    else
+        complete(m_playback.m_track, {});
+}
+void PlaybackSessionController::ensureRestoredMetadata()
+{
+    if (!m_restoredMetadataPending || m_playback.m_closing || m_playback.m_startupHeld ||
+        m_playback.m_restoring || m_playback.m_queueRestorePending || !m_playback.hasTrack())
+        return;
+    // Consume before model notifications can re-enter from a visible lyric surface.
+    m_restoredMetadataPending = false;
+    const auto sequence = m_playback.m_sequence;
+    ensureLyrics();
+    if (m_playback.m_closing || sequence != m_playback.m_sequence)
+        return;
+    m_playback.m_climax.load(m_playback.m_track, m_playback.m_duration);
+    m_reusableMetadataKey = m_playback.m_track.stableKey();
+    m_reusableMetadataHash = m_playback.m_track.hash;
+}
+bool PlaybackSessionController::canReuseRestoredMetadata(const PlaybackTrack &track) const
+{
+    return !m_reusableMetadataKey.isEmpty() && m_reusableMetadataKey == track.stableKey() &&
+           m_reusableMetadataHash.compare(track.hash, Qt::CaseInsensitive) == 0;
+}
+
 void PlaybackSessionController::ensureLyrics()
 {
-    if (m_playback.m_closing || !m_playback.hasTrack() || m_playback.m_lyricState != "idle" ||
-        m_playback.m_lyrics.rowCount())
+    if (m_playback.m_closing || m_playback.m_startupHeld || m_playback.m_queueRestorePending ||
+        !m_playback.hasTrack() || !m_playback.m_track.payloadLoaded ||
+        m_playback.m_lyricState != "idle" || m_playback.m_lyrics.rowCount())
         return;
     // load() emits changed while resetting its previous source; leave idle first
     // so presentation observers cannot start a second request reentrantly.
@@ -57,7 +113,9 @@ void PlaybackSessionController::ensureLyrics()
 
 void PlaybackSessionController::requestLyrics()
 {
-    m_playback.m_lyricSource.load(m_playback.m_track);
+    if (!canReuseRestoredMetadata(m_playback.m_track) || m_playback.m_lyricState == "error" ||
+        m_playback.m_lyricState == "idle")
+        m_playback.m_lyricSource.load(m_playback.m_track);
     m_playback.m_lyricSource.setDuration(m_playback.m_duration);
 }
 

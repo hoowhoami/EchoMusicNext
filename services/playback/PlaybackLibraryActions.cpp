@@ -1,4 +1,5 @@
 #include "PlaybackLibraryActions.h"
+#include "PlaybackAddTargetsModel.h"
 #include "FavoriteSongIndex.h"
 #include "PlaybackService.h"
 #include <QJsonArray>
@@ -16,10 +17,12 @@ FavoriteSongIndex::Identity favoriteIdentity(const PlaybackTrack &track)
 } // namespace
 PlaybackLibraryActions::PlaybackLibraryActions(PlaybackService &playback, ApiClient &api,
                                                UserPlaylistModel &library,
-                                               PlaylistMutationService &writer, QObject *parent)
+                                               PlaylistMutationService &writer,
+                                               SettingsStore &settings, QObject *parent)
     : QAbstractListModel(parent), m_playback(playback), m_api(api), m_library(library),
       m_writer(writer), m_favorites(*library.favoriteSongs())
 {
+    m_visibleTargets = std::make_unique<PlaybackAddTargetsModel>(*this, settings);
     connect(&api, &ApiClient::sessionChanged, this, &PlaybackLibraryActions::reset);
     connect(&api, &ApiClient::closed, this, &PlaybackLibraryActions::reset);
     connect(&m_favorites, &FavoriteSongIndex::changed, this, [this] {
@@ -117,6 +120,19 @@ QVariant PlaybackLibraryActions::data(const QModelIndex &index, int role) const
     default:
         return {};
     }
+}
+QAbstractItemModel *PlaybackLibraryActions::visibleTargets() const
+{
+    return m_visibleTargets.get();
+}
+int PlaybackLibraryActions::visibleTargetCount() const
+{
+    return m_visibleTargets->rowCount() - m_sectionCount;
+}
+void PlaybackLibraryActions::toggleSection(const QString &section)
+{
+    m_visibleTargets->toggleSection(section);
+    emit changed();
 }
 bool PlaybackLibraryActions::favorite() const
 {
@@ -660,7 +676,7 @@ void PlaybackLibraryActions::writeFailed(const QString &message)
 }
 void PlaybackLibraryActions::fetchMoreTargets()
 {
-    if (m_library.canFetchMore({}))
+    if (!m_visibleTargets->playlistsCollapsed() && m_library.canFetchMore({}))
         m_library.fetchMore({});
 }
 } // namespace EchoMusic

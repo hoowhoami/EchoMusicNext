@@ -21,8 +21,8 @@ SidebarLayoutModel::SidebarLayoutModel(EchoMusic::SettingsStore &preferences, QO
     m_shortcutCatalog = {{"home", tr("歌曲推荐"), "sparkles", {}},
                          {"explore", tr("推荐歌单"), "compass", {}},
                          {"playlist-categories", tr("分类歌单"), "list", {}},
-                         {"free-listen", tr("免费听"), "gift", {}},
-                         {"discover-flow", tr("刷歌"), "vinyl", {}},
+                         {"discover-flow", tr("概念免费听"), "gift", {}},
+                         {"new-song", tr("新歌速递"), "vinyl", {}},
                          {"personal-fm", tr("私人 FM"), "radio", {}},
                          {"recommend", tr("每日推荐"), "calendar", {}},
                          {"ranking", tr("排行榜"), "trophy", {}},
@@ -68,9 +68,13 @@ SidebarLayoutModel::SidebarLayoutModel(EchoMusic::SettingsStore &preferences, QO
         preferences
             .value(EchoMusic::SettingsKeys::Sidebar::Shortcuts, QStringList{"home", "explore"})
             .toStringList();
-    for (const auto &key : pins)
+    for (const auto &savedKey : pins) {
+        const auto key = savedKey == "free-listen" ? QStringLiteral("discover-flow") : savedKey;
         if (key.size() <= 256 && !m_pinned.contains(key))
             m_pinned.append(key);
+    }
+    if (pins.contains("free-listen"))
+        preferences.setValue(SettingsKeys::Sidebar::Shortcuts, m_pinned);
     if (m_pinned.isEmpty())
         m_pinned = {"home"};
     m_sidebarView = new SidebarViewModel(*this);

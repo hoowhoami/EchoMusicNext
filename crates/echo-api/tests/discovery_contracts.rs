@@ -661,3 +661,70 @@ fn concept_discovery_captures_keep_song_identity_resources_and_empty_cards() {
     let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
     assert!(discovery_cards::convert(3007, &bytes(&record["payload"])).is_err());
 }
+
+fn concept_capture(name: &str) -> Vec<u8> {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/api/concept_upgrade")
+        .join(format!("{name}.json"));
+    let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    bytes(&record["responses"][0]["payload"])
+}
+#[test]
+fn concept_upgrade_live_captures_preserve_all_tabs_and_empty_end() {
+    use echo_api::module::{ai_free_scene, ai_free_scene_recommend, top_song};
+    for (rank, count) in [(0, 100), (21608, 100), (28, 100), (24045, 62), (24047, 98)] {
+        let songs = top_song::convert(&concept_capture(&format!("new-{rank}"))).unwrap();
+        assert_eq!(songs.songs.len(), count);
+        assert_eq!(songs.total, Some(count as u64));
+        for song in songs.songs {
+            assert!(!song.song.id.is_empty());
+            assert!(!song.metadata.catalog.resources.is_empty());
+        }
+    }
+    let end = top_song::convert(&concept_capture("new-end")).unwrap();
+    assert!(end.songs.is_empty());
+    let default = ai_recommend_song::convert(&concept_capture("free-default")).unwrap();
+    assert_eq!(default.songs.len(), 30);
+    let scenes =
+        serde_json::to_value(ai_free_scene::convert(&concept_capture("scenes")).unwrap()).unwrap();
+    assert_eq!(scenes.as_array().unwrap().len(), 9);
+    assert_eq!(scenes[0]["id"], "red_heart_radio");
+    assert_eq!(scenes[0]["tagid"], -1);
+    for scene in [
+        "hot",
+        "focus",
+        "sport",
+        "sleep",
+        "travel",
+        "home",
+        "party",
+        "focus-next",
+    ] {
+        let raw: Value =
+            serde_json::from_slice(&concept_capture(&format!("scene-{scene}"))).unwrap();
+        let converted = ai_free_scene_recommend::convert(&bytes(&raw)).unwrap();
+        let rows = raw["data"]["list"].as_array().unwrap();
+        assert_eq!(converted.songs.len(), rows.len());
+        for (song, raw) in converted.songs.iter().zip(rows) {
+            assert_eq!(song.song.song.id, raw["album_audio_id"].as_str().unwrap());
+            assert_eq!(
+                song.song.song.hash,
+                raw["audio_info"]["hash_128"].as_str().unwrap()
+            );
+        }
+    }
+    for mode in ["normal", "small"] {
+        let converted =
+            echo_api::module::personal_fm::convert(&concept_capture(&format!("fm-{mode}")))
+                .unwrap();
+        let result = serde_json::to_value(converted).unwrap();
+        assert_eq!(result["songs"].as_array().unwrap().len(), 5);
+    }
+    let songs = ai_free_scene_recommend::convert(&concept_capture("scene-focus")).unwrap();
+    assert_eq!(songs.songs.len(), 10);
+    assert_eq!(songs.songs[0].song.song.id, "309150544");
+    assert_eq!(songs.songs[0].song.song.duration_ms, Some(220000));
+    assert_eq!(songs.songs[0].song.song.artists[0].name, "CMJ");
+    assert!(songs.songs[0].alg_path.is_some());
+    assert!(songs.songs[0].song.metadata.resources.len() >= 4);
+}

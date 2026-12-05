@@ -94,9 +94,24 @@ quint64 ApiClient::CatalogClient::recommendationFeed(quint32 cardId, const QStri
                                              {"page", int(page)},
                                              {"pagesize", int(pageSize)}}}});
 }
-quint64 ApiClient::CatalogClient::freeListenSongs()
+quint64 ApiClient::CatalogClient::freeListenScenes()
 {
-    return api.submit({{"operation", "ai_recommend_song"}});
+    return api.submit({{"operation", "ai_free_scene"}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
+
+quint64 ApiClient::CatalogClient::freeListenSceneSongs(quint32 tagId, const QStringList &filter)
+{
+    return api.submit(
+        {{"operation", "ai_free_scene_recommend"},
+         {"query", QJsonObject{{"tagid", int(tagId)},
+                               {"filter_list", QJsonArray::fromStringList(filter)}}}});
+}
+
+quint64 ApiClient::CatalogClient::freeListenSongs(quint32 page)
+{
+    return api.submit(
+        {{"operation", "ai_recommend_song"}, {"query", QJsonObject{{"page", int(page)}}}});
 }
 
 quint64 ApiClient::CatalogClient::discoverRecommendations(quint32 pageSize)
@@ -108,10 +123,11 @@ quint64 ApiClient::CatalogClient::discoverRecommendations(quint32 pageSize)
         true, {AuthenticationMode::DeviceOnly, false});
 }
 
-quint64 ApiClient::CatalogClient::newSongCatalog()
+quint64 ApiClient::CatalogClient::newSongCatalog(quint32 rankId, quint32 page)
 {
-    return api.submit({{"operation", "top_song"}}, true,
-                      {AuthenticationMode::CurrentAccount, false});
+    return api.submit({{"operation", "top_song"},
+                       {"query", QJsonObject{{"rank_id", int(rankId)}, {"page", int(page)}}}},
+                      true, {AuthenticationMode::CurrentAccount, false});
 }
 
 quint64 ApiClient::CatalogClient::newAlbumCatalog()

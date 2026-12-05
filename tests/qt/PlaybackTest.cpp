@@ -29,6 +29,7 @@
 #include <QtTest>
 #include <QNetworkProxy>
 #include <QScopeGuard>
+#include <QTimer>
 using namespace EchoMusic;
 namespace EchoMusic
 {
@@ -85,6 +86,10 @@ public:
 class PlaybackClimaxModelTestAccess
 {
 public:
+    static quint64 pending(const PlaybackClimaxModel &model)
+    {
+        return model.m_request;
+    }
     static quint64 begin(PlaybackClimaxModel &model, ApiClient &api, qint64 duration)
     {
         model.clear();
@@ -100,6 +105,18 @@ public:
 class PlaybackServiceTestAccess
 {
 public:
+    static bool hydrated(const PlaybackService &p)
+    {
+        return p.hasTrack() && p.m_track.payloadLoaded;
+    }
+    static bool hasAudioSource(const PlaybackService &p)
+    {
+        return p.m_loaded || p.m_loading || !p.m_urls.isEmpty();
+    }
+    static PlaybackRepository *repository(PlaybackService &p)
+    {
+        return p.m_repository.get();
+    }
     static bool ready(const PlaybackService &p)
     {
         return p.m_ready && !p.m_queueRestorePending;
@@ -513,6 +530,132 @@ private slots:
             QTRY_COMPARE_WITH_TIMEOUT(loaded.size(), 1, 5000);
             QCOMPARE(loaded.first()[5].toLongLong(), remember ? finalPosition : 0);
         }
+        api.shutdown();
+    }
+    void restoredMetadataLoadsWithoutPlaying_data()
+    {
+        QTest::addColumn<bool>("releaseBeforeRestore");
+        QTest::addColumn<bool>("changeSession");
+        QTest::newRow("release-before-restore") << true << false;
+        QTest::newRow("restore-before-release") << false << false;
+        QTest::newRow("session-change-before-release") << false << true;
+    }
+    void restoredMetadataLoadsWithoutPlaying()
+    {
+        QFETCH(bool, releaseBeforeRestore);
+        QFETCH(bool, changeSession);
+        QTemporaryDir directory;
+        const auto path = directory.filePath("paused.wav");
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QDataStream stream(&file);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        constexpr quint32 bytes = 16000 * 60 * 2;
+        stream.writeRawData("RIFF", 4);
+        stream << quint32(36 + bytes);
+        stream.writeRawData("WAVEfmt ", 8);
+        stream << quint32(16) << quint16(1) << quint16(1) << quint32(16000) << quint32(32000)
+               << quint16(2) << quint16(16);
+        stream.writeRawData("data", 4);
+        stream << bytes;
+        stream.writeRawData(QByteArray(bytes, 0).constData(), int(bytes));
+        file.close();
+        auto song = track(1);
+        song.localPath = path;
+        song.hash = QString(32, QLatin1Char('a'));
+        song.durationMs = 60000;
+        const auto database = directory.filePath("playback.sqlite");
+        {
+            PlaybackRepository repository(database);
+            QSignalSpy closed(&repository, &PlaybackRepository::closed);
+            repository.save(0, {{"default", "Queue", {song}, 0, {}}}, "default", "default", 6000);
+            repository.shutdown();
+            QTRY_COMPARE(closed.count(), 1);
+        }
+        SettingsStore settings(directory.filePath("settings.ini"));
+        PlaybackPreferences preferences(settings);
+        preferences.setRememberProgress(true);
+        preferences.setAutoPlayOnLaunch(false);
+        QMap<QString, int> requests;
+        QStringList operations;
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(100, [&](const QJsonObject &request, ApiInterceptNext,
+                                    ApiInterceptDone done) {
+            const auto operation = request.value("operation").toString();
+            operations.append(operation);
+            QByteArray payload;
+            if (operation == "search_lyric") {
+                ++requests[operation];
+                payload =
+                    R"([{"source_id":"restored","access_key":"test","title":"Restored","artist":"Artist","duration_ms":60000,"word_timed":false,"scrollable":true}])";
+            } else if (operation == "lyric") {
+                ++requests[operation];
+                payload =
+                    QJsonDocument(
+                        QJsonObject{
+                            {"format", "lrc"},
+                            {"encoding", "base64"},
+                            {"content", QString::fromLatin1(
+                                            QByteArray("[00:01.00]恢复但不播放\n[00:10.00]第二句")
+                                                .toBase64())}})
+                        .toJson();
+            } else if (operation == "song_climax") {
+                ++requests[operation];
+                payload = R"([{"start_ms":10000,"end_ms":20000}])";
+            }
+            if (!payload.isEmpty())
+                QTimer::singleShot(0, &api,
+                                   [done = std::move(done), payload] { done({0, payload}); });
+            return std::function<void()>([] {});
+        });
+        PlaybackService playback(api, settings, nullptr, database);
+        playback.setStartupHeld(true);
+        playback.setVolume(0);
+        playback.preferences()->setAutoNext(false);
+        auto *repository = PlaybackServiceTestAccess::repository(playback);
+        QVERIFY(repository);
+        QSignalSpy history(repository, &PlaybackRepository::historyChanged);
+        if (releaseBeforeRestore)
+            playback.setStartupHeld(false);
+        QTRY_VERIFY_WITH_TIMEOUT(PlaybackServiceTestAccess::ready(playback) &&
+                                     PlaybackServiceTestAccess::hydrated(playback),
+                                 15000);
+        if (!releaseBeforeRestore) {
+            playback.ensureLyrics();
+            QCOMPARE(requests.size(), 0);
+            if (changeSession) {
+                QVERIFY(api.setDeviceIdentity(DeviceIdentity::temporary()));
+                QTRY_VERIFY(PlaybackServiceTestAccess::hydrated(playback));
+                QCOMPARE(requests.size(), 0);
+            }
+            playback.setStartupHeld(false);
+        }
+        QTRY_COMPARE(playback.lyricState(), QString("ready"));
+        QTRY_COMPARE(playback.climax()->rowCount(), 1);
+        QCOMPARE(playback.lyrics()->lineAt(0).value("lineText").toString(),
+                 QStringLiteral("恢复但不播放"));
+        QCOMPARE(playback.positionMs(), 6000);
+        QVERIFY(!playback.playing());
+        QVERIFY(!PlaybackServiceTestAccess::hasAudioSource(playback));
+        QCOMPARE(history.count(), 0);
+        QVERIFY(!operations.contains(QStringLiteral("song_url_auth_merge")));
+        QCOMPARE(requests.value("song_climax"), 1);
+        const auto before = requests;
+        playback.setStartupHeld(false);
+        playback.ensureLyrics();
+        QTest::qWait(50);
+        QCOMPARE(requests, before);
+        // Starting the restored selection keeps its already-loaded metadata and
+        // still waits for an explicit transport command before decoding/playing.
+        playback.play();
+        QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 15000);
+        QCOMPARE(playback.lyricState(), QString("ready"));
+        QCOMPARE(playback.climax()->rowCount(), 1);
+        QCOMPARE(requests, before);
+        playback.pause();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.count(), 1, 15000);
         api.shutdown();
     }
     void positionCheckpointsAreGuardedAndDoNotRewriteQueues()
@@ -1406,6 +1549,59 @@ private slots:
                                  {"text", "原词 AB"}, {"start_ms", 0}, {"duration_ms", 0}}});
         QVERIFY(model.replace({{"lines", QJsonArray{line}}}));
         QVERIFY(!model.lineAt(0).value("wordTimed").toBool());
+    }
+    void climaxLoadReusesRequestsAndRetriesFailures()
+    {
+        int requests = 0;
+        ApiInterceptDone pending;
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(
+            100, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                if (request.value("operation") == "song_climax") {
+                    ++requests;
+                    pending = std::move(done);
+                }
+                return std::function<void()>([] {});
+            });
+        PlaybackClimaxModel model(api);
+        PlaybackTrack selected;
+        selected.hash = QString(32, QLatin1Char('a'));
+        model.load(selected, 0);
+        QTRY_COMPARE(requests, 1);
+        model.load(selected, 60000);
+        QCOMPARE(requests, 1);
+        pending({0, R"([{"start_ms":10000,"end_ms":20000}])"});
+        QTRY_COMPARE(model.rowCount(), 1);
+        selected.hash = selected.hash.toUpper();
+        model.load(selected, 120000);
+        QCOMPARE(requests, 1);
+        QCOMPARE(model.data(model.index(0), PlaybackClimaxModel::Start).toDouble(),
+                 10000. / 120000);
+        selected.hash = QString(32, QLatin1Char('b'));
+        model.load(selected, 60000);
+        QTRY_COMPARE(requests, 2);
+        pending({0, "[]"});
+        QTRY_COMPARE(PlaybackClimaxModelTestAccess::pending(model), quint64(0));
+        model.load(selected, 60000);
+        QCOMPARE(requests, 2); // Successful empty metadata is reusable too.
+        selected.hash = QString(32, QLatin1Char('c'));
+        model.load(selected, 60000);
+        QTRY_COMPARE(requests, 3);
+        pending({1, R"({"message":"fixture failure"})"});
+        QTRY_COMPARE(PlaybackClimaxModelTestAccess::pending(model), quint64(0));
+        model.load(selected, 60000);
+        QTRY_COMPARE(requests, 4);
+        const auto retired = pending;
+        QVERIFY(api.setDeviceIdentity(DeviceIdentity::temporary()));
+        model.load(selected, 60000);
+        QTRY_COMPARE(requests, 5);
+        retired({0, R"([{"start_ms":1000,"end_ms":2000}])"});
+        QTest::qWait(20);
+        QCOMPARE(model.rowCount(), 0);
+        pending({0, R"([{"start_ms":10000,"end_ms":20000}])"});
+        QTRY_COMPARE(model.rowCount(), 1);
+        QCOMPARE(model.data(model.index(0), PlaybackClimaxModel::Start).toDouble(), 10000. / 60000);
+        api.shutdown();
     }
     void climaxDomainDurationAndSessionIsolation()
     {

@@ -21,7 +21,7 @@ python3.12 scripts/install-qt.py
 python3.12 scripts/install-qt.py --check
 ```
 
-Windows 使用对应版本的 `python`。全部桌面平台默认使用官方 Qt 6.12.1 预编译 SDK，包括原版 QtQml，不额外编译或替换 Qt 模块。Linux x64 使用 `linux_gcc_64` / `gcc_64`，ARM64 使用 `linux_gcc_arm64` / `gcc_arm64`；ARM64 官方包的 glibc 基线为 2.39。安装工具及其依赖固定在 `tools/qt/requirements.txt`，仅用于开发。
+Windows 使用对应版本的 `python`。桌面平台以官方 Qt 6.12.1 预编译 SDK 为基础，包括原版 QtQml。Windows x64/ARM64 例外回移两个官方 DXGI 修复：安装脚本在对应架构的 MSVC 2022 开发环境中构建 QtGui、qwindows 及必要的 QtBase 依赖，只替换受影响组件与配套开发文件；Core/Gui 功能配置须与官方 SDK 一致。其余模块及 macOS/Linux 保持官方二进制。补丁、工具链和 SDK 回执未变时直接复用缓存，普通应用构建不会隐式编译 Qt。Linux x64 使用 `linux_gcc_64` / `gcc_64`，ARM64 使用 `linux_gcc_arm64` / `gcc_arm64`；ARM64 官方包的 glibc 基线为 2.39。安装工具及其依赖固定在 `tools/qt/requirements.txt`，仅用于开发。
 
 默认 SDK 位于 `build/qt-official/6.12.1/<kit>`，显式源码 SDK 位于 `build/qt-sdk/6.12.1`。也可通过 Qt 官方安装器安装相同版本和所需模块，随后传入 `--qt-prefix /path/to/Qt/6.12.1/kit`。脚本会检查 SDK 版本及 Core、Gui、Widgets、Qml、Quick、QuickControls2、QuickDialogs2、Multimedia、Svg、Sql、Network、WebSockets、ShaderTools、LinguistTools 等所需模块。
 
@@ -40,6 +40,18 @@ ctest --test-dir build/qt-qv4-gc/probe --output-on-failure
 ```
 
 该回归包括 generator 挂起/执行中的增量 GC、默认派生构造函数以及 QtQuick 组件加载。发布 CI 只构建和打包，不运行此测试。
+
+Windows 组件的补丁、基线提交和校验和见 [Qt DXGI 补丁清单](../tools/qt/windows-vsync/README.md)。`install-qt.py --check`、应用配置和打包均拒绝缺失/过期回执或被改写的 QtGui/qwindows；打包还比较配置时的 SDK 快照和实际部署 DLL，并附上原始补丁与来源材料。更新 SDK 前请关闭使用该 SDK 的程序，安装脚本不会强行结束应用。对通过 `--qt-prefix` 使用的官方自定义目录，可先在目标 MSVC 环境运行 `python scripts/qt_windows_patch.py --prefix /path/to/kit`；Debug 加 `--configuration Debug`。
+
+默认只准备 Release。确有 Debug 需求时，在 Windows 目标架构的开发环境中显式执行：
+
+```powershell
+python scripts/install-qt.py --debug
+python scripts/install-qt.py --check --debug
+python scripts/build.py --preset debug
+```
+
+Debug 配置缺少对应补丁组件时会失败，不会静默使用未经修补的 Debug DLL。
 
 ## 构建和启动
 

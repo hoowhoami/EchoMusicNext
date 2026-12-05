@@ -6,9 +6,12 @@
 #include <QHash>
 #include <QQueue>
 #include <QSet>
+#include <memory>
 namespace EchoMusic
 {
 class PlaybackService;
+class PlaybackAddTargetsModel;
+class SettingsStore;
 /// Shared player/queue add and favorite commands. Targets and per-song outcomes
 /// belong to the GUI model, never reused delegates. Cloud writes use the common
 /// single writer and are not replayed after an unknown transport outcome.
@@ -28,6 +31,8 @@ class PlaybackLibraryActions final : public QAbstractListModel
     Q_PROPERTY(bool multiple READ multiple WRITE setMultiple NOTIFY changed)
     Q_PROPERTY(int selectedCount READ selectedCount NOTIFY changed)
     Q_PROPERTY(int targetCount READ rowCount NOTIFY changed)
+    Q_PROPERTY(QAbstractItemModel *visibleTargets READ visibleTargets CONSTANT)
+    Q_PROPERTY(int visibleTargetCount READ visibleTargetCount NOTIFY changed)
     Q_PROPERTY(int sectionCount READ sectionCount NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(bool hasFailures READ hasFailures NOTIFY changed)
@@ -35,7 +40,7 @@ class PlaybackLibraryActions final : public QAbstractListModel
     Q_PROPERTY(bool queueActionsVisible READ queueActionsVisible NOTIFY changed)
 public:
     explicit PlaybackLibraryActions(PlaybackService &, ApiClient &, UserPlaylistModel &,
-                                    PlaylistMutationService &, QObject *parent);
+                                    PlaylistMutationService &, SettingsStore &, QObject *parent);
     ~PlaybackLibraryActions() override;
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &, int role) const override;
@@ -61,6 +66,9 @@ public:
         return m_multiple;
     }
     int selectedCount() const;
+    QAbstractItemModel *visibleTargets() const;
+    int visibleTargetCount() const;
+    Q_INVOKABLE void toggleSection(const QString &section);
     int sectionCount() const
     {
         return m_sectionCount;
@@ -104,6 +112,7 @@ signals:
 
 private:
     friend class PlaybackLibraryActionsTestAccess;
+    friend class PlaybackAddTargetsModel;
     enum Role
     {
         TargetKey = Qt::UserRole + 1,
@@ -141,6 +150,7 @@ private:
     PlaylistMutationService &m_writer;
     FavoriteSongIndex &m_favorites;
     QList<Target> m_targets;
+    std::unique_ptr<PlaybackAddTargetsModel> m_visibleTargets;
     int m_sectionCount = 0;
     PlaybackTracks m_songs, m_writeSongs, m_remaining, m_failed;
     QHash<QString, Result> m_results;

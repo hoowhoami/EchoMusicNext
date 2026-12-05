@@ -64,6 +64,9 @@ class QtSdkTest(unittest.TestCase):
             launch.assert_not_called()
 
     def setUp(self):
+        guard = patch.object(qt_sdk, "validate_receipt")
+        guard.start()
+        self.addCleanup(guard.stop)
         directory = tempfile.TemporaryDirectory(prefix="echo-sdk-test-")
         self.addCleanup(directory.cleanup)
         self.root = Path(directory.name)
@@ -126,7 +129,7 @@ class QtSdkTest(unittest.TestCase):
                     patch.object(
                         installer,
                         "validate_sdk",
-                        side_effect=[RuntimeError("missing"), self.prefix],
+                        side_effect=[RuntimeError("missing"), self.prefix, self.prefix],
                     ),
                     patch.object(
                         installer, "installer_python", return_value=Path("/installer/python")
@@ -156,7 +159,9 @@ class QtSdkTest(unittest.TestCase):
             patch.object(installer, "source_prefix", return_value=self.prefix),
             patch.object(installer.sys, "argv", ["install-qt.py", "--source"]),
             patch.object(
-                installer, "validate_sdk", side_effect=[RuntimeError("missing"), self.prefix]
+                installer,
+                "validate_sdk",
+                side_effect=[RuntimeError("missing"), self.prefix, self.prefix],
             ),
             patch.object(installer, "installer_python") as bootstrap,
             patch.object(installer, "run") as commands,
@@ -289,6 +294,27 @@ class QtSdkTest(unittest.TestCase):
             self.assertFalse(
                 any(arg.startswith("-DBUILD_TESTING=") for arg in commands.call_args.args[0])
             )
+
+    def test_windows_official_install_prepares_backports_even_for_cached_base(self):
+        for debug in (False, True):
+            with (
+                self.subTest(debug=debug),
+                patch.object(installer.sys, "platform", "win32"),
+                patch.object(
+                    installer.sys, "argv", ["install-qt.py", *(["--debug"] if debug else [])]
+                ),
+                patch.object(installer, "official_prefix", return_value=self.prefix),
+                patch.object(installer, "validate_sdk", return_value=self.prefix) as validate,
+                patch.object(installer, "prepare_windows_patch") as prepare,
+                patch.object(installer, "run") as commands,
+            ):
+                installer.main()
+                prepare.assert_called_once_with(self.prefix, debug=debug)
+                commands.assert_not_called()
+                self.assertEqual(
+                    validate.call_args_list[0].kwargs, {"require_windows_patches": False}
+                )
+                self.assertEqual(validate.call_args_list[-1].kwargs, {})
 
     def test_complete_cached_install_does_not_bootstrap_or_download(self):
         with (

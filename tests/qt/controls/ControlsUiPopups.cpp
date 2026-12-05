@@ -921,7 +921,7 @@ void ControlsUiTest::tooltipPopupsExistOnlyDuringTheirTrigger()
             if (!object || visited.contains(object))
                 return;
             visited.insert(object);
-            if (object->inherits("QQuickToolTip"))
+            if (object->inherits("QQuickPopup") && object->property("controller").isValid())
                 found.append(object);
             for (auto *child : object->children())
                 self(self, child);
@@ -995,6 +995,8 @@ void ControlsUiTest::tooltipPopupsExistOnlyDuringTheirTrigger()
     QTRY_VERIFY(hint->property("visible").toBool());
     phase("triggered-one");
     const auto triggeredCount = nativeTips().size();
+    for (auto *tip : nativeTips())
+        QVERIFY(!tip->inherits("QQuickToolTip"));
     QList<QPointer<QObject>> retired;
     for (auto *tip : nativeTips())
         if (tip->property("visible").toBool())

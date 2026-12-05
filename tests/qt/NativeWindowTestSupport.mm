@@ -25,6 +25,13 @@ QVariantMap nativeWindowInputPolicy(QWindow *window)
             {"appForeground", NSWorkspace.sharedWorkspace.frontmostApplication.processIdentifier ==
                                   NSProcessInfo.processInfo.processIdentifier},
             {"nativeVisible", bool(view.window.visible)},
+            {"nativeWindowNumber", qint64(view.window.windowNumber)},
+            {"nativeShadow", bool(view.window.hasShadow)},
+            {"nativeOpaque", bool(view.window.opaque)},
+            {"nativeViewOpaque", bool(view.opaque)},
+            {"nativeLayerOpaque", bool(view.layer.opaque)},
+            {"nativeLayerClass",
+             QString::fromUtf8(view.layer ? object_getClassName(view.layer) : "none")},
             {"nativeMiniaturized", bool(view.window.miniaturized)},
             {"nativeMiniaturizable", bool(view.window.styleMask & NSWindowStyleMaskMiniaturizable)},
             {"nativeOccluded", !(view.window.occlusionState & NSWindowOcclusionStateVisible)},

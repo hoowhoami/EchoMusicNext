@@ -4,7 +4,7 @@
 #include <QAbstractListModel>
 namespace EchoMusic
 {
-/// One GUI-thread, current-committed-track metadata model. Optional failures
+/// One GUI-thread, current-selected-track metadata model. Optional failures
 /// leave playback untouched. Rust alone parses upstream fields/units.
 class PlaybackClimaxModel final : public QAbstractListModel
 {
@@ -40,6 +40,8 @@ private:
     ApiClient &m_api;
     quint64 m_request = 0, m_revision = 0;
     qint64 m_duration = 0;
+    QString m_hash;
+    bool m_resolved = false;
     struct Interval
     {
         qint64 start, end;

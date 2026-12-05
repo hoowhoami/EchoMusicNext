@@ -6,6 +6,8 @@ add_library(
     ImpulseResponseImporter.cpp
     PlaybackFavoriteExtensions.h
     PlaybackFavoriteExtensions.cpp
+    PlaybackAddTargetsModel.h
+    PlaybackAddTargetsModel.cpp
     PlaybackLibraryActions.h
     PlaybackLibraryActions.cpp
     SongCommands.h

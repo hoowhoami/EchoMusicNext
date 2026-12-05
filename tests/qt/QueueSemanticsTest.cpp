@@ -78,8 +78,23 @@ class DiscoveryServiceTestAccess
 public:
     static void seed(DiscoveryService &service, const QJsonArray &rows)
     {
+        service.m_networkEnabled = true;
         service.m_states[DiscoveryService::DiscoverFlow] = DiscoveryService::Ready;
         service.m_discoverFlow.replaceSongs(rows);
+    }
+    static quint64 request(const DiscoveryService &service)
+    {
+        for (auto it = service.m_pending.cbegin(); it != service.m_pending.cend(); ++it)
+            if (it->part == DiscoveryService::DiscoverFlow)
+                return it.key();
+        return 0;
+    }
+    static void complete(DiscoveryService &service, const QJsonArray &rows, quint64 id = 0)
+    {
+        if (!id)
+            id = request(service);
+        service.m_api.cancel(id);
+        service.succeeded(id, QJsonDocument(QJsonObject{{"songs", rows}}).toJson());
     }
 };
 } // namespace EchoMusic
@@ -729,8 +744,8 @@ private slots:
         Fixture f;
         QObject owner;
         auto *provider = f.playback->discoverQueue();
-        const QString key = "queue:recommendation-stream:3107:";
-        f.playback->playTracks({track("a")}, 0, "AI", key);
+        const QString key = "queue:recommendation-stream:3103:9";
+        f.playback->playTracks({track("a")}, 0, "曲风", key);
         provider->bindFeed(key, &owner, [] { return true; });
         f.playback->next();
         f.playback->pause();
@@ -746,7 +761,7 @@ private slots:
         auto *provider = f.playback->discoverQueue();
         const auto list = tracks();
         f.playback->setPlayMode(PlaybackService::SingleLoop);
-        f.playback->playTracks(list, 2, "刷歌", DiscoverQueueController::queueKey());
+        f.playback->playTracks(list, 2, "概念免费听", DiscoverQueueController::queueKey());
         QVERIFY(provider->busy());
         const auto request = DiscoverQueueControllerTestAccess::request(*provider);
         QVERIFY(provider->replenish());
@@ -776,7 +791,7 @@ private slots:
         Fixture f;
         auto *provider = f.playback->discoverQueue();
         const auto first = track("a");
-        f.playback->playTracks({first}, 0, "刷歌", DiscoverQueueController::queueKey());
+        f.playback->playTracks({first}, 0, "概念免费听", DiscoverQueueController::queueKey());
         for (int attempt = 0; attempt < 3; ++attempt)
             DiscoverQueueControllerTestAccess::complete(*provider, {first.toCatalog()});
         QVERIFY(!provider->busy());
@@ -809,8 +824,7 @@ private slots:
         QCOMPARE(service.discoverFlow()->trackProjection("b")->artist, QString("Artist"));
         QCOMPARE(service.discoverFlow()->trackProjection("b")->album, QString("Album"));
         QVERIFY(!service.discoverFlow()->trackProjection("b")->cover.isEmpty());
-        const auto oldRequest =
-            DiscoverQueueControllerTestAccess::request(*f.playback->discoverQueue());
+        const auto oldRequest = DiscoveryServiceTestAccess::request(service);
         service.loadDiscoverFlow(false);
         DiscoveryServiceTestAccess::seed(service, {domain("k"), domain("l"), domain("m")});
         f.playback->playIndex(2);
@@ -818,19 +832,16 @@ private slots:
         QCOMPARE(service.discoverFlow()->sourceItem(0)["resourceId"].toString(), QString("k"));
         service.playDiscover("k");
         QCOMPARE(ids(*f.playback->queue()), (QStringList{"k", "l", "m"}));
-        DiscoverQueueControllerTestAccess::complete(*f.playback->discoverQueue(), {domain("stale")},
-                                                    oldRequest);
+        DiscoveryServiceTestAccess::complete(service, {domain("stale")}, oldRequest);
         QCOMPARE(ids(*f.playback->queue()), (QStringList{"k", "l", "m"}));
-        const auto pending =
-            DiscoverQueueControllerTestAccess::request(*f.playback->discoverQueue());
+        const auto pending = DiscoveryServiceTestAccess::request(service);
         QVERIFY(pending);
-        service.setPage("home", "home", false);
-        QCOMPARE(DiscoverQueueControllerTestAccess::request(*f.playback->discoverQueue()), pending);
-        DiscoverQueueControllerTestAccess::complete(*f.playback->discoverQueue(),
-                                                    {domain("n"), domain("o"), domain("p")});
+        service.setPage("home", "home", true);
+        QCOMPARE(DiscoveryServiceTestAccess::request(service), pending);
+        DiscoveryServiceTestAccess::complete(service, {domain("n"), domain("o"), domain("p")});
         QCOMPARE(service.discoverFlow()->count(), 6);
         service.setPage("discover-flow", "reentered", false);
-        QCOMPARE(service.discoverFlow()->count(), 6);
+        QTRY_COMPARE(service.discoverFlow()->count(), 6);
         QCOMPARE(f.playback->trackId(), QString("k"));
     }
     void retentionRecencyAndTransientHydrationMatchTheSource()
@@ -873,7 +884,7 @@ private slots:
         hydrated.restore(catalog.snapshot(), PersonalFmController::queueKey(), "e", true);
         QCOMPARE(hydrated.activeKey(), QString("e"));
         QVERIFY(!hydrated.modelForKey(PersonalFmController::queueKey()));
-        catalog.activate(DiscoverQueueController::queueKey(), "刷歌", {track("discover")}, 0);
+        catalog.activate(DiscoverQueueController::queueKey(), "概念免费听", {track("discover")}, 0);
         hydrated.restore(catalog.snapshot(), DiscoverQueueController::queueKey(), "e", true);
         QVERIFY(!hydrated.modelForKey(DiscoverQueueController::queueKey()));
         QVERIFY(hydrated.activeKey() != DiscoverQueueController::queueKey());
@@ -925,7 +936,7 @@ private slots:
         }
         QVERIFY(list.size() >= 3);
         QTRY_VERIFY_WITH_TIMEOUT(playback.engineReady(), 15000);
-        playback.playTracks(list, 0, "刷歌", DiscoverQueueController::queueKey());
+        playback.playTracks(list, 0, "概念免费听", DiscoverQueueController::queueKey());
         QTRY_VERIFY_WITH_TIMEOUT(
             playback.playing() && !playback.loading() && playback.positionMs() > 500, 30000);
         playback.next();

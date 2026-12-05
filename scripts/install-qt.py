@@ -1,6 +1,6 @@
 """Install the pinned Qt SDK once, separately from application builds.
 
-All desktop targets use official prebuilt packages, downloaded by aqtinstall.
+Desktop targets use official packages; Windows rebuilds the pinned QtGui/QPA backports.
 Linux ARM64 uses an Ubuntu 24.04/glibc 2.39 baseline for its official kit.
 Qt Online Installer kits also work with build.py/start.py --qt-prefix.
 """
@@ -15,6 +15,7 @@ import sys
 import venv
 
 from qt_sdk import ROOT, VERSION, official_kit, official_prefix, source_prefix, validate_sdk
+from qt_windows_patch import prepare as prepare_windows_patch
 
 
 def run(command, cwd=ROOT):
@@ -46,18 +47,27 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--source", action="store_true", help="Explicitly build the source SDK")
     parser.add_argument("--check", action="store_true", help="Validate without installing")
+    parser.add_argument(
+        "--debug", action="store_true", help="Also build patched Windows Debug components on demand"
+    )
     args = parser.parse_args()
+    if args.debug and (sys.platform != "win32" or args.source):
+        parser.error("--debug requires the Windows official SDK")
     if sys.version_info < (3, 12):
         parser.error("Use Python 3.12 or newer")
     source = args.source
     prefix = source_prefix() if source else official_prefix()
     if args.check:
         print(f"Qt SDK: {validate_sdk(prefix)}")
+        if args.debug:
+            from qt_windows_patch import validate_receipt
+
+            validate_receipt(prefix, configuration="Debug")
         return
     # A complete cached kit needs no pip/network/source build. A partial install
     # fails validation and is repaired before it can be used by the app build.
     try:
-        validate_sdk(prefix)
+        validate_sdk(prefix, require_windows_patches=False)
     except (RuntimeError, OSError, subprocess.CalledProcessError):
         if source:
             run([sys.executable, ROOT / "scripts/build-qt.py"])
@@ -98,10 +108,26 @@ def main():
                 ],
                 cwd=download_directory,
             )
-        validate_sdk(prefix)
+        validate_sdk(prefix, require_windows_patches=False)
+    if sys.platform == "win32" and not source:
+        prepare_windows_patch(prefix, debug=args.debug)
+    elif sys.platform == "win32":
+        # A cached complete source SDK can still predate the required patches.
+        # --source is the explicit authorization for rebuilding that SDK.
+        try:
+            validate_sdk(prefix)
+        except (RuntimeError, OSError, subprocess.CalledProcessError):
+            run([sys.executable, ROOT / "scripts/build-qt.py"])
+    validate_sdk(prefix)
     metadata = {
         "version": VERSION,
-        "source": "audited-source" if source else "official-prebuilt",
+        "source": (
+            "audited-source"
+            if source
+            else (
+                "official-prebuilt+qtbase-vsync" if sys.platform == "win32" else "official-prebuilt"
+            )
+        ),
         "prefix": str(prefix.resolve()),
         "installer": None if source else "aqtinstall 3.3.0",
     }

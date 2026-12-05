@@ -15,6 +15,7 @@ Window {
     property PluginSurfaceModel pluginSurfaces: null
     required property PlaybackService playback
     readonly property FloatingLyricPreferences style: service.mini
+    readonly property real uiScale: service.miniScale
     readonly property bool showControls: hover.hovered || activeFocusItem !== null && activeFocusItem !== contentItem
     readonly property var miniThemeColors: Theme.store.extensionAppearance.mini || {}
     readonly property ThemeColors miniColors: ThemeColors {
@@ -619,6 +620,7 @@ Window {
                     }
                     PlaybackProgress {
                         objectName: "miniPlayerProgress"
+                        screenBoundedPreview: true
                         x: window.playback.live ? controlsRow.x + metadataArea.x : 91
                         y: parent.height - height - 5
                         width: window.playback.live ? metadataArea.width : parent.width - x - 16

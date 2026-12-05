@@ -1,0 +1,55 @@
+{
+  "schema": 1,
+  "version": "6.12.1",
+  "recipe": 1,
+  "source": {
+    "repository": "https://github.com/qt/qtbase.git",
+    "commit": "5af1a37e31a869cd6eb8a73d82e2c71a450e6634"
+  },
+  "patches": [
+    {
+      "commit": "258593995f7e433276f8ff48142830de1764ad48",
+      "file": "258593995f7e433276f8ff48142830de1764ad48.patch",
+      "sha256": "b0902c05db4ecbe559453e5430e05036c8cfbc66120e4f218f569bb97434d459"
+    },
+    {
+      "commit": "e0af0200ffbb30e926d0f0c586599cc1ffcf786a",
+      "file": "e0af0200ffbb30e926d0f0c586599cc1ffcf786a.patch",
+      "sha256": "346986d1cc4a1a52f768510a945d9293fb94ccfbb6e8399371eb5fb14262c6f7"
+    }
+  ],
+  "sourceFiles": {
+    "src/gui/rhi/qdxgivsyncservice.cpp": {
+      "before": "d718ab59d48a40e3edbe8246e75fde1bcd6e71278222a3acf4c391c9772f4593",
+      "after": "6df2c04ac19fe4f48e39356d16b815d1c3eb46cb4c5d18721d1e086273403bc6"
+    },
+    "src/gui/rhi/qdxgivsyncservice_p.h": {
+      "before": "d58c0f6e2b8432b20226f168dfb9b1d8650523f9085c1afdb832eb5e4036acd5",
+      "after": "779221644b50500de235f5509ac582d697f9c5b89c7edaf53a579f699bd26c24"
+    },
+    "src/plugins/platforms/windows/qwindowswindow.cpp": {
+      "before": "ca928f082283b940e9fecd48005724abef04f6d464953c903a0b348e8f2e9251",
+      "after": "0ce972c0a3014fc1182dd9cbb8164445f599f4342895f8c551b954edd5d92f7a"
+    },
+    "tests/auto/gui/rhi/CMakeLists.txt": {
+      "before": "efb7eab8fe95e2d7d8ef034cb0f2fb6918dc6d6c9a7da42c6949e9da22dcae50",
+      "after": "2c09eb9cf9e6c2d59d8bb5db41a2f9e70f30823d401b4fa0fa61d5d470299330"
+    },
+    "tests/auto/gui/rhi/qdxgivsyncservice/CMakeLists.txt": {
+      "before": null,
+      "after": "81751d43fdb18d640d87fb2ab2c1502b3b1dde41325e3f64e260227fedfb5382"
+    },
+    "tests/auto/gui/rhi/qdxgivsyncservice/tst_qdxgivsyncservice.cpp": {
+      "before": null,
+      "after": "97e6b1f60c8ec241c0550b4d8f57d4f33152f6c21904e0d51893cafd6b84f7ef"
+    }
+  },
+  "artifacts": [
+    "bin/Qt6Gui.dll",
+    "lib/Qt6Gui.lib",
+    "plugins/platforms/qwindows.dll",
+    "include/QtGui/6.12.1/QtGui/private/qdxgivsyncservice_p.h"
+  ],
+  "debugArtifacts": ["bin/Qt6Guid.dll", "lib/Qt6Guid.lib", "plugins/platforms/qwindowsd.dll"],
+  "recipeFiles": ["scripts/qt_windows_patch.py", "scripts/build-qt.py"]
+}

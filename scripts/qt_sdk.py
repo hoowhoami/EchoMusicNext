@@ -1,10 +1,12 @@
 """Pinned SDK discovery and validation, shared by install/build/format tooling."""
 
 from pathlib import Path
+import os
 import platform
 import re
 import subprocess
 import sys
+from qt_windows_patch import validate_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "6.12.1"
@@ -72,7 +74,7 @@ def preferred_prefix():
     return source_prefix()
 
 
-def validate_sdk(prefix):
+def validate_sdk(prefix, *, require_windows_patches=True):
     """Reject partial installs and version drift before configuring the app."""
     require_python()
     prefix = Path(prefix).resolve()
@@ -110,6 +112,8 @@ def validate_sdk(prefix):
     reported = subprocess.check_output([str(qmake), "-query", "QT_VERSION"], text=True).strip()
     if reported != VERSION:
         raise RuntimeError(f"Expected Qt {VERSION}, found {reported} at {prefix}")
+    if sys.platform == "win32" and require_windows_patches:
+        validate_receipt(prefix, check_compiler=bool(os.environ.get("VCToolsVersion")))
     return prefix
 
 

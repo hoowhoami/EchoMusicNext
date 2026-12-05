@@ -456,9 +456,19 @@ quint64 ApiClient::recommendationFeed(quint32 cardId, const QString &tag, quint3
 {
     return m_catalog->recommendationFeed(cardId, tag, page, pageSize);
 }
-quint64 ApiClient::freeListenSongs()
+quint64 ApiClient::freeListenScenes()
 {
-    return m_catalog->freeListenSongs();
+    return m_catalog->freeListenScenes();
+}
+
+quint64 ApiClient::freeListenSceneSongs(quint32 tagId, const QStringList &filter)
+{
+    return m_catalog->freeListenSceneSongs(tagId, filter);
+}
+
+quint64 ApiClient::freeListenSongs(quint32 page)
+{
+    return m_catalog->freeListenSongs(page);
 }
 quint64 ApiClient::discoverRecommendations(quint32 pageSize)
 {
@@ -468,9 +478,9 @@ quint64 ApiClient::personalFm(const FmRequest &request)
 {
     return m_media->personalFm(request);
 }
-quint64 ApiClient::newSongCatalog()
+quint64 ApiClient::newSongCatalog(quint32 rankId, quint32 page)
 {
-    return m_catalog->newSongCatalog();
+    return m_catalog->newSongCatalog(rankId, page);
 }
 quint64 ApiClient::newAlbumCatalog()
 {

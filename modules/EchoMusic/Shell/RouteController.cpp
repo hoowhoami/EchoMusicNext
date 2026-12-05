@@ -25,7 +25,7 @@ RouteController::RouteController(QObject *parent) : QAbstractListModel(parent)
         {"home", "/main/home"},
         {"explore", "/main/explore"},
         {"playlist-categories", "/main/playlist-categories"},
-        {"free-listen", "/main/free-listen"},
+        {"new-song", "/main/new-song"},
         {"personal-fm", "/main/personal-fm"},
         {"discover-flow", "/main/discover-flow"},
         {"recommend-songs", "/main/recommend"},

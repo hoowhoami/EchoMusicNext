@@ -12,7 +12,10 @@ class PlaybackSessionController final
 {
 public:
     explicit PlaybackSessionController(PlaybackService &owner) : m_playback(owner) {}
-    void invalidate(bool preserveLyrics = false);
+    void invalidate(bool preserveLyrics = false, bool preserveMetadata = false);
+    void restoreCurrentMetadata();
+    void ensureRestoredMetadata();
+    bool canReuseRestoredMetadata(const PlaybackTrack &track) const;
     void ensureLyrics();
     void requestLyrics();
     void requestEmbeddedMetadata();
@@ -22,5 +25,7 @@ public:
 
 private:
     PlaybackService &m_playback;
+    bool m_restoredMetadataPending = false;
+    QString m_reusableMetadataKey, m_reusableMetadataHash;
 };
 } // namespace EchoMusic

@@ -20,6 +20,9 @@ private slots:
     void liveStatusProductionSurfaces_data();
     void liveStatusProductionSurfaces();
     void simpleSkinPreferencesLayoutAndLifecycle();
+    void progressHoverPreview_data();
+    void progressHoverPreview();
+    void lyricPreviewUsesTimedPresentation();
     void progressReleaseWaitsForSeekConfirmation_data();
     void progressReleaseWaitsForSeekConfirmation();
     void portraitGalleryCancelsCachesAndUsesPreferredCategory();

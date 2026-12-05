@@ -699,12 +699,12 @@ void DesktopPagesTest::productionAddToReopenStableHeight()
     for (int cycle = 0; cycle < 4; ++cycle) {
         // 弹层按需创建：由服务入口打开后取得新实例，关闭即释放。
         playback.libraryActions()->prepareViewedQueue();
-        QPointer<QObject> dialog = session.root->findChild<QObject *>("addToPlaylistDialog");
-        QTRY_VERIFY(!dialog.isNull());
+        QPointer<QObject> dialog;
+        QTRY_VERIFY((dialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
         QTRY_VERIFY(dialog->property("opened").toBool());
         auto *targets = visual(session.window->contentItem(), "playlistAddTargets");
         QVERIFY(targets);
-        QTRY_COMPARE(targets->property("count").toInt(), 3);
+        QTRY_COMPARE(targets->property("count").toInt(), 4);
         QTest::qWait(100);
         qInfo() << "Add dialog cycle" << cycle << "height" << dialog->property("height")
                 << "viewport" << targets->height() << "content"
@@ -738,6 +738,12 @@ void DesktopPagesTest::productionAddToQueueActions()
     last.localPath = "/ui-test/last.wav";
     QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900001)));
     UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 12);
+    // Complete the local presentation to avoid racing an external favorites read.
+    session.accounts.playlists.favoriteSongs()->acceptReadback(
+        {{"cloud_list_id", 2},
+         {"revision", 1},
+         {"page", QJsonObject{{"items", QJsonArray{}}, {"total", 0}}}},
+        session.api.sessionRevision());
     const auto capture = qEnvironmentVariable("ECHO_ADD_TO_QUEUE_CAPTURE_DIR");
     if (!capture.isEmpty())
         QVERIFY(QDir().mkpath(capture));
@@ -767,7 +773,12 @@ void DesktopPagesTest::productionAddToQueueActions()
                 QCOMPARE(button->height(), 40.);
                 QVERIFY(button->mapToScene({0, button->height()}).y() <
                         targets->mapToScene({0, 0}).y());
+                QVERIFY(Test::settleNativeItem(button));
+                QVERIFY(Test::settleNativeItem(targets));
                 const auto fixedPosition = button->mapToScene({0, 0});
+                QVERIFY(QMetaObject::invokeMethod(targets, "forceLayout"));
+                QVERIFY(QMetaObject::invokeMethod(targets, "positionViewAtEnd"));
+                QVERIFY(Test::settleNativeItem(targets));
                 QVERIFY(QMetaObject::invokeMethod(targets, "positionViewAtEnd"));
                 QTRY_VERIFY(targets->property("atYEnd").toBool());
                 QCOMPARE(button->mapToScene({0, 0}), fixedPosition);
@@ -2285,5 +2296,154 @@ void DesktopPagesTest::sidebarResizeKeepsContinuousGeometryAndIdentity()
     session.theme.setMotionEnabled(false);
     for (const auto &warning : warnings)
         qWarning() << warning;
+    QCOMPARE(warnings.size(), 0);
+}
+
+void DesktopPagesTest::productionAddToGroupCollapse()
+{
+    Session session;
+    PlaybackService playback(session.api, session.preferences);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create(&playback));
+    const auto cleanup = qScopeGuard([&session] {
+        session.root.reset();
+        session.window = nullptr;
+    });
+    session.window->resize(1150, 800);
+    QVERIFY(Test::prepareNativeInput(session.window));
+    QVERIFY(AccountServiceTestAccess::adopt(session.accounts.account, account(900001)));
+    UserPlaylistModelTestAccess::present(session.accounts.playlists, session.api, 12);
+    // Complete the local presentation to avoid racing an external favorites read.
+    session.accounts.playlists.favoriteSongs()->acceptReadback(
+        {{"cloud_list_id", 2},
+         {"revision", 1},
+         {"page", QJsonObject{{"items", QJsonArray{}}, {"total", 0}}}},
+        session.api.sessionRevision());
+    PlaybackTrack track;
+    track.id = "add-collapse";
+    track.title = "折叠目标";
+    track.localPath = "/ui-test/add-collapse.wav";
+    playback.appendTracks({track});
+    playback.queueCatalog()->activate("collapse-second", "Second queue", {track}, 0);
+    auto *actions = playback.libraryActions();
+    auto *model = actions->visibleTargets();
+    QAbstractItemModelTester tester(model, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    const auto roles = model->roleNames();
+    const int keyRole = roles.key("targetKey"), rowRole = roles.key("sourceRow");
+    const int selectedRole = roles.key("selected");
+    const int collapsedRole = roles.key("sectionCollapsed");
+    const auto click = [&](QQuickItem *item) {
+        if (auto *view = visual(session.window->contentItem(), "playlistAddTargets"))
+            QMetaObject::invokeMethod(view, "forceLayout");
+        QVERIFY(Test::settleNativeItem(item));
+        const auto point = item->mapToScene({item->width() / 2, item->height() / 2});
+        Test::moveNativePointer(session.window, point.toPoint());
+        QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, point.toPoint());
+    };
+    const auto capture = qEnvironmentVariable("ECHO_ADD_TO_COLLAPSE_CAPTURE_DIR");
+    if (!capture.isEmpty())
+        QVERIFY(QDir().mkpath(capture));
+    for (const auto theme : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(theme);
+        for (const auto scale : {1., 1.25}) {
+            session.shell.resetZoom();
+            while (session.shell.uiScale() < scale - .001)
+                session.shell.zoomIn();
+            actions->prepareTracks({track});
+            QPointer<QObject> dialog;
+            QTRY_VERIFY((dialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            auto *targets = visual(session.window->contentItem(), "playlistAddTargets");
+            QVERIFY(targets);
+            const int total = actions->rowCount();
+            QCOMPARE(actions->sectionCount(), 2);
+            QCOMPARE(actions->visibleTargetCount(), total);
+            QCOMPARE(model->rowCount(), total + 2);
+            auto *queueHeader = visual(targets, "addToSection-queues");
+            QVERIFY(queueHeader);
+            const auto queueKey = actions->index(0).data(keyRole).toString();
+            QVERIFY(visual(targets, "addToTarget-" + queueKey));
+            click(queueHeader);
+            QTRY_COMPARE(actions->visibleTargetCount(), total - 2);
+            QTRY_COMPARE(targets->property("count").toInt(), total);
+            // Removed delegates may remain in Qt's bounded reuse pool.
+            for (int row = 0; row < model->rowCount(); ++row)
+                QVERIFY(!model->index(row, 0).data(keyRole).toString().startsWith("queue/"));
+            auto *playlistHeader = visual(targets, "addToSection-playlists");
+            QVERIFY(playlistHeader);
+            QVERIFY(model->index(0, 0).data(collapsedRole).toBool());
+            // The first visible playlist still maps to its original action row.
+            actions->setMultiple(true);
+            const auto firstPlaylist = model->index(2, 0);
+            const int sourceRow = firstPlaylist.data(rowRole).toInt();
+            QVERIFY(sourceRow >= 2);
+            const auto key = firstPlaylist.data(keyRole).toString();
+            auto *playlistTarget = visual(targets, "addToTarget-" + key);
+            QVERIFY(playlistTarget);
+            click(playlistTarget);
+            QTRY_COMPARE(actions->selectedCount(), 1);
+            QVERIFY(actions->index(sourceRow).data(selectedRole).toBool());
+            if (!capture.isEmpty()) {
+                QTest::qWait(100);
+                QVERIFY(session.window->grabWindow().save(
+                    capture + QString("/playlists-%1-%2.png").arg(int(theme)).arg(scale)));
+            }
+            click(playlistHeader);
+            QTRY_COMPARE(model->rowCount(), 2);
+            QCOMPARE(actions->selectedCount(), 1);
+            actions->selectAll(true);
+            QCOMPARE(actions->selectedCount(), total);
+            actions->selectAll(false);
+            QCOMPARE(actions->selectedCount(), 0);
+            QTRY_VERIFY(targets->height() <=
+                        dialog->property("targetViewportHeight").toReal() + .5);
+            if (!capture.isEmpty()) {
+                QTest::qWait(100);
+                QVERIFY(session.window->grabWindow().save(
+                    capture + QString("/collapsed-%1-%2.png").arg(int(theme)).arg(scale)));
+            }
+            QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+            QTRY_VERIFY(dialog.isNull());
+            actions->prepareTracks({track});
+            QTRY_VERIFY((dialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            targets = visual(session.window->contentItem(), "playlistAddTargets");
+            QVERIFY(targets);
+            QTRY_COMPARE(targets->property("count").toInt(), 2);
+            queueHeader = visual(targets, "addToSection-queues");
+            QVERIFY(queueHeader);
+            queueHeader->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(session.window, Qt::Key_Space);
+            QTRY_COMPARE(actions->visibleTargetCount(), 2);
+            QVERIFY(queueHeader->hasActiveFocus());
+            playlistHeader = visual(targets, "addToSection-playlists");
+            QVERIFY(playlistHeader);
+            click(playlistHeader);
+            QTRY_COMPARE(actions->visibleTargetCount(), total);
+            if (!capture.isEmpty()) {
+                QTest::qWait(100);
+                QVERIFY(session.window->grabWindow().save(
+                    capture + QString("/expanded-%1-%2.png").arg(int(theme)).arg(scale)));
+            }
+            QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+            QTRY_VERIFY(dialog.isNull());
+        }
+    }
+    actions->toggleSection("queues");
+    actions->toggleSection("playlists");
+    session.preferences.sync();
+    // New settings and action owners exercise startup restoration from disk.
+    SettingsStore reloaded(session.preferences.fileName());
+    PlaybackLibraryActions restored(playback, session.api, session.accounts.playlists,
+                                    session.accounts.mutations, reloaded, nullptr);
+    restored.prepareTracks({track});
+    QCOMPARE(restored.visibleTargets()->rowCount(), 2);
+    QCOMPARE(restored.visibleTargetCount(), 0);
+    restored.toggleSection("playlists");
+    QCOMPARE(restored.visibleTargetCount(), restored.rowCount() - 2);
+    restored.prepareTracks({track}, false);
+    QCOMPARE(restored.sectionCount(), 1);
+    QCOMPARE(restored.visibleTargets()->index(0, 0).data(keyRole).toString(), QString("playlists"));
+    QCOMPARE(restored.visibleTargetCount(), restored.rowCount());
     QCOMPARE(warnings.size(), 0);
 }

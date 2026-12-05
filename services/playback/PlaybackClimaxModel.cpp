@@ -29,18 +29,26 @@ void PlaybackClimaxModel::clear()
     if (request)
         m_api.cancel(request);
     m_intervals.clear();
+    m_hash.clear();
+    m_resolved = false;
     m_duration = 0;
     rebuild();
 }
 void PlaybackClimaxModel::load(const PlaybackTrack &track, qint64 durationMs)
 {
+    const auto &hash = track.hash;
+    if (!m_hash.isEmpty() && m_hash.compare(hash, Qt::CaseInsensitive) == 0 &&
+        m_revision == m_api.sessionRevision() && (m_request || m_resolved)) {
+        setDuration(durationMs);
+        return;
+    }
     clear();
     m_duration = durationMs;
-    const auto &hash = track.hash;
     if (hash.size() != 32 || !std::all_of(hash.cbegin(), hash.cend(), [](QChar c) {
             return (c >= '0' && c <= '9') || (c >= 'a' && c <= 'f') || (c >= 'A' && c <= 'F');
         }))
         return;
+    m_hash = hash;
     m_revision = m_api.sessionRevision();
     m_request = m_api.songClimax(hash);
 }
@@ -79,6 +87,7 @@ void PlaybackClimaxModel::succeed(quint64 id, const QByteArray &bytes)
         intervals.append({start, qMax(start, end)});
     }
     m_intervals = std::move(intervals);
+    m_resolved = true;
     rebuild();
 }
 void PlaybackClimaxModel::rebuild()

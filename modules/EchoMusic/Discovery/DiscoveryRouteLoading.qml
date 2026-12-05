@@ -6,7 +6,7 @@ import EchoMusic.Music
 SongDetailSkeleton {
     id: loading
     property string pageName: ""
-    artworkComponent: pageName === "ranking" || pageName === "recommend-songs" ? datedCover : pageName === "free-listen" || pageName === "recommendation-detail" ? giftCover : null
+    artworkComponent: pageName === "ranking" || pageName === "recommend-songs" ? datedCover : pageName === "new-song" || pageName === "recommendation-detail" ? giftCover : null
     Component {
         id: datedCover
         DiscoveryThemedCover {
