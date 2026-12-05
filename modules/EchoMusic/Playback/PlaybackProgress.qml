@@ -133,19 +133,36 @@ RowLayout {
             delay: 0
             screenBounded: root.screenBoundedPreview
             dismissOnPress: false
+            preferredWidth: 280
+            lockPlacement: true
+            // Reserve direction for two lines per enabled lyric role before
+            // the disposable content is measured. The body itself stays compact.
+            placementHeightHint: 12 + 18 * (1 + (root.playback && root.playback.lyrics.scrollable && root.playback.lyrics.count > 0 ? 2 : 0) + (root.playback && root.playback.lyricText.wantRomanization && root.playback.lyrics.hasRomanization ? 2 : 0) + (root.playback && root.playback.lyricText.wantTranslation && root.playback.lyrics.hasTranslation ? 2 : 0)) + 6
             requestedVisible: (slider.hovered || slider.pressed || slider.previewHeld) && slider.enabled && slider.visible && root.playback !== null && root.playback.durationMs > 0
             readonly property real pointerPosition: Math.max(0, Math.min(1, (seekHover.point.position.x - slider.leftPadding) / Math.max(1, slider.availableWidth)))
             // The Slider owns the pointer grab and clamps its drag target even
             // outside the track. Hover coordinates are only valid before/after
             // that gesture; never move the playback clock just to preview it.
             readonly property real previewMs: slider.pressed ? slider.value : slider.previewHeld ? slider.releasedPreviewMs : slider.from + (slider.to - slider.from) * (slider.mirrored ? 1 - pointerPosition : pointerPosition)
-            property string lyricPreview: ""
+            property var previewLine: ({})
+            readonly property string timeText: qsTr("%1 / %2").arg(root.time(previewMs)).arg(root.time(root.playback ? root.playback.durationMs : 0))
+            readonly property string lyricPreview: [previewLine.text || "", previewLine.romanization ? qsTr("音译：%1").arg(previewLine.romanization) : "", previewLine.translation ? qsTr("翻译：%1").arg(previewLine.translation) : ""].filter(value => value.length > 0).join("\n")
             function updateLyrics(): void {
-                lyricPreview = requestedVisible && root.playback ? root.playback.lyrics.previewTextAt(Math.round(previewMs), root.playback.lyricText.wantTranslation, root.playback.lyricText.wantRomanization) : "";
+                const line = requestedVisible && root.playback ? root.playback.lyrics.previewAt(Math.round(previewMs), root.playback.lyricText.wantTranslation, root.playback.lyricText.wantRomanization) : ({});
+                if (line.text !== previewLine.text || line.romanization !== previewLine.romanization || line.translation !== previewLine.translation)
+                    previewLine = line;
             }
             onPreviewMsChanged: updateLyrics()
             onRequestedVisibleChanged: updateLyrics()
-            text: qsTr("时间：%1 / %2").arg(root.time(previewMs)).arg(root.time(root.playback ? root.playback.durationMs : 0)) + (lyricPreview.length ? "\n" + lyricPreview : "")
+            text: timeText + (lyricPreview.length ? "\n" + lyricPreview : "")
+            contentComponent: Component {
+                PlaybackProgressPreview {
+                    timeText: seekTip.timeText
+                    line: seekTip.previewLine
+                    placedAbove: seekTip.placedAbove
+                    maximumHeight: seekTip.contentHeightLimit
+                }
+            }
             anchorPosition: slider.pressed ? slider.handlePosition : slider.previewHeld ? slider.releasedPreviewAnchor : pointerPosition
         }
         Connections {

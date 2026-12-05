@@ -15,6 +15,10 @@ QtObject {
     property real anchorPosition: 0.5
     property bool screenBounded: false
     property bool dismissOnPress: true
+    property Component contentComponent: null
+    property real preferredWidth: 0
+    property bool lockPlacement: false
+    property real placementHeightHint: 0
     property bool dismissedUntilHoverEnds: false
     readonly property HoverSession session: requests.count > 0 ? requests.objectAt(0) as HoverSession : null
     readonly property var hostWindow: session ? session.hostWindow : null
@@ -24,6 +28,8 @@ QtObject {
     property bool delayElapsed: false
     readonly property EchoToolTipPopup popup: session ? session.popup : null
     readonly property bool visible: popup !== null && popup.visible
+    readonly property bool placedAbove: popup ? popup.placedAbove : true
+    readonly property real contentHeightLimit: popup ? popup.contentHeightLimit : Infinity
     onRequestedVisibleChanged: {
         if (!requestedVisible)
             dismissedUntilHoverEnds = false;

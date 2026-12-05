@@ -43,8 +43,13 @@ EchoHintPopup {
     readonly property real gap: 6 * uiScale + shadowPadding
     readonly property real aboveSpace: Math.max(0, anchorGeometry.rect.y - placementRect.y - edge - gap)
     readonly property real belowSpace: Math.max(0, placementRect.y + placementRect.height - anchorGeometry.rect.y - anchorGeometry.rect.height - edge - gap)
-    readonly property real placementSpace: Math.max(aboveSpace, belowSpace)
-    readonly property bool placedAbove: aboveSpace >= implicitHeight * placementScale || aboveSpace >= belowSpace
+    // A single hover session owns this choice. Changing text must not flip the
+    // surface across its trigger; a short side clips content to its own budget.
+    property int placementSide: 0
+    readonly property real placementSpace: placementSide === 0 ? Math.max(aboveSpace, belowSpace) : placedAbove ? aboveSpace : belowSpace
+    readonly property bool naturalAbove: aboveSpace >= Math.max(implicitHeight, controller.placementHeightHint * contentScale) * placementScale || aboveSpace >= belowSpace
+    readonly property bool placedAbove: placementSide === 0 ? naturalAbove : placementSide > 0
+    readonly property real contentHeightLimit: Math.max(0, (placementSpace / Math.max(placementScale, 0.01) - topPadding - bottomPadding) / contentScale)
     readonly property real windowX: Math.max(placementRect.x + edge, Math.min(anchorGeometry.rect.x + anchorGeometry.rect.width * anchorPosition - width * placementScale / 2, placementRect.x + placementRect.width - edge - width * placementScale))
     readonly property real windowY: placedAbove ? anchorGeometry.rect.y - gap - height * placementScale : anchorGeometry.rect.y + anchorGeometry.rect.height + gap
     readonly property point anchorOffset: parent && overlayItem ? parent.mapFromItem(overlayItem, windowX, windowY) : Qt.point(0, 0)
@@ -71,7 +76,11 @@ EchoHintPopup {
     bottomInset: -shadowPadding
     height: Math.min(implicitHeight, placementSpace / Math.max(placementScale, 0.01))
     visible: anchorAvailable && parent.enabled && (description.length > 0 || text.length > 0) && uiScale > 0 && placementSpace >= (18 * contentScale + topPadding + bottomPadding) * placementScale
-    onAboutToShow: EchoPopupCoordinator.hintOpening(tip, overlayItem)
+    onAboutToShow: {
+        if (controller.lockPlacement && placementSide === 0)
+            placementSide = naturalAbove ? 1 : -1;
+        EchoPopupCoordinator.hintOpening(tip, overlayItem);
+    }
     onClosed: {
         if (controller && controller.requestedVisible)
             controller.dismissedUntilHoverEnds = true;
@@ -79,19 +88,20 @@ EchoHintPopup {
     padding: 6 * contentScale
     leftPadding: 9 * contentScale
     rightPadding: 9 * contentScale
-    implicitWidth: Math.max(1, Math.min(300 * contentScale, (placementRect.width - 2 * edge) / Math.max(placementScale, 0.01), contentItem.implicitWidth + leftPadding + rightPadding))
+    implicitWidth: Math.max(1, Math.min((controller.preferredWidth > 0 ? controller.preferredWidth : 300) * contentScale, (placementRect.width - 2 * edge) / Math.max(placementScale, 0.01), controller.preferredWidth > 0 ? Infinity : contentItem.implicitWidth + leftPadding + rightPadding))
     implicitHeight: implicitContentHeight + topPadding + bottomPadding
     contentItem: Item {
         Accessible.role: Accessible.ToolTip
         Accessible.name: tip.description.length ? tip.description : tip.text
-        readonly property bool truncated: previewText.truncated
-        implicitWidth: previewText.implicitWidth * tip.contentScale
-        implicitHeight: previewText.implicitHeight * tip.contentScale
+        readonly property bool truncated: !customContent.active && previewText.truncated
+        implicitWidth: customContent.active ? (customContent.item ? customContent.item.implicitWidth * tip.contentScale : 0) : previewText.implicitWidth * tip.contentScale
+        implicitHeight: customContent.active ? (customContent.item ? customContent.item.implicitHeight * tip.contentScale : 0) : previewText.implicitHeight * tip.contentScale
         Text {
             id: previewText
             width: parent.width / tip.contentScale
             scale: tip.contentScale
             transformOrigin: Item.TopLeft
+            visible: !customContent.active
             textFormat: Text.PlainText
             text: tip.description.length ? tip.description : tip.text
             color: Theme.floatingText
@@ -101,6 +111,15 @@ EchoHintPopup {
             elide: Text.ElideRight
             lineHeightMode: Text.FixedHeight
             lineHeight: 18
+        }
+        Loader {
+            id: customContent
+            active: tip.controller.contentComponent !== null
+            width: parent.width / tip.contentScale
+            height: parent.height / tip.contentScale
+            scale: tip.contentScale
+            transformOrigin: Item.TopLeft
+            sourceComponent: tip.controller.contentComponent
         }
     }
     background: Loader {
