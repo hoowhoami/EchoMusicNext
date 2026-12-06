@@ -12,28 +12,86 @@
 
 namespace EchoMusic
 {
-std::optional<QJsonArray> FavoriteSongIndex::fmProfileTracks() const
+std::optional<QJsonArray> FavoriteSongIndex::fmProfileTracks(const QSet<QString> &relatedHashes,
+                                                             qsizetype recentLimit) const
 {
     if (!m_complete || m_pending)
         return std::nullopt;
-    QMultiMap<qint64, QJsonObject> recent;
-    const auto now = QDateTime::currentSecsSinceEpoch();
+    recentLimit = qBound(qsizetype(0), recentLimit, qsizetype(1000));
+    const auto now = QDateTime::currentMSecsSinceEpoch();
+    const auto timestamp = [now](const QJsonObject &row) {
+        auto time = row.value("collected_at_seconds").toInteger();
+        return time <= 0 ? now : time < 1000000000000LL ? time * 1000 : time;
+    };
+    const auto hashOf = [](const QJsonObject &row) {
+        return row.value("song").toObject().value("hash").toString().trimmed().toLower();
+    };
+    // Select distinct hashes before applying the wire budget. Different catalog
+    // rows for one audio file must not evict other favorite songs.
+    QMultiMap<qint64, QString> order;
+    QHash<QString, qint64> recent;
     for (const auto &value : m_rows) {
         const auto row = value.toObject();
-        const auto song = row.value("song").toObject();
-        if (song.value("hash").toString().trimmed().isEmpty())
+        const auto hash = hashOf(row);
+        if (hash.isEmpty() || !recentLimit)
             continue;
-        auto time = row.value("collected_at_seconds").toInteger();
-        recent.insert(time > 0 ? time : now,
-                      QJsonObject{{"song", QJsonObject{{"id", song.value("id")},
-                                                       {"hash", song.value("hash")}}},
-                                  {"collected_at_seconds", row.value("collected_at_seconds")}});
-        if (recent.size() > 600)
-            recent.erase(recent.begin());
+        const auto time = timestamp(row);
+        const auto found = recent.constFind(hash);
+        if (found != recent.cend()) {
+            if (time <= *found)
+                continue;
+            order.remove(*found, hash);
+        } else if (recent.size() >= recentLimit && time <= order.firstKey())
+            continue;
+        recent.insert(hash, time);
+        order.insert(time, hash);
+        if (recent.size() > recentLimit) {
+            recent.remove(order.first());
+            order.erase(order.begin());
+        }
+    }
+    QSet<QString> selected;
+    for (auto it = recent.cbegin(); it != recent.cend(); ++it)
+        selected.insert(it.key());
+    qsizetype related = 0;
+    for (const auto &hash : relatedHashes) {
+        if (related++ >= 600)
+            break;
+        selected.insert(hash.trimmed().toLower());
+    }
+    // Reuse the existing owner, projecting only the bounded selected hashes.
+    // Older favorites can still supply f/C/m for a recently edited ordinary list.
+    QHash<QString, QJsonObject> facts;
+    QStringList firstSeen;
+    for (const auto &value : m_rows) {
+        const auto row = value.toObject();
+        const auto hash = hashOf(row);
+        if (hash.isEmpty() || !selected.contains(hash))
+            continue;
+        const auto id = row.value("song").toObject().value("id");
+        if (!facts.contains(hash)) {
+            facts.insert(hash,
+                         QJsonObject{{"song", QJsonObject{{"hash", hash}, {"id", id}}},
+                                     {"collected_at_seconds", row.value("collected_at_seconds")}});
+            firstSeen.append(hash);
+            continue;
+        }
+        auto &fact = facts[hash];
+        if (timestamp(row) > timestamp(fact))
+            fact.insert("collected_at_seconds", row.value("collected_at_seconds"));
+        auto song = fact.value("song").toObject();
+        const auto oldId = song.value("id");
+        if ((oldId.isString() ? oldId.toString().toLongLong() : oldId.toInteger()) <= 0) {
+            song.insert("id", id);
+            fact.insert("song", song);
+        }
     }
     QJsonArray result;
-    for (auto it = recent.cend(); it != recent.cbegin();)
-        result.append((--it).value());
+    for (auto it = order.cend(); it != order.cbegin();)
+        result.append(facts.value((--it).value()));
+    for (const auto &hash : firstSeen)
+        if (!recent.contains(hash))
+            result.append(facts.value(hash));
     return result;
 }
 FavoriteSongIndex::FavoriteSongIndex(ApiClient &api, UserPlaylistModel &library)

@@ -5,6 +5,7 @@
 #include <QHash>
 #include <QJsonArray>
 #include <QObject>
+#include <QSet>
 
 namespace EchoMusic
 {
@@ -46,7 +47,7 @@ private:
         QJsonArray tracks;
     };
     void reset();
-    void readSnapshot();
+    void readSnapshot(const QSet<QString> &relatedHashes = {});
     void libraryChanged();
     void advance();
     void succeed(quint64, const QByteArray &);

@@ -3,6 +3,7 @@
 #include "PlaybackRepository_p.h"
 #include "UserPlaylistModel.h"
 #include "PlaylistMutationService.h"
+#include "FavoriteSongIndex.h"
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QSqlQuery>
@@ -12,6 +13,19 @@
 #include <QtTest>
 
 using namespace EchoMusic;
+namespace EchoMusic
+{
+class FavoriteSongIndexTestAccess
+{
+public:
+    static void seed(FavoriteSongIndex &index, const QJsonArray &rows)
+    {
+        index.m_base = rows;
+        index.m_complete = index.m_hasSnapshot = index.m_hadComplete = true;
+        index.publish();
+    }
+};
+} // namespace EchoMusic
 namespace
 {
 QString hash(int n)
@@ -48,7 +62,7 @@ QJsonObject catalog(int n, bool liked = false, bool collected = false)
             {"title", liked ? "renamed favorite" : "ordinary"},
             {"kind", collected ? "collected" : "owned"},
             {"creator_id", collected ? 900002 : 900001},
-            {"source_code", 1},
+            {"source_code", collected ? 3 : 1},
             {"editable", !collected},
             {"default_kind", liked ? 2 : 0},
             {"updated_at_seconds", n},
@@ -60,6 +74,78 @@ class PersonalFmProfileTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void liveLikesDeduplicateHashesBeforeTakingTheRecentLimit()
+    {
+        ApiClient api(DeviceIdentity::temporary());
+        api.setNetworkTransport(1);
+        api.setAccount(900001, "offline-profile");
+        UserPlaylistModel library(api);
+        QJsonArray rows;
+        for (int n = 1; n <= 601; ++n)
+            rows.append(songRow(n, 1700000000 + n));
+        for (int n = 0; n < 600; ++n) {
+            auto row = songRow(601, 1700001000 + n);
+            auto song = row.value("song").toObject();
+            song.insert("id", QString::number(2000 + n));
+            song.insert("hash", " " + hash(601).toUpper() + " ");
+            row.insert("song", song);
+            rows.append(row);
+        }
+        FavoriteSongIndexTestAccess::seed(*library.favoriteSongs(), rows);
+        const auto facts = library.favoriteSongs()->fmProfileTracks();
+        QVERIFY(facts.has_value());
+        QCOMPARE(facts->size(), 600);
+        QSet<QString> hashes;
+        for (const auto &row : *facts)
+            hashes.insert(row.toObject().value("song").toObject().value("hash").toString());
+        QCOMPARE(hashes.size(), 600);
+        QVERIFY(hashes.contains(hash(2)));
+        QCOMPARE(library.favoriteSongs()->fmProfileTracks({}, 1000)->size(), 601);
+        const auto related = library.favoriteSongs()->fmProfileTracks({hash(1)});
+        QCOMPARE(related->size(), 601);
+        api.shutdown();
+    }
+    void oldLikedSongInARecentOrdinaryPlaylistKeepsFavoriteFlagAndMembershipCount()
+    {
+        QTemporaryDir dir;
+        bool stored = false;
+        QObject callbacks;
+        PlaybackRepository repository(dir.filePath("profile.sqlite"));
+        repository.saveFmProfile(900001, {list("ordinary", {fact(1, 1800000000000LL)})},
+                                 QDateTime::currentMSecsSinceEpoch(), &callbacks,
+                                 [&](QString error) { stored = error.isEmpty(); });
+        QTRY_VERIFY(stored);
+        ApiClient api(DeviceIdentity::temporary());
+        api.setNetworkTransport(1);
+        api.setAccount(900001, "offline-profile");
+        UserPlaylistModel library(api);
+        PlaylistMutationService mutations(api);
+        QJsonArray rows;
+        for (int n = 1; n <= 601; ++n)
+            rows.append(songRow(n, 1700000000 + n));
+        FavoriteSongIndexTestAccess::seed(*library.favoriteSongs(), rows);
+        bool publishedWithoutFlag = false;
+        PersonalFmProfile profile(api, library, mutations, repository);
+        connect(&profile, &PersonalFmProfile::changed, &profile, [&] {
+            for (const auto &value : profile.items()) {
+                const auto row = value.toObject();
+                if (row.value("h").toString() == hash(1) && row.value("f").toInt() != 32)
+                    publishedWithoutFlag = true;
+            }
+        });
+        const auto oldLike = [&]() {
+            for (const auto &value : profile.items())
+                if (value.toObject().value("h").toString() == hash(1))
+                    return value.toObject();
+            return QJsonObject{};
+        };
+        QTRY_COMPARE(oldLike().value("f").toInt(), 32);
+        QCOMPARE(oldLike().value("C").toInt(), 2);
+        QCOMPARE(profile.items().size(), 600);
+        QVERIFY(!publishedWithoutFlag);
+        profile.shutdown();
+        api.shutdown();
+    }
     void compactBuilderUsesActualMembershipAverageListeningAndSourceBits()
     {
         const auto now = 1514736000000LL + 604800000LL;
@@ -208,12 +294,14 @@ private slots:
             requests.append(request);
             const auto operation = request.value("operation").toString();
             QJsonObject payload;
-            if (operation == "user_playlist")
+            if (operation == "user_playlist") {
+                auto namedLike = catalog(2);
+                namedLike.insert("title", QStringLiteral("我喜欢的音乐"));
                 payload = {{"page", QJsonObject{{"total", 3},
-                                                {"items", QJsonArray{catalog(1, true), catalog(2),
+                                                {"items", QJsonArray{catalog(1, true), namedLike,
                                                                      catalog(3, false, true)}}}},
                            {"total_revision", 1}};
-            else if (operation == "playlist_track_all_new") {
+            } else if (operation == "playlist_track_all_new") {
                 const auto id = request.value("query").toObject().value("cloud_list_id").toInt();
                 payload = {
                     {"page", QJsonObject{{"total", 1}, {"items", QJsonArray{songRow(100 + id)}}}},
@@ -232,6 +320,13 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(profile.items().size(), 3, 10000);
         QTRY_VERIFY(!profile.refreshing());
         QCOMPARE(library.likedRow(), 0);
+        for (const auto &value : profile.items()) {
+            const auto row = value.toObject();
+            if (row.value("h").toString() == hash(101))
+                QCOMPARE(row.value("f").toInt(), 32);
+            if (row.value("h").toString() == hash(102))
+                QCOMPARE(row.value("f").toInt(), 0);
+        }
         int likedRequests = 0, publicRequests = 0;
         for (const auto &request : requests) {
             if (request.value("operation") == "playlist_track_all_new" &&
@@ -240,6 +335,8 @@ private slots:
             if (request.value("operation") == "playlist_track_all") {
                 ++publicRequests;
                 QCOMPARE(request.value("query").toObject().value("page_size").toInt(), 200);
+                QCOMPARE(request.value("query").toObject().value("global_id").toString(),
+                         QStringLiteral("PUBLIC3"));
             }
         }
         QCOMPARE(likedRequests, 1);

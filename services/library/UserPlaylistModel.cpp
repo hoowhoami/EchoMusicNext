@@ -274,11 +274,13 @@ quint64 UserPlaylistModel::requestTracksAt(int row, quint32 page, quint32 pageSi
     Q_ASSERT(QThread::currentThread() == thread());
     if (m_closed || m_mutating || !m_api.currentAccountUserId() ||
         m_sessionRevision != m_api.sessionRevision() || row < 0 || row >= m_rows.size() ||
-        m_rows[row].sourceCode != 1)
+        m_rows[row].sourceCode == 2)
         return 0;
     if (const auto cloud = cloudIdAt(row))
         return m_api.cloudPlaylistTracks(*cloud, page, pageSize);
-    return m_api.publicPlaylistTracks({m_rows[row].creatorGlobalId}, page, pageSize);
+    const auto &item = m_rows[row];
+    return m_api.publicPlaylistTracks(
+        {item.creatorGlobalId.isEmpty() ? item.globalId : item.creatorGlobalId}, page, pageSize);
 }
 bool UserPlaylistModel::canFetchMore(const QModelIndex &parent) const
 {

@@ -14,9 +14,11 @@ namespace EchoMusic
 namespace
 {
 constexpr qint64 ProfileTtl = 12 * 60 * 60 * 1000;
-std::optional<QJsonArray> liveLikes(UserPlaylistModel &library)
+std::optional<QJsonArray> liveLikes(UserPlaylistModel &library,
+                                    const QSet<QString> &relatedHashes = {},
+                                    qsizetype recentLimit = 600)
 {
-    const auto rows = library.favoriteSongs()->fmProfileTracks();
+    const auto rows = library.favoriteSongs()->fmProfileTracks(relatedHashes, recentLimit);
     if (!rows)
         return std::nullopt;
     QJsonArray result;
@@ -116,7 +118,7 @@ void PersonalFmProfile::ensure(bool explicitSession)
         m_library.favoriteSongs()->ensureLoaded(true);
     libraryChanged();
 }
-void PersonalFmProfile::readSnapshot()
+void PersonalFmProfile::readSnapshot(const QSet<QString> &relatedHashes)
 {
     if (m_closed || !m_api.currentAccountUserId())
         return;
@@ -125,17 +127,48 @@ void PersonalFmProfile::readSnapshot()
         return;
     }
     m_reading = true;
+    auto related = relatedHashes;
+    if (related.isEmpty())
+        for (const auto &value : m_items) {
+            const auto row = value.toObject();
+            if (row.value("A").toInt() == 1)
+                related.insert(row.value("h").toString());
+        }
+    const auto likes = liveLikes(m_library, related);
+    QSet<QString> suppliedLikes;
+    if (likes)
+        for (const auto &value : *likes)
+            suppliedLikes.insert(value.toObject().value("hash").toString());
     const auto epoch = m_epoch, session = m_api.sessionRevision();
     m_repository.requestFmProfile(
-        m_api.currentAccountUserId(), liveLikes(m_library), this,
-        [this, epoch, session](QJsonArray items, qint64 fetchedAt, QString error) {
+        m_api.currentAccountUserId(), likes, this,
+        [this, epoch, session, suppliedLikes,
+         hasLikes = likes.has_value()](QJsonArray items, qint64 fetchedAt, QString error) {
             if (m_closed || epoch != m_epoch || session != m_api.sessionRevision())
                 return;
             m_reading = false;
             m_loaded = true;
             if (error.isEmpty()) {
-                m_items = std::move(items);
                 m_fetchedAt = m_dirty ? 0 : fetchedAt;
+                QSet<QString> candidates;
+                bool missingLike = false;
+                for (const auto &value : items) {
+                    const auto row = value.toObject();
+                    if (row.value("A").toInt() != 1)
+                        continue;
+                    const auto hash = row.value("h").toString();
+                    candidates.insert(hash);
+                    if (hasLikes && !suppliedLikes.contains(hash) &&
+                        m_library.favoriteSongs()->committedContains({{}, hash, 0}))
+                        missingLike = true;
+                }
+                if (missingLike) {
+                    // Resolve membership before publishing; retain the last accepted
+                    // snapshot while the same SQL worker merges these compact facts.
+                    readSnapshot(candidates);
+                    return;
+                }
+                m_items = std::move(items);
                 emit changed();
             } else
                 qWarning().noquote() << "FM profile snapshot failed:" << error;
@@ -180,7 +213,7 @@ void PersonalFmProfile::libraryChanged()
         const auto kind = m_library.data(index, UserPlaylistModel::KindRole).toString();
         const auto source = m_library.data(index, UserPlaylistModel::SourceCodeRole).toUInt();
         const auto title = m_library.data(index, UserPlaylistModel::TitleRole).toString();
-        if (!key || source != 1 || (kind != "owned" && kind != "collected") ||
+        if (!key || source == 2 || (kind != "owned" && kind != "collected") ||
             title.startsWith(QStringLiteral("每日歌曲推荐")))
             continue;
         Job job;
@@ -232,7 +265,8 @@ void PersonalFmProfile::advance()
             continue;
         }
         if (job.canonicalLiked) {
-            if (const auto likes = liveLikes(m_library)) {
+            if (const auto likes =
+                    liveLikes(m_library, {}, PersonalFmClientPlaylist::PlaylistTrackLimit)) {
                 for (const auto &fact : *likes) {
                     if (m_totalFacts >= PersonalFmClientPlaylist::TotalTrackLimit)
                         break;

@@ -45,8 +45,10 @@ public:
     {
         return m_rows;
     }
-    /// At most 600 committed compact facts; pending UI projections are excluded.
-    std::optional<QJsonArray> fmProfileTracks() const;
+    /// Recent distinct audio hashes plus at most 600 related candidate hashes.
+    /// recentLimit is capped at 1000; pending UI projections are excluded.
+    std::optional<QJsonArray> fmProfileTracks(const QSet<QString> &relatedHashes = {},
+                                              qsizetype recentLimit = 600) const;
     quint64 listId() const
     {
         return m_listId;
