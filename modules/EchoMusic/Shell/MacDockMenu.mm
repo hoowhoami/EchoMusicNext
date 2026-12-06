@@ -24,11 +24,15 @@ NSMenu *snapshot(QMenu *source, id target)
     auto *native = [[[NSMenu alloc] initWithTitle:@""] autorelease];
     native.autoenablesItems = NO;
     for (auto *action : source->actions()) {
+        if (!action->isVisible())
+            continue;
         if (action->isSeparator()) {
             [native addItem:NSMenuItem.separatorItem];
             continue;
         }
-        auto *item = [[[NSMenuItem alloc] initWithTitle:action->text().toNSString()
+        // Qt escapes literal ampersands; Dock titles bypass Qt's menu renderer.
+        const auto title = action->text().replace(QStringLiteral("&&"), QStringLiteral("&"));
+        auto *item = [[[NSMenuItem alloc] initWithTitle:title.toNSString()
                                                  action:nil
                                           keyEquivalent:@""] autorelease];
         item.enabled = action->isEnabled();

@@ -6,6 +6,7 @@
 #include <QEvent>
 #include <QElapsedTimer>
 #include <QMenu>
+#include <QMenuBar>
 #include <QSignalSpy>
 #include <QSystemTrayIcon>
 #include <QTemporaryDir>
@@ -16,6 +17,7 @@ using namespace EchoMusic;
 #ifdef Q_OS_MACOS
 bool dispatchMacMenuAction(QMenu *menu, const QString &text);
 bool macTrayHeadingMatches(QMenu *menu, const QString &title, bool visible);
+bool macDockHeadingMatches(const QString &title);
 QStringList macDockMenuLabels();
 bool dispatchMacDockAction(const QString &text);
 quintptr macApplicationDelegate();
@@ -56,6 +58,12 @@ public:
     {
         return window.createDockMenu();
     }
+#ifdef Q_OS_MACOS
+    static QMenu *addPreviewMenu(WindowController &window)
+    {
+        return window.m_applicationMenu->addMenu(QStringLiteral("菜单预览"));
+    }
+#endif
     static QMenu *createTaskbarLyric(WindowController &window)
     {
         return window.createTaskbarLyricMenu();
@@ -150,7 +158,8 @@ private slots:
         QVERIFY(menu->actions().first()->isVisible());
         QVERIFY(!menu->actions().first()->isEnabled());
         const std::unique_ptr<QMenu> dock(NativeMenusTestAccess::createDock(window));
-        QVERIFY(!dock->findChild<QAction *>("nowPlaying"));
+        QCOMPARE(dock->actions().first()->text(), menu->actions().first()->text());
+        QVERIFY(!dock->actions().first()->isEnabled());
         delete menu;
         QSignalSpy closed(&playback, &PlaybackService::closed), apiClosed(&api, &ApiClient::closed);
         window.shutdown();
@@ -288,6 +297,31 @@ private slots:
         }));
         QCOMPARE(creations, 0);
         QVERIFY(macApplicationDelegate() != previousDelegate);
+        QCOMPARE(macDockMenuLabels().first(), QStringLiteral("播放"));
+        QVERIFY(!recipe && !submenu);
+        PlaybackTrack track;
+        track.id = "dock-track";
+        track.title = "  Next & Echo  ";
+        track.artist = "  歌手甲 / 歌手乙  ";
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QVERIFY(macDockHeadingMatches(QStringLiteral("Next & Echo - 歌手甲 / 歌手乙")));
+        QVERIFY(!dispatchMacDockAction(QStringLiteral("Next & Echo - 歌手甲 / 歌手乙")));
+        PlaybackServiceTestAccess::setPlaying(playback, true);
+        PlaybackServiceTestAccess::setPlaying(playback, false);
+        QVERIFY(macDockHeadingMatches(QStringLiteral("Next & Echo - 歌手甲 / 歌手乙")));
+        track.title = "下一首";
+        track.artist.clear();
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QVERIFY(macDockHeadingMatches(QStringLiteral("下一首")));
+        track.title.clear();
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QVERIFY(macDockHeadingMatches(QStringLiteral("未知歌曲")));
+        track.title = "   ";
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QCOMPARE(macDockMenuLabels().first(), QStringLiteral("播放"));
+        PlaybackServiceTestAccess::setTrack(playback, {});
+        QCOMPARE(macDockMenuLabels().first(), QStringLiteral("播放"));
+        QVERIFY(!recipe && !submenu);
         playback.setVolume(40);
         for (int cycle = 0; cycle < 4; ++cycle) {
             const auto labels = macDockMenuLabels();
@@ -573,10 +607,30 @@ int main(int argc, char **argv)
         playback.setStartupHeld(true);
         WindowController owner(settings, true);
         owner.attachPlayback(playback);
+        PlaybackTrack track;
+        track.id = "native-menu-preview";
+        track.title = "晴天";
+        track.artist = "周杰伦";
+        PlaybackServiceTestAccess::setTrack(playback, track);
         QQuickWindow main;
+        QObject::connect(&owner, &WindowController::nativeMenuOpening, &main, [&playback, track] {
+            PlaybackServiceTestAccess::setTrack(playback, track);
+        });
         main.setTitle("EchoMusicNext native menu probe");
         main.setColor(Qt::white);
         owner.attach(&main);
+        main.resize(640, 360);
+#ifdef Q_OS_MACOS
+        auto *previewMenu = NativeMenusTestAccess::addPreviewMenu(owner);
+        auto *trayPreview = NativeMenusTestAccess::create(owner);
+        trayPreview->setTitle(QStringLiteral("托盘菜单"));
+        previewMenu->addMenu(trayPreview);
+        trayPreview->setParent(previewMenu);
+        auto *dockPreview = NativeMenusTestAccess::createDock(owner);
+        dockPreview->setTitle(QStringLiteral("Dock 菜单内容"));
+        previewMenu->addMenu(dockPreview);
+        dockPreview->setParent(previewMenu);
+#endif
         main.show();
         QObject::connect(&owner, &WindowController::settingsRequested, &app,
                          [&main](const QString &) { main.setTitle("Preferences requested"); });

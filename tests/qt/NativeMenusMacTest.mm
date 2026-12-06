@@ -50,6 +50,17 @@ QStringList macDockMenuLabels()
     }
 }
 
+bool macDockHeadingMatches(const QString &title)
+{
+    @autoreleasepool {
+        NSMenu *menu = [NSApp.delegate applicationDockMenu:NSApp];
+        if (!menu.numberOfItems)
+            return false;
+        NSMenuItem *heading = [menu itemAtIndex:0];
+        return QString::fromNSString(heading.title) == title && !heading.isEnabled;
+    }
+}
+
 bool dispatchMacDockAction(const QString &text)
 {
     id target = nil;

@@ -226,6 +226,7 @@ private:
     QMenu *createDockMenu();
     /// Built separately from the popup so the strip's menu is inspectable.
     QMenu *createTaskbarLyricMenu();
+    void addNowPlayingMenuAction(QMenu *menu);
     void addPlaybackMenuActions(QMenu *menu, bool submenuModes = true);
     void addLyricsMenuActions(QMenu *menu);
     EchoMusic::SettingsStore &m_settings;
