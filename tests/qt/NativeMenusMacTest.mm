@@ -20,6 +20,24 @@ quintptr macApplicationDelegate()
     return reinterpret_cast<quintptr>(NSApp.delegate);
 }
 
+bool macTrayHeadingMatches(QMenu *menu, const QString &title, bool visible)
+{
+    @autoreleasepool {
+        NSMenu *native = menu->toNSMenu();
+        // AppKit validates enabled state when the native menu opens.
+        [native update];
+        // Qt omits invisible actions from the native menu on Cocoa.
+        for (NSMenuItem *item in native.itemArray) {
+            if (item.isHidden || item.isSeparatorItem)
+                continue;
+            const auto label = QString::fromNSString(item.title);
+            return visible ? label == title && !item.isEnabled
+                           : label == QStringLiteral("打开主窗口");
+        }
+        return false;
+    }
+}
+
 QStringList macDockMenuLabels()
 {
     @autoreleasepool {

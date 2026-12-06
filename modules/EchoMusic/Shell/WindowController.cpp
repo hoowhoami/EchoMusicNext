@@ -488,6 +488,25 @@ QMenu *WindowController::createTrayMenu()
 {
     auto *menu = new QMenu;
     menu->setObjectName("nativeTrayMenu");
+    if (m_playback) {
+        auto *playback = m_playback.data();
+        auto *nowPlaying = menu->addAction(QString());
+        nowPlaying->setObjectName("nowPlaying");
+        nowPlaying->setEnabled(false);
+        const auto update = [playback, nowPlaying] {
+            const auto &track = playback->currentTrack();
+            const auto title =
+                (track.title.isEmpty() && !track.id.isEmpty() ? tr("未知歌曲") : track.title)
+                    .trimmed();
+            const auto artist = track.artist.trimmed();
+            auto label = artist.isEmpty() ? title : title + QStringLiteral(" - ") + artist;
+            // Native Qt menus interpret ampersands as keyboard mnemonics.
+            nowPlaying->setText(label.replace('&', QStringLiteral("&&")));
+            nowPlaying->setVisible(!title.isEmpty());
+        };
+        connect(playback, &PlaybackService::changed, menu, update);
+        update();
+    }
     menu->addAction(tr("打开主窗口"), this, &WindowController::showWindow);
     menu->addAction(tr("打开 Mini 窗口"), this, &WindowController::showMiniWindow);
     menu->addSeparator();

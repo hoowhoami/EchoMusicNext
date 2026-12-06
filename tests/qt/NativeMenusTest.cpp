@@ -15,6 +15,7 @@
 using namespace EchoMusic;
 #ifdef Q_OS_MACOS
 bool dispatchMacMenuAction(QMenu *menu, const QString &text);
+bool macTrayHeadingMatches(QMenu *menu, const QString &title, bool visible);
 QStringList macDockMenuLabels();
 bool dispatchMacDockAction(const QString &text);
 quintptr macApplicationDelegate();
@@ -32,6 +33,11 @@ public:
     static void setPlaying(PlaybackService &playback, bool playing)
     {
         playback.m_playing = playing;
+        emit playback.changed();
+    }
+    static void setTrack(PlaybackService &playback, const PlaybackTrack &track)
+    {
+        playback.m_track = track;
         emit playback.changed();
     }
 };
@@ -86,6 +92,73 @@ class NativeMenusTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void trayNowPlayingFollowsCurrentTrackAndMenuLifetime()
+    {
+        QTemporaryDir dir;
+        EchoMusic::SettingsStore settings(dir.filePath("now-playing.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, settings, nullptr, dir.filePath("playback.sqlite"));
+        playback.setStartupHeld(true);
+        WindowController window(settings, false);
+        window.attachPlayback(playback);
+        QPointer<QMenu> menu = NativeMenusTestAccess::create(window);
+        QPointer<QAction> heading = menu->actions().first();
+        QCOMPARE(heading->objectName(), QStringLiteral("nowPlaying"));
+        QVERIFY(!heading->isVisible());
+        QVERIFY(!heading->isEnabled());
+#ifdef Q_OS_MACOS
+        if (QGuiApplication::platformName() == "cocoa")
+            QVERIFY(macTrayHeadingMatches(menu, QString(), false));
+#endif
+
+        PlaybackTrack track;
+        track.id = "tray-track";
+        track.title = "  测试歌曲  ";
+        track.artist = "  歌手甲 / 歌手乙  ";
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QVERIFY(heading->isVisible());
+        QCOMPARE(heading->text(), QStringLiteral("测试歌曲 - 歌手甲 / 歌手乙"));
+        PlaybackServiceTestAccess::setPlaying(playback, true);
+        PlaybackServiceTestAccess::setPlaying(playback, false);
+        QVERIFY(heading->isVisible());
+        QCOMPARE(heading->text(), QStringLiteral("测试歌曲 - 歌手甲 / 歌手乙"));
+
+        track.title = "Next & Echo";
+        track.artist.clear();
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QCOMPARE(heading->text(), QStringLiteral("Next && Echo"));
+#ifdef Q_OS_MACOS
+        if (QGuiApplication::platformName() == "cocoa")
+            QVERIFY(macTrayHeadingMatches(menu, QStringLiteral("Next & Echo"), true));
+#endif
+        track.title.clear();
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QCOMPARE(heading->text(), QStringLiteral("未知歌曲"));
+        track.title = "   ";
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        QVERIFY(!heading->isVisible());
+        PlaybackServiceTestAccess::setTrack(playback, {});
+        QVERIFY(!heading->isVisible());
+
+        menu->deleteLater();
+        deferredDeletes();
+        QVERIFY(!menu && !heading);
+        track.title = "重开后的歌曲";
+        PlaybackServiceTestAccess::setTrack(playback, track);
+        menu = NativeMenusTestAccess::create(window);
+        QCOMPARE(menu->actions().first()->text(), QStringLiteral("重开后的歌曲"));
+        QVERIFY(menu->actions().first()->isVisible());
+        QVERIFY(!menu->actions().first()->isEnabled());
+        const std::unique_ptr<QMenu> dock(NativeMenusTestAccess::createDock(window));
+        QVERIFY(!dock->findChild<QAction *>("nowPlaying"));
+        delete menu;
+        QSignalSpy closed(&playback, &PlaybackService::closed), apiClosed(&api, &ApiClient::closed);
+        window.shutdown();
+        playback.shutdown();
+        api.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(apiClosed.size(), 1, 15000);
+    }
     void exportedTrayModelSurvivesRemoteCloseAndKeepsActionsCurrent()
     {
 #ifndef Q_OS_LINUX
