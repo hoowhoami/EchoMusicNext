@@ -52,7 +52,8 @@ public:
         SourceCodeRole,
         CreatorGlobalIdRole,
         TagsRole,
-        CreatorListIdRole
+        CreatorListIdRole,
+        UpdatedAtRole
     };
     Q_ENUM(Role)
     explicit UserPlaylistModel(ApiClient &api, QObject *parent = nullptr);
@@ -133,6 +134,7 @@ private:
         QString globalId, creatorGlobalId, title, description, cover, creatorName, tags;
         QString kind = QStringLiteral("owned");
         quint64 songCount = 0, creatorId = 0, creatorListId = 0;
+        qint64 updatedAt = 0;
         std::optional<quint64> revision;
         qint64 sortIndex = 0;
         std::optional<quint32> defaultKind;

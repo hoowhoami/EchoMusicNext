@@ -1,4 +1,5 @@
 #include "LogService.h"
+#include "LogRedaction.h"
 #include "ApiClient.h"
 #include <QFile>
 #include <QFileInfo>
@@ -33,6 +34,21 @@ class LoggingTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void fmTokenEnvelopeIsRedacted()
+    {
+        const auto structured =
+            QJsonDocument::fromJson(
+                safeLogMessage(QStringLiteral("{\"u_info\":\"encrypted-fm-token\",\"count\":5}"))
+                    .toUtf8())
+                .object();
+        QCOMPARE(structured.value("u_info").toString(), QString("[redacted]"));
+        QCOMPARE(structured.value("count").toInt(), 5);
+        QVERIFY(
+            !safeLogMessage(QStringLiteral("{\"client_playlist\":[{\"h\":\"private-profile\"}]}"))
+                 .contains("private-profile"));
+        QVERIFY(!safeLogMessage(QStringLiteral("request u_info=encrypted-fm-token"))
+                     .contains("encrypted-fm-token"));
+    }
     void concurrentQtMessagesBelowCapacityReachTheWriter()
     {
         QTemporaryDir directory;

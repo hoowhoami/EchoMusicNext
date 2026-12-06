@@ -1825,6 +1825,13 @@ add_test(NAME details COMMAND echo-details-test)
 set_tests_properties(details PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 
 qt_add_executable(echo-personal-fm-test PersonalFmTest.cpp)
+qt_add_executable(echo-personal-fm-profile-test PersonalFmProfileTest.cpp)
+target_link_libraries(
+    echo-personal-fm-profile-test PRIVATE echo_playback_service Qt6::Test Qt6::Sql
+)
+add_test(NAME personal-fm-profile COMMAND echo-personal-fm-profile-test)
+set_tests_properties(personal-fm-profile PROPERTIES TIMEOUT 60 RUN_SERIAL TRUE)
+echo_copy_rust_runtime(echo-personal-fm-profile-test)
 target_link_libraries(
     echo-personal-fm-test
     PRIVATE echo_discovery

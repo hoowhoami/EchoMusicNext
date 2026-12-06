@@ -342,6 +342,28 @@ void PlaybackStorageWorker::initialize(const QString &path)
         emit failed(SqlDiagnostics::failure(m_database, "initialize.queue_usage", error));
         return;
     }
+    if (schemaVersion < 9 &&
+        !q.exec("ALTER TABLE playback_history ADD COLUMN source INTEGER NOT NULL DEFAULT 0")) {
+        const auto message =
+            SqlDiagnostics::failure(m_database, "initialize.fm_history_source", q.lastError());
+        m_database.rollback();
+        emit failed(message);
+        return;
+    }
+    for (const auto *sql :
+         {"CREATE TABLE IF NOT EXISTS playback_fm_profile(account_id TEXT PRIMARY KEY,fetched_at "
+          "INTEGER NOT NULL,playlists TEXT NOT NULL)",
+          "CREATE TABLE IF NOT EXISTS playback_fm_garbage(account_id TEXT NOT NULL,hash TEXT NOT "
+          "NULL,mixsong_id TEXT NOT NULL,removed_at INTEGER NOT NULL,PRIMARY KEY(account_id,hash))",
+          "PRAGMA user_version=9"}) {
+        if (!q.exec(QString::fromLatin1(sql))) {
+            const auto message =
+                SqlDiagnostics::failure(m_database, "initialize.fm_profile", q.lastError());
+            m_database.rollback();
+            emit failed(message);
+            return;
+        }
+    }
     if (!m_database.commit()) {
         emit failed(
             SqlDiagnostics::failure(m_database, "initialize.commit", m_database.lastError()));
@@ -849,7 +871,8 @@ void PlaybackStorageWorker::collectHistoryPayloads()
     } else if (retired.size() == 256)
         scheduleHistoryCollection();
 }
-void PlaybackStorageWorker::record(quint64 account, const PlaybackTrack &track, qint64 listenedMs)
+void PlaybackStorageWorker::record(quint64 account, const PlaybackTrack &track, qint64 listenedMs,
+                                   quint32 source)
 {
     if (!m_valid || !track.playable() || listenedMs < 0)
         return;
@@ -869,24 +892,26 @@ void PlaybackStorageWorker::record(quint64 account, const PlaybackTrack &track, 
     QSqlQuery q(m_database);
     q.prepare("INSERT INTO "
               "playback_history(account_id,track_key,catalog_id,hash,title,artist,cover,played_at,"
-              "listened_ms,play_count,track_snapshot,payload_key) VALUES(?,?,?,?,?,?,?,?,?,1,?,?) "
+              "listened_ms,play_count,track_snapshot,payload_key,source) "
+              "VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?) "
               "ON CONFLICT(account_id,track_key) DO UPDATE SET "
               "played_at=excluded.played_at,listened_ms=playback_history.listened_ms+excluded."
               "listened_ms,play_count=playback_history.play_count+1,track_snapshot=excluded.track_"
               "snapshot,payload_key=excluded.payload_key,title=excluded.title,artist=excluded."
-              "artist,cover=excluded.cover");
+              "artist,cover=excluded.cover,source=excluded.source");
     const auto clean = [](const QString &value) {
         return value.isNull() ? QStringLiteral("") : value;
     };
-    for (const auto &value : QVariantList{
-             QString::number(account), historyKey(track), clean(track.id), clean(track.hash),
-             clean(track.title), clean(track.artist),
-             clean(hasEmbeddedCover(track.catalogMetadata, track.cover) ||
-                           hasArtistCover(track.catalogMetadata, track.cover)
-                       ? QString()
-                       : track.cover),
-             QDateTime::currentMSecsSinceEpoch(), listenedMs,
-             QJsonDocument(historyProjection(snapshot)).toJson(QJsonDocument::Compact), key})
+    for (const auto &value :
+         QVariantList{QString::number(account), historyKey(track), clean(track.id),
+                      clean(track.hash), clean(track.title), clean(track.artist),
+                      clean(hasEmbeddedCover(track.catalogMetadata, track.cover) ||
+                                    hasArtistCover(track.catalogMetadata, track.cover)
+                                ? QString()
+                                : track.cover),
+                      QDateTime::currentMSecsSinceEpoch(), listenedMs,
+                      QJsonDocument(historyProjection(snapshot)).toJson(QJsonDocument::Compact),
+                      key, qint64(source)})
         q.addBindValue(value);
     if (!payload.exec() || !q.exec() || !m_database.commit()) {
         const auto error = payload.lastError().isValid() ? payload.lastError()
@@ -913,6 +938,8 @@ void PlaybackStorageWorker::addHistoryTime(quint64 account, const PlaybackTrack 
     q.addBindValue(historyKey(track));
     if (!q.exec())
         emit failed(SqlDiagnostics::failure(m_database, "add_history_time", q.lastError()));
+    else
+        emit fmProfileChanged(account);
 }
 QString PlaybackStorageWorker::historyKey(const PlaybackTrack &track)
 {
@@ -1284,6 +1311,8 @@ PlaybackRepository::PlaybackRepository(const QString &path, QObject *parent,
     connect(m_worker, &PlaybackStorageWorker::roomsLoaded, this, &PlaybackRepository::roomsLoaded);
     connect(m_worker, &PlaybackStorageWorker::historyChanged, this,
             &PlaybackRepository::historyChanged);
+    connect(m_worker, &PlaybackStorageWorker::fmProfileChanged, this,
+            &PlaybackRepository::fmProfileChanged);
     connect(m_worker, &PlaybackStorageWorker::failed, this, &PlaybackRepository::failed);
     connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
     connect(m_worker, &PlaybackStorageWorker::drained, &m_thread, &QThread::quit,
@@ -1347,11 +1376,11 @@ void PlaybackRepository::savePosition(quint64 account, const QString &queueKey, 
             });
 }
 
-void PlaybackRepository::record(quint64 a, const PlaybackTrack &t, qint64 ms)
+void PlaybackRepository::record(quint64 a, const PlaybackTrack &t, qint64 ms, quint32 source)
 {
     if (!m_closing)
-        QMetaObject::invokeMethod(m_worker,
-                                  [worker = m_worker, a, t, ms] { worker->record(a, t, ms); });
+        QMetaObject::invokeMethod(
+            m_worker, [worker = m_worker, a, t, ms, source] { worker->record(a, t, ms, source); });
 }
 void PlaybackRepository::addHistoryTime(quint64 a, const PlaybackTrack &t, qint64 ms)
 {

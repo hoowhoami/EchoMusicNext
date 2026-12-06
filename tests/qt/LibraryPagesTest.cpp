@@ -900,6 +900,7 @@ Window {
                     {"resources", QJsonArray{QJsonObject{{"quality", "flac"}}}}};
                 return QJsonObject{{"file_id", 90 + id},
                                    {"sort_index", sort},
+                                   {"collected_at_seconds", 1700000000 + id},
                                    {"song", song},
                                    {"metadata", metadata}};
             };
@@ -907,6 +908,12 @@ Window {
             QTRY_VERIFY(source->complete());
             QVERIFY(source->cached());
             QVERIFY(!source->rows().first().toObject().value("song").toObject().contains("title"));
+            const auto fmFacts = source->fmProfileTracks();
+            QVERIFY(fmFacts.has_value());
+            QCOMPARE(fmFacts->size(), 2);
+            QCOMPARE(fmFacts->first().toObject().value("collected_at_seconds").toInteger(),
+                     qint64(1700000002));
+            QVERIFY(!fmFacts->first().toObject().contains("cache_record"));
             QCOMPARE(source->fileId({"2", {}, 2}), quint64(92));
             SongCatalogModel page;
             page.enableSessionStorage(database);

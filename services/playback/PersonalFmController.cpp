@@ -1,5 +1,6 @@
 #include "SettingsKeys.h"
 #include "PersonalFmController.h"
+#include "PersonalFmProfile.h"
 #include "PlaybackService.h"
 #include "PlaybackFailureController.h"
 #include "SongMetadataService.h"
@@ -30,7 +31,8 @@ PersonalFmController::PersonalFmController(PlaybackService &playback, ApiClient 
     m_pool = qBound(0, settings.value(EchoMusic::SettingsKeys::PersonalFm::SongPool, 0).toInt(), 2);
     connect(&api, &ApiClient::succeeded, this, &PersonalFmController::succeeded);
     connect(&api, &ApiClient::failed, this, [this](quint64 id, int, const QByteArray &bytes) {
-        failed(id, ApiClient::errorMessage(bytes, tr("私人 FM 加载失败")));
+        const auto kind = QJsonDocument::fromJson(bytes).object().value("kind").toString();
+        failed(id, ApiClient::errorMessage(bytes, tr("私人 FM 加载失败")), kind == "business");
     });
     connect(&api, &ApiClient::sessionChanged, this, &PersonalFmController::resetSession);
     connect(&playback, &PlaybackService::changed, this, &PersonalFmController::playbackChanged);
@@ -43,6 +45,15 @@ PersonalFmController::PersonalFmController(PlaybackService &playback, ApiClient 
 PersonalFmController::~PersonalFmController()
 {
     shutdown();
+}
+void PersonalFmController::attachProfile(UserPlaylistModel &library,
+                                         PlaylistMutationService &mutations,
+                                         PlaybackRepository &repository)
+{
+    if (m_profile || m_closed)
+        return;
+    m_repository = &repository;
+    m_profile = std::make_unique<PersonalFmProfile>(m_api, library, mutations, repository, this);
 }
 bool PersonalFmController::active() const
 {
@@ -202,6 +213,10 @@ ApiClient::FmRequest PersonalFmController::parameters(ApiClient::FmAction action
     query.pool = quint32(m_pool);
     query.action = action;
     query.remaining = quint32(m_buffer.size());
+    query.markList = m_markList;
+    query.likedHashes = m_likedHashes.join('-');
+    if (action == ApiClient::FmAction::Login)
+        query.syncPoint = m_syncPoint;
     if (track) {
         query.hash = track->hash;
         const auto audio = track->catalogMetadata.value("audio_id");
@@ -221,6 +236,11 @@ quint64 PersonalFmController::request(ApiClient::FmRequest query, Pending pendin
 {
     if (m_closed || !signedIn())
         return 0;
+    if (pending.reset && !pending.profileFallback && m_profile) {
+        query.clientPlaylist = m_profile->items();
+        m_profile->ensure(true);
+    }
+    pending.query = query;
     const auto id = m_api.personalFm(query);
     if (!id) {
         m_error = tr("私人 FM 请求未能发出");
@@ -229,6 +249,7 @@ quint64 PersonalFmController::request(ApiClient::FmRequest query, Pending pendin
     }
     pending.epoch = m_epoch;
     pending.session = m_api.sessionRevision();
+    pending.requestSequence = ++m_requestSequence;
     auto *deadline = new QTimer(this);
     deadline->setSingleShot(true);
     pending.deadline = deadline;
@@ -250,6 +271,8 @@ void PersonalFmController::resetPreview(int mode, int pool, ApiClient::FmAction 
     for (auto id : ids)
         cancel(id);
     ++m_epoch;
+    if (mode != m_mode || pool != m_pool)
+        clearSyncState();
     if (active())
         m_playback.transition()->clear();
     m_refillAfter.invalidate();
@@ -300,6 +323,13 @@ void PersonalFmController::resetSession()
     if (m_pageActive && m_networkEnabled && signedIn())
         resetPreview(m_mode, m_pool, ApiClient::FmAction::Login, true);
 }
+void PersonalFmController::clearSyncState()
+{
+    m_markList.clear();
+    m_syncPoint.reset();
+    m_likedHashes.clear();
+    m_appliedSyncSequence = 0;
+}
 void PersonalFmController::abandonQueue(bool preserveReports)
 {
     const auto ids = m_requests.keys();
@@ -317,6 +347,7 @@ void PersonalFmController::abandonQueue(bool preserveReports)
             cancel(id);
     }
     ++m_epoch;
+    clearSyncState();
     m_buffer.clear();
     watchMetadata();
     m_pendingTrack.reset();
@@ -381,6 +412,18 @@ void PersonalFmController::succeeded(quint64 id, const QByteArray &bytes)
     if (pending.epoch != m_epoch || pending.session != m_api.sessionRevision())
         return;
     const auto root = QJsonDocument::fromJson(bytes).object();
+    if (pending.reset && root.value("songs").toArray().isEmpty() && retryWithoutProfile(pending))
+        return;
+    // Recommendation responses can race with feedback. Their songs may still
+    // merge, but an older request cannot roll back the provider's sync cursor.
+    if (pending.requestSequence >= m_appliedSyncSequence) {
+        m_appliedSyncSequence = pending.requestSequence;
+        if (root.value("mark_list").isString())
+            m_markList = root.value("mark_list").toString();
+        const auto point = root.value("sync_point");
+        if (point.isDouble() && point.toInteger(-1) >= 0)
+            m_syncPoint = quint64(point.toInteger());
+    }
     PlaybackTracks tracks;
     for (const auto &value : root.value("songs").toArray())
         tracks.append(PlaybackTrack::fromDomain(value.toObject()));
@@ -420,7 +463,18 @@ void PersonalFmController::succeeded(quint64 id, const QByteArray &bytes)
         }
     }
 }
-void PersonalFmController::failed(quint64 id, const QString &message)
+bool PersonalFmController::retryWithoutProfile(const Pending &original)
+{
+    if (!original.reset || original.profileFallback || original.query.clientPlaylist.isEmpty())
+        return false;
+    auto pending = original;
+    pending.profileFallback = true;
+    auto query = pending.query;
+    query.clientPlaylist = {};
+    m_resetRequest = request(query, pending);
+    return m_resetRequest != 0;
+}
+void PersonalFmController::failed(quint64 id, const QString &message, bool allowProfileFallback)
 {
     const auto found = m_requests.constFind(id);
     if (found == m_requests.cend())
@@ -428,6 +482,8 @@ void PersonalFmController::failed(quint64 id, const QString &message)
     const auto pending = *found;
     cancel(id);
     if (pending.epoch != m_epoch || pending.session != m_api.sessionRevision())
+        return;
+    if (allowProfileFallback && retryWithoutProfile(pending))
         return;
     if (pending.reset) {
         m_mode = pending.previousMode;
@@ -632,6 +688,8 @@ void PersonalFmController::reportAdvance(bool disliked, bool natural)
     if (!m_committed || m_reported)
         return;
     m_reported = true;
+    if (disliked && m_repository)
+        m_repository->setFmGarbage(m_api.currentAccountUserId(), m_playback.currentTrack());
     auto query = parameters(disliked ? ApiClient::FmAction::Garbage : ApiClient::FmAction::Play,
                             &m_playback.currentTrack());
     query.playSeconds = quint64(qMax<qint64>(0, m_playback.positionMs()) / 1000);
@@ -713,12 +771,26 @@ void PersonalFmController::adoptTransition(const PlaybackTrack &track)
 }
 void PersonalFmController::favoriteFeedback(const PlaybackTrack &track, bool favorite)
 {
+    if (m_closed)
+        return;
     // Report only the FM queue's current row, even after another queue takes
     // playback. Preview-only and unrelated rows never send feedback.
     const auto *queue = model();
     const auto *current = queue ? queue->at(queue->currentIndex()) : nullptr;
     if (!current || identity(track) != identity(*current))
         return;
+    // Called after the shared favorite writer ACK. Keep only real FM feedback,
+    // normalize audio hashes, and bound the session projection independently
+    // from the durable favorites index.
+    const auto hash = track.hash.trimmed().toLower();
+    if (!hash.isEmpty()) {
+        if (favorite && !m_likedHashes.contains(hash)) {
+            m_likedHashes.append(hash);
+            if (m_likedHashes.size() > 600)
+                m_likedHashes.removeFirst();
+        } else if (!favorite)
+            m_likedHashes.removeAll(hash);
+    }
     auto query = parameters(
         favorite ? ApiClient::FmAction::ClickRed : ApiClient::FmAction::CancelRed, &track);
     if (query.mark.isEmpty())
@@ -744,6 +816,9 @@ void PersonalFmController::shutdown()
     if (m_closed)
         return;
     m_closed = true;
+    if (m_profile)
+        m_profile->shutdown();
+    clearSyncState();
     watchMetadata();
     const auto ids = m_requests.keys();
     for (auto id : ids)

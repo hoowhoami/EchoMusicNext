@@ -27,7 +27,13 @@ quint64 ApiClient::MediaClient::personalFm(const FmRequest &request)
                       {"remain_songcnt", int(request.remaining)},
                       {"is_overplay", request.overplay},
                       {"hash", request.hash},
-                      {"cur_mark", request.mark}};
+                      {"cur_mark", request.mark},
+                      {"mark_list", request.markList},
+                      {"hash_like_list", request.likedHashes}};
+    if (request.syncPoint)
+        query.insert("new_sync_point", qint64(*request.syncPoint));
+    if (!request.clientPlaylist.isEmpty())
+        query.insert("client_playlist", request.clientPlaylist);
     if (request.audioId)
         query.insert("songid", qint64(*request.audioId));
     if (request.playSeconds)

@@ -704,6 +704,10 @@ private slots:
             QVERIFY(db.open());
             QSqlQuery query(db);
             QVERIFY(query.exec("ALTER TABLE playback_accounts DROP COLUMN position_ms"));
+            QVERIFY(query.exec("ALTER TABLE playback_history DROP COLUMN source"));
+            QVERIFY(query.exec("DROP TABLE playback_queue_usage"));
+            QVERIFY(query.exec("DROP TABLE playback_fm_profile"));
+            QVERIFY(query.exec("DROP TABLE playback_fm_garbage"));
             QVERIFY(query.exec("PRAGMA user_version=6"));
         }
         QSqlDatabase::removeDatabase(name);

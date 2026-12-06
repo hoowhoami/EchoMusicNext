@@ -1,4 +1,7 @@
 #include "PersonalFmController.h"
+#include "PersonalFmProfile.h"
+#include "UserPlaylistModel.h"
+#include "PlaylistMutationService.h"
 #include "PlaybackService.h"
 #include "DiscoveryService.h"
 #include "DiscoveryRouteCoordinator.h"
@@ -27,6 +30,7 @@
 #include <QSqlQuery>
 #include <QUuid>
 #include <QtTest>
+#include <algorithm>
 #include <iostream>
 using namespace EchoMusic;
 namespace EchoMusic
@@ -71,6 +75,10 @@ public:
 class PersonalFmControllerTestAccess
 {
 public:
+    static PersonalFmProfile *profile(PersonalFmController &fm)
+    {
+        return fm.m_profile.get();
+    }
     static bool pageActive(const PersonalFmController &fm)
     {
         return fm.m_pageActive;
@@ -100,17 +108,20 @@ public:
     {
         return fm.m_requests.keys();
     }
-    static void complete(PersonalFmController &fm, quint64 id, const QJsonArray &songs)
+    static void complete(PersonalFmController &fm, quint64 id, const QJsonArray &songs,
+                         QJsonObject sync = {})
     {
-        fm.succeeded(id, QJsonDocument(QJsonObject{{"songs", songs}}).toJson());
+        sync.insert("songs", songs);
+        fm.succeeded(id, QJsonDocument(sync).toJson());
     }
     static void failed(PersonalFmController &fm, quint64 id)
     {
         fm.failed(id, "request failed");
     }
-    static ApiClient::FmRequest parameters(PersonalFmController &fm, const PlaybackTrack &track)
+    static ApiClient::FmRequest parameters(PersonalFmController &fm, const PlaybackTrack &track,
+                                           ApiClient::FmAction action = ApiClient::FmAction::Play)
     {
-        return fm.parameters(ApiClient::FmAction::Play, &track);
+        return fm.parameters(action, &track);
     }
     static void refill(PersonalFmController &fm)
     {
@@ -202,6 +213,223 @@ class PersonalFmTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void readyProfileIsSentOnlyForSessionStartAndFallsBackOnce()
+    {
+        Fixture f;
+        bool stored = false;
+        QList<QJsonObject> requests;
+        QObject callbacks;
+        UserPlaylistModel library(f.api);
+        PlaylistMutationService mutations(f.api);
+        PlaybackRepository repository(f.dir.filePath("profile.sqlite"));
+        repository.saveFmProfile(
+            900001,
+            {QJsonObject{
+                {"key", "1"},
+                {"liked", true},
+                {"tracks", QJsonArray{QJsonObject{{"hash", QString(32, 'a')},
+                                                  {"mixsong_id", 123},
+                                                  {"collected_at_ms", 1700000000000LL}}}}}},
+            QDateTime::currentMSecsSinceEpoch(), &callbacks, [&](QString error) {
+                QVERIFY(error.isEmpty());
+                stored = true;
+            });
+        QTRY_VERIFY(stored);
+        f.fm().attachProfile(library, mutations, repository);
+        const auto retire = qScopeGuard([&] { f.fm().shutdown(); });
+        QTRY_VERIFY(!PersonalFmControllerTestAccess::profile(f.fm())->items().isEmpty());
+        enum Failure
+        {
+            Empty,
+            Business,
+            Transport
+        } failure = Empty;
+        QObject replies;
+        const auto interceptor = f.api.addInterceptor(1, [&](const QJsonObject &request,
+                                                             ApiInterceptNext,
+                                                             ApiInterceptDone done) {
+            requests.append(request);
+            const auto query = request.value("query").toObject();
+            const bool profile = query.contains("client_playlist");
+            QTimer::singleShot(0, &replies, [&, profile, done = std::move(done)] {
+                if (profile && failure == Business)
+                    done({1, R"({"kind":"business","message":"profile rejected"})"});
+                else if (profile && failure == Transport)
+                    done({1, R"({"kind":"transport","message":"offline"})"});
+                else
+                    done({0, QJsonDocument(QJsonObject{{"songs", profile ? QJsonArray{} : songs()}})
+                                 .toJson()});
+            });
+            return std::function<void()>{};
+        });
+        const auto stop = qScopeGuard([&] {
+            f.api.removeInterceptor(interceptor);
+            f.fm().shutdown();
+        });
+        f.fm().setPageActive(true, true);
+        QTRY_COMPARE(requests.size(), 2);
+        QTRY_VERIFY(!f.fm().current().isEmpty());
+        QVERIFY(requests[0].value("query").toObject().contains("client_playlist"));
+        QVERIFY(!requests[1].value("query").toObject().contains("client_playlist"));
+        failure = Business;
+        requests.clear();
+        f.fm().setSongPool(1);
+        QTRY_COMPARE(requests.size(), 2);
+        QTRY_COMPARE(PersonalFmControllerTestAccess::resetRequest(f.fm()), quint64(0));
+        QVERIFY(requests[0].value("query").toObject().contains("client_playlist"));
+        QVERIFY(!requests[1].value("query").toObject().contains("client_playlist"));
+        failure = Transport;
+        requests.clear();
+        f.fm().setSongPool(2);
+        QTRY_COMPARE(PersonalFmControllerTestAccess::resetRequest(f.fm()), quint64(0));
+        QCOMPARE(requests.size(), 1);
+        QVERIFY(!f.fm().errorMessage().isEmpty());
+        requests.clear();
+        f.fm().play();
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        QTRY_VERIFY(!requests.isEmpty());
+        const auto dislikedHash = f.playback->currentTrack().hash;
+        f.fm().dislike();
+        bool garbageSeen = false;
+        QObject garbageReplies;
+        repository.requestFmProfile(900001, std::nullopt, &garbageReplies,
+                                    [&, dislikedHash](QJsonArray items, qint64, QString error) {
+                                        QVERIFY(error.isEmpty());
+                                        for (const auto &value : items) {
+                                            const auto row = value.toObject();
+                                            if (row.value("A").toInt() == 5 &&
+                                                row.value("h").toString() == dislikedHash)
+                                                garbageSeen = true;
+                                        }
+                                    });
+        QTRY_VERIFY(garbageSeen);
+        for (const auto &request : requests)
+            QVERIFY(!request.value("query").toObject().contains("client_playlist"));
+        // The controller's sessionChanged connection runs before the profile's reset.
+        // A visible page may start the next account's login in that same signal delivery.
+        requests.clear();
+        QVERIFY(f.api.setAccount(900002, "offline-second-profile"));
+        QTRY_VERIFY(std::any_of(requests.cbegin(), requests.cend(), [](const auto &request) {
+            return request.value("operation") == "personal_fm";
+        }));
+        for (const auto &request : requests)
+            if (request.value("operation") == "personal_fm")
+                QVERIFY(!request.value("query").toObject().contains("client_playlist"));
+    }
+    void typedBridgeCarriesFmSyncFields()
+    {
+        // Declare captured values before the API so callbacks retire first.
+        QList<QJsonObject> requests;
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setAccount(900001, "offline-bridge-fixture"));
+        api.addInterceptor(
+            1, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                requests.append(request);
+                QTimer::singleShot(0, &api, [done = std::move(done)] { done({0, "{}"}); });
+                return std::function<void()>{};
+            });
+        ApiClient::FmRequest request;
+        request.action = ApiClient::FmAction::Login;
+        request.markList = "round-trip-mark";
+        request.likedHashes = "abc-def";
+        request.syncPoint = 84;
+        request.audioId = 123;
+        QSignalSpy completed(&api, &ApiClient::succeeded);
+        QVERIFY(api.personalFm(request));
+        QTRY_COMPARE(completed.size(), 1);
+        QCOMPARE(requests.size(), 1);
+        QCOMPARE(requests.first().value("operation").toString(), QString("personal_fm"));
+        const auto query = requests.first().value("query").toObject();
+        QCOMPARE(query.value("mark_list").toString(), request.markList);
+        QCOMPARE(query.value("hash_like_list").toString(), request.likedHashes);
+        QCOMPARE(query.value("new_sync_point").toInteger(), qint64(84));
+        QCOMPARE(query.value("songid").toInteger(), qint64(123));
+        api.shutdown();
+    }
+    void syncStateTracksResponseOrderAndAckedFmFavorites()
+    {
+        Fixture f;
+        f.fm().setPageActive(true, true);
+        PersonalFmControllerTestAccess::complete(
+            f.fm(), PersonalFmControllerTestAccess::resetRequest(f.fm()), songs(),
+            {{"mark_list", "initial"}, {"sync_point", 42}});
+        f.fm().play();
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        const auto track = f.playback->currentTrack();
+        const auto parameters = [&](ApiClient::FmAction action = ApiClient::FmAction::Play) {
+            return PersonalFmControllerTestAccess::parameters(f.fm(), track, action);
+        };
+        QCOMPARE(parameters().markList, QString("initial"));
+        QVERIFY(!parameters().syncPoint);
+        QCOMPARE(parameters(ApiClient::FmAction::Login).syncPoint.value(), quint64(42));
+        const auto refill = PersonalFmControllerTestAccess::refillRequest(f.fm());
+        QVERIFY(refill);
+        f.fm().favoriteFeedback(track, true);
+        auto requests = PersonalFmControllerTestAccess::requests(f.fm());
+        requests.removeAll(refill);
+        QCOMPARE(requests.size(), 1);
+        const auto feedback = requests.first();
+        PersonalFmControllerTestAccess::complete(f.fm(), feedback, {},
+                                                 {{"mark_list", "newer"}, {"sync_point", 84}});
+        PersonalFmControllerTestAccess::complete(f.fm(), refill, {},
+                                                 {{"mark_list", "older"}, {"sync_point", 21}});
+        QCOMPARE(parameters().markList, QString("newer"));
+        QCOMPARE(parameters(ApiClient::FmAction::Login).syncPoint.value(), quint64(84));
+        QCOMPARE(parameters().likedHashes, track.hash.toLower());
+        auto alias = track;
+        alias.hash = "  " + track.hash.toUpper() + "  ";
+        f.fm().favoriteFeedback(alias, true);
+        QCOMPARE(parameters().likedHashes, track.hash.toLower());
+        f.fm().favoriteFeedback(PlaybackTrack::fromDomain(songs().last().toObject()), true);
+        QCOMPARE(parameters().likedHashes, track.hash.toLower());
+        f.fm().favoriteFeedback(alias, false);
+        QVERIFY(parameters().likedHashes.isEmpty());
+        // Same-mode explicit retry can return a cursor; a new mode starts clean.
+        f.fm().retry();
+        QCOMPARE(parameters(ApiClient::FmAction::Login).syncPoint.value(), quint64(84));
+        PersonalFmControllerTestAccess::failed(
+            f.fm(), PersonalFmControllerTestAccess::resetRequest(f.fm()));
+        QCOMPARE(parameters().markList, QString("newer"));
+        QCOMPARE(parameters(ApiClient::FmAction::Login).syncPoint.value(), quint64(84));
+        f.fm().retry();
+        PersonalFmControllerTestAccess::complete(
+            f.fm(), PersonalFmControllerTestAccess::resetRequest(f.fm()), songs(),
+            {{"mark_list", ""}, {"sync_point", 0}});
+        QVERIFY(parameters().markList.isEmpty());
+        QCOMPARE(parameters(ApiClient::FmAction::Login).syncPoint.value(), quint64(0));
+    }
+    void syncStateIsRetiredOnModePoolAccountAndQueueChanges()
+    {
+        Fixture f;
+        const auto track = PlaybackTrack::fromDomain(songs().first().toObject());
+        const auto seed = [&] {
+            PersonalFmControllerTestAccess::complete(
+                f.fm(), PersonalFmControllerTestAccess::resetRequest(f.fm()), songs(),
+                {{"mark_list", "private-mark"}, {"sync_point", 123}});
+        };
+        const auto verifyCleared = [&] {
+            const auto query = PersonalFmControllerTestAccess::parameters(
+                f.fm(), track, ApiClient::FmAction::Login);
+            QVERIFY(query.markList.isEmpty());
+            QVERIFY(query.likedHashes.isEmpty());
+            QVERIFY(!query.syncPoint);
+        };
+        f.fm().setPageActive(true, true);
+        seed();
+        f.fm().setMode(1);
+        verifyCleared();
+        seed();
+        f.fm().setSongPool(2);
+        verifyCleared();
+        const auto stale = PersonalFmControllerTestAccess::resetRequest(f.fm());
+        QVERIFY(f.api.setAccount(900002, "another-offline-session"));
+        PersonalFmControllerTestAccess::complete(f.fm(), stale, songs(),
+                                                 {{"mark_list", "stale"}, {"sync_point", 999}});
+        verifyCleared();
+        seed();
+        f.fm().abandonQueue();
+        verifyCleared();
+    }
     void homepagePreviewConsumersShareTheIndependentFmState()
     {
         Fixture f;
@@ -641,17 +869,33 @@ Window {
             repository.shutdown();
             QTRY_COMPARE(closed.count(), 1);
         }
-        // Reproduce this project's pre-FM v2 schema, preserving the real queue
-        // rows. Reopening must add only its new account-owned preference.
+        // Reproduce v2, including its inline metadata. Later payload/position
+        // columns must not survive with an old version tag: that is not a real
+        // upgrade source and would mask data loss or cause duplicate columns.
         const auto connection = "fm-migration-" + QUuid::createUuid().toString();
         {
             auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
             db.setDatabaseName(path);
             QVERIFY(db.open());
+            QVERIFY(db.transaction());
             QSqlQuery query(db);
-            QVERIFY(query.exec("ALTER TABLE playback_accounts DROP COLUMN last_local_queue"));
-            QVERIFY(query.exec("ALTER TABLE playback_queues DROP COLUMN last_used"));
-            QVERIFY(query.exec("PRAGMA user_version=2"));
+            for (const auto *sql :
+                 {"UPDATE playback_tracks SET catalog_metadata=(SELECT metadata FROM "
+                  "playback_song_payloads p WHERE p.payload_key=playback_tracks.payload_key)",
+                  "UPDATE playback_history SET track_snapshot=(SELECT snapshot FROM "
+                  "playback_history_payloads p WHERE p.payload_key=playback_history.payload_key)",
+                  "DROP TABLE playback_queue_usage", "DROP INDEX playback_queue_payload_ref",
+                  "DROP INDEX playback_history_payload_ref",
+                  "ALTER TABLE playback_tracks DROP COLUMN payload_key",
+                  "ALTER TABLE playback_history DROP COLUMN payload_key",
+                  "DROP TABLE playback_song_payloads", "DROP TABLE playback_history_payloads",
+                  "ALTER TABLE playback_accounts DROP COLUMN last_local_queue",
+                  "ALTER TABLE playback_accounts DROP COLUMN position_ms",
+                  "ALTER TABLE playback_history DROP COLUMN source",
+                  "DROP TABLE playback_fm_profile", "DROP TABLE playback_fm_garbage",
+                  "ALTER TABLE playback_queues DROP COLUMN last_used", "PRAGMA user_version=2"})
+                QVERIFY2(query.exec(sql), sql);
+            QVERIFY(db.commit());
             db.close();
         }
         QSqlDatabase::removeDatabase(connection);
@@ -665,6 +909,14 @@ Window {
             QCOMPARE(loaded.first()[2].value<PlaybackQueueStates>().size(), states.size());
             QCOMPARE(loaded.first()[3].toString(), PersonalFmController::queueKey());
             QCOMPARE(loaded.first()[4].toString(), QString("default"));
+            const auto upgraded = loaded.first()[2].value<PlaybackQueueStates>();
+            const auto older = std::find_if(upgraded.cbegin(), upgraded.cend(),
+                                            [](const auto &queue) { return queue.key == "older"; });
+            QVERIFY(older != upgraded.cend());
+            QCOMPARE(older->tracks.size(), 1);
+            QCOMPARE(older->tracks.first().hash, first.hash);
+            QCOMPARE(older->tracks.first().catalogMetadata.value("audio_id"),
+                     first.catalogMetadata.value("audio_id"));
             QSignalSpy closed(&repository, &PlaybackRepository::closed);
             repository.shutdown();
             QTRY_COMPARE(closed.count(), 1);

@@ -10,12 +10,12 @@ namespace
 bool sensitiveKey(const QString &key)
 {
     static const QStringList fragments{
-        "token",      "cookie",     "authorization", "password",  "passwd",  "secret",
-        "ticket",     "randstr",    "proof",         "secu",      "ssecode", "qrsig",
-        "access_key", "signature",  "mobile",        "phone",     "email",   "key",
-        "pwd",        "verifycode", "qrcode",        "login_sig", "h5sig",   "fingerprint",
-        "dev",        "username",   "dfid",          "mid",       "uuid",    "guid",
-        "mac"};
+        "token",      "cookie",     "authorization",  "password",  "passwd",  "secret",
+        "ticket",     "randstr",    "proof",          "secu",      "ssecode", "qrsig",
+        "access_key", "signature",  "mobile",         "phone",     "email",   "key",
+        "pwd",        "verifycode", "qrcode",         "login_sig", "h5sig",   "fingerprint",
+        "dev",        "username",   "dfid",           "mid",       "uuid",    "guid",
+        "mac",        "u_info",     "client_playlist"};
     const auto lower = key.toLower();
     if (lower == QStringLiteral("keyword") || lower == QStringLiteral("keywords"))
         return false;
@@ -73,7 +73,8 @@ QString safeLogMessage(const QString &message)
         QStringLiteral("ticket"),      QStringLiteral("randstr"), QStringLiteral("proof"),
         QStringLiteral("secu_params"), QStringLiteral("ssecode"), QStringLiteral("qrsig"),
         QStringLiteral("access_key"),  QStringLiteral("dfid"),    QStringLiteral("device_id"),
-        QStringLiteral("username"),    QStringLiteral("mobile"),  QStringLiteral("email")};
+        QStringLiteral("username"),    QStringLiteral("mobile"),  QStringLiteral("email"),
+        QStringLiteral("u_info")};
     for (const auto &key : keys)
         if (message.contains(key, Qt::CaseInsensitive))
             return QStringLiteral("[redacted sensitive log]");

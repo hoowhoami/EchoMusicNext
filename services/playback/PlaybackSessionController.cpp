@@ -1,4 +1,5 @@
 #include "PlaybackSessionController.h"
+#include "PersonalFmClientPlaylist.h"
 #include "PlaybackService.h"
 #include "TrackTransitionController.h"
 #include "PlaybackRecoveryController.h"
@@ -178,7 +179,9 @@ void PlaybackSessionController::beginHistory()
     // One occurrence spans pause/resume, quality changes and source recovery.
     // Queue restoration and next-track preparation do not commit a load.
     m_playback.m_historyRecorded = true;
-    m_playback.m_repository->record(m_playback.m_account, m_playback.m_track);
+    m_playback.m_repository->record(
+        m_playback.m_account, m_playback.m_track, 0,
+        PersonalFmClientPlaylist::historySource(m_playback.sourceKey()));
 }
 
 void PlaybackSessionController::finishHistory()

@@ -5612,7 +5612,10 @@ ApplicationWindow { id:host; required property RouteController router; required 
                   "ALTER TABLE playback_history DROP COLUMN track_snapshot",
                   "ALTER TABLE playback_accounts DROP COLUMN last_local_queue",
                   "ALTER TABLE playback_queues DROP COLUMN last_used",
-                  "ALTER TABLE playback_accounts DROP COLUMN position_ms", "PRAGMA user_version=1"})
+                  "ALTER TABLE playback_accounts DROP COLUMN position_ms",
+                  "ALTER TABLE playback_history DROP COLUMN source",
+                  "DROP TABLE playback_queue_usage", "DROP TABLE playback_fm_profile",
+                  "DROP TABLE playback_fm_garbage", "PRAGMA user_version=1"})
                 QVERIFY2(query.exec(sql), sql);
             db.close();
         }

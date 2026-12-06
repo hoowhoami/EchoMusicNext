@@ -63,6 +63,31 @@ pub struct Query {
     pub playtime: Option<u64>,
     #[serde(default)]
     pub cur_mark: String,
+    #[serde(default)]
+    pub mark_list: String,
+    #[serde(default)]
+    pub hash_like_list: String,
+    #[serde(default)]
+    pub new_sync_point: Option<u64>,
+    #[serde(default)]
+    pub client_playlist: Vec<ClientPlaylistItem>,
+}
+#[derive(Deserialize, Serialize)]
+pub struct ClientPlaylistItem {
+    #[serde(rename = "A")]
+    pub category: u32,
+    #[serde(rename = "T")]
+    pub week: u64,
+    #[serde(rename = "C")]
+    pub count: u32,
+    #[serde(rename = "f")]
+    pub flags: u32,
+    #[serde(rename = "h")]
+    pub hash: String,
+    #[serde(rename = "m", default, skip_serializing_if = "Option::is_none")]
+    pub mixsong_id: Option<u64>,
+    #[serde(rename = "s")]
+    pub source: u32,
 }
 #[derive(Deserialize)]
 struct Wire {
@@ -79,6 +104,10 @@ struct Data {
     song_list: Vec<Value>,
     #[serde(default, deserialize_with = "crate::util::response::text")]
     cur_mark: String,
+    #[serde(default, deserialize_with = "crate::util::response::optional")]
+    mark_list: Option<String>,
+    #[serde(default, deserialize_with = "crate::util::response::optional")]
+    sync_point: Option<u64>,
     #[serde(flatten)]
     extension: BTreeMap<String, Value>,
 }
@@ -150,6 +179,8 @@ struct GoodInfo {
 pub struct PersonalFmSongs {
     pub songs: Vec<FmSong>,
     pub batch_mark: String,
+    pub mark_list: Option<String>,
+    pub sync_point: Option<u64>,
     pub provider_extension: BTreeMap<String, Value>,
 }
 #[derive(Serialize)]
@@ -316,6 +347,8 @@ pub fn convert(bytes: &[u8]) -> Result<PersonalFmSongs, ApiError> {
     Ok(PersonalFmSongs {
         songs,
         batch_mark: wire.data.cur_mark,
+        mark_list: wire.data.mark_list,
+        sync_point: wire.data.sync_point,
         provider_extension: wire.data.extension,
     })
 }
@@ -324,14 +357,35 @@ pub fn body(identity: &Identity, query: Query, time: u64) -> Result<Value, ApiEr
     if query.song_pool_id > 2 {
         return Err(ApiError::new("input", "无效的 FM 歌曲范围"));
     }
+    if query.client_playlist.len() > 1200 {
+        return Err(ApiError::new("input", "FM 推荐画像最多包含 1200 条"));
+    }
     let mut body = json!({
         "appid":3116,"clienttime":time,"mid":identity.mid,"action":query.action,
-        "recommend_source_locked":0,"song_pool_id":query.song_pool_id,"callerid":0,"m_type":1,
-        "platform":"ios","area_code":1,"remain_songcnt":query.remain_songcnt,"clientver":11440,
+        "recommend_source_locked":"0","song_pool_id":query.song_pool_id,"callerid":"0","m_type":0,
+        "platform":"android","area_code":"1","remain_songcnt":query.remain_songcnt,"clientver":11440,
+        "vip_flags":3,"uuid":"-","playlist_ver":2,"active_swtich":"on",
+        "mark_list":query.mark_list,"hash_like_list":query.hash_like_list,
         "is_overplay":u32::from(query.is_overplay),"mode":query.mode,
         "fakem":"ca981cfc583a4c37f28d2d49000013c16a0a","key":user_protocol::timestamp_key(time),
         "userid":identity.userid,"kguid":identity.userid,"token":identity.token,
     });
+    if !query.client_playlist.is_empty() {
+        body["client_playlist"] =
+            serde_json::to_value(query.client_playlist).map_err(|_| ApiError::encoding())?;
+    }
+    // Android's libj.so token envelope uses ASCII key/IV, not hex bytes.
+    body["u_info"] = crate::util::crypto::aes256_hex(
+        &request::encode(&json!({"token": identity.token}))?,
+        b"269b560a2955ee7c8aeeeefaafe136da",
+        b"6a74a4b145d6a017",
+    )?
+    .into();
+    if matches!(query.action, Action::Login)
+        && let Some(point) = query.new_sync_point.filter(|point| *point > 0)
+    {
+        body["new_sync_point"] = point.into();
+    }
     for (key, value) in [("hash", query.hash), ("cur_mark", query.cur_mark)] {
         if !value.is_empty() {
             body[key] = Value::String(value);

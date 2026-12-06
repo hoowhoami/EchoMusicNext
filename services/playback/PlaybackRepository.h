@@ -31,7 +31,14 @@ public:
     void savePosition(quint64 account, const QString &queueKey, int currentRow,
                       const QString &trackKey, qint64 positionMs);
     /// Count/promote a successfully loaded occurrence, even before its first tick.
-    void record(quint64 account, const PlaybackTrack &track, qint64 listenedMs = 0);
+    void record(quint64 account, const PlaybackTrack &track, qint64 listenedMs = 0,
+                quint32 source = 0);
+    /// Bounded FM facts share the history worker and account scope; no GUI SQL.
+    void requestFmProfile(quint64 account, std::optional<QJsonArray> likedTracks, QObject *,
+                          std::function<void(QJsonArray, qint64, QString)>);
+    void saveFmProfile(quint64 account, QJsonArray playlists, qint64 fetchedAt, QObject *,
+                       std::function<void(QString)>);
+    void setFmGarbage(quint64 account, const PlaybackTrack &, bool remove = false);
     /// Settle elapsed time without counting, promoting or recreating a deleted row.
     void addHistoryTime(quint64 account, const PlaybackTrack &track, qint64 listenedMs);
     void loadHistory(quint64 account, quint64 revision, bool projectionsOnly = false);
@@ -55,6 +62,7 @@ signals:
     void saved(const QStringList &payloadKeys, EchoMusic::PlaybackPayloadLease lease);
     void historyFailed(const QString &message);
     void historyChanged(quint64 account);
+    void fmProfileChanged(quint64 account);
     void roomsLoaded(quint64 account, quint64 revision, const QJsonArray &rooms,
                      const QStringList &dissolved);
     void failed(const QString &message);

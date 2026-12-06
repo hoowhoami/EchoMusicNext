@@ -157,8 +157,10 @@ int UserPlaylistModel::rowCount(const QModelIndex &parent) const
 }
 int UserPlaylistModel::likedRow() const
 {
-    // Choose the default-favorite playlist by canonical title and identity.
-    // Rows without an account cloud ID are ineligible.
+    // The provider's explicit default flag precedes presentation/name fallbacks.
+    for (int row = 0; row < m_rows.size(); ++row)
+        if (cloudIdAt(row) && m_rows[row].defaultKind == 2)
+            return row;
     for (int pass = 0; pass < 4; ++pass)
         for (int row = 0; row < int(m_rows.size()); ++row) {
             if (!cloudIdAt(row))
@@ -190,6 +192,8 @@ QVariant UserPlaylistModel::data(const QModelIndex &index, int role) const
     case Qt::DisplayRole:
     case TitleRole:
         return v.title;
+    case UpdatedAtRole:
+        return v.updatedAt;
     case DescriptionRole:
         return v.description;
     case CoverUrlRole:
@@ -244,7 +248,8 @@ QHash<int, QByteArray> UserPlaylistModel::roleNames() const
             {TagsRole, "tags"},
             {SourceCodeRole, "sourceCode"},
             {CreatorGlobalIdRole, "creatorGlobalId"},
-            {CreatorListIdRole, "creatorListId"}};
+            {CreatorListIdRole, "creatorListId"},
+            {UpdatedAtRole, "updatedAtSeconds"}};
 }
 std::optional<ApiClient::CloudPlaylistId> UserPlaylistModel::cloudIdAt(int row) const
 {
@@ -376,6 +381,7 @@ UserPlaylistModel::Row UserPlaylistModel::readRow(const QJsonObject &item)
         row.revision = quint64(item.value("revision").toInteger());
     row.creatorId = quint64(qMax<qint64>(0, item.value("creator_id").toInteger()));
     row.creatorListId = quint64(qMax<qint64>(0, item.value("creator_list_id").toInteger()));
+    row.updatedAt = item.value("updated_at_seconds").toInteger();
     const auto source = item.value("source_code").toInteger();
     if (!item.value("default_kind").isNull())
         row.defaultKind = quint32(item.value("default_kind").toInteger());

@@ -81,6 +81,11 @@ add_library(
     ListenTogetherListModel.cpp
     PersonalFmController.h
     PersonalFmController.cpp
+    PersonalFmClientPlaylist.h
+    PersonalFmClientPlaylist.cpp
+    PersonalFmProfile.h
+    PersonalFmProfile.cpp
+    PlaybackFmStorage.cpp
     DiscoverQueueController.h
     DiscoverQueueController.cpp
     PlaybackService.cpp

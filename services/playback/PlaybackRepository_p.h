@@ -12,7 +12,7 @@ class PlaybackStorageWorker final : public QObject
 {
     Q_OBJECT
 public:
-    static constexpr int CurrentSchemaVersion = 8;
+    static constexpr int CurrentSchemaVersion = 9;
     explicit PlaybackStorageWorker(QObject *parent = nullptr,
                                    std::shared_ptr<DatabaseRecovery> recovery = {});
     static DatabaseSchema schema(const QString &path);
@@ -27,7 +27,16 @@ public:
     /// Update only the timeline if the persisted queue/current occurrence still matches.
     void savePosition(quint64 account, const QString &queueKey, int currentRow,
                       const QString &trackKey, qint64 positionMs);
-    void record(quint64 account, const PlaybackTrack &track, qint64 listenedMs);
+    void record(quint64 account, const PlaybackTrack &track, qint64 listenedMs, quint32 source = 0);
+    struct FmSnapshot
+    {
+        QJsonArray items;
+        qint64 fetchedAt = 0;
+        QString error;
+    };
+    FmSnapshot fmProfile(quint64 account, const std::optional<QJsonArray> &likedTracks);
+    QString saveFmProfile(quint64 account, const QJsonArray &playlists, qint64 fetchedAt);
+    void setFmGarbage(quint64 account, const PlaybackTrack &, bool remove);
     void addHistoryTime(quint64 account, const PlaybackTrack &track, qint64 listenedMs);
     void loadHistory(quint64 account, quint64 revision, bool projectionsOnly = false);
     std::pair<QList<QJsonObject>, QString> historyTracks(quint64 account, const QStringList &);
@@ -49,6 +58,7 @@ signals:
     void saved(const QStringList &payloadKeys, EchoMusic::PlaybackPayloadLease lease);
     void historyFailed(const QString &message);
     void historyChanged(quint64 account);
+    void fmProfileChanged(quint64 account);
     void roomsLoaded(quint64 account, quint64 revision, const QJsonArray &rooms,
                      const QStringList &dissolved);
     void failed(const QString &message);

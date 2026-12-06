@@ -45,6 +45,8 @@ public:
     {
         return m_rows;
     }
+    /// At most 600 committed compact facts; pending UI projections are excluded.
+    std::optional<QJsonArray> fmProfileTracks() const;
     quint64 listId() const
     {
         return m_listId;

@@ -47,6 +47,8 @@ pub(crate) fn sensitive(key: &str) -> bool {
         "uuid",
         "guid",
         "mac",
+        "u_info",
+        "client_playlist",
     ]
     .iter()
     .any(|part| key.contains(part))
@@ -83,7 +85,7 @@ fn safe_text(text: &str, secrets: &[String]) -> String {
         result = result.replace(secret, "[redacted]");
     }
     result = LABELS.get_or_init(|| regex::Regex::new(
-        r#"(?i)(\b(?:token|t1|password|passwd|secret|cookie|authorization|ticket|signature|verifycode|secu_params)\b[\s\"']*[:=][\s\"']*)[^\s\"'&,;<>}]+"#
+        r#"(?i)(\b(?:token|t1|password|passwd|secret|cookie|authorization|ticket|signature|verifycode|secu_params|u_info)\b[\s\"']*[:=][\s\"']*)[^\s\"'&,;<>}]+"#
     ).unwrap()).replace_all(&result, "$1[redacted]").into_owned();
     result = BEARER
         .get_or_init(|| regex::Regex::new(r"(?i)bearer\s+[a-z0-9._~+/=-]+").unwrap())
@@ -195,6 +197,20 @@ fn record_origin(bytes: &[u8], status: u16, path: &str, intercepted: bool) {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn fm_encrypted_credentials_are_redacted_in_structured_and_free_text() {
+        let logged = payload(
+            br#"{"u_info":"encrypted-fm-credential","client_playlist":[{"h":"private-preference-hash"}],"count":5}"#,
+            200,
+            "/fm",
+        );
+        assert!(!logged.contains("encrypted-fm-credential"));
+        assert!(!logged.contains("private-preference-hash"));
+        assert!(logged.contains("count"));
+        assert!(
+            !safe_text("u_info=encrypted-fm-credential", &[]).contains("encrypted-fm-credential")
+        );
+    }
     #[test]
     fn redacts_before_queue_and_keeps_non_secret_diagnostics() {
         let logged = payload(br#"{"status":1,"nested":{"token":"do-not-store","t1":"refresh-secret","dfid":"device-secret","url":"https://signed.invalid/a?key=secret","name":"ordinary song"},"invalid":null}"#, 200, "/sample");

@@ -8,6 +8,7 @@
 #include <QDeadlineTimer>
 #include <QTimer>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QList>
 #include <QObject>
 #include <QStringList>
@@ -166,8 +167,9 @@ public:
         FmAction action = FmAction::Play;
         quint32 pool = 0, remaining = 0;
         bool overplay = false;
-        QString hash, mark;
-        std::optional<quint64> audioId, playSeconds;
+        QString hash, mark, markList, likedHashes;
+        std::optional<quint64> audioId, playSeconds, syncPoint;
+        QJsonArray clientPlaylist;
     };
     /// Preview/buffer/feedback share the source account and explicit SSA policy.
     quint64 personalFm(const FmRequest &request);

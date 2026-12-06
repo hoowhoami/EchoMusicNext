@@ -7,9 +7,35 @@
 #include <utility>
 #include <QTimer>
 #include <QUrl>
+#include <QDateTime>
+#include <QMultiMap>
 
 namespace EchoMusic
 {
+std::optional<QJsonArray> FavoriteSongIndex::fmProfileTracks() const
+{
+    if (!m_complete || m_pending)
+        return std::nullopt;
+    QMultiMap<qint64, QJsonObject> recent;
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    for (const auto &value : m_rows) {
+        const auto row = value.toObject();
+        const auto song = row.value("song").toObject();
+        if (song.value("hash").toString().trimmed().isEmpty())
+            continue;
+        auto time = row.value("collected_at_seconds").toInteger();
+        recent.insert(time > 0 ? time : now,
+                      QJsonObject{{"song", QJsonObject{{"id", song.value("id")},
+                                                       {"hash", song.value("hash")}}},
+                                  {"collected_at_seconds", row.value("collected_at_seconds")}});
+        if (recent.size() > 600)
+            recent.erase(recent.begin());
+    }
+    QJsonArray result;
+    for (auto it = recent.cend(); it != recent.cbegin();)
+        result.append((--it).value());
+    return result;
+}
 FavoriteSongIndex::FavoriteSongIndex(ApiClient &api, UserPlaylistModel &library)
     : QObject(&library), m_api(api), m_library(library), m_session(api.sessionRevision())
 {
@@ -133,6 +159,7 @@ void FavoriteSongIndex::cacheRows(QJsonArray rows, std::function<void(QJsonArray
                     {"song", QJsonObject{{"id", song.value("id")}, {"hash", song.value("hash")}}},
                     {"file_id", original.value("file_id")},
                     {"sort_index", original.value("sort_index")},
+                    {"collected_at_seconds", original.value("collected_at_seconds")},
                     {"cache_record", record.reference.record}});
                 m_records.insert(record.reference.record, record);
             }

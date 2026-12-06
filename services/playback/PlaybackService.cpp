@@ -151,6 +151,8 @@ void PlaybackService::attachLibrary(UserPlaylistModel &library, PlaylistMutation
                                                                 m_settings, this);
     connect(m_libraryActions.get(), &PlaybackLibraryActions::favoriteWritten, m_personalFm.get(),
             &PersonalFmController::favoriteFeedback);
+    if (m_repository)
+        m_personalFm->attachProfile(library, mutations, *m_repository);
     emit changed();
 }
 PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &settings,

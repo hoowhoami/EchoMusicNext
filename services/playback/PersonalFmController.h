@@ -11,6 +11,10 @@ namespace EchoMusic
 {
 class PlaybackService;
 class PlaybackQueueModel;
+class PersonalFmProfile;
+class UserPlaylistModel;
+class PlaylistMutationService;
+class PlaybackRepository;
 /// Playback-owned dynamic provider. Only adopted audio enters the FM history;
 /// the preview buffer never becomes an independently writable player.
 class PersonalFmController final : public QObject
@@ -71,6 +75,7 @@ public:
     QString transitionKey() const;
     void adoptTransition(const PlaybackTrack &track);
     void favoriteFeedback(const PlaybackTrack &track, bool favorite);
+    void attachProfile(UserPlaylistModel &, PlaylistMutationService &, PlaybackRepository &);
     void shutdown();
     void abandonQueue(bool preserveReports = true);
 signals:
@@ -81,11 +86,13 @@ private:
     friend class PlaybackService;
     struct Pending
     {
-        quint64 epoch = 0, session = 0, playbackSequence = 0;
+        quint64 epoch = 0, session = 0, playbackSequence = 0, requestSequence = 0;
         QString source;
         QPointer<QTimer> deadline;
         bool reset = false, refill = false, preserveQueue = false, resume = false,
              pageBound = false;
+        bool profileFallback = false;
+        ApiClient::FmRequest query;
         int previousMode = 0, previousPool = 0;
     };
     struct Decision
@@ -103,9 +110,11 @@ private:
     ApiClient::FmRequest parameters(ApiClient::FmAction action,
                                     const PlaybackTrack *track = nullptr) const;
     void succeeded(quint64 id, const QByteArray &bytes);
-    void failed(quint64 id, const QString &message);
+    void failed(quint64 id, const QString &message, bool allowProfileFallback = false);
+    bool retryWithoutProfile(const Pending &);
     void cancel(quint64 id);
     void resetSession();
+    void clearSyncState();
     void refill();
     void reportAdvance(bool disliked, bool natural);
     void startCandidate(const PlaybackTrack &track, bool preserveFailureChain = false);
@@ -117,11 +126,17 @@ private:
     PlaybackService &m_playback;
     ApiClient &m_api;
     EchoMusic::SettingsStore &m_settings;
+    std::unique_ptr<PersonalFmProfile> m_profile;
+    PlaybackRepository *m_repository = nullptr;
     QHash<quint64, Pending> m_requests;
     PlaybackTracks m_buffer;
     std::optional<PlaybackTrack> m_pendingTrack;
     quint64 m_epoch = 0, m_resetRequest = 0, m_refillRequest = 0, m_loadSequence = 0;
     quint64 m_waitSequence = 0;
+    quint64 m_requestSequence = 0, m_appliedSyncSequence = 0;
+    QString m_markList;
+    QStringList m_likedHashes;
+    std::optional<quint64> m_syncPoint;
     QString m_waitSource, m_error;
     QElapsedTimer m_refillAfter;
     int m_mode = 0, m_pool = 0;

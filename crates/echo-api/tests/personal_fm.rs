@@ -16,10 +16,22 @@ fn sampled_modes_pools_keep_identity_resources_and_recommendation() {
         "preview-radio",
         "pool-1",
         "pool-2",
+        "android-login",
+        "android-refill",
+        "android-resume",
+        "android-profile-login",
     ] {
         let wire = capture(name);
         let out = personal_fm::convert(&serde_json::to_vec(&wire).unwrap()).unwrap();
         let source = wire["data"]["song_list"].as_array().unwrap();
+        assert_eq!(
+            out.mark_list.as_deref(),
+            wire["data"].get("mark_list").and_then(Value::as_str)
+        );
+        assert_eq!(
+            out.sync_point,
+            wire["data"].get("sync_point").and_then(Value::as_u64)
+        );
         assert_eq!(out.songs.len(), source.len());
         for (song, raw) in out.songs.iter().zip(source) {
             assert_eq!(song.song.song.id, raw["mixsongid"]);
@@ -110,7 +122,7 @@ fn feedback_body_uses_audio_identity_and_sampled_protocol_types() {
     assert_eq!(body["action"], "garbage");
     assert_eq!(body["playtime"], 12);
     assert_eq!(body["is_overplay"], 0);
-    assert_eq!(body["platform"], "ios");
+    assert_eq!(body["platform"], "android");
     assert_eq!(body["appid"], 3116);
     assert_eq!(body["clientver"], 11440);
     assert_eq!(
