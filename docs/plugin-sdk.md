@@ -88,6 +88,8 @@
 
 `player.snapshot/lyricsInfo/lyricSnapshot/on/control`提供曲目、模式、质量、音效、收藏、FM和歌词时间上下文；`appearance.snapshot/fonts`提供语义外观和完整字体链。`windows.snapshot/command`调用现有浮窗控制器；共享`EchoPluginPlaybackControls/EchoPluginProgress/EchoPluginLyricsView`可用于整页皮肤及Mini。作者签名与例子见[外观文档](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md)，执行证据与平台边界见[本轮记录](internal/verification/2026-10-21-plugin-p0.md)。
 
+`playback.climax` feature提供只读`player.climax`模型，`count`与`row(i)`直接读取宿主进度条使用的高潮标记。每行`start/end`为0–1比例，二者相等表示单点；无数据时count为0，越界row返回空对象。异步到达、真实时长变化导致重新归一化、切歌/账号/MV音源清空时，模型`changed`和`player.on(id, "climaxchange", callback, immediate)`通知更新；回调可读取模型和快照`durationMs`。模型转发原生增量通知，内容变化即使数量相同也通知；标记未变不重复通知。读取不需要`kugouApi`，不追加网络请求；事件租约随dispose/停用/账号作用域退休。
+
 共享`EchoPluginLyricsView.secondaryColor`默认读取全局歌词副行颜色；`player.lyricsInfo.secondaryColor`为空表示沿用视图默认，`secondaryFollowCoverColor`为true时使用当前封面取色。作者可显式绑定`secondaryColor`自定义共享视图的译文/音译颜色，主歌词`playedColor/unplayedColor`保持独立。
 
 `lyrics.snapshot`、`player.lyricSnapshot()`与`lyrics.onSnapshot`在同一歌词文档内复用只读的`lines`及嵌套数据，换行只更新当前行等轻量信息；内容、过滤或偏移变化后使用新行数组。需要改写数据时先复制，避免每次读取/回调都深度遍历整首歌词。直接读取缓存归scope，订阅缓存归各自租约，停用/dispose分别释放宿主引用；调用者显式保留的旧快照保持原值。字段及作者TS调用方式不变，Qt返回原生JS值的元对象契约已通过真实宿主导出同步。

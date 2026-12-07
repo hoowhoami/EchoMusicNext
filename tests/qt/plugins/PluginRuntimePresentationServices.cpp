@@ -3,6 +3,7 @@
 #include "AppIconService.h"
 #include "AppIconShortcuts_p.h"
 #include "PlaybackClock.h"
+#include "PlaybackOutputController.h"
 #include <QImage>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
@@ -18,6 +19,20 @@ public:
     static QHash<QString, QString> desired(const AppIconService &service)
     {
         return service.m_desiredShortcuts;
+    }
+};
+class PlaybackClimaxModelTestAccess
+{
+public:
+    static quint64 begin(PlaybackClimaxModel &model, ApiClient &api)
+    {
+        model.clear();
+        model.m_revision = api.sessionRevision();
+        return model.m_request = api.capabilities(); // No-network domain delivery seam.
+    }
+    static void finish(PlaybackClimaxModel &model, quint64 id, const QJsonArray &domain)
+    {
+        model.succeed(id, QJsonDocument(domain).toJson(QJsonDocument::Compact));
     }
 };
 } // namespace EchoMusic
@@ -151,6 +166,114 @@ QVariantMap visuals(double main, double card = 1)
             {"dark", QVariantMap{{"surface", QVariantMap{{"main", main}, {"card", card}}}}}};
 }
 } // namespace
+void PluginRuntimeTest::playbackClimaxReadModelAndEvents()
+{
+    Host host;
+    const auto path = package(host.temporary.path(), R"(
+export function activate(c) {
+    c.player.on('marks', 'climaxchange', function(s) {
+        var rows = [];
+        for (var i = 0; i < c.player.climax.count; ++i)
+            rows.push(c.player.climax.row(i));
+        c.ui.setState({marks: rows, duration: s.durationMs,
+                       deliveries: Number(c.ui.state.deliveries || 0) + 1});
+    }, true);
+})",
+                              {"lifecycle", "playback.climax"});
+    host.runtime.importDirectory(path);
+    QTRY_COMPARE(host.runtime.state(host.runtime.installationForId("test.runtime")),
+                 PluginRuntime::Active);
+    auto *scope = host.runtime.context(host.runtime.installationForId("test.runtime"));
+    QVERIFY(scope);
+    QVERIFY(scope->package().capabilities.isEmpty());
+    auto *projection = scope->player()->climax();
+    auto *source = host.playback.climax();
+    PlaybackOutputController output(host.playback);
+    const auto duration = [&output](double seconds) {
+        output.consumeOutputEvent({{"event", "duration-change"}, {"duration", seconds}});
+    };
+    QAbstractItemModelTester tester(projection,
+                                    QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy changed(projection, &EchoPluginReadModel::changed);
+    QTRY_COMPARE(scope->ui()->state().value("deliveries").toInt(), 1);
+    QCOMPARE(projection->property("count").toInt(), 0);
+    QVERIFY(scope->ui()->state().value("marks").toList().isEmpty());
+    QVERIFY(projection->row(-1).isEmpty());
+    QVERIFY(projection->row(0).isEmpty());
+    host.engine.globalObject().setProperty("climaxModel", host.engine.newQObject(projection));
+    const auto readOnly = host.engine.evaluate(
+        "typeof climaxModel.load === 'undefined' && typeof climaxModel.clear === 'undefined' && "
+        "typeof climaxModel.setDuration === 'undefined'");
+    QVERIFY(!readOnly.isError() && readOnly.toBool());
+
+    host.engine.globalObject().setProperty("disposedClimaxDeliveries", 0);
+    auto *disposed =
+        scope->player()->on("disposed", "climaxchange",
+                            host.engine.evaluate("(function(){disposedClimaxDeliveries++;})"));
+    QVERIFY(disposed);
+    disposed->dispose();
+
+    // Domain values exercise interval, point, sorting, clamping and spacing.
+    const QJsonArray domain{QJsonObject{{"start_ms", 70000}},
+                            QJsonObject{{"start_ms", 20000}, {"end_ms", 120000}},
+                            QJsonObject{{"start_ms", 20050}, {"end_ms", 30000}},
+                            QJsonObject{{"start_ms", 40000}, {"end_ms", 35000}},
+                            QJsonObject{{"start_ms", 0}, {"end_ms", 1000}}};
+    const auto stale = PlaybackClimaxModelTestAccess::begin(*source, host.api);
+    const auto current = PlaybackClimaxModelTestAccess::begin(*source, host.api);
+    duration(100);
+    PlaybackClimaxModelTestAccess::finish(*source, stale, domain);
+    QCOMPARE(projection->rowCount(), 0);
+    QCOMPARE(changed.size(), 0);
+    PlaybackClimaxModelTestAccess::finish(*source, current, domain);
+    QCOMPARE(projection->property("count").toInt(), 3);
+    QCOMPARE(projection->row(0).value("start").toDouble(), .2);
+    QCOMPARE(projection->row(0).value("end").toDouble(), 1.);
+    QCOMPARE(projection->row(1).value("start"), projection->row(1).value("end"));
+    QCOMPARE(projection->row(2).value("start").toDouble(), .7);
+    QCOMPARE(projection->row(2).value("end").toDouble(), .7);
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(scope->ui()->state().value("deliveries").toInt(), 2);
+    QCOMPARE(scope->ui()->state().value("duration").toLongLong(), 100000);
+    for (int i = 0; i < projection->rowCount(); ++i) {
+        QCOMPARE(projection->row(i).value("start"),
+                 source->data(source->index(i), PlaybackClimaxModel::Start));
+        QCOMPARE(scope->ui()->state().value("marks").toList().at(i).toMap(), projection->row(i));
+    }
+    duration(200);
+    QCOMPARE(projection->rowCount(), 3); // Same count, different fractions.
+    QCOMPARE(projection->row(0).value("start").toDouble(), .1);
+    QCOMPARE(scope->ui()->state().value("deliveries").toInt(), 3);
+    duration(50);
+    QCOMPARE(projection->rowCount(), 2);
+    QCOMPARE(projection->row(0).value("start").toDouble(), .4);
+    QCOMPARE(scope->ui()->state().value("duration").toLongLong(), 50000);
+    QCOMPARE(scope->ui()->state().value("deliveries").toInt(), 4);
+    duration(50);
+    QCOMPARE(changed.size(), 3); // Unchanged rows do not republish.
+
+    source->clear(); // Same clear path used when selecting MV audio or clearing a track.
+    QCOMPARE(projection->rowCount(), 0);
+    QCOMPARE(scope->ui()->state().value("deliveries").toInt(), 5);
+    QVERIFY(scope->ui()->state().value("marks").toList().isEmpty());
+    const auto replacement = PlaybackClimaxModelTestAccess::begin(*source, host.api);
+    duration(100);
+    PlaybackClimaxModelTestAccess::finish(*source, replacement, domain);
+    QCOMPARE(projection->rowCount(), 3);
+    QVERIFY(host.api.setDeviceIdentity(DeviceIdentity::temporary()));
+    QCOMPARE(projection->rowCount(), 0);
+    QCOMPARE(scope->ui()->state().value("deliveries").toInt(), 7);
+    QVERIFY(scope->ui()->state().value("marks").toList().isEmpty());
+    PlaybackClimaxModelTestAccess::finish(*source, replacement, domain);
+    QCOMPARE(projection->rowCount(), 0);
+    const auto deliveries = scope->ui()->state().value("deliveries");
+    scope->beginRetire();
+    const auto retired = PlaybackClimaxModelTestAccess::begin(*source, host.api);
+    duration(100);
+    PlaybackClimaxModelTestAccess::finish(*source, retired, domain);
+    QCOMPARE(scope->ui()->state().value("deliveries"), deliveries);
+    QCOMPARE(host.engine.globalObject().property("disposedClimaxDeliveries").toInt(), 0);
+}
 void PluginRuntimeTest::playbackClockNativeSamplesAndPluginLifetime()
 {
     PlaybackClock anchor;

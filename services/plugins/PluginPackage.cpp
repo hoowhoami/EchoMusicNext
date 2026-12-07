@@ -151,6 +151,7 @@ QStringList PluginPackage::supportedFeatures()
                          "playback.media.read",
                          "playback.queue",
                          "playback.lyrics",
+                         "playback.climax",
                          "appearance.read",
                          "commands",
                          "events",

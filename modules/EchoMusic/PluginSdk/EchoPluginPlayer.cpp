@@ -30,6 +30,11 @@ EchoPluginReadModel::EchoPluginReadModel(QAbstractItemModel &source, QObject *pa
             [this](const QModelIndex &first, const QModelIndex &last, const QList<int> &roles) {
                 emit dataChanged(index(first.row()), index(last.row()), roles);
             });
+    connect(this, &QAbstractItemModel::modelReset, this, &EchoPluginReadModel::changed);
+    connect(this, &QAbstractItemModel::rowsInserted, this, &EchoPluginReadModel::changed);
+    connect(this, &QAbstractItemModel::rowsRemoved, this, &EchoPluginReadModel::changed);
+    connect(this, &QAbstractItemModel::rowsMoved, this, &EchoPluginReadModel::changed);
+    connect(this, &QAbstractItemModel::dataChanged, this, &EchoPluginReadModel::changed);
 }
 int EchoPluginReadModel::rowCount(const QModelIndex &parent) const
 {
@@ -45,8 +50,13 @@ QHash<int, QByteArray> EchoPluginReadModel::roleNames() const
 }
 EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &host)
     : QObject(&scope), m_scope(scope), m_host(host), m_audioSource(scope), m_favorites(scope),
-      m_queue(*host.queue(), this), m_lyrics(*host.lyrics(), this)
+      m_queue(*host.queue(), this), m_lyrics(*host.lyrics(), this), m_climax(*host.climax(), this)
 {
+    connect(&m_climax, &EchoPluginReadModel::changed, this, [this] {
+        if (m_scope.active() &&
+            isSignalConnected(QMetaMethod::fromSignal(&EchoPluginPlayer::eventOccurred)))
+            emit eventOccurred("climaxchange", snapshot());
+    });
     connect(&host, &PlaybackService::clockChanged, this, [this] {
         if (!m_scope.active())
             return;
@@ -475,7 +485,7 @@ EchoPluginRegistration *EchoPluginPlayer::on(const QString &id, const QString &e
 {
     if (!callback.isCallable() ||
         !QStringList{"trackchange", "statechange", "play", "pause", "ended", "seek", "error",
-                     "timeupdate", "clock", "favoritechange"}
+                     "timeupdate", "clock", "favoritechange", "climaxchange"}
              .contains(event))
         return nullptr;
     auto *lease = m_scope.registration("playbackEvent", id);

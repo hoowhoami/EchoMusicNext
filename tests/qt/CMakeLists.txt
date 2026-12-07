@@ -2574,6 +2574,12 @@ add_test(
         shortcutIconRecoveryAcrossSessions applicationIconShutdownKeepsShortcutWinners
         applicationIconStartupRestoresUnclaimedShortcuts
 )
+add_test(NAME plugin-runtime-climax COMMAND echo-plugin-runtime-test
+                                            playbackClimaxReadModelAndEvents
+)
+set_tests_properties(
+    plugin-runtime-climax PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45
+)
 set_tests_properties(
     plugin-runtime-presentation-services PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT
                                                     120

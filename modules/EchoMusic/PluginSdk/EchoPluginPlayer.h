@@ -13,18 +13,22 @@ namespace EchoMusic
 class EchoPluginContext;
 class PlaybackService;
 /// Read-only projections forward incremental model notifications; plugin code
-/// cannot invoke mutation slots on the host's queue/lyric models.
+/// cannot invoke mutation slots on the host's queue/lyric/climax models.
 class EchoPluginReadModel final : public QAbstractListModel
 {
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Owned by EchoPluginPlayer")
+    Q_PROPERTY(int count READ rowCount NOTIFY changed)
 public:
     EchoPluginReadModel(QAbstractItemModel &source, QObject *parent);
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &index, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
     Q_INVOKABLE QVariantMap row(int index) const;
+
+signals:
+    void changed();
 
 private:
     QAbstractItemModel &m_source;
@@ -54,6 +58,7 @@ class EchoPluginPlayer final : public QObject
     Q_PROPERTY(double speed READ speed NOTIFY changed)
     Q_PROPERTY(EchoMusic::EchoPluginReadModel *queue READ queue CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginReadModel *lyrics READ lyrics CONSTANT)
+    Q_PROPERTY(EchoMusic::EchoPluginReadModel *climax READ climax CONSTANT)
 public:
     EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &host);
     EchoPluginAudioSource *audioSource()
@@ -99,6 +104,11 @@ public:
     {
         return &m_lyrics;
     }
+    /// Normalized start/end fractions from the same model as PlaybackProgress.
+    EchoPluginReadModel *climax()
+    {
+        return &m_climax;
+    }
     Q_INVOKABLE EchoMusic::EchoPluginOperation *play();
     Q_INVOKABLE EchoMusic::EchoPluginOperation *pause();
     Q_INVOKABLE EchoMusic::EchoPluginOperation *toggle();
@@ -132,6 +142,6 @@ private:
     PlaybackService &m_host;
     EchoPluginAudioSource m_audioSource;
     EchoPluginFavorites m_favorites;
-    EchoPluginReadModel m_queue, m_lyrics;
+    EchoPluginReadModel m_queue, m_lyrics, m_climax;
 };
 } // namespace EchoMusic
