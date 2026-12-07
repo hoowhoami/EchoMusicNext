@@ -864,17 +864,16 @@ fn prepare_source_with_output(
     }
     let mix_sample_rate = mix_format.sample_rate;
     let process_sample_rate = initial_filter_graph.process_format().sample_rate;
-    if mix_sample_rate != source_sample_rate {
-        emit_event(PlayerEvent::log(
-            "info",
-            format!(
-                "audio samplerate policy selected engine mix rate: source_sample_rate_hz={source_sample_rate}, shared_mix_rate_hint_hz={}, engine_mix_sample_rate_hz={mix_sample_rate}",
-                output_sample_rate
-                    .map(|rate| rate.to_string())
-                    .unwrap_or_else(|| "unknown".to_string())
-            ),
-        ));
-    }
+    emit_event(PlayerEvent::log(
+        "info",
+        format!(
+            "audio source sample rate resolved: source_sample_rate_hz={source_sample_rate}, shared_mix_rate_hint_hz={}, engine_mix_sample_rate_hz={mix_sample_rate}, exclusive={}",
+            output_sample_rate
+                .map(|rate| rate.to_string())
+                .unwrap_or_else(|| "unknown".to_string()),
+            config.exclusive_output
+        ),
+    ));
     if process_sample_rate != mix_sample_rate {
         emit_event(PlayerEvent::log(
             "info",
@@ -1806,6 +1805,18 @@ impl Command for SwitchSourceTask {
             )
             .map_err(source_error)?;
             timings.open_ms = open_started.elapsed().as_millis();
+            let source_sample_rate = decoder.source_sample_rate();
+            if source_sample_rate != shared.mix_format.sample_rate {
+                // This describes preparation, not adoption or a device's rate.
+                // A same-track replacement retains the existing output format.
+                emit_event(PlayerEvent::log(
+                    "info",
+                    format!(
+                        "seamless source switch sample rate plan: track_seq={current_seq}, source_sample_rate_hz={source_sample_rate}, engine_mix_sample_rate_hz={}, exclusive={}, output_rebuild_requested=false, reason=preserve_current_output",
+                        shared.mix_format.sample_rate, config.exclusive_output
+                    ),
+                ));
+            }
             let embedded_metadata = decoder.embedded_metadata();
             let duration = decoder.duration_secs();
             if decoder.is_live() {
