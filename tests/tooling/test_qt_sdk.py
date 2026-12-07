@@ -20,6 +20,25 @@ spec.loader.exec_module(installer)
 
 
 class QtSdkTest(unittest.TestCase):
+    def test_sdk_import_supports_workflow_package_and_script_entry_points(self):
+        for directory, module in ((ROOT, "scripts.qt_sdk"), (ROOT / "scripts", "qt_sdk")):
+            with self.subTest(module=module):
+                result = subprocess.run(
+                    [
+                        sys.executable,
+                        "-I",
+                        "-c",
+                        "import sys; sys.path.insert(0, sys.argv[1]); "
+                        f"from {module} import preferred_prefix; print(preferred_prefix())",
+                        str(directory),
+                    ],
+                    cwd=self.root,
+                    capture_output=True,
+                    text=True,
+                )
+                self.assertEqual(result.returncode, 0, result.stderr)
+                self.assertIn(qt_sdk.VERSION, result.stdout)
+
     def test_missing_sql_driver_is_reported_before_cmake(self):
         target = self.prefix / "lib/cmake/Qt6Sql/Qt6QMimerSQLDriverPluginTargets-release.cmake"
         target.write_text(

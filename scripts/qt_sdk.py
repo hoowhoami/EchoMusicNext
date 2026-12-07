@@ -6,7 +6,11 @@ import platform
 import re
 import subprocess
 import sys
-from qt_windows_patch import validate_receipt
+
+if __package__:
+    from .qt_windows_patch import validate_receipt
+else:
+    from qt_windows_patch import validate_receipt
 
 ROOT = Path(__file__).resolve().parent.parent
 VERSION = "6.12.1"

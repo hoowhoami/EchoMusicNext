@@ -209,7 +209,38 @@ def rebuilt_features(binary, expected):
     return result
 
 
-def configure_arguments(source, binary, features, configuration="Release"):
+def prepare_vulkan_headers(workspace):
+    """Supply Qt's header-only Vulkan dependency without installing a Vulkan SDK."""
+    data, _ = manifest()
+    dependency = data["vulkanHeaders"]
+    source = Path(workspace) / "vulkan-headers"
+    git = ["git", "-c", "core.autocrlf=false", "-c", "core.eol=lf"]
+    if not source.exists():
+        run(
+            [
+                *git,
+                "clone",
+                "--depth",
+                "1",
+                "--branch",
+                dependency["tag"],
+                dependency["repository"],
+                source,
+            ]
+        )
+    revision = subprocess.check_output([*git, "rev-parse", "HEAD"], cwd=source, text=True).strip()
+    changed = subprocess.check_output(
+        [*git, "status", "--porcelain", "--untracked-files=all"], cwd=source, text=True
+    )
+    if revision != dependency["commit"] or changed.strip():
+        raise RuntimeError("Vulkan-Headers source differs from the pinned build dependency")
+    include = source / "include"
+    if not (include / "vulkan/vulkan.h").is_file():
+        raise RuntimeError("Pinned Vulkan-Headers include directory is incomplete")
+    return include
+
+
+def configure_arguments(source, binary, features, configuration="Release", *, vulkan_include=None):
     settings = {}
     for values in features.values():
         for name, value in values.items():
@@ -238,6 +269,10 @@ def configure_arguments(source, binary, features, configuration="Release"):
         for name, value in sorted(settings.items())
         if name not in {"force_debug_info", "separate_debug_info"}
     )
+    if vulkan_include is not None:
+        # FindWrapVulkanHeaders only needs includes. Keep the official SDK's
+        # Vulkan ABI enabled without requiring a loader library or SDK tools.
+        args.append(f"-DVulkan_INCLUDE_DIR={Path(vulkan_include).as_posix()}")
     if shutil.which("sccache"):
         args.extend(
             ["-DCMAKE_C_COMPILER_LAUNCHER=sccache", "-DCMAKE_CXX_COMPILER_LAUNCHER=sccache"]
@@ -340,10 +375,19 @@ def prepare(prefix, *, debug=False):
     if jobs < 1:
         raise RuntimeError("QT_BUILD_JOBS must be positive")
     configurations = ["Release", "Debug"] if debug else ["Release"]
+    vulkan_include = (
+        prepare_vulkan_headers(workspace)
+        if any(values.get("vulkan") == "1" for values in features.values())
+        else None
+    )
     replacements = {}
     for configuration in configurations:
         binary = workspace / configuration
-        run(configure_arguments(source, binary, features, configuration))
+        run(
+            configure_arguments(
+                source, binary, features, configuration, vulkan_include=vulkan_include
+            )
+        )
         if rebuilt_features(binary, features) != features:
             raise RuntimeError(
                 "Rebuilt QtCore/QtGui feature configuration differs from the official SDK"

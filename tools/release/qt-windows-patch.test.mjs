@@ -44,16 +44,15 @@ function fixture(t, arch = 'x64') {
     path.join(qt, 'include/QtGui/6.12.1/QtGui/private/qdxgivsyncservice_p.h'),
   );
   fs.writeFileSync(manifestFile, JSON.stringify(manifest));
+  const identity = createHash('sha256').update(fs.readFileSync(manifestFile));
+  for (const recipe of manifest.recipeFiles)
+    identity.update(fs.readFileSync(path.join(directory, recipe)));
   const receipt = {
     schema: 1,
     version: manifest.version,
     arch,
     configurations: ['Release'],
-    patchset: createHash('sha256')
-      .update(fs.readFileSync(manifestFile))
-      .update(fs.readFileSync(path.join(directory, 'scripts/qt_windows_patch.py')))
-      .update(fs.readFileSync(path.join(directory, 'scripts/build-qt.py')))
-      .digest('hex'),
+    patchset: identity.digest('hex'),
     source: manifest.source,
     patches: manifest.patches,
     artifacts: Object.fromEntries(
@@ -146,6 +145,10 @@ test('includes exact upstream patches and rebuilt binary provenance in license m
   assert.deepEqual(JSON.parse(fs.readFileSync(path.join(notices, result.receipt))), f.receipt);
   for (const patch of f.receipt.patches)
     assert.equal(hash(path.join(notices, 'patches', patch.file)), patch.sha256);
+  assert.equal(
+    hash(path.join(notices, 'patches/recipe/tools/qt/windows-vsync/Vulkan-Headers-LICENSE.txt')),
+    hash(path.join(repository, 'tools/qt/windows-vsync/Vulkan-Headers-LICENSE.txt')),
+  );
   fs.appendFileSync(
     path.join(f.qt, 'share/echomusicnext-qt-patches', f.receipt.patches[0].file),
     'modified',

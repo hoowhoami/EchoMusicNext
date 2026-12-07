@@ -9,6 +9,8 @@ Base source: [QtBase 5af1a37e31a869cd6eb8a73d82e2c71a450e6634](https://github.co
 
 On Windows, `python scripts/install-qt.py` downloads the official SDK, mirrors its Core/Gui feature configuration, and builds only `Gui` and `QWindowsIntegrationPlugin` plus their QtBase prerequisites. It replaces QtGui, its import library, qwindows, and the matching private service header. It does not install the other locally built QtBase dependencies or rebuild QtQml/QtQuick/Multimedia. macOS/Linux retain official binaries.
 
+When the official SDK enables Vulkan, the component build fetches the manifest-pinned Khronos Vulkan-Headers checkout and passes its include directory to Qt's configuration. Only headers are required; no Vulkan SDK tools, loader library, or runtime are installed. The revision and clean source tree are checked before use, and the dependency notices accompany the build recipe. The dependency identity participates in the SDK receipt and cache key.
+
 The SDK receipt `.echo-qtbase-vsync.json` records the base revision, patch hashes, architecture, toolchain, feature configuration and installed artifact hashes. Build configuration and packaging validate it; packaged DLLs must match the configured SDK. Distribution materials include the original patches and build receipt under `licenses/deployment/Qt/patches/`.
 
 The release pipeline caches the validated SDK by patch/recipe/toolchain identity. Application builds never compile Qt implicitly. Close any application using this SDK before preparing it: Windows will reject replacement of an in-use DLL. Interrupted preparation leaves an invalid/missing receipt and must be repaired with `install-qt.py` before building.

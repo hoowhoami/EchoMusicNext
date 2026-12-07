@@ -1,10 +1,15 @@
 {
   "schema": 1,
   "version": "6.12.1",
-  "recipe": 1,
+  "recipe": 2,
   "source": {
     "repository": "https://github.com/qt/qtbase.git",
     "commit": "5af1a37e31a869cd6eb8a73d82e2c71a450e6634"
+  },
+  "vulkanHeaders": {
+    "repository": "https://github.com/KhronosGroup/Vulkan-Headers.git",
+    "tag": "vulkan-sdk-1.4.341.0",
+    "commit": "b5c8f996196ba4aa6d8f97e52b5d3b6e70f7e4e2"
   },
   "patches": [
     {
@@ -51,5 +56,9 @@
     "include/QtGui/6.12.1/QtGui/private/qdxgivsyncservice_p.h"
   ],
   "debugArtifacts": ["bin/Qt6Guid.dll", "lib/Qt6Guid.lib", "plugins/platforms/qwindowsd.dll"],
-  "recipeFiles": ["scripts/qt_windows_patch.py", "scripts/build-qt.py"]
+  "recipeFiles": [
+    "scripts/qt_windows_patch.py",
+    "scripts/build-qt.py",
+    "tools/qt/windows-vsync/Vulkan-Headers-LICENSE.txt"
+  ]
 }

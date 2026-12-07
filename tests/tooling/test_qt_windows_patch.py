@@ -186,7 +186,10 @@ class WindowsQtPatchTest(unittest.TestCase):
         for module, stem in [("QtCore", "qtcore"), ("QtGui", "qtgui")]:
             file = self.prefix / f"include/{module}/{stem}-config.h"
             file.parent.mkdir(parents=True, exist_ok=True)
-            file.write_text("#define QT_FEATURE_shared 1\n")
+            file.write_text(
+                "#define QT_FEATURE_shared 1\n"
+                + ("#define QT_FEATURE_vulkan 1\n" if module == "QtGui" else "")
+            )
         features = qt.feature_headers(self.prefix)
         sbom = self.prefix / "sbom/qtbase-6.12.1.spdx.json"
         sbom.parent.mkdir()
@@ -260,10 +263,17 @@ class WindowsQtPatchTest(unittest.TestCase):
             patch.object(qt, "compiler_environment", return_value=self.toolchain),
             patch.object(qt, "run", side_effect=execute),
             patch.object(qt.shutil, "which", return_value=None),
+            patch.object(
+                qt, "prepare_vulkan_headers", return_value=self.root / "vulkan/include"
+            ) as headers,
             patch.object(qt, "apply_patches") as apply,
         ):
             qt.prepare(self.prefix, debug=True)
             apply.assert_called_once()
+            headers.assert_called_once()
+        for args in (args for args in commands if args[:2] == ["cmake", "-S"]):
+            self.assertIn("-DFEATURE_vulkan=ON", args)
+            self.assertIn(f"-DVulkan_INCLUDE_DIR={(self.root / 'vulkan/include').as_posix()}", args)
         receipt = qt.validate_receipt(self.prefix, "x64", configuration="Debug")
         self.assertEqual(core.read_bytes(), pe("x64") + b"preserve official Core")
         self.assertTrue((self.prefix / "bin/Qt6Gui.dll").read_bytes().endswith(b"rebuilt"))
@@ -337,6 +347,51 @@ class WindowsQtPatchTest(unittest.TestCase):
 
 
 class PatchApplicationTest(unittest.TestCase):
+    def test_vulkan_headers_are_pinned_and_reject_modified_checkout(self):
+        with tempfile.TemporaryDirectory(prefix="echo-vulkan-headers-") as temp:
+            root = Path(temp)
+            source = root / "source"
+            source.mkdir()
+            subprocess.run(["git", "init", "-q", str(source)], check=True)
+            header = source / "include/vulkan/vulkan.h"
+            header.parent.mkdir(parents=True)
+            header.write_text("// Vulkan build header\n")
+            subprocess.run(["git", "add", "."], cwd=source, check=True)
+            subprocess.run(
+                [
+                    "git",
+                    "-c",
+                    "user.name=Test",
+                    "-c",
+                    "user.email=test@example.invalid",
+                    "commit",
+                    "-qm",
+                    "headers",
+                ],
+                cwd=source,
+                check=True,
+            )
+            subprocess.run(["git", "tag", "pinned"], cwd=source, check=True)
+            revision = subprocess.check_output(
+                ["git", "rev-parse", "HEAD"], cwd=source, text=True
+            ).strip()
+            workspace = root / "workspace"
+            workspace.mkdir()
+            data = {
+                "vulkanHeaders": {"repository": str(source), "tag": "pinned", "commit": revision}
+            }
+            with patch.object(qt, "manifest", return_value=(data, "identity")):
+                include = qt.prepare_vulkan_headers(workspace)
+                self.assertEqual((include / "vulkan/vulkan.h").read_bytes(), header.read_bytes())
+                self.assertEqual(qt.prepare_vulkan_headers(workspace), include)
+                data["vulkanHeaders"]["commit"] = "0" * 40
+                with self.assertRaisesRegex(RuntimeError, "differs"):
+                    qt.prepare_vulkan_headers(workspace)
+                data["vulkanHeaders"]["commit"] = revision
+                (include / "vulkan/vulkan.h").write_text("modified header")
+                with self.assertRaisesRegex(RuntimeError, "differs"):
+                    qt.prepare_vulkan_headers(workspace)
+
     def test_applies_once_and_rejects_partial_or_unrelated_source_changes(self):
         with tempfile.TemporaryDirectory(prefix="echo-qt-patch-source-") as temp:
             root = Path(temp)
