@@ -15,7 +15,7 @@ use crate::platform_qos;
 use crate::shared::SharedAudio;
 use std::ptr;
 use std::slice;
-use std::sync::{Arc, Mutex};
+use std::sync::Arc;
 use std::thread::{self, JoinHandle};
 use std::time::{Duration, Instant};
 use windows::Win32::Foundation::{CloseHandle, HANDLE, WAIT_FAILED, WAIT_OBJECT_0, WAIT_TIMEOUT};
@@ -24,7 +24,6 @@ use windows::Win32::System::Threading;
 use windows::core::HRESULT;
 
 const WASAPI_EVENT_WAIT_MS: u32 = 10;
-static OUTPUT_OWNER: Mutex<()> = Mutex::new(());
 const WASAPI_OUTPUT_OPEN_RETRY_TIMEOUT: Duration = Duration::from_millis(1500);
 const WASAPI_OUTPUT_OPEN_RETRY_DELAY: Duration = Duration::from_millis(50);
 
@@ -280,11 +279,12 @@ fn run_wasapi_output(
     start_notify: &mut Option<OutputStartSender>,
 ) -> Result<(), WasapiOutputFailure> {
     let startup_started_at = Instant::now();
-    let _com = ComApartment::init().map_err(WasapiOutputFailure::backend)?;
-    let Some(_owner) = acquire_output_owner(&OUTPUT_OWNER, || stop.should_stop(&shared)) else {
+    let Some(_owner) = acquire_output_owner(&super::OUTPUT_OWNER, || stop.should_stop(&shared))
+    else {
         output_start_was_cancelled(&stop, &shared, start_notify);
         return Ok(());
     };
+    let _com = ComApartment::init().map_err(WasapiOutputFailure::backend)?;
     let _mmcss = match platform_qos::boost_audio_output_thread() {
         Ok(task) => {
             emit(PlayerEvent::log(
@@ -351,7 +351,7 @@ fn run_wasapi_output(
     emit(PlayerEvent::log(
         "info",
         format!(
-            "WASAPI {} opening: requested='{device_name}', sample_rate={}, engine_sample_rate={}, channels={}, preferred_output_format={:?}, format={:?}, buffer_frames={}, buffer_100ns={buffer_duration}",
+            "WASAPI {} opening: requested='{device_name}', stream_sample_rate_hz={}, engine_mix_sample_rate_hz={}, channels={}, preferred_output_format={:?}, format={:?}, buffer_frames={}, buffer_100ns={buffer_duration}",
             share_mode.label(),
             output_format.sample_rate,
             shared.mix_format.sample_rate,
@@ -425,7 +425,7 @@ fn run_wasapi_output(
         emit(PlayerEvent::log(
             "info",
             format!(
-                "WASAPI {} output started: requested='{device_name}', sample_rate={}, engine_sample_rate={}, startup_elapsed_ms={}",
+                "WASAPI {} output started: requested='{device_name}', stream_sample_rate_hz={}, engine_mix_sample_rate_hz={}, startup_elapsed_ms={}",
                 share_mode.label(),
                 output_format.sample_rate,
                 shared.mix_format.sample_rate,

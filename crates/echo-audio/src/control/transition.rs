@@ -422,6 +422,17 @@ pub(crate) fn prepare_transition_audio(
         )
     };
     let mut decoder = open()?;
+    if inputs.config.exclusive_output
+        && inputs.config.gapless_audio == GaplessAudioPolicy::Weak
+        && inputs
+            .config
+            .resolve_initial_mix_sample_rate(decoder.source_sample_rate(), None)
+            != sample_rate
+    {
+        // Strict source-rate playback cannot overlap two rates on one endpoint.
+        // EOF uses the normal load path; explicit strong continuity may resample.
+        return Err("exclusive source sample rate requires output reconfiguration".to_string());
+    }
     let settings = current_transition_settings();
     let needs_analysis = settings.mode == TransitionMode::Gapless || settings.mode.is_automix();
     let plan = if settings.mode != TransitionMode::None && inputs.current_url.is_some() {

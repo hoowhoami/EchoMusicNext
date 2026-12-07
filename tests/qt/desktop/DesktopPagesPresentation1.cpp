@@ -179,14 +179,14 @@ void DesktopPagesTest::audibleTransitionPublishesOneToastThroughShell()
     // notice. A manual next command deliberately bypasses the prepared mix.
     QTRY_COMPARE_WITH_TIMEOUT(playback.currentTrack().key(), tracks[1].key(), 15000);
     QTRY_VERIFY(toasts->visible());
-    QCOMPARE(toasts->message(), QString("无缝"));
+    QCOMPARE(toasts->message(), QString("直接衔接"));
     QCOMPARE(toasts->tone(), ToastService::Info);
     QCOMPARE(toasts->repetitions(), 1);
     auto *message = visual(session.window->contentItem(), "toastMessage");
     auto *card = visual(session.window->contentItem(), "toastCard");
     QVERIFY(message && card);
     QTRY_VERIFY(card->isVisible());
-    QCOMPARE(message->property("text").toString(), QString("无缝"));
+    QCOMPARE(message->property("text").toString(), QString("直接衔接"));
     QTRY_VERIFY_WITH_TIMEOUT(!toasts->visible(), 5000);
     session.root.reset();
     session.window = nullptr;

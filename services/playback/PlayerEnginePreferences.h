@@ -134,7 +134,7 @@ private:
     QString m_audioSamplerate = "auto";
     QString m_audioChannels = "auto-safe";
     QString m_audioFormat = "auto";
-    QString m_gaplessAudio = "yes";
+    QString m_gaplessAudio = "weak";
     bool m_cachePause = true;
     bool m_cacheOnDisk = true;
     int m_attempts = 3;

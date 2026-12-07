@@ -2,7 +2,7 @@ use crate::device::watcher::PlaybackOutputDeviceEvent;
 use crate::device::watcher::run_debounced_device_events;
 use crate::events::{AudioDevice, PlayerEvent};
 use crate::exclusive::ExclusiveGuard;
-use crate::shared::{AudioSampleFormat, MIX_CHANNELS, SharedAudio};
+use crate::shared::{AudioSampleFormat, SharedAudio};
 use coreaudio_sys as ca;
 use objc2_core_audio_types::{AudioBufferList, AudioValueRange};
 use std::ffi::{CStr, c_char, c_void};
@@ -236,6 +236,12 @@ pub(crate) fn resolve_coreaudio_device_name(device_key: &str) -> Option<String> 
 pub(crate) fn acquire_exclusive(device_name: &str) -> Result<Option<ExclusiveGuard>, String> {
     let device_id = resolve_coreaudio_device_id(device_name)
         .ok_or_else(|| coreaudio_device_not_found_message(device_name))?;
+    acquire_exclusive_device(device_id)
+}
+
+pub(crate) fn acquire_exclusive_device(
+    device_id: ca::AudioDeviceID,
+) -> Result<Option<ExclusiveGuard>, String> {
     let current_pid = std::process::id() as i32;
     let owner = hog_mode_owner(device_id)?;
 
@@ -258,22 +264,61 @@ pub(crate) fn acquire_exclusive(device_name: &str) -> Result<Option<ExclusiveGua
     Ok(Some(ExclusiveGuard::coreaudio_hog(device_id)))
 }
 
-pub(crate) fn validate_coreaudio_exclusive_output(
-    device_name: &str,
-    sample_rate: u32,
-) -> Result<(), String> {
-    let guard = acquire_exclusive(device_name)?;
+pub(crate) fn validate_coreaudio_exclusive_output(device_name: &str) -> Result<(), String> {
     let device_id = resolve_coreaudio_device_id(device_name)
         .ok_or_else(|| coreaudio_device_not_found_message(device_name))?;
-    let (_format, format_guard) = prepare_coreaudio_exclusive_format(
+    // A settings check must not hog/release the device or change its format:
+    // that can change the system default before the actual stream opens.
+    let owner = hog_mode_owner(device_id)?;
+    if owner > 0 && owner != std::process::id() as i32 {
+        return Err(format!(
+            "CoreAudio exclusive output is already owned by process {owner}"
+        ));
+    }
+    coreaudio_stream_format(device_id).map(|_| ())
+}
+
+pub(crate) fn coreaudio_device_key(device_id: ca::AudioDeviceID) -> Option<String> {
+    device_uid(device_id).map(|uid| format!("{COREAUDIO_DEVICE_KEY_PREFIX}{uid}"))
+}
+
+pub(crate) fn default_output_device_key() -> Option<String> {
+    coreaudio_device_key(default_output_device_id()?)
+}
+
+pub(crate) fn system_default_route_snapshot()
+-> Option<crate::output::diagnostics::SystemDefaultRouteSnapshot> {
+    // Diagnostics must not substitute the alerts device or the first enumerated
+    // device when the system has no current default music output.
+    let device_id = read_system_output_device_id(ca::kAudioHardwarePropertyDefaultOutputDevice)?;
+    Some(crate::output::diagnostics::SystemDefaultRouteSnapshot {
+        identity: coreaudio_device_key(device_id).unwrap_or_else(|| device_id.to_string()),
+        name: coreaudio_device_display_name(device_id),
+        nominal_sample_rate_hz: coreaudio_nominal_sample_rate(device_id),
+    })
+}
+
+/// A shared pipeline follows the current music output, not an old enumerated
+/// device or the alerts output. Read only; never open or change a stream here.
+pub(crate) fn resolve_coreaudio_shared_output_sample_rate(device_name: &str) -> Option<u32> {
+    let device_id = if crate::device::selection::is_default_device_name(device_name) {
+        read_system_output_device_id(ca::kAudioHardwarePropertyDefaultOutputDevice)?
+    } else {
+        resolve_coreaudio_device_id(device_name)?
+    };
+    coreaudio_nominal_sample_rate(device_id)
+}
+
+fn coreaudio_nominal_sample_rate(device_id: ca::AudioDeviceID) -> Option<u32> {
+    property_data::<f64>(
         device_id,
-        sample_rate,
-        MIX_CHANNELS,
-        AudioSampleFormat::Unknown,
-    )?;
-    drop(format_guard);
-    drop(guard);
-    Ok(())
+        ca::kAudioDevicePropertyNominalSampleRate,
+        ca::kAudioObjectPropertyScopeGlobal,
+        ca::kAudioObjectPropertyElementMain,
+    )
+    .ok()
+    .filter(|rate| rate.is_finite() && *rate >= 1.0 && *rate <= f64::from(u32::MAX))
+    .map(|rate| rate.round() as u32)
 }
 
 pub(crate) fn resolve_coreaudio_output_sample_rate(device_name: &str) -> u32 {

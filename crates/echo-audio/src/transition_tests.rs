@@ -1248,14 +1248,14 @@ fn run_runtime_transition_settings_test(timing: SettingsChangeTiming) {
 
 /// Minimal HTTP/1.1 range server on a background thread (std only), serving files from a
 /// directory. Mirrors what a CDN does for FLAC streaming: `Accept-Ranges: bytes` + 206.
-struct RangeServer {
+pub(super) struct RangeServer {
     port: u16,
     stop: Arc<AtomicBool>,
     thread: Option<std::thread::JoinHandle<()>>,
 }
 
 impl RangeServer {
-    fn start(root: std::path::PathBuf) -> Self {
+    pub(super) fn start(root: std::path::PathBuf) -> Self {
         Self::start_chunked(root, usize::MAX)
     }
 
@@ -1278,6 +1278,9 @@ impl RangeServer {
                 };
                 let root = root.clone();
                 std::thread::spawn(move || {
+                    // macOS inherits O_NONBLOCK from the listener. Header reads
+                    // must wait for bytes instead of treating WouldBlock as EOF.
+                    stream.set_nonblocking(false).expect("blocking client");
                     let _ = stream.set_read_timeout(Some(Duration::from_secs(5)));
                     loop {
                         let mut buf = Vec::new();
@@ -1330,7 +1333,7 @@ impl RangeServer {
                         }
                         let body = &data[start..=end];
                         let mut header = format!(
-                            "HTTP/1.1 {status}\r\nContent-Type: audio/flac\r\nAccept-Ranges: bytes\r\nContent-Length: {}\r\n",
+                            "HTTP/1.1 {status}\r\nContent-Type: audio/flac\r\nAccept-Ranges: bytes\r\nConnection: close\r\nContent-Length: {}\r\n",
                             body.len()
                         );
                         if range.is_some() {
@@ -1356,7 +1359,7 @@ impl RangeServer {
         }
     }
 
-    fn url(&self, name: &str) -> String {
+    pub(super) fn url(&self, name: &str) -> String {
         format!("http://127.0.0.1:{}/{name}", self.port)
     }
 }
@@ -1451,6 +1454,46 @@ fn http_flac_reader_replacement_keeps_frames_and_timestamps() {
     assert!(
         frames.abs_diff(15 * SR as usize) <= 1,
         "decoded {frames} frames"
+    );
+    assert!(!cancellation.is_cancelled());
+}
+
+#[test]
+fn ordinary_preparation_preserves_every_sample_including_authored_silence() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    set_mode(TransitionMode::None, 0.0);
+    let wav = TestWav::new(6.0, 660.0, 120.0, 1.0, 1.0);
+    let config = PlayerConfig::default();
+    let cancellation = PreparationCancellation::default();
+    let audio = prepare_transition_audio(
+        SR,
+        PreparedTransitionInputs {
+            next_url: &wav.url(),
+            next_audio_stream_ordinal: None,
+            // Ordinary playback must never open or analyse the outgoing track.
+            current_url: Some("/nonexistent/outgoing.wav"),
+            current_audio_stream_ordinal: None,
+            current_duration_secs: Some(6.0),
+            config: &config,
+            interrupt: &cancellation,
+        },
+    )
+    .unwrap();
+    assert!(audio.plan.is_none());
+    let mut actual = audio.predecoded;
+    let mut decoder = audio.decoder;
+    while let Some(chunk) = decoder.decode_next_chunk().unwrap() {
+        actual.push(chunk);
+    }
+    let mut reference = open(&wav.url());
+    let mut expected = Vec::new();
+    while let Some(chunk) = reference.decode_next_chunk().unwrap() {
+        expected.push(chunk);
+    }
+    assert_eq!(actual, expected);
+    assert_eq!(
+        actual.iter().map(|chunk| chunk.frames).sum::<usize>(),
+        6 * SR as usize
     );
     assert!(!cancellation.is_cancelled());
 }

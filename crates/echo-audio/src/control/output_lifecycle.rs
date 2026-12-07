@@ -372,14 +372,18 @@ fn run_output_recovery(
 }
 
 #[derive(Clone)]
-struct OutputPlaybackSnapshot {
-    output_paused: bool,
-    state: PlayerState,
-    core_state: PlaybackCoreState,
+pub(super) struct OutputPlaybackSnapshot {
+    pub(super) output_paused: bool,
+    pub(super) state: PlayerState,
+    pub(super) core_state: PlaybackCoreState,
 }
 
 impl OutputPlaybackSnapshot {
-    fn capture(state: PlayerState, core_state: PlaybackCoreState, shared: &SharedAudio) -> Self {
+    pub(super) fn capture(
+        state: PlayerState,
+        core_state: PlaybackCoreState,
+        shared: &SharedAudio,
+    ) -> Self {
         let core_state = if core_state == PlaybackCoreState::DeviceLost {
             if state.playing && !state.paused {
                 PlaybackCoreState::Playing
@@ -396,7 +400,7 @@ impl OutputPlaybackSnapshot {
         }
     }
 
-    fn should_release_when_idle(&self) -> bool {
+    pub(super) fn should_release_when_idle(&self) -> bool {
         self.core_state.allows_idle_output_release()
     }
 }
@@ -425,9 +429,18 @@ pub(crate) fn restart_output_for_runtime_with_sequence(
     }
     runtime.cancel_idle_output_release();
     let previous_config = runtime.config.clone();
+    let wait_for_release = !previous_config.exclusive_output && next_config.exclusive_output;
     if runtime.session.is_none() {
-        validate_output_restart_config(&next_config, None)
-            .map_err(crate::EngineError::from_output_reason)?;
+        let validation = validate_output_restart_config(
+            &next_config,
+            None,
+            wait_for_release,
+            output_request_seq,
+        );
+        if OUTPUT_START_INTERRUPT_SEQ.load(Ordering::Acquire) != output_request_seq {
+            return Err(crate::EngineError::output_start_cancelled());
+        }
+        validation.map_err(crate::EngineError::from_output_reason)?;
         runtime.config = next_config;
         emit_runtime_event(
             runtime,
@@ -439,6 +452,18 @@ pub(crate) fn restart_output_for_runtime_with_sequence(
         return Ok(());
     }
 
+    let output_shared = &runtime
+        .session
+        .as_ref()
+        .expect("session checked above")
+        .shared;
+    let previous_open_config = output_open_config(&previous_config, true, Some(output_shared));
+    let next_open_config = output_open_config(
+        &next_config,
+        previous_config.exclusive_output
+            && previous_config.audio_device == next_config.audio_device,
+        Some(output_shared),
+    );
     let previous_state = runtime.state.clone();
     let previous_core_state = runtime.core_state;
     let (shared, playback, previous_output) = {
@@ -457,34 +482,11 @@ pub(crate) fn restart_output_for_runtime_with_sequence(
         }
     }
 
-    if let Err(err) = validate_output_restart_config(&next_config, Some(&shared)) {
-        emit_shared_event(
-            &shared,
-            PlayerEvent::log(
-                "warn",
-                format!("audio output restart validation failed, restoring previous output: {err}"),
-            ),
-        );
-        if restore_previous_on_failure {
-            restore_previous_output(
-                runtime,
-                shared,
-                previous_config,
-                &playback,
-                output_request_seq,
-            )?;
-        } else {
-            set_runtime_core_state(
-                runtime,
-                PlaybackCoreState::DeviceLost,
-                "output-restart-failed",
-            );
-        }
-        return Err(crate::EngineError::from_output_reason(err));
-    }
-
+    // The confirmed backend performs the real validation while keeping its
+    // device open. A separate probe here would acquire/release it twice and can
+    // move CoreAudio's automatic route before the real attempt.
     shared.prepare_output_start();
-    match spawn_output_thread_confirmed(shared.clone(), &next_config, output_request_seq) {
+    match spawn_output_thread_confirmed(shared.clone(), &next_open_config, output_request_seq) {
         Ok(output) => {
             let Some(session) = runtime.session.as_mut() else {
                 output.shutdown();
@@ -538,6 +540,7 @@ pub(crate) fn restart_output_for_runtime_with_sequence(
                     runtime,
                     shared,
                     previous_config,
+                    &previous_open_config,
                     &playback,
                     output_request_seq,
                 )?;
@@ -557,15 +560,36 @@ fn restore_previous_output(
     runtime: &mut PlayerRuntime,
     shared: Arc<SharedAudio>,
     previous_config: PlayerConfig,
+    open_config: &PlayerConfig,
     playback: &OutputPlaybackSnapshot,
     output_request_seq: u64,
 ) -> crate::Result<()> {
-    shared.prepare_output_start();
-    let output = match spawn_output_thread_confirmed(
-        shared.clone(),
-        &previous_config,
+    restore_previous_output_with(
+        runtime,
+        shared,
+        previous_config,
+        open_config,
+        playback,
         output_request_seq,
-    ) {
+        spawn_output_thread_confirmed,
+    )
+}
+
+pub(super) fn restore_previous_output_with(
+    runtime: &mut PlayerRuntime,
+    shared: Arc<SharedAudio>,
+    previous_config: PlayerConfig,
+    open_config: &PlayerConfig,
+    playback: &OutputPlaybackSnapshot,
+    output_request_seq: u64,
+    mut open: impl FnMut(
+        Arc<SharedAudio>,
+        &PlayerConfig,
+        u64,
+    ) -> crate::Result<crate::output::AudioOutputHandle>,
+) -> crate::Result<()> {
+    shared.prepare_output_start();
+    let output = match open(shared.clone(), open_config, output_request_seq) {
         Ok(output) => output,
         Err(err) if err.cancelled => return Err(err),
         Err(err) => {
@@ -616,7 +640,7 @@ fn restore_previous_output(
     Ok(())
 }
 
-fn restore_output_restart_playback_state(
+pub(super) fn restore_output_restart_playback_state(
     runtime: &mut PlayerRuntime,
     shared: &SharedAudio,
     playback: &OutputPlaybackSnapshot,
@@ -632,7 +656,11 @@ fn restore_output_restart_playback_state(
 fn validate_output_restart_config(
     config: &PlayerConfig,
     shared: Option<&SharedAudio>,
+    wait_for_release: bool,
+    output_request_seq: u64,
 ) -> Result<(), String> {
+    #[cfg(not(target_os = "linux"))]
+    let _ = (wait_for_release, output_request_seq);
     #[cfg(target_os = "windows")]
     if config.exclusive_output {
         let _ = shared;
@@ -640,15 +668,7 @@ fn validate_output_restart_config(
     }
     #[cfg(target_os = "macos")]
     if config.exclusive_output {
-        let sample_rate = shared
-            .map(|shared| shared.mix_format.sample_rate)
-            .unwrap_or_else(|| {
-                device::resolve_output_sample_rate(&config.audio_device, config.exclusive_output)
-            });
-        return device::platform_macos::validate_coreaudio_exclusive_output(
-            &config.audio_device,
-            sample_rate,
-        );
+        return device::platform_macos::validate_coreaudio_exclusive_output(&config.audio_device);
     }
     #[cfg(target_os = "linux")]
     if config.exclusive_output {
@@ -660,6 +680,8 @@ fn validate_output_restart_config(
         return device::platform_linux::validate_alsa_exclusive_output(
             &config.audio_device,
             sample_rate,
+            wait_for_release,
+            || OUTPUT_START_INTERRUPT_SEQ.load(Ordering::Acquire) != output_request_seq,
         );
     }
 
@@ -667,7 +689,44 @@ fn validate_output_restart_config(
     device::validate_output_device(&config.audio_device, config.exclusive_output)
 }
 
-fn spawn_output_thread_confirmed(
+pub(crate) fn output_open_config(
+    config: &PlayerConfig,
+    prefer_bound_output: bool,
+    shared: Option<&SharedAudio>,
+) -> PlayerConfig {
+    #[cfg(target_os = "macos")]
+    return pin_default_exclusive_output(config, || {
+        if prefer_bound_output {
+            if let Some(key) = shared.and_then(SharedAudio::bound_output_device) {
+                if device::platform_macos::resolve_coreaudio_device_id(&key).is_some() {
+                    return Some(key);
+                }
+            }
+        }
+        device::platform_macos::default_output_device_key()
+    });
+    #[cfg(not(target_os = "macos"))]
+    {
+        let _ = (prefer_bound_output, shared);
+        config.clone()
+    }
+}
+
+#[cfg(any(target_os = "macos", test))]
+fn pin_default_exclusive_output(
+    config: &PlayerConfig,
+    resolve: impl FnOnce() -> Option<String>,
+) -> PlayerConfig {
+    let mut open_config = config.clone();
+    if config.exclusive_output && device::selection::is_default_device_name(&config.audio_device) {
+        if let Some(key) = resolve() {
+            open_config.set_audio_device(&key);
+        }
+    }
+    open_config
+}
+
+pub(super) fn spawn_output_thread_confirmed(
     shared: Arc<SharedAudio>,
     config: &PlayerConfig,
     output_request_seq: u64,
@@ -719,6 +778,53 @@ fn wait_for_output_start(
     receiver: std::sync::mpsc::Receiver<Result<(), String>>,
     slow_after: Duration,
     cancelled: impl Fn() -> bool,
+    on_slow: impl FnMut(),
+) -> crate::Result<()> {
+    wait_for_output_start_with(
+        || receiver.recv_timeout(OUTPUT_START_POLL_INTERVAL),
+        slow_after,
+        cancelled,
+        on_slow,
+    )
+}
+
+pub(crate) fn wait_for_pending_output_start(
+    output: &crate::output::AudioOutputHandle,
+    shared: &Arc<SharedAudio>,
+    output_request_seq: u64,
+) -> crate::Result<()> {
+    wait_for_output_start_with(
+        || {
+            if shared.output_has_started() {
+                Ok(Ok(()))
+            } else if output.has_exited() {
+                Err(RecvTimeoutError::Disconnected)
+            } else {
+                thread::sleep(OUTPUT_START_POLL_INTERVAL);
+                Err(RecvTimeoutError::Timeout)
+            }
+        },
+        OUTPUT_START_SLOW_AFTER,
+        || {
+            shared.stop.load(Ordering::Acquire)
+                || OUTPUT_START_INTERRUPT_SEQ.load(Ordering::Acquire) != output_request_seq
+        },
+        || {
+            emit_shared_event(
+                shared,
+                PlayerEvent::log(
+                    "info",
+                    "audio output startup is slow; waiting for the same attempt".to_string(),
+                ),
+            )
+        },
+    )
+}
+
+fn wait_for_output_start_with(
+    mut poll: impl FnMut() -> Result<Result<(), String>, RecvTimeoutError>,
+    slow_after: Duration,
+    cancelled: impl Fn() -> bool,
     mut on_slow: impl FnMut(),
 ) -> crate::Result<()> {
     let started = std::time::Instant::now();
@@ -727,7 +833,7 @@ fn wait_for_output_start(
         if cancelled() {
             return Err(crate::EngineError::output_start_cancelled());
         }
-        match receiver.recv_timeout(OUTPUT_START_POLL_INTERVAL) {
+        match poll() {
             Ok(result) => {
                 // Cancellation may have arrived while the backend was inside Start.
                 if cancelled() {
@@ -753,6 +859,36 @@ fn wait_for_output_start(
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn exclusive_mode_switch_pins_the_route_before_teardown_without_saving_it() {
+        let config = PlayerConfig {
+            exclusive_output: true,
+            ..PlayerConfig::default()
+        };
+        let route = std::cell::RefCell::new("coreaudio:headphone".to_string());
+        let open = pin_default_exclusive_output(&config, || Some(route.borrow().clone()));
+        // A probe or releasing an old hog can temporarily move the system default.
+        *route.borrow_mut() = "coreaudio:speakers".to_string();
+        assert_eq!(open.audio_device, "coreaudio:headphone");
+        assert_eq!(config.audio_device, "auto");
+        assert!(open.exclusive_output);
+    }
+
+    #[test]
+    fn shared_auto_and_explicit_devices_are_not_rebound_by_exclusive_pinning() {
+        let shared = PlayerConfig::default();
+        let open =
+            pin_default_exclusive_output(&shared, || panic!("shared auto must follow the system"));
+        assert_eq!(open.audio_device, "auto");
+        let explicit = PlayerConfig {
+            exclusive_output: true,
+            audio_device: "coreaudio:selected-dac".to_string(),
+            ..PlayerConfig::default()
+        };
+        let open = pin_default_exclusive_output(&explicit, || panic!("explicit selection wins"));
+        assert_eq!(open.audio_device, explicit.audio_device);
+    }
 
     #[test]
     fn a_paused_recovery_owner_cannot_start_a_later_attempt() {

@@ -321,6 +321,10 @@ impl PlayerEvent {
         }
     }
 
+    pub fn output_format_changed() -> Self {
+        Self::empty("output-format-changed")
+    }
+
     pub fn output_configuration(device: String, exclusive: bool) -> Self {
         Self {
             output_device: Some(device),

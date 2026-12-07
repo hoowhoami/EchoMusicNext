@@ -192,12 +192,13 @@ impl GaplessAudioPolicy {
             Some("no") | Some("false") | Some("0") => Self::No,
             Some("yes") | Some("true") | Some("1") => Self::Yes,
             Some("weak") => Self::Weak,
-            _ => Self::Yes,
+            _ => Self::Weak,
         }
     }
 
-    /// Like mpv's weak policy, compare the intended filter output rate/channels,
-    /// before device negotiation. All sample formats in this engine are PCM and
+    /// Compare the effective target rate/channels before device negotiation.
+    /// Shared auto uses the existing system mix rate; exclusive auto follows the source.
+    /// All sample formats in this engine are PCM and
     /// mutually convertible, so a bit-depth change alone does not reopen output.
     pub(crate) fn reuses_output(self, current: MixFormat, next: MixFormat) -> bool {
         match self {
@@ -241,7 +242,7 @@ impl Default for PlayerConfig {
             audio_samplerate: AudioSampleratePolicy::Auto,
             audio_channels: AudioChannelPolicy::AutoSafe,
             audio_format: AudioFormatPolicy::Auto,
-            gapless_audio: GaplessAudioPolicy::Yes,
+            gapless_audio: GaplessAudioPolicy::Weak,
             demuxer_readahead_secs: DEFAULT_DEMUXER_READAHEAD_SECS,
             cache: CacheMode::Auto,
             cache_secs: DEFAULT_CACHE_SECS,
@@ -335,6 +336,9 @@ impl PlayerConfig {
         source_sample_rate: u32,
         output_sample_rate: Option<u32>,
     ) -> u32 {
+        // Shared streams follow the system mix format. Exclusive streams negotiate
+        // from the source (or an explicit fixed rate), not the device's default.
+        let output_sample_rate = output_sample_rate.filter(|_| !self.exclusive_output);
         self.audio_samplerate
             .resolve(source_sample_rate, output_sample_rate)
     }
@@ -349,9 +353,10 @@ impl PlayerConfig {
         source_sample_rate: u32,
         source_channels: usize,
         requires_stereo: bool,
+        output_sample_rate: Option<u32>,
     ) -> MixFormat {
         MixFormat::f32(
-            self.resolve_initial_mix_sample_rate(source_sample_rate, None),
+            self.resolve_initial_mix_sample_rate(source_sample_rate, output_sample_rate),
             self.resolve_mix_channels(source_channels, requires_stereo),
         )
     }
@@ -925,6 +930,40 @@ mod tests {
     }
 
     #[test]
+    fn exclusive_auto_follows_source_and_fixed_rate_still_wins() {
+        let mut config = PlayerConfig {
+            exclusive_output: true,
+            ..PlayerConfig::default()
+        };
+        for source in [16_000, 44_100, 48_000, 96_000, 192_000] {
+            for device in [None, Some(48_000), Some(192_000)] {
+                assert_eq!(
+                    config.resolve_initial_mix_sample_rate(source, device),
+                    source
+                );
+            }
+        }
+        config.audio_samplerate = AudioSampleratePolicy::Fixed(96_000);
+        assert_eq!(
+            config.resolve_initial_mix_sample_rate(44_100, Some(48_000)),
+            96_000
+        );
+    }
+
+    #[test]
+    fn shared_auto_continuity_compares_system_rate_while_exclusive_compares_source() {
+        let mut config = PlayerConfig::default();
+        let current = MixFormat::stereo_f32(48_000);
+        let shared_next = config.gapless_filter_format(96_000, 2, false, Some(48_000));
+        assert!(config.gapless_audio.reuses_output(current, shared_next));
+        config.exclusive_output = true;
+        let exclusive_next = config.gapless_filter_format(96_000, 2, false, Some(48_000));
+        assert!(!config.gapless_audio.reuses_output(current, exclusive_next));
+        config.gapless_audio = GaplessAudioPolicy::Yes;
+        assert!(config.gapless_audio.reuses_output(current, exclusive_next));
+    }
+
+    #[test]
     fn audio_samplerate_can_be_fixed_explicitly() {
         let config = PlayerConfig::from_options(Some(PlayerConfigOptions {
             audio_buffer_secs: None,
@@ -1002,10 +1041,10 @@ mod tests {
     }
 
     #[test]
-    fn gapless_audio_policy_defaults_to_yes_and_accepts_no() {
+    fn gapless_audio_policy_defaults_to_weak_and_accepts_no() {
         assert_eq!(
             PlayerConfig::default().gapless_audio,
-            GaplessAudioPolicy::Yes
+            GaplessAudioPolicy::Weak
         );
 
         let disabled = PlayerConfig::from_options(Some(PlayerConfigOptions {

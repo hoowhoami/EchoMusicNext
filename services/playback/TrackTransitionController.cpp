@@ -366,12 +366,13 @@ void TrackTransitionController::tick()
     auto &p = m_playback;
     if (p.live() || p.m_cast->remoteMedia() || !p.m_ready || !p.m_playing || p.m_pauseFadePending ||
         p.m_loading || !p.m_loaded || !p.m_error.isEmpty() || p.m_position <= 0 ||
-        p.m_duration <= 0 || m_mode == "none" || p.m_sleepTimer.active() ||
-        p.m_sleepTimer.waiting())
+        p.m_duration <= 0 || p.m_enginePreferences.gaplessAudio() == "no" ||
+        p.m_sleepTimer.active() || p.m_sleepTimer.waiting())
         return;
     const auto remaining = double(p.m_duration - p.m_position) / 1000.;
     const auto lead = m_mode.startsWith("automix") ? 75.
                       : m_mode == "fade"           ? 30. + m_fadeSeconds
+                      : m_mode == "none"           ? 10.
                                                    : 30.;
     if (remaining > lead || !m_context.isEmpty())
         return;
@@ -425,7 +426,7 @@ QString TrackTransitionController::formatNotice(const QJsonObject &event)
     // A setting change or prepared plan is not yet audible.
     const auto info = event.value("transition").toObject();
     const auto mode = info.value("mode").toString();
-    const QString label = mode == "gapless"         ? tr("无缝")
+    const QString label = mode == "gapless"         ? tr("直接衔接")
                           : mode == "fade"          ? tr("淡入淡出")
                           : mode == "automix-basic" ? tr("自然衔接")
                           : mode == "automix-pro"   ? tr("节奏融合")

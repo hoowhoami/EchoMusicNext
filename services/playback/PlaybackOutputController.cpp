@@ -113,6 +113,12 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
     if (!event.value("source_revision").isNull() && !event.value("source_revision").isUndefined() &&
         quint64(event.value("source_revision").toInteger()) != m_playback.m_sourceRevision)
         return;
+    if (kind == "output-format-changed") {
+        // Re-prepare audio tied to the old format, retaining song/queue/media
+        // intent. The track checks above reject a late event from an older song.
+        m_playback.m_transition->clear();
+        return;
+    }
     if (!m_playback.m_cast->remoteMedia() && kind != "state-change" &&
         kind != "core-state-change" && m_playback.m_recovery->handleEvent(event))
         return;

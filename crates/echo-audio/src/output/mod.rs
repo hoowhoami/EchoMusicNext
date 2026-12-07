@@ -1,11 +1,15 @@
 mod airplay_tap;
 pub use airplay_tap::{get_airplay_tap_stats, set_airplay_epoch, set_airplay_tap};
 mod cpal_shared;
+#[cfg(any(target_os = "macos", test))]
+pub(crate) mod diagnostics;
 
 #[cfg(not(target_os = "windows"))]
 pub(crate) const MIN_REALTIME_BUFFER_FRAMES: usize = 32_768;
 
-use crate::events::{PlayerErrorCode, PlayerEvent};
+#[cfg(not(target_os = "windows"))]
+use crate::events::PlayerErrorCode;
+use crate::events::PlayerEvent;
 use crate::shared::{AudioOutputStats, AudioSampleFormat, SharedAudio};
 use std::sync::atomic::{AtomicBool, Ordering};
 use std::sync::mpsc::SyncSender;
@@ -26,9 +30,12 @@ pub(crate) use cpal_shared::fill_output_reusing;
 
 pub(crate) type OutputStartSender = SyncSender<Result<(), String>>;
 
+// An unconfirmed backend may still be inside a native call after cancellation.
+// Its resources must retire before any successor touches the audio device.
+pub(crate) static OUTPUT_OWNER: Mutex<()> = Mutex::new(());
+
 /// Keep the old native owner alive until its backend calls and COM clients have
 /// retired. A cancelled successor leaves the gate without opening another stream.
-#[cfg(any(target_os = "windows", test))]
 pub(crate) fn acquire_output_owner(
     gate: &Mutex<()>,
     cancelled: impl Fn() -> bool,
@@ -64,7 +71,9 @@ impl OutputStopToken {
     }
 
     pub(crate) fn should_stop(&self, shared: &SharedAudio) -> bool {
-        self.stopped.load(Ordering::Acquire) || shared.stop.load(Ordering::Acquire)
+        self.stopped.load(Ordering::Acquire)
+            || shared.stop.load(Ordering::Acquire)
+            || shared.pending_output_was_cancelled()
     }
 }
 
@@ -74,6 +83,18 @@ pub(crate) struct AudioOutputHandle {
 }
 
 impl AudioOutputHandle {
+    #[cfg(test)]
+    pub(crate) fn for_test(thread: JoinHandle<()>) -> Self {
+        Self::new(OutputStopToken::new(), thread)
+    }
+
+    #[cfg(test)]
+    pub(crate) fn for_test_with_stop(run: impl FnOnce(Arc<AtomicBool>) + Send + 'static) -> Self {
+        let stop = OutputStopToken::new();
+        let observed_stop = stop.stopped.clone();
+        Self::new(stop, std::thread::spawn(move || run(observed_stop)))
+    }
+
     fn new(stop: OutputStopToken, thread: JoinHandle<()>) -> Self {
         Self {
             stop,
@@ -239,7 +260,7 @@ pub(crate) fn spawn_output_backend(
     emit(PlayerEvent::log(
         "info",
         format!(
-            "audio output backend selected: backend={}, exclusive={}, engine_sample_rate={}, engine_channels={}, negotiated_format={}, sample_formats={}",
+            "audio output backend selected: backend={}, exclusive={}, engine_mix_sample_rate_hz={}, engine_channels={}, format_hint={}, candidate_formats={}",
             capability.backend,
             selected_exclusive,
             capability.sample_rate,
@@ -441,9 +462,8 @@ pub(crate) fn output_start_was_cancelled(
     true
 }
 
-/// A backend call can return after the startup watchdog retired this AO. Check
-/// its own stop token before publishing readiness into the surviving session.
-#[cfg(any(target_os = "windows", test))]
+/// Start may return after cancellation retired this AO. Check its own stop
+/// token before publishing readiness into the surviving session.
 fn confirm_output_start(
     stop: &OutputStopToken,
     shared: &SharedAudio,
@@ -482,11 +502,58 @@ fn service_wasapi_event<E>(
     Ok(buffer_frames)
 }
 
+/// 输出设备被其他程序占用时按固定间隔重试，其余结果原样返回。
+///
+/// Linux 上 PipeWire / PulseAudio 在最后一个流断开后要空闲数秒才会挂起并释放声卡，
+/// 刚停掉共享输出就切独占时设备多半还是 busy。等待由调用方注入、错误类型泛型，
+/// 不依赖 ALSA，便于在全平台钉住重试语义。
+#[cfg(any(target_os = "linux", test))]
+fn retry_while_busy<T, E>(
+    max_attempts: u32,
+    mut attempt: impl FnMut() -> Result<T, E>,
+    mut is_busy: impl FnMut(&E) -> bool,
+    mut wait: impl FnMut(),
+) -> Result<T, E> {
+    let mut remaining = max_attempts.max(1);
+    loop {
+        let err = match attempt() {
+            Ok(value) => return Ok(value),
+            Err(err) => err,
+        };
+        remaining -= 1;
+        if remaining == 0 || !is_busy(&err) {
+            return Err(err);
+        }
+        wait();
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::dsp::DspSettings;
     use crate::shared::MixFormat;
+
+    #[test]
+    fn source_cancellation_retires_only_an_unadopted_output() {
+        let shared = SharedAudio::new(
+            MixFormat::stereo_f32(48_000),
+            0.2,
+            8.0,
+            &DspSettings::default(),
+        );
+        let interrupt = Arc::new(AtomicBool::new(false));
+        shared.bind_pending_output_interrupt(interrupt.clone());
+        let stop = OutputStopToken::new();
+        interrupt.store(true, Ordering::Release);
+        assert!(stop.should_stop(&shared));
+        // Once adopted, the same source interrupt means a decoder/source change:
+        // Bluetooth-friendly reuse must keep the existing device alive.
+        interrupt.store(false, Ordering::Release);
+        shared.adopt_output();
+        interrupt.store(true, Ordering::Release);
+        assert!(!stop.should_stop(&shared));
+    }
 
     #[test]
     fn successor_waits_for_native_owner_and_can_cancel_before_opening() {
@@ -567,6 +634,103 @@ mod tests {
         );
         assert_eq!(result, Err("buffer unavailable"));
         assert_eq!(writes, 1);
+    }
+
+    #[test]
+    fn busy_device_is_retried_until_it_is_released() {
+        let mut attempts = 0;
+        let mut waits = 0;
+        // 模拟 PipeWire 默认约 5 s 的空闲挂起：前 52 次都 busy，第 53 次才拿到设备
+        let opened = retry_while_busy(
+            60,
+            || {
+                attempts += 1;
+                if attempts < 53 { Err("busy") } else { Ok(()) }
+            },
+            |err| *err == "busy",
+            || waits += 1,
+        );
+
+        assert_eq!(opened, Ok(()));
+        assert_eq!(attempts, 53);
+        assert_eq!(waits, 52);
+    }
+
+    #[test]
+    fn busy_device_gives_up_with_the_busy_error() {
+        let mut attempts = 0;
+        let mut waits = 0;
+        let result = retry_while_busy(
+            3,
+            || {
+                attempts += 1;
+                Err::<(), _>("busy")
+            },
+            |err| *err == "busy",
+            || waits += 1,
+        );
+
+        assert_eq!(result, Err("busy"));
+        assert_eq!(attempts, 3);
+        assert_eq!(waits, 2);
+    }
+
+    #[test]
+    fn device_errors_other_than_busy_are_not_retried() {
+        for attempts_allowed in [1, 60] {
+            let mut attempts = 0;
+            let mut waits = 0;
+            let result = retry_while_busy(
+                attempts_allowed,
+                || {
+                    attempts += 1;
+                    Err::<(), _>("no such device")
+                },
+                |err| *err == "busy",
+                || waits += 1,
+            );
+
+            assert_eq!(result, Err("no such device"));
+            assert_eq!(attempts, 1);
+            assert_eq!(waits, 0);
+        }
+    }
+
+    #[test]
+    fn busy_retry_still_attempts_once_without_a_budget() {
+        let mut attempts = 0;
+        let result = retry_while_busy(
+            0,
+            || {
+                attempts += 1;
+                Err::<(), _>("busy")
+            },
+            |err| *err == "busy",
+            || panic!("没有等待预算时不应等待"),
+        );
+
+        assert_eq!(result, Err("busy"));
+        assert_eq!(attempts, 1);
+    }
+
+    #[test]
+    fn cancellation_during_busy_wait_stops_before_another_device_open() {
+        let cancelled = std::cell::Cell::new(false);
+        let opens = std::cell::Cell::new(0);
+        let result = retry_while_busy(
+            61,
+            || {
+                if cancelled.get() {
+                    return Err("cancelled");
+                }
+                opens.set(opens.get() + 1);
+                Err::<(), _>("busy")
+            },
+            |error| *error == "busy",
+            || cancelled.set(true),
+        );
+        assert_eq!(result, Err("cancelled"));
+        assert_eq!(opens.get(), 1);
     }
 
     #[test]

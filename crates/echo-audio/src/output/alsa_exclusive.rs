@@ -1,10 +1,11 @@
 use super::cpal_shared::OutputResampler;
+use super::retry_while_busy;
 use crate::device::platform_linux::resolve_alsa_exclusive_device_name;
 use crate::events::{PlayerErrorCode, PlayerEvent};
 use crate::output::{
-    OutputStartSender, OutputStopToken, build_output_stats, emit_output_runtime_error,
-    fill_output_reusing, output_buffer_mode_for_frames, output_start_was_cancelled,
-    report_output_start, report_output_start_failure,
+    OutputStartSender, OutputStopToken, build_output_stats, confirm_output_start,
+    emit_output_runtime_error, fill_output_reusing, output_buffer_mode_for_frames,
+    output_start_was_cancelled, report_output_start_failure,
 };
 use crate::shared::{AudioSampleFormat, MIX_CHANNELS, SharedAudio};
 use alsa::pcm::{Access, Format, HwParams, PCM, State};
@@ -15,6 +16,13 @@ use std::time::Duration;
 
 const ALSA_BUFFER_TIME_US: u32 = 100_000;
 const ALSA_PERIODS: u32 = 4;
+
+/// 声卡被占用时的重试间隔与次数。PipeWire / PulseAudio 在最后一个流断开后要空闲数秒
+/// 才会挂起并关闭 ALSA 设备（两家默认都是 5 s），刚停掉共享输出时声卡多半还在它们手里。
+const BUSY_RETRY_INTERVAL: Duration = Duration::from_millis(100);
+/// 等待至多 6 秒；Next 的慢启动诊断不会中断同一次输出尝试。
+const BUSY_RETRY_ATTEMPTS_RELEASE: u32 = 61;
+const BUSY_RETRY_ATTEMPTS_PROBE: u32 = 10;
 
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum AlsaSampleFormat {
@@ -37,8 +45,25 @@ struct AlsaOutputFormat {
     can_pause: bool,
 }
 
-pub(crate) fn probe_output(device_name: &str, sample_rate: u32) -> Result<(), String> {
-    let pcm = open_pcm(device_name)?;
+/// 校验硬件设备能否以独占方式打开。
+///
+/// `wait_for_release` 用于旧输出刚停、声卡还握在音频服务手里的场景：等它挂起放手，
+/// 校验和启动均允许取消；其余探测只做短重试。
+pub(crate) fn probe_output(
+    device_name: &str,
+    sample_rate: u32,
+    wait_for_release: bool,
+    cancelled: impl Fn() -> bool,
+) -> Result<(), String> {
+    let pcm = open_pcm(
+        device_name,
+        if wait_for_release {
+            BUSY_RETRY_ATTEMPTS_RELEASE
+        } else {
+            BUSY_RETRY_ATTEMPTS_PROBE
+        },
+        cancelled,
+    )?;
     configure_pcm(
         &pcm,
         sample_rate,
@@ -92,10 +117,18 @@ fn run_exclusive_output(
     emit: fn(PlayerEvent),
     start_notify: &mut Option<OutputStartSender>,
 ) -> Result<(), String> {
+    let Some(_owner) =
+        super::acquire_output_owner(&super::OUTPUT_OWNER, || stop.should_stop(&shared))
+    else {
+        output_start_was_cancelled(&stop, &shared, start_notify);
+        return Ok(());
+    };
     let resolved = resolve_alsa_exclusive_device_name(device_name).ok_or_else(|| {
         format!("ALSA hardware output is not available for exclusive mode: {device_name}")
     })?;
-    let pcm = open_pcm(&resolved)?;
+    let pcm = open_pcm(&resolved, BUSY_RETRY_ATTEMPTS_RELEASE, || {
+        stop.should_stop(&shared)
+    })?;
     let preferred_output_format = shared.preferred_output_sample_format();
     let format = configure_pcm(
         &pcm,
@@ -118,7 +151,7 @@ fn run_exclusive_output(
     emit(PlayerEvent::log(
         "info",
         format!(
-            "ALSA exclusive opening: requested='{device_name}', resolved='{resolved}', sample_rate={}, engine_sample_rate={}, channels={}, preferred_output_format={:?}, format={:?}, period_frames={}, buffer_frames={}",
+            "ALSA exclusive opening: requested='{device_name}', resolved='{resolved}', stream_sample_rate_hz={}, engine_mix_sample_rate_hz={}, channels={}, preferred_output_format={:?}, format={:?}, period_frames={}, buffer_frames={}",
             format.sample_rate,
             shared.mix_format.sample_rate,
             format.channels,
@@ -128,11 +161,9 @@ fn run_exclusive_output(
             format.buffer_frames
         ),
     ));
-    if output_start_was_cancelled(&stop, &shared, start_notify) {
+    if !confirm_output_start(&stop, &shared, start_notify) {
         return Ok(());
     }
-    shared.mark_output_started();
-    report_output_start(start_notify, Ok(()));
 
     let realtime_samples = format.period_frames.saturating_mul(format.channels.max(1));
     let graph_samples = format
@@ -208,9 +239,32 @@ fn run_exclusive_output(
     Ok(())
 }
 
-fn open_pcm(device_name: &str) -> Result<PCM, String> {
-    PCM::new(device_name, Direction::Playback, true)
-        .map_err(|err| format!("failed to open ALSA exclusive output '{device_name}': {err}"))
+fn open_pcm(
+    device_name: &str,
+    busy_attempts: u32,
+    cancelled: impl Fn() -> bool,
+) -> Result<PCM, String> {
+    let mut reported_wait = false;
+    retry_while_busy(
+        busy_attempts,
+        || {
+            if cancelled() {
+                return Err(Error::new("snd_pcm_open", libc::ECANCELED));
+            }
+            PCM::new(device_name, Direction::Playback, true)
+        },
+        |err| err.errno() == libc::EBUSY,
+        || {
+            if !reported_wait {
+                reported_wait = true;
+                crate::log::warn(format!(
+                    "ALSA exclusive output is busy, waiting for the audio server to release it: pcm='{device_name}', max_attempts={busy_attempts}"
+                ));
+            }
+            thread::sleep(BUSY_RETRY_INTERVAL);
+        },
+    )
+    .map_err(|err| format!("failed to open ALSA exclusive output '{device_name}': {err}"))
 }
 
 fn configure_pcm(

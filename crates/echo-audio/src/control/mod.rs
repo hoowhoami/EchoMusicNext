@@ -5,6 +5,7 @@ mod fade;
 mod graph;
 mod output;
 pub(crate) mod output_lifecycle;
+pub(crate) mod output_reconfigure;
 mod provider;
 mod seek;
 mod spectrum;

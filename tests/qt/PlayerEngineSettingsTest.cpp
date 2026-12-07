@@ -436,7 +436,7 @@ private slots:
         row("audioSamplerate", QString("48000"), "音频采样率");
         row("audioChannels", QString("mono"), "音频声道");
         row("audioFormat", QString("s16"), "输出采样格式");
-        row("gaplessAudio", QString("weak"), "无缝播放");
+        row("gaplessAudio", QString("yes"), "无缝播放");
         row("cachePause", false, "缓存耗尽时暂停");
         row("cacheOnDisk", false, "磁盘缓存");
         row("playResumeTimeout", 6., "");
@@ -465,6 +465,22 @@ private slots:
         QCOMPARE(reopened.property(property.constData()),
                  preferences.property(property.constData()));
     }
+    void savedOutputContinuityPolicyIsRetained_data()
+    {
+        QTest::addColumn<QString>("policy");
+        for (const auto &policy : {"weak", "yes", "no"})
+            QTest::newRow(policy) << QString(policy);
+    }
+    void savedOutputContinuityPolicyIsRetained()
+    {
+        QFETCH(QString, policy);
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("saved.ini"));
+        settings.setValue("playerEngine/gaplessAudio", policy);
+        PlayerEnginePreferences preferences(settings);
+        QCOMPARE(preferences.gaplessAudio(), policy);
+        QCOMPARE(preferences.startupOptions().value("gapless_audio").toString(), policy);
+    }
     void persistedDecimalOptionsAndInvalidInput()
     {
         QTemporaryDir dir;
@@ -474,14 +490,14 @@ private slots:
         PlayerEnginePreferences preferences(settings);
         QCOMPARE(preferences.audioBufferSecs(), .2);
         QCOMPARE(preferences.audioSamplerate(), QString("auto"));
-        QCOMPARE(preferences.gaplessAudio(), QString("yes"));
+        QCOMPARE(preferences.gaplessAudio(), QString("weak"));
         QVERIFY(preferences.cacheOnDisk());
         QVERIFY(preferences.startupOptions().value("cache_on_disk").toBool());
         QVERIFY(preferences.startupOptions()
                     .value("demuxer_cache_dir")
                     .toString()
                     .endsWith("audio-packets"));
-        QCOMPARE(preferences.startupOptions().value("gapless_audio").toString(), QString("yes"));
+        QCOMPARE(preferences.startupOptions().value("gapless_audio").toString(), QString("weak"));
         preferences.setAudioBufferSecs(.35);
         preferences.setCachePauseWaitSecs(.7);
         preferences.setDemuxerMaxMb(256.5);

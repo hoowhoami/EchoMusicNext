@@ -160,7 +160,7 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("音频采样率")
-        description: qsTr("自动时优先对齐输出设备，固定后由引擎重采样到目标采样率")
+        description: qsTr("自动：共享输出对齐系统，独占输出优先跟随音源；固定值需要设备支持。选择“优先连续播放”时，后续歌曲可能重采样")
         EchoSelect {
             objectName: "settingsEngineAudioSamplerate"
             colors: Theme.floating
@@ -205,12 +205,12 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("无缝播放")
-        description: qsTr("自动：采样率或声道变化时重开输出；开启：始终复用输出；关闭：每首歌重开输出")
+        description: qsTr("自动：尽量连续播放，需要改变采样率或声道时重新打开输出；优先连续播放：必要时重采样以保持衔接；关闭：每首歌重新打开输出，可能短暂停顿。独占自动跨采样率切歌时不应用歌曲过渡")
         EchoSelect {
             objectName: "settingsEngineGaplessAudio"
             colors: Theme.floating
             implicitWidth: 180
-            model: [qsTr("自动"), qsTr("开启"), qsTr("关闭")]
+            model: [qsTr("自动"), qsTr("优先连续播放"), qsTr("关闭")]
             readonly property list<string> keys: ["weak", "yes", "no"]
             currentIndex: keys.indexOf(section.preferences.gaplessAudio)
             Accessible.name: qsTr("无缝播放")

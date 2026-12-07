@@ -8,7 +8,7 @@ use cpal::{Stream, StreamConfig};
 use std::collections::HashMap;
 use std::sync::{Mutex, OnceLock};
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
 const FALLBACK_SAMPLE_RATE: u32 = 48_000;
 pub(crate) const DEVICE_KEY_SEPARATOR: &str = "\u{1f}";
 pub const DEFAULT_DEVICE_NAME: &str = "auto";
@@ -82,14 +82,35 @@ pub fn list_output_devices() -> Vec<AudioDevice> {
 
 pub fn preferred_output_sample_rate(device_name: &str, exclusive: bool) -> Option<u32> {
     let device_name = normalize_device_name(device_name);
-    let cache_key = (device_name.clone(), exclusive);
-    if let Ok(cache) = preferred_sample_rate_cache().lock() {
+    preferred_output_sample_rate_with_cache(
+        preferred_sample_rate_cache(),
+        &device_name,
+        exclusive,
+        || preferred_output_sample_rate_uncached(&device_name, exclusive),
+    )
+}
+
+fn preferred_output_sample_rate_with_cache(
+    cache: &Mutex<SampleRateCache>,
+    device_name: &str,
+    exclusive: bool,
+    resolve: impl FnOnce() -> Option<u32>,
+) -> Option<u32> {
+    // Shared hints are queried only while preparing a new pipeline or an
+    // explicit mode change. Read the current route/format, including after a
+    // native route notification that does not change the device list. This is
+    // read-only and must never reconfigure an already adopted output.
+    if !exclusive {
+        return resolve();
+    }
+    let cache_key = (device_name.to_string(), exclusive);
+    if let Ok(cache) = cache.lock() {
         if let Some(cached) = cache.get(&cache_key) {
             return *cached;
         }
     }
-    let resolved = preferred_output_sample_rate_uncached(&device_name, exclusive);
-    if let Ok(mut cache) = preferred_sample_rate_cache().lock() {
+    let resolved = resolve();
+    if let Ok(mut cache) = cache.lock() {
         cache.insert(cache_key, resolved);
     }
     resolved
@@ -124,6 +145,12 @@ fn preferred_output_sample_rate_uncached(device_name: &str, exclusive: bool) -> 
             crate::device::platform_macos::resolve_coreaudio_output_sample_rate(device_name),
         );
     }
+    #[cfg(target_os = "macos")]
+    if !exclusive {
+        return crate::device::platform_macos::resolve_coreaudio_shared_output_sample_rate(
+            device_name,
+        );
+    }
     #[cfg(target_os = "linux")]
     if exclusive {
         let Ok(device) = select_output_device_checked(device_name, exclusive) else {
@@ -144,7 +171,7 @@ fn preferred_output_sample_rate_uncached(device_name: &str, exclusive: bool) -> 
         .map(|config| config.sample_rate())
 }
 
-#[cfg(not(target_os = "windows"))]
+#[cfg(target_os = "linux")]
 pub fn resolve_output_sample_rate(device_name: &str, exclusive: bool) -> u32 {
     preferred_output_sample_rate(device_name, exclusive).unwrap_or(FALLBACK_SAMPLE_RATE)
 }
@@ -166,6 +193,8 @@ pub fn validate_output_device(device_name: &str, exclusive: bool) -> Result<(), 
         return crate::device::platform_linux::validate_alsa_exclusive_output(
             device_name,
             sample_rate,
+            false,
+            || false,
         );
     }
 
@@ -271,25 +300,12 @@ fn select_output_device(host: &cpal::Host, name: &str, _exclusive: bool) -> Opti
 #[cfg(target_os = "linux")]
 fn select_alsa_exclusive_output_device(host: &cpal::Host, name: &str) -> Option<cpal::Device> {
     let name = crate::device::platform_linux::linux_device_selector(name);
-    let wants_default = is_default_device_name(name);
-    let selector = parse_device_key(name);
-    let mut occurrence = 0usize;
+    // 与 `resolve_alsa_exclusive_device_name` 落到同一个 PCM，探测出的采样率才是实际打开设备的。
+    let resolved = crate::device::platform_linux::resolve_alsa_exclusive_device_name(name)?;
     host.output_devices().ok()?.find(|device| {
-        let Some(device_name) = device_display_name(device) else {
-            return false;
-        };
-        if !crate::device::platform_linux::is_alsa_hardware_pcm(&device_name) {
-            return false;
-        }
-        if wants_default {
-            return device.default_output_config().is_ok();
-        }
-        if !device_name_matches_key(&device_name, &selector) {
-            return false;
-        }
-        let matched = occurrence == selector.occurrence && device.default_output_config().is_ok();
-        occurrence += 1;
-        matched
+        crate::device::platform_linux::alsa_pcm_id(device).is_some_and(|pcm_id| {
+            crate::device::platform_linux::alsa_exclusive_pcm_matches(&pcm_id, &resolved)
+        })
     })
 }
 
@@ -318,13 +334,31 @@ pub fn is_default_device_name(name: &str) -> bool {
 
 pub fn normalize_device_name(name: &str) -> String {
     let name = name.trim();
-    if is_default_device_name(name) {
+    let normalized = if is_default_device_name(name) {
         DEFAULT_DEVICE_NAME.to_string()
     } else if let Some((namespace, device)) = parse_namespaced_device(name) {
         normalize_namespaced_device(namespace, device).unwrap_or_else(|| name.to_string())
     } else {
         name.to_string()
+    };
+    #[cfg(target_os = "linux")]
+    {
+        let selector = parse_device_key(crate::device::platform_linux::linux_device_selector(
+            &normalized,
+        ));
+        if !crate::device::platform_linux::is_sound_server_output_key(&normalized) {
+            if let Some(pcm) =
+                crate::device::alsa_pcm::canonical_hardware_pcm_id(&selector.raw_name)
+            {
+                return if selector.occurrence == 0 {
+                    pcm
+                } else {
+                    format!("{pcm}{DEVICE_KEY_SEPARATOR}{}", selector.occurrence)
+                };
+            }
+        }
     }
+    normalized
 }
 
 fn parse_namespaced_device(value: &str) -> Option<(&str, &str)> {
@@ -486,7 +520,14 @@ mod tests {
             normalize_device_name("coreaudio/BuiltInSpeakerDevice"),
             "coreaudio:BuiltInSpeakerDevice"
         );
+        #[cfg(not(target_os = "linux"))]
         assert_eq!(normalize_device_name("alsa/hw:1,0"), "hw:1,0");
+        #[cfg(target_os = "linux")]
+        {
+            assert_eq!(normalize_device_name("alsa/hw:1,0"), "hw:CARD=1,DEV=0");
+            assert_eq!(normalize_device_name("alsa:hw:1,0"), "hw:CARD=1,DEV=0");
+            assert_eq!(normalize_device_name("pipewire:hw:1,0"), "pipewire:hw:1,0");
+        }
         assert_eq!(normalize_device_name("cpal/USB DAC"), "USB DAC");
         #[cfg(target_os = "linux")]
         assert_eq!(
@@ -510,22 +551,65 @@ mod tests {
 
     #[test]
     fn preferred_sample_rate_cache_can_be_cleared() {
+        let key = ("__rate_cache_clear_test__".to_string(), true);
+        preferred_sample_rate_cache()
+            .lock()
+            .unwrap()
+            .insert(key.clone(), Some(44_100));
         clear_preferred_output_sample_rate_cache();
-        let missing = preferred_output_sample_rate("__missing_echo_music_device__", false);
-        assert_eq!(missing, None);
         assert!(
-            preferred_sample_rate_cache()
+            !preferred_sample_rate_cache()
                 .lock()
-                .expect("cache lock should not be poisoned")
-                .contains_key(&("__missing_echo_music_device__".to_string(), false))
+                .unwrap()
+                .contains_key(&key)
         );
+    }
 
-        clear_preferred_output_sample_rate_cache();
-        assert!(
-            preferred_sample_rate_cache()
-                .lock()
-                .expect("cache lock should not be poisoned")
-                .is_empty()
+    #[test]
+    fn shared_rate_follows_current_route_without_waiting_for_device_list_change() {
+        let cache = Mutex::new(SampleRateCache::new());
+        // A stale auto entry must never override the current default. Includes
+        // None on disconnect and a rate change on the same physical device.
+        cache
+            .lock()
+            .unwrap()
+            .insert(("auto".to_string(), false), Some(44_100));
+        for rate in [Some(44_100), Some(48_000), None, Some(48_000), Some(96_000)] {
+            assert_eq!(
+                preferred_output_sample_rate_with_cache(&cache, "auto", false, || rate),
+                rate
+            );
+        }
+    }
+
+    #[test]
+    fn shared_explicit_device_rate_and_availability_are_not_negatively_cached() {
+        let cache = Mutex::new(SampleRateCache::new());
+        for rate in [None, Some(48_000), Some(44_100), None] {
+            assert_eq!(
+                preferred_output_sample_rate_with_cache(&cache, "headphones", false, || rate),
+                rate
+            );
+        }
+        assert!(cache.lock().unwrap().is_empty());
+    }
+
+    #[test]
+    fn exclusive_rate_cache_remains_separate_from_live_shared_hints() {
+        let cache = Mutex::new(SampleRateCache::new());
+        assert_eq!(
+            preferred_output_sample_rate_with_cache(&cache, "auto", true, || Some(96_000)),
+            Some(96_000)
+        );
+        assert_eq!(
+            preferred_output_sample_rate_with_cache(&cache, "auto", false, || Some(48_000)),
+            Some(48_000)
+        );
+        assert_eq!(
+            preferred_output_sample_rate_with_cache(&cache, "auto", true, || panic!(
+                "exclusive cache must be retained"
+            )),
+            Some(96_000)
         );
     }
 
@@ -593,9 +677,7 @@ fn validate_platform_exclusive_open(
     if !exclusive {
         return Ok(());
     }
-    let sample_rate =
-        crate::device::platform_macos::resolve_coreaudio_output_sample_rate(device_name);
-    crate::device::platform_macos::validate_coreaudio_exclusive_output(device_name, sample_rate)
+    crate::device::platform_macos::validate_coreaudio_exclusive_output(device_name)
 }
 
 #[cfg(not(any(target_os = "linux", target_os = "macos")))]

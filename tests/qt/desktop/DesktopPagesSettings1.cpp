@@ -1974,8 +1974,8 @@ void DesktopPagesTest::productionPlayerEngineSettingsDecimalInputAndLifecycle()
                  QString("3600000"));
     auto *gapless = visual(session.window->contentItem(), "settingsEngineGaplessAudio");
     QVERIFY(gapless);
-    QCOMPARE(gapless->property("currentIndex").toInt(), 1);
-    QCOMPARE(gapless->property("currentText").toString(), QStringLiteral("开启"));
+    QCOMPARE(gapless->property("currentIndex").toInt(), 0);
+    QCOMPARE(gapless->property("currentText").toString(), QStringLiteral("自动"));
     gapless->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(session.window, Qt::Key_End);
     QTest::keyClick(session.window, Qt::Key_Return);
@@ -2044,17 +2044,53 @@ void DesktopPagesTest::productionPlayerEngineSettingsDecimalInputAndLifecycle()
                     QVERIFY(qAbs(pixels.width() - previousCaretWidth) < .001);
                 previousCaretWidth = pixels.width();
             }
-            if (!capture.isEmpty())
+            if (!capture.isEmpty()) {
                 QVERIFY(session.window->grabWindow().save(
                     capture + QString("/engine-%1-%2.png")
                                   .arg(mode == ThemeStore::Dark ? "dark" : "light")
                                   .arg(width)));
+                for (const auto *name :
+                     {"settingsEngineAudioSamplerate", "settingsEngineGaplessAudio"}) {
+                    auto *choice = visual(session.window->contentItem(), name);
+                    QVERIFY(choice);
+                    QVERIFY(session.revealItem(choice));
+                    QTest::qWait(100);
+                    QVERIFY(session.window->grabWindow().save(
+                        capture + QString("/%1-%2-%3.png")
+                                      .arg(name)
+                                      .arg(mode == ThemeStore::Dark ? "dark" : "light")
+                                      .arg(width)));
+                }
+            }
         }
     }
     QPointer<QQuickItem> released(retainedBuffer);
+    catalog->select("playback");
+    QVERIFY(session.settingsSectionReady());
+    QTRY_VERIFY(released.isNull());
+    QPointer<QQuickItem> transitionChoice =
+        visual(session.window->contentItem(), "trackTransitionMode");
+    QVERIFY(transitionChoice);
+    QVERIFY(transitionChoice->isEnabled());
+    playback.transition()->setMode("fade");
+    playback.enginePreferences()->setGaplessAudio("no");
+    QTRY_VERIFY(!transitionChoice->isEnabled());
+    QVERIFY(visualText(session.window->contentItem(),
+                       QStringLiteral("无缝播放关闭时不使用歌曲过渡；可在播放引擎中调整无缝播放")));
+    QCOMPARE(playback.transition()->mode(), QString("fade"));
+    playback.enginePreferences()->setGaplessAudio("weak");
+    QTRY_VERIFY(transitionChoice->isEnabled());
+    playback.transition()->setMode("gapless");
+    QTRY_COMPARE(transitionChoice->property("currentText").toString(),
+                 QStringLiteral("跳过首尾静音"));
+    if (!capture.isEmpty()) {
+        QVERIFY(session.revealItem(transitionChoice));
+        QTest::qWait(100);
+        QVERIFY(session.window->grabWindow().save(capture + "/song-transition.png"));
+    }
     QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
     QTRY_VERIFY(dialog.isNull());
-    QTRY_VERIFY(released.isNull());
+    QTRY_VERIFY(transitionChoice.isNull());
     QCOMPARE(warnings.size(), 0);
     session.root.reset();
     session.window = nullptr;

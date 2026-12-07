@@ -485,9 +485,11 @@ fn next_source_open_request_seq() -> u64 {
 /// Interrupt only output startup waiting; the owning transport command retires
 /// the session. Safe to call when submitting a command, before the host worker runs it.
 fn interrupt_output_start() -> u64 {
-    OUTPUT_START_INTERRUPT_SEQ
+    let seq = OUTPUT_START_INTERRUPT_SEQ
         .fetch_add(1, Ordering::AcqRel)
-        .wrapping_add(1)
+        .wrapping_add(1);
+    control::output_reconfigure::cancel_pending();
+    seq
 }
 
 fn invalidate_source_open_requests() {
@@ -710,10 +712,16 @@ pub(crate) fn on_core_loop_tick(runtime: &mut PlayerRuntime) {
 }
 
 pub(crate) fn emit_shared_event(shared: &SharedAudio, event: PlayerEvent) {
+    if !shared.can_publish_events() {
+        return;
+    }
     emit_event(contextualize_shared_event(shared, event));
 }
 
 fn emit_shared_events(shared: &SharedAudio, events: Vec<PlayerEvent>) {
+    if !shared.can_publish_events() {
+        return;
+    }
     emit_events(
         events
             .into_iter()
@@ -755,6 +763,19 @@ fn mark_playback_idle_after_end(shared: Arc<SharedAudio>) {
     );
 }
 
+enum SourceOutputStart {
+    Immediate,
+    Deferred {
+        generation: u64,
+    },
+    /// Source is already positioned; the shared hint was read after releasing
+    /// the previous exclusive output, rather than while it still owned routing.
+    DeferredShared {
+        generation: u64,
+        sample_rate_hint: Option<u32>,
+    },
+}
+
 fn prepare_source(
     url: String,
     audio_stream_ordinal: Option<usize>,
@@ -767,6 +788,36 @@ fn prepare_source(
     pause_on_device_disconnect: bool,
     interrupt: Arc<AtomicBool>,
     decoder: Option<decoder::DecoderData>,
+) -> Result<PreparedSource, String> {
+    prepare_source_with_output(
+        url,
+        audio_stream_ordinal,
+        seq,
+        start_position,
+        autostart,
+        config,
+        dsp_settings,
+        spatial_file_path,
+        pause_on_device_disconnect,
+        interrupt,
+        decoder,
+        SourceOutputStart::Immediate,
+    )
+}
+
+fn prepare_source_with_output(
+    url: String,
+    audio_stream_ordinal: Option<usize>,
+    seq: u64,
+    start_position: f64,
+    autostart: bool,
+    config: PlayerConfig,
+    dsp_settings: DspSettings,
+    spatial_file_path: Option<String>,
+    pause_on_device_disconnect: bool,
+    interrupt: Arc<AtomicBool>,
+    decoder: Option<decoder::DecoderData>,
+    output_start: SourceOutputStart,
 ) -> Result<PreparedSource, String> {
     let mut decoder = match decoder {
         Some(decoder) => decoder,
@@ -781,15 +832,23 @@ fn prepare_source(
     if interrupt.load(Ordering::Acquire) {
         return Err("source open cancelled".to_string());
     }
-    if start_position > 0.0 {
+    if start_position > 0.0 && !matches!(output_start, SourceOutputStart::DeferredShared { .. }) {
         decoder.seek(start_position)?;
     }
     let embedded_metadata = decoder.embedded_metadata();
     let duration = decoder.duration_secs();
     let capabilities = decoder.capabilities();
     let source_sample_rate = decoder.source_sample_rate();
-    let output_sample_rate =
-        device::preferred_output_sample_rate(&config.audio_device, config.exclusive_output);
+    let output_sample_rate = if config.exclusive_output {
+        None
+    } else if let SourceOutputStart::DeferredShared {
+        sample_rate_hint, ..
+    } = output_start
+    {
+        sample_rate_hint
+    } else {
+        device::preferred_output_sample_rate(&config.audio_device, false)
+    };
     let requested_mix_sample_rate =
         config.resolve_initial_mix_sample_rate(source_sample_rate, output_sample_rate);
     let (mix_format, dsp_settings, initial_filter_graph) = prepare_initial_filter_graph(
@@ -809,7 +868,7 @@ fn prepare_source(
         emit_event(PlayerEvent::log(
             "info",
             format!(
-                "audio samplerate policy selected engine mix rate: source_sample_rate={source_sample_rate}, output_sample_rate={}, mix_sample_rate={mix_sample_rate}",
+                "audio samplerate policy selected engine mix rate: source_sample_rate_hz={source_sample_rate}, shared_mix_rate_hint_hz={}, engine_mix_sample_rate_hz={mix_sample_rate}",
                 output_sample_rate
                     .map(|rate| rate.to_string())
                     .unwrap_or_else(|| "unknown".to_string())
@@ -820,7 +879,7 @@ fn prepare_source(
         emit_event(PlayerEvent::log(
             "info",
             format!(
-                "DSP provider using independent process rate: engine_sample_rate={mix_sample_rate}, process_sample_rate={process_sample_rate}"
+                "DSP provider using independent process rate: engine_mix_sample_rate_hz={mix_sample_rate}, dsp_process_sample_rate_hz={process_sample_rate}"
             ),
         ));
     }
@@ -844,6 +903,12 @@ fn prepare_source(
         config.playback_stall_timeout_secs,
         &dsp_settings,
     ));
+    if let SourceOutputStart::Deferred { generation }
+    | SourceOutputStart::DeferredShared { generation, .. } = output_start
+    {
+        shared.initialize_decode_generation(generation);
+        shared.set_filter_latency_secs(initial_filter_graph.latency_secs());
+    }
     shared.set_pause_on_device_disconnect(pause_on_device_disconnect);
     shared.begin_output_preroll();
     shared.set_source_sample_format(decoder.source_sample_format());
@@ -855,6 +920,7 @@ fn prepare_source(
     shared.set_position_secs(start_position);
     shared.paused.store(!autostart, Ordering::Release);
     let interrupt = decoder.interrupt_handle();
+    shared.bind_pending_output_interrupt(interrupt.clone());
     shared.bind_interrupt(interrupt);
 
     let (control_signal_tx, control_signal_rx) = sync_channel::<()>(CONTROL_SIGNAL_WAKE_CAPACITY);
@@ -1058,21 +1124,26 @@ fn prepare_source(
         })
         .map_err(|err| format!("failed to spawn signal thread: {err}"))?;
 
-    let output_thread = output::spawn_output_backend(
-        config.audio_device.clone(),
-        config.exclusive_output,
-        shared.clone(),
-        emit_event,
-        None,
-    );
+    // Explicit output-mode reconfiguration stages a paused pipeline first. Its
+    // backend opens only after the previous output has fully retired.
+    let output_thread = matches!(output_start, SourceOutputStart::Immediate).then(|| {
+        output::spawn_output_backend(
+            config.audio_device.clone(),
+            config.exclusive_output,
+            shared.clone(),
+            emit_event,
+            None,
+        )
+    });
     let mut session = PlaybackSession {
         shared: shared.clone(),
         gapless_format: config.gapless_filter_format(
             source_sample_rate,
             decoder.source_channels(),
             dsp_settings.requires_stereo_graph(),
+            output_sample_rate,
         ),
-        output_thread: Some(output_thread),
+        output_thread,
         filter_thread: None,
         decode_thread: None,
         decode_commands: None,
@@ -1149,6 +1220,7 @@ fn apply_prepared_source(runtime: &mut PlayerRuntime, prepared: PreparedSource) 
     runtime.cancel_pending_gapless_prepare();
     retire_prepared_next_background(runtime.prepared_next.take(), "apply-source");
     runtime.seek_restore_paused = None;
+    session.shared.adopt_output();
     set_current_shared(Some(session.shared.clone()));
     if let Some(previous) = runtime.session.replace(session) {
         previous.stop_background();
@@ -1399,10 +1471,8 @@ pub(crate) fn activate_gapless_next_decoder(
         TrackSwitchInfo::new(next.url, next.audio_stream_ordinal, next.seq, next.duration);
     info.embedded_metadata = Some(next.decoder.embedded_metadata());
     info.capabilities = next.decoder.capabilities();
-    info.transition = Some(events::TrackTransitionInfo {
-        mode: "gapless".to_string(),
-        overlap_secs: 0.0,
-    });
+    // A plain prepared handoff preserves the recording and applies no song
+    // effect. Planned silence trimming/mixing is reported by the armed path.
     shared.mark_gapless_boundary(info);
     let mut decoded_position_secs = 0.0;
     let mut produced_frames = 0u64;
@@ -1915,9 +1985,17 @@ impl Command for LoadFileTask {
             let plan = if runtime.session.is_some()
                 && runtime.config.gapless_audio == GaplessAudioPolicy::No
             {
+                let config = control::output_lifecycle::output_open_config(
+                    &runtime.config,
+                    runtime.config.exclusive_output,
+                    runtime
+                        .session
+                        .as_ref()
+                        .map(|session| session.shared.as_ref()),
+                );
                 runtime.stop_session();
                 LoadPlan::Initial {
-                    config: runtime.config.clone(),
+                    config,
                     dsp_settings: runtime.dsp_settings.clone(),
                     spatial_file_path: runtime.spatial_file_path.clone(),
                     pause_on_device_disconnect: runtime.pause_on_device_disconnect,
@@ -2025,6 +2103,7 @@ impl Command for LoadFileTask {
                             decoder.source_sample_rate(),
                             decoder.source_channels(),
                             dsp_settings.requires_stereo_graph(),
+                            Some(plan.shared.mix_format.sample_rate),
                         );
                         if !plan
                             .config
@@ -2056,6 +2135,11 @@ impl Command for LoadFileTask {
                             let Some(previous) = previous else {
                                 return Ok(());
                             };
+                            let reopen_config = control::output_lifecycle::output_open_config(
+                                &plan.config,
+                                plan.config.exclusive_output,
+                                Some(&plan.shared),
+                            );
                             // Join on this source worker, outside the core and realtime threads,
                             // before opening another backend (including exclusive devices).
                             previous.stop_blocking();
@@ -2070,7 +2154,7 @@ impl Command for LoadFileTask {
                                 seq,
                                 0.0,
                                 false,
-                                plan.config,
+                                reopen_config,
                                 dsp_settings,
                                 plan.spatial_file_path,
                                 plan.pause_on_device_disconnect,
@@ -2496,6 +2580,7 @@ impl Command for PrepareNextSourceTask {
                 prepared.decoder.source_sample_rate(),
                 prepared.decoder.source_channels(),
                 session.shared.dsp_settings().requires_stereo_graph(),
+                Some(session.shared.mix_format.sample_rate),
             );
             if !runtime
                 .config
@@ -3066,8 +3151,7 @@ fn resume_runtime_playback(
     let output_needs_restart = session
         .output_thread
         .as_ref()
-        .is_none_or(output::AudioOutputHandle::has_exited)
-        || !session.shared.output_has_started();
+        .is_none_or(output::AudioOutputHandle::has_exited);
     if output_needs_restart {
         let config = runtime.config.clone();
         control::output_lifecycle::restart_output_for_runtime_with_sequence(
@@ -3077,6 +3161,14 @@ fn resume_runtime_playback(
             output_request_seq,
         )?;
         runtime.cancel_idle_output_release();
+    } else if !session.shared.output_has_started() {
+        // file-loaded may precede the initial backend's Start return. Reopening
+        // here races that live attempt and can bind a different default device.
+        control::output_lifecycle::wait_for_pending_output_start(
+            session.output_thread.as_ref().expect("live output checked"),
+            &session.shared,
+            output_request_seq,
+        )?;
     }
     let Some(session) = runtime.session.as_ref() else {
         return Err(crate::EngineError::from_reason(

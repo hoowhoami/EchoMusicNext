@@ -27,7 +27,7 @@ use serde::{Deserialize, Serialize};
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "kebab-case")]
 pub enum TransitionMode {
-    /// Hard cut at the end of the track when gapless playback is disabled.
+    /// Preserve the full recording; compatible output can still hand off gaplessly.
     #[default]
     None,
     /// 无缝播放: skip leading/trailing silence, butt-splice sample-continuously.
@@ -111,7 +111,7 @@ impl TransitionSettings {
     /// analysis and cue decisions are ready before the overlap starts.
     pub fn prefetch_lead_secs(&self) -> f64 {
         match self.mode {
-            TransitionMode::None => 0.0,
+            TransitionMode::None => 10.0,
             TransitionMode::Gapless => 30.0,
             TransitionMode::Fade => 30.0 + f64::from(self.fade_secs),
             TransitionMode::AutomixBasic | TransitionMode::AutomixPro => 75.0,
@@ -143,6 +143,11 @@ mod tests {
 
     #[test]
     fn settings_clamp_fade_to_supported_range() {
+        let ordinary = TransitionSettings {
+            mode: TransitionMode::None,
+            ..TransitionSettings::default()
+        };
+        assert_eq!(ordinary.prefetch_lead_secs(), 10.0);
         let settings = TransitionSettings {
             mode: TransitionMode::Fade,
             fade_secs: 40.0,

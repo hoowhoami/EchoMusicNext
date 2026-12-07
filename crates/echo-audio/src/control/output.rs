@@ -22,22 +22,13 @@ impl Command for SetAudioOutputTask {
                 device_name.as_str()
             }
         ));
-        call_core_command_blocking("set-audio-output", move |runtime| {
-            let mut config = runtime.config.clone();
-            config.set_audio_device(&device_name);
-            config.exclusive_output = exclusive;
-            let result = output_lifecycle::restart_output_for_runtime_with_sequence(
-                runtime,
-                config,
-                true,
-                output_request_seq,
-            );
-            match &result {
-                Ok(()) => crate::log::info("audio output switch completed"),
-                Err(err) => crate::log::warn(format!("audio output switch failed: {err}")),
-            }
-            result
-        })
+        let result =
+            super::output_reconfigure::switch_output(device_name, exclusive, output_request_seq);
+        match &result {
+            Ok(()) => crate::log::info("audio output switch completed"),
+            Err(err) => crate::log::warn(format!("audio output switch failed: {err}")),
+        }
+        result
     }
 }
 
@@ -45,7 +36,7 @@ pub fn set_audio_output(device_name: String, exclusive: bool) -> Work<SetAudioOu
     Work::new(SetAudioOutputTask {
         device_name,
         exclusive,
-        output_request_seq: OUTPUT_START_INTERRUPT_SEQ.load(Ordering::Acquire),
+        output_request_seq: interrupt_output_start(),
     })
 }
 

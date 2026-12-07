@@ -1,8 +1,8 @@
 use super::cpal_shared::OutputResampler;
 use crate::device::platform_macos::{
     CoreAudioExclusiveChangeMonitor, CoreAudioMixingGuard, CoreAudioPcmFormat,
-    CoreAudioPcmSampleFormat, CoreAudioPhysicalFormatGuard, coreaudio_device_display_name,
-    coreaudio_status_message, monitor_coreaudio_exclusive_changes,
+    CoreAudioPcmSampleFormat, CoreAudioPhysicalFormatGuard, acquire_exclusive_device,
+    coreaudio_device_display_name, coreaudio_status_message, monitor_coreaudio_exclusive_changes,
     prepare_coreaudio_exclusive_format, resolve_coreaudio_device_id, run_coreaudio_callback,
     try_disable_coreaudio_mixing,
 };
@@ -10,8 +10,8 @@ use crate::events::{PlayerErrorCode, PlayerEvent};
 use crate::exclusive::ExclusiveGuard;
 use crate::output::{
     MIN_REALTIME_BUFFER_FRAMES, OutputStartSender, OutputStopToken, build_output_stats,
-    emit_output_runtime_error, fill_output_reusing, output_buffer_mode_for_frames,
-    output_start_was_cancelled, report_output_start, report_output_start_failure,
+    confirm_output_start, emit_output_runtime_error, fill_output_reusing,
+    output_buffer_mode_for_frames, output_start_was_cancelled, report_output_start_failure,
 };
 use crate::shared::SharedAudio;
 use coreaudio_sys as ca;
@@ -57,7 +57,9 @@ impl Drop for CoreAudioExclusiveOutput {
             // unregister it, keeping the context alive is safer than freeing memory that a
             // late callback may still dereference.
             if destroy_status == 0 && !self.context.is_null() {
-                drop(Box::from_raw(self.context));
+                let context = Box::from_raw(self.context);
+                context.shared.clear_bound_output_device();
+                drop(context);
                 self.context = std::ptr::null_mut();
             }
             drop(self.physical_format_guard.take());
@@ -108,10 +110,16 @@ fn run_exclusive_output(
     emit: fn(PlayerEvent),
     start_notify: &mut Option<OutputStartSender>,
 ) -> Result<(), String> {
+    let Some(_owner) =
+        super::acquire_output_owner(&super::OUTPUT_OWNER, || stop.should_stop(&shared))
+    else {
+        output_start_was_cancelled(&stop, &shared, start_notify);
+        return Ok(());
+    };
     let device_id = resolve_coreaudio_device_id(device_name)
         .ok_or_else(|| format!("CoreAudio output device not found: {device_name}"))?;
     let resolved_device_name = coreaudio_device_display_name(device_id);
-    let exclusive_guard = ExclusiveGuard::acquire(device_name)?;
+    let exclusive_guard = acquire_exclusive_device(device_id)?;
     let mixing_guard = try_disable_coreaudio_mixing(device_id);
     let preferred_output_format = shared.preferred_output_sample_format();
     let (format, physical_format_guard) = prepare_coreaudio_exclusive_format(
@@ -135,7 +143,7 @@ fn run_exclusive_output(
     emit(PlayerEvent::log(
         "info",
         format!(
-            "CoreAudio exclusive opening: requested='{device_name}', resolved='{resolved_device_name}', sample_rate={}, engine_sample_rate={}, channels={}, preferred_output_format={:?}, format={:?}, bytes_per_sample={}, non_interleaved={}, high_aligned={}, big_endian={}, mixing_disabled={}",
+            "CoreAudio exclusive opening: requested='{device_name}', bound_device={resolved_device_name:?}, stream_sample_rate_hz={}, engine_mix_sample_rate_hz={}, channels={}, preferred_output_format={:?}, format={:?}, bytes_per_sample={}, non_interleaved={}, high_aligned={}, big_endian={}, mixing_disabled={}",
             format.sample_rate,
             shared.mix_format.sample_rate,
             format.channels,
@@ -217,11 +225,15 @@ fn run_exclusive_output(
     }
 
     output.started = true;
-    output.context_ref().shared.mark_output_started();
-    report_output_start(start_notify, Ok(()));
+    if let Some(key) = crate::device::platform_macos::coreaudio_device_key(device_id) {
+        output.context_ref().shared.bind_output_device(key);
+    }
+    if !confirm_output_start(&stop, &output.context_ref().shared, start_notify) {
+        return Ok(());
+    }
     emit(PlayerEvent::log(
         "info",
-        format!("CoreAudio exclusive output started: resolved='{resolved_device_name}'"),
+        format!("CoreAudio exclusive output started: bound_device={resolved_device_name:?}"),
     ));
 
     while !stop.should_stop(&output.context_ref().shared) {

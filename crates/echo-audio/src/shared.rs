@@ -17,10 +17,12 @@ use decoded_queue::{DecodedAudioQueue, DecodedQueueItem};
 use gapless::{GaplessBoundary, GaplessPrepareState};
 use realtime_ring::RealtimeAudioRing;
 pub use session::PlaybackSession;
+#[cfg(any(target_os = "windows", target_os = "linux", test))]
+pub use types::MIX_CHANNELS;
 pub use types::{
     AudioOutputStats, AudioSampleFormat, DecodedAudioChunk, DecodedAudioData, DecodedAudioFormat,
-    FilterInput, MIX_CHANNELS, MixFormat, PacketCacheSeekableRange, PacketCacheStats,
-    PlaybackSignal, TrackSwitchInfo,
+    FilterInput, MixFormat, PacketCacheSeekableRange, PacketCacheStats, PlaybackSignal,
+    TrackSwitchInfo,
 };
 
 use clock::stall_timeout_millis;
@@ -81,6 +83,13 @@ pub struct SharedAudio {
     pub paused: AtomicBool,
     pub stop: AtomicBool,
     output_started: AtomicBool,
+    // Only an initial output that has not been adopted follows the source-open
+    // cancellation flag. An adopted AO must survive begin_source_change.
+    pending_output_interrupt: OnceLock<Arc<AtomicBool>>,
+    output_adopted: AtomicBool,
+    events_deferred_until_adoption: AtomicBool,
+    #[cfg(target_os = "macos")]
+    bound_output_device: Mutex<Option<String>>,
     output_underruns: AtomicU64,
     pending_playback_restart_bits: AtomicU64,
     pending_ao_state_sequence: AtomicU64,
@@ -193,6 +202,11 @@ impl SharedAudio {
             paused: AtomicBool::new(true),
             stop: AtomicBool::new(false),
             output_started: AtomicBool::new(false),
+            pending_output_interrupt: OnceLock::new(),
+            output_adopted: AtomicBool::new(false),
+            events_deferred_until_adoption: AtomicBool::new(false),
+            #[cfg(target_os = "macos")]
+            bound_output_device: Mutex::new(None),
             output_underruns: AtomicU64::new(0),
             pending_playback_restart_bits: AtomicU64::new(f64::NAN.to_bits()),
             pending_ao_state_sequence: AtomicU64::new(0),
@@ -326,6 +340,46 @@ impl SharedAudio {
         self.output_started.load(Ordering::Acquire)
     }
 
+    pub(crate) fn bind_pending_output_interrupt(&self, interrupt: Arc<AtomicBool>) {
+        let _ = self.pending_output_interrupt.set(interrupt);
+    }
+
+    pub(crate) fn adopt_output(&self) {
+        self.output_adopted.store(true, Ordering::Release);
+    }
+
+    pub(crate) fn pending_output_was_cancelled(&self) -> bool {
+        !self.output_adopted.load(Ordering::Acquire)
+            && self
+                .pending_output_interrupt
+                .get()
+                .is_some_and(|interrupt| interrupt.load(Ordering::Acquire))
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn bind_output_device(&self, key: String) {
+        *self
+            .bound_output_device
+            .lock()
+            .unwrap_or_else(|p| p.into_inner()) = Some(key);
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn bound_output_device(&self) -> Option<String> {
+        self.bound_output_device
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .clone()
+    }
+
+    #[cfg(target_os = "macos")]
+    pub(crate) fn clear_bound_output_device(&self) {
+        self.bound_output_device
+            .lock()
+            .unwrap_or_else(|p| p.into_inner())
+            .take();
+    }
+
     pub fn begin_output_preroll(&self) {
         self.ao_state.begin_preroll();
         self.wake_output_producer();
@@ -358,6 +412,23 @@ impl SharedAudio {
 
     pub fn should_stop_decoding(&self) -> bool {
         self.stop.load(Ordering::Acquire) || self.decode_stop.load(Ordering::Acquire)
+    }
+
+    /// Initialize a replacement pipeline before any workers/output are started.
+    /// Reconfiguration of the same track must not reset its observed generation.
+    pub(crate) fn initialize_decode_generation(&self, generation: u64) {
+        debug_assert!(!self.output_has_started());
+        // Provisional AO/filter telemetry must not advance the UI generation:
+        // a failed reconfiguration still needs to restore the older pipeline.
+        self.events_deferred_until_adoption
+            .store(true, Ordering::Release);
+        self.decode_generation.store(generation, Ordering::Release);
+        self.filter_generation.store(generation, Ordering::Release);
+    }
+
+    pub(crate) fn can_publish_events(&self) -> bool {
+        !self.events_deferred_until_adoption.load(Ordering::Acquire)
+            || self.output_adopted.load(Ordering::Acquire)
     }
 
     pub fn current_decode_generation(&self) -> u64 {
@@ -1318,6 +1389,10 @@ impl SharedAudio {
 
     pub fn has_decoded_eof(&self) -> bool {
         self.decoded_eof.load(Ordering::Acquire) && !self.decode_failed.load(Ordering::Acquire)
+    }
+
+    pub(crate) fn has_decode_failed(&self) -> bool {
+        self.decode_failed.load(Ordering::Acquire)
     }
 
     pub fn mark_decode_failed(&self) {

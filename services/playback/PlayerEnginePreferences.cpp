@@ -54,7 +54,7 @@ PlayerEnginePreferences::PlayerEnginePreferences(EchoMusic::SettingsStore &setti
     if (QStringList{"auto", "float", "s16", "s32"}.contains(audioFormat))
         m_audioFormat = audioFormat;
     const auto gaplessAudio =
-        settings.value(EchoMusic::SettingsKeys::PlayerEngine::GaplessAudio, "yes").toString();
+        settings.value(EchoMusic::SettingsKeys::PlayerEngine::GaplessAudio, "weak").toString();
     if (QStringList{"weak", "yes", "no"}.contains(gaplessAudio))
         m_gaplessAudio = gaplessAudio;
     m_cachePause = settings.value(EchoMusic::SettingsKeys::PlayerEngine::CachePause, true).toBool();

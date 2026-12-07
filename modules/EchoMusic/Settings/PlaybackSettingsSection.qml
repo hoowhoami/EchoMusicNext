@@ -75,12 +75,13 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("歌曲过渡")
-        description: section.descriptions[section.transitionKeys.indexOf(section.transition.mode)]
+        description: section.playback.enginePreferences.gaplessAudio === "no" ? qsTr("无缝播放关闭时不使用歌曲过渡；可在播放引擎中调整无缝播放") : section.descriptions[section.transitionKeys.indexOf(section.transition.mode)]
         EchoSelect {
             colors: Theme.floating
             objectName: "trackTransitionMode"
+            enabled: section.playback.enginePreferences.gaplessAudio !== "no"
             implicitWidth: 180
-            model: [qsTr("节奏融合"), qsTr("自然衔接"), qsTr("淡入淡出"), qsTr("无缝播放"), qsTr("关闭")]
+            model: [qsTr("节奏融合"), qsTr("自然衔接"), qsTr("淡入淡出"), qsTr("跳过首尾静音"), qsTr("关闭")]
             currentIndex: section.transitionKeys.indexOf(section.transition.mode)
             onActivated: section.transition.mode = section.transitionKeys[currentIndex]
         }

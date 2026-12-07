@@ -8,12 +8,12 @@ use crate::events::PlayerEvent;
 #[cfg(not(target_os = "windows"))]
 use crate::exclusive::ExclusiveGuard;
 #[cfg(not(target_os = "windows"))]
+use crate::output::report_output_start_failure;
+#[cfg(not(target_os = "windows"))]
 use crate::output::{
     OutputStartSender, OutputStopToken, build_output_stats, output_buffer_mode_for_frames,
     output_start_was_cancelled,
 };
-#[cfg(not(target_os = "windows"))]
-use crate::output::{report_output_start, report_output_start_failure};
 use crate::shared::SharedAudio;
 #[cfg(not(target_os = "windows"))]
 use cpal::traits::{DeviceTrait, StreamTrait};
@@ -49,6 +49,12 @@ pub(crate) fn spawn_shared_output_thread(
         let mut start_notify = start_notify;
 
         thread::spawn(move || {
+            let Some(_owner) =
+                super::acquire_output_owner(&super::OUTPUT_OWNER, || stop.should_stop(&shared))
+            else {
+                output_start_was_cancelled(&stop, &shared, &mut start_notify);
+                return;
+            };
             let device = match select_output_device_checked(&device_name, exclusive) {
                 Ok(device) => device,
                 Err(message) => {
@@ -67,6 +73,15 @@ pub(crate) fn spawn_shared_output_thread(
             let resolved_device_name =
                 device_display_name(&device).unwrap_or_else(|| device_name.clone());
             let backend_name = cpal_backend_name(&device);
+            let route_mode = if crate::device::selection::is_default_device_name(&device_name) {
+                if cfg!(target_os = "macos") {
+                    "system_default"
+                } else {
+                    "backend_default"
+                }
+            } else {
+                "selected_device"
+            };
             let supported = match device.default_output_config() {
                 Ok(config) => config,
                 Err(err) => {
@@ -97,7 +112,7 @@ pub(crate) fn spawn_shared_output_thread(
                     emit(PlayerEvent::log(
                         "warn",
                         format!(
-                            "fixed output buffer not supported by device, falling back to default: requested='{device_name}', resolved='{resolved_device_name}', requested_frames={frames}, requested_secs={:.3}",
+                            "fixed output buffer not supported by device, falling back to default: requested='{device_name}', device_snapshot_at_open={resolved_device_name:?}, requested_frames={frames}, requested_secs={:.3}",
                             shared.requested_output_buffer_secs()
                         ),
                     ));
@@ -162,7 +177,7 @@ pub(crate) fn spawn_shared_output_thread(
             emit(PlayerEvent::log(
                 "info",
                 format!(
-                    "audio output opening: backend={backend_name}, requested='{device_name}', resolved='{resolved_device_name}', exclusive={exclusive}, sample_rate={}, engine_sample_rate={}, channels={}, format={:?}, buffer_mode={}, buffer_frames={}",
+                    "audio output opening: backend={backend_name}, requested='{device_name}', device_snapshot_at_open={resolved_device_name:?}, route_mode={route_mode}, exclusive={exclusive}, stream_sample_rate_hz={}, engine_mix_sample_rate_hz={}, channels={}, format={:?}, buffer_mode={}, buffer_frames={}",
                     stream_config.sample_rate,
                     shared.mix_format.sample_rate,
                     output_channels,
@@ -185,12 +200,24 @@ pub(crate) fn spawn_shared_output_thread(
                 }
                 return;
             }
-            shared.mark_output_started();
-            report_output_start(&mut start_notify, Ok(()));
-            emit(PlayerEvent::log(
-                "info",
-                format!("audio output started: resolved='{resolved_device_name}'"),
-            ));
+            if !super::confirm_output_start(&stop, &shared, &mut start_notify) {
+                return;
+            }
+            let started_message = format!(
+                "audio output started: device_snapshot_at_open={resolved_device_name:?}, route_mode={route_mode}, stream_sample_rate_hz={}, engine_mix_sample_rate_hz={}",
+                stream_config.sample_rate, shared.mix_format.sample_rate
+            );
+            #[cfg(target_os = "macos")]
+            let started_message = if route_mode == "system_default" {
+                let route = crate::device::platform_macos::system_default_route_snapshot();
+                format!(
+                    "{started_message}, {}",
+                    super::diagnostics::default_route_fields(route.as_ref())
+                )
+            } else {
+                started_message
+            };
+            emit(PlayerEvent::log("info", started_message));
             while !stop.should_stop(&shared) {
                 thread::sleep(Duration::from_millis(50));
             }
@@ -413,13 +440,40 @@ fn build_output_stream(
     .max(super::MIN_REALTIME_BUFFER_FRAMES);
     let output_scratch_capacity = realtime_frames.saturating_mul(output_channels.max(1));
     let graph_scratch_capacity = realtime_frames.saturating_mul(shared.mix_format.channels.max(1));
+    #[cfg(target_os = "macos")]
+    // The pre-open device snapshot may already be stale. Learn history only
+    // from native route notifications; the first previous route is unknown.
+    let mut route_diagnostics = super::diagnostics::DefaultRouteDiagnostics::new(None);
     let err_fn = move |err: cpal::Error| {
         if error_stop.should_stop(&error_shared) {
             return;
         }
         let action = classify_cpal_output_error(err.kind(), &requested_device_name);
+        #[cfg(target_os = "macos")]
+        if matches!(
+            &action,
+            CpalOutputErrorAction::Ignore {
+                reason: "device-changed"
+            }
+        ) && crate::device::selection::is_default_device_name(&requested_device_name)
+        {
+            // CPAL emits this notification from its default-output monitor thread,
+            // not the realtime data callback. Observe only; keep the Ignore action.
+            let route = crate::device::platform_macos::system_default_route_snapshot();
+            if error_stop.should_stop(&error_shared) {
+                return;
+            }
+            if let Some(message) = route_diagnostics.observe(
+                route,
+                output_sample_rate,
+                error_shared.mix_format.sample_rate,
+            ) {
+                emit(PlayerEvent::log("info", message));
+            }
+            return;
+        }
         let message = format!(
-            "audio output error: requested='{requested_device_name}', resolved='{resolved_device_name}', kind={:?}, error={err}",
+            "audio output error: requested='{requested_device_name}', device_snapshot_at_open={resolved_device_name:?}, kind={:?}, error={err}",
             err.kind()
         );
         match action {
@@ -1295,6 +1349,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn requested_cpal_buffer_frames_follow_audio_buffer_secs() {
         let config = StreamConfig {
             channels: 2,
@@ -1307,6 +1362,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn cpal_fixed_buffer_supported_checks_range_and_unknown() {
         let config = StreamConfig {
             channels: 2,
@@ -1362,6 +1418,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn cpal_stream_config_with_requested_buffer_keeps_default_when_fixed_unsupported() {
         let config = StreamConfig {
             channels: 2,
@@ -1377,6 +1434,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn cpal_output_error_classification_keeps_xrun_nonfatal() {
         assert_eq!(
             classify_cpal_output_error(ErrorKind::Xrun, "auto"),
@@ -1598,6 +1656,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn cpal_output_error_classification_marks_route_errors_recoverable() {
         assert_eq!(
             classify_cpal_output_error(ErrorKind::DeviceChanged, "auto"),
@@ -1643,6 +1702,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn cpal_default_buffer_range_uses_min_as_conservative_estimate() {
         let estimate = cpal_host_controlled_buffer_estimate_from_values(
             None,
@@ -1657,6 +1717,7 @@ mod tests {
     }
 
     #[test]
+    #[cfg(not(target_os = "windows"))]
     fn cpal_runtime_buffer_size_overrides_default_range_estimate() {
         let estimate = cpal_host_controlled_buffer_estimate_from_values(
             Some(2_048),

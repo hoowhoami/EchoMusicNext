@@ -6548,157 +6548,142 @@
 <context>
     <name>EchoMusic::SettingsCatalog</name>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="16"/>
-        <source>深浅色模式 跟随系统 浅色 深色 界面缩放 放大 缩小 搜索框默认推荐词 专辑动态封面</source>
-        <translation>深浅色模式 跟随系统 浅色 深色 界面缩放 放大 缩小 搜索框默认推荐词 专辑动态封面</translation>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="17"/>
+        <source>深浅色模式 跟随系统 浅色 深色 界面缩放 放大 缩小 搜索框默认推荐词 专辑动态封面 全局字体 全局字号 全局字重 字体 font</source>
+        <translation>深浅色模式 跟随系统 浅色 深色 界面缩放 放大 缩小 搜索框默认推荐词 专辑动态封面 全局字体 全局字号 全局字重 字体 font</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="18"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="20"/>
         <source> 全屏按钮 标题栏</source>
         <translation> 全屏按钮 标题栏</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="21"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="23"/>
         <source>界面与外观</source>
         <translation>界面与外观</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="22"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="25"/>
         <source>窗口与系统</source>
         <translation>窗口与系统</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="23"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="27"/>
         <source>窗口行为 记住窗口大小 窗口位置 关闭行为 最小化 托盘 开机自启动</source>
         <translation>窗口行为 记住窗口大小 窗口位置 关闭行为 最小化 托盘 开机自启动</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="25"/>
-        <source>字体设置</source>
-        <translation>字体设置</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="26"/>
-        <source>全局字体 播放页歌词字体 桌面歌词字体 Mini 歌词字体 任务栏歌词字体 系统默认 跟随全局</source>
-        <translation>全局字体 播放页歌词字体 桌面歌词字体 Mini 歌词字体 任务栏歌词字体 系统默认 跟随全局</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="28"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="31"/>
         <source>播放体验</source>
         <translation>播放体验</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="29"/>
-        <source>音质 播放 音量 倍速 歌曲 收藏 过渡 淡入 音量均衡 LUFS 自动跳过错误 失败后切换延迟 最大自动切换次数 防止系统休眠 智能兼容模式 MV 音频兜底</source>
-        <translation>音质 播放 音量 倍速 歌曲 收藏 过渡 淡入 音量均衡 LUFS 自动跳过错误 失败后切换延迟 最大自动切换次数 防止系统休眠 智能兼容模式 MV 音频兜底</translation>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="33"/>
+        <source>音质 MV 画质 清晰度 播放 音量 倍速 歌曲 收藏 过渡 淡入 淡出 音量均衡 LUFS 自动跳过错误 失败后切换延迟 最大自动切换次数 防止系统休眠 MV 音频兜底 记住播放进度 恢复位置 启动时自动播放</source>
+        <translation>音质 MV 画质 清晰度 播放 音量 倍速 歌曲 收藏 过渡 淡入 淡出 音量均衡 LUFS 自动跳过错误 失败后切换延迟 最大自动切换次数 防止系统休眠 MV 音频兜底 记住播放进度 恢复位置 启动时自动播放</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="32"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="40"/>
         <source>播放引擎</source>
         <translation>播放引擎</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="40"/>
-        <source>普通预读时长 网络缓存时长上限 网络缓存模式 磁盘缓存 缓存耗尽时暂停 缓存恢复等待 前向缓存上限 回退缓存上限 音频设备缓冲 音频采样率 音频声道 输出采样格式 无缝播放 播放恢复超时 播放卡死自动恢复 最大自动恢复次数</source>
-        <translation>普通预读时长 网络缓存时长上限 网络缓存模式 磁盘缓存 缓存耗尽时暂停 缓存恢复等待 前向缓存上限 回退缓存上限 音频设备缓冲 音频采样率 音频声道 输出采样格式 无缝播放 播放恢复超时 播放卡死自动恢复 最大自动恢复次数</translation>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="42"/>
+        <source>普通预读时长 网络缓存时长上限 网络缓存模式 磁盘缓存 缓存耗尽时暂停 缓存恢复等待 前向缓存上限 回退缓存上限 音频设备缓冲 音频采样率 音频声道 输出采样格式 无缝播放 优先连续播放 播放恢复超时 播放卡死自动恢复 最大自动恢复次数</source>
+        <translation>普通预读时长 网络缓存时长上限 网络缓存模式 磁盘缓存 缓存耗尽时暂停 缓存恢复等待 前向缓存上限 回退缓存上限 音频设备缓冲 音频采样率 音频声道 输出采样格式 无缝播放 优先连续播放 播放恢复超时 播放卡死自动恢复 最大自动恢复次数</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="37"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="50"/>
         <source>音效管理</source>
         <translation>音效管理</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="37"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="52"/>
         <source>蝰蛇 音效 DSP 卷积 IRS WAV</source>
         <translation>蝰蛇 音效 DSP 卷积 IRS WAV</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="39"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="56"/>
         <source>歌词设置</source>
         <translation>歌词设置</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="40"/>
-        <source>播放页 桌面歌词 Mini 歌词 翻译 音译 校准 字体 颜色</source>
-        <translation>播放页 桌面歌词 Mini 歌词 翻译 音译 校准 字体 颜色</translation>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="59"/>
+        <source>播放页 桌面歌词 Mini 歌词 菜单栏歌词 双语 滚动 任务栏歌词 翻译 音译 校准 字体 颜色 副行颜色 系统默认 跟随全局</source>
+        <translation>播放页 桌面歌词 Mini 歌词 菜单栏歌词 双语 滚动 任务栏歌词 翻译 音译 校准 字体 颜色 副行颜色 系统默认 跟随全局</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="41"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="63"/>
+        <source>播放页 桌面歌词 Mini 歌词 任务栏歌词 翻译 音译 校准 字体 颜色 副行颜色 系统默认 跟随全局</source>
+        <translation>播放页 桌面歌词 Mini 歌词 任务栏歌词 翻译 音译 校准 字体 颜色 副行颜色 系统默认 跟随全局</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="69"/>
         <source>快捷键</source>
         <translation>快捷键</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="41"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="71"/>
         <source>全局快捷键 播放 暂停 上一首 下一首 恢复默认</source>
         <translation>全局快捷键 播放 暂停 上一首 下一首 恢复默认</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="43"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="75"/>
         <source>音频设备</source>
         <translation>音频设备</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="43"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="77"/>
         <source>输入 输出设备 麦克风 系统默认 独占</source>
         <translation>输入 输出设备 麦克风 系统默认 独占</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="45"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="81"/>
         <source>投放</source>
         <translation>投放</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="45"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="83"/>
         <source>启用投放 当前输出 DLNA AirPlay 可用设备 清除设备记录</source>
         <translation>启用投放 当前输出 DLNA AirPlay 可用设备 清除设备记录</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="47"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="87"/>
         <source>插件</source>
         <translation>插件</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="48"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="89"/>
         <source>插件管理 管理面板 在线插件源 已安装插件 插件设置 插件文档</source>
         <translation>插件管理 管理面板 在线插件源 已安装插件 插件设置 插件文档</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="49"/>
-        <source>数据与安全</source>
-        <translation>数据与安全</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="50"/>
-        <source>备份与恢复 创建备份 恢复备份 插件与插件数据 查看运行日志 清除应用数据 缓存 安全</source>
-        <translation>备份与恢复 创建备份 恢复备份 插件与插件数据 查看运行日志 清除应用数据 缓存 安全</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="52"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="93"/>
         <source>网络设置</source>
         <translation>网络设置</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="53"/>
-        <source>全局网络代理 系统代理 手动代理 自动检测 WPAD PAC 脚本 proxyRules SOCKS 代理认证 代理用户名 代理密码 不代理地址 bypass GitHub 加速站 GitHub 加速地址 在线插件源 插件下载 酷狗 API 超时 播放器网络超时 应用网络设置 代理 超时</source>
-        <translation>全局网络代理 系统代理 手动代理 自动检测 WPAD PAC 脚本 proxyRules SOCKS 代理认证 代理用户名 代理密码 不代理地址 bypass GitHub 加速站 GitHub 加速地址 在线插件源 插件下载 酷狗 API 超时 播放器网络超时 应用网络设置 代理 超时</translation>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="95"/>
+        <source>全局网络代理 系统代理 手动代理 自动检测 WPAD PAC 脚本 proxyRules SOCKS 代理认证 代理用户名 代理密码 不代理地址 bypass GitHub 加速站 GitHub 加速地址 在线插件源 插件下载 酷狗 API 超时 播放器网络超时 音频 User-Agent useragent UA 随机生成 随机 应用网络设置 代理 超时</source>
+        <translation>全局网络代理 系统代理 手动代理 自动检测 WPAD PAC 脚本 proxyRules SOCKS 代理认证 代理用户名 代理密码 不代理地址 bypass GitHub 加速站 GitHub 加速地址 在线插件源 插件下载 酷狗 API 超时 播放器网络超时 音频 User-Agent useragent UA 随机生成 随机 应用网络设置 代理 超时</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="57"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="102"/>
         <source>实验性功能</source>
         <translation>实验性功能</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="58"/>
-        <source>页面缓存 最大缓存页面数 日志级别 API 响应体日志 临时诊断日志 诊断并重启 开启启动诊断 用户信息 鉴权头 用户 ID token t1 guid mid dfid uuid dev mac 重置设备身份 GPU DPI</source>
-        <translation>页面缓存 最大缓存页面数 日志级别 API 响应体日志 临时诊断日志 诊断并重启 开启启动诊断 用户信息 鉴权头 用户 ID token t1 guid mid dfid uuid dev mac 重置设备身份 GPU DPI</translation>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="104"/>
+        <source>页面缓存 最大缓存页面数 日志级别 API 响应体日志 临时诊断日志 诊断并重启 开启启动诊断 用户信息 鉴权头 用户 ID token t1 guid mid dfid uuid dev mac 重置设备身份 GPU DPI 故障诊断 导出诊断包 历史记录 备份与恢复 创建备份 恢复备份 插件与插件数据 查看运行日志 清除应用数据 备份 恢复 缓存 安全</source>
+        <translation>页面缓存 最大缓存页面数 日志级别 API 响应体日志 临时诊断日志 诊断并重启 开启启动诊断 用户信息 鉴权头 用户 ID token t1 guid mid dfid uuid dev mac 重置设备身份 GPU DPI 故障诊断 导出诊断包 历史记录 备份与恢复 创建备份 恢复备份 插件与插件数据 查看运行日志 清除应用数据 备份 恢复 缓存 安全</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="61"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="112"/>
         <source>关于</source>
         <translation>关于</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="62"/>
+        <location filename="../modules/EchoMusic/Settings/SettingsCatalog.cpp" line="114"/>
         <source>自动检查更新 检查预发布版本 静默安装 当前版本 更新日志 免责声明 项目源码</source>
         <translation>自动检查更新 检查预发布版本 静默安装 当前版本 更新日志 免责声明 项目源码</translation>
     </message>
@@ -7395,37 +7380,37 @@
 <context>
     <name>EchoMusic::TrackTransitionController</name>
     <message>
-        <location filename="../services/playback/TrackTransitionController.cpp" line="404"/>
-        <source>无缝</source>
-        <translation>无缝</translation>
+        <location filename="../../services/playback/TrackTransitionController.cpp" line="429"/>
+        <source>直接衔接</source>
+        <translation>直接衔接</translation>
     </message>
     <message>
-        <location filename="../services/playback/TrackTransitionController.cpp" line="405"/>
+        <location filename="../../services/playback/TrackTransitionController.cpp" line="430"/>
         <source>淡入淡出</source>
         <translation>淡入淡出</translation>
     </message>
     <message>
-        <location filename="../services/playback/TrackTransitionController.cpp" line="406"/>
+        <location filename="../../services/playback/TrackTransitionController.cpp" line="431"/>
         <source>自然衔接</source>
         <translation>自然衔接</translation>
     </message>
     <message>
-        <location filename="../services/playback/TrackTransitionController.cpp" line="407"/>
+        <location filename="../../services/playback/TrackTransitionController.cpp" line="432"/>
         <source>节奏融合</source>
         <translation>节奏融合</translation>
     </message>
     <message>
-        <location filename="../services/playback/TrackTransitionController.cpp" line="423"/>
+        <location filename="../../services/playback/TrackTransitionController.cpp" line="448"/>
         <source>%1 秒</source>
         <translation>%1 秒</translation>
     </message>
     <message>
-        <location filename="../services/playback/TrackTransitionController.cpp" line="426"/>
+        <location filename="../../services/playback/TrackTransitionController.cpp" line="451"/>
         <source>跳过 %1 秒</source>
         <translation>跳过 %1 秒</translation>
     </message>
     <message>
-        <location filename="../services/playback/TrackTransitionController.cpp" line="487"/>
+        <location filename="../../services/playback/TrackTransitionController.cpp" line="518"/>
         <source>所选音效暂未生效，继续使用原声</source>
         <translation>所选音效暂未生效，继续使用原声</translation>
     </message>
@@ -11597,286 +11582,301 @@
 <context>
     <name>PlaybackSettingsSection</name>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="18"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="19"/>
         <source>结合节拍与段落选择衔接位置，自动调整混音</source>
         <translation>结合节拍与段落选择衔接位置，自动调整混音</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="18"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="19"/>
         <source>保持歌曲原速，自动选择衔接位置与时长</source>
         <translation>保持歌曲原速，自动选择衔接位置与时长</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="18"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="19"/>
         <source>按设定时长交叠播放，前曲渐弱、后曲渐强</source>
         <translation>按设定时长交叠播放，前曲渐弱、后曲渐强</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="18"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="19"/>
         <source>跳过首尾静音，直接衔接下一首</source>
         <translation>跳过首尾静音，直接衔接下一首</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="18"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="19"/>
         <source>保留完整首尾，播放结束后切换下一首</source>
         <translation>保留完整首尾，播放结束后切换下一首</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="19"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="20"/>
         <source>播放体验</source>
         <translation>播放体验</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="22"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="23"/>
         <source>播放时载入队列</source>
         <translation>播放时载入队列</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="23"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="24"/>
         <source>单击或双击播放歌曲时，选择要载入的歌曲范围</source>
         <translation>单击或双击播放歌曲时，选择要载入的歌曲范围</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="27"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="29"/>
         <source>当前歌曲所在列表</source>
         <translation>当前歌曲所在列表</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="27"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="29"/>
         <source>仅当前歌曲</source>
         <translation>仅当前歌曲</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="34"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="36"/>
         <source>启动时自动播放</source>
         <translation>启动时自动播放</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="35"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="37"/>
         <source>启动后自动播放恢复的会话</source>
         <translation>启动后自动播放恢复的会话</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="43"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="45"/>
+        <source>记住播放进度</source>
+        <translation>记住播放进度</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="46"/>
+        <source>下次启动时恢复上次歌曲的播放位置</source>
+        <translation>下次启动时恢复上次歌曲的播放位置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="55"/>
         <source>默认音质</source>
         <translation>默认音质</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="44"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="56"/>
         <source>歌曲默认使用此音质，当前歌曲单独选择的音质保持不变</source>
         <translation>歌曲默认使用此音质，当前歌曲单独选择的音质保持不变</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
         <source>标准品质</source>
         <translation>标准品质</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
         <source>HQ 高品质</source>
         <translation>HQ 高品质</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
         <source>SQ 无损品质</source>
         <translation>SQ 无损品质</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
         <source>Hi-Res 品质</source>
         <translation>Hi-Res 品质</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
         <source>蝰蛇母带</source>
         <translation>蝰蛇母带</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
         <source>蝰蛇超清</source>
         <translation>蝰蛇超清</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>
         <source>蝰蛇全景声</source>
         <translation>蝰蛇全景声</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="56"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="68"/>
         <source>开启蝰蛇音质</source>
         <translation>开启蝰蛇音质</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="57"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="69"/>
         <source>显示蝰蛇母带、超清和全景声，仍需歌曲支持及对应权益</source>
         <translation>显示蝰蛇母带、超清和全景声，仍需歌曲支持及对应权益</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="65"/>
-        <source>智能兼容模式</source>
-        <translation>智能兼容模式</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="66"/>
-        <source>首选音质不可用时自动尝试备选</source>
-        <translation>首选音质不可用时自动尝试备选</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="75"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="77"/>
         <source>歌曲过渡</source>
         <translation>歌曲过渡</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="81"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="78"/>
+        <source>无缝播放关闭时不使用歌曲过渡；可在播放引擎中调整无缝播放</source>
+        <translation>无缝播放关闭时不使用歌曲过渡；可在播放引擎中调整无缝播放</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="84"/>
         <source>节奏融合</source>
         <translation>节奏融合</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="81"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="84"/>
         <source>自然衔接</source>
         <translation>自然衔接</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="81"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="84"/>
         <source>淡入淡出</source>
         <translation>淡入淡出</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="81"/>
-        <source>无缝播放</source>
-        <translation>无缝播放</translation>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="84"/>
+        <source>跳过首尾静音</source>
+        <translation>跳过首尾静音</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="81"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="84"/>
         <source>关闭</source>
         <translation>关闭</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="91"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="94"/>
         <source>过渡时长</source>
         <translation>过渡时长</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="92"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="95"/>
         <source>调整两首歌交叠淡入淡出的时间</source>
         <translation>调整两首歌交叠淡入淡出的时间</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="95"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="206"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="98"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="226"/>
         <source>秒</source>
         <translation>秒</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="107"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="110"/>
         <source>对齐节拍</source>
         <translation>对齐节拍</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="108"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="111"/>
         <source>将当前歌曲尾声微调到下一首的速度，关闭时保持原速</source>
         <translation>将当前歌曲尾声微调到下一首的速度，关闭时保持原速</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="116"/>
-        <source>开始播放时淡入</source>
-        <translation>开始播放时淡入</translation>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="119"/>
+        <source>播放淡入淡出</source>
+        <translation>播放淡入淡出</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="117"/>
-        <source>播放新歌曲时，音量从静音渐起</source>
-        <translation>播放新歌曲时，音量从静音渐起</translation>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="120"/>
+        <source>播放、恢复时淡入，暂停时淡出；歌曲过渡关闭时，手动切歌也使用淡入淡出</source>
+        <translation>播放、恢复时淡入，暂停时淡出；歌曲过渡关闭时，手动切歌也使用淡入淡出</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="128"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="139"/>
-        <source>淡入时长</source>
-        <translation>淡入时长</translation>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="132"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="145"/>
+        <source>淡入淡出时长</source>
+        <translation>淡入淡出时长</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="129"/>
-        <source>调整开始播放时的音量渐起时长</source>
-        <translation>调整开始播放时的音量渐起时长</translation>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="133"/>
+        <source>每次淡入或淡出的时长，0 毫秒表示立即切换</source>
+        <translation>每次淡入或淡出的时长，0 毫秒表示立即切换</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="144"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="150"/>
         <source>音量均衡</source>
         <translation>音量均衡</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="145"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="151"/>
         <source>自动平衡不同歌曲的播放响度</source>
         <translation>自动平衡不同歌曲的播放响度</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="156"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="169"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="162"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="175"/>
         <source>参考响度</source>
         <translation>参考响度</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="157"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="163"/>
         <source>设定歌曲的目标响度；仅对带有响度信息的音源生效</source>
         <translation>设定歌曲的目标响度；仅对带有响度信息的音源生效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="174"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="180"/>
+        <source>默认 MV 画质</source>
+        <translation>默认 MV 画质</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="181"/>
+        <source>MV 默认使用此画质，当前 MV 单独选择的画质保持不变</source>
+        <translation>MV 默认使用此画质，当前 MV 单独选择的画质保持不变</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="194"/>
         <source>音频播放失败时尝试 MV 音频</source>
         <translation>音频播放失败时尝试 MV 音频</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="175"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="195"/>
         <source>普通音频获取或解码失败后，尝试曲库 MV 音轨并从头播放，可能与原曲版本不同</source>
         <translation>普通音频获取或解码失败后，尝试曲库 MV 音轨并从头播放，可能与原曲版本不同</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="184"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="204"/>
         <source>自动跳过错误</source>
         <translation>自动跳过错误</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="185"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="205"/>
         <source>播放失败时停留在当前歌曲，并按设定延迟自动尝试下一首</source>
         <translation>播放失败时停留在当前歌曲，并按设定延迟自动尝试下一首</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="197"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="208"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="217"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="228"/>
         <source>失败后切换延迟</source>
         <translation>失败后切换延迟</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="198"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="218"/>
         <source>给用户留出确认失败状态的时间，再自动切换</source>
         <translation>给用户留出确认失败状态的时间，再自动切换</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="217"/>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="227"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="237"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="247"/>
         <source>最大自动切换次数</source>
         <translation>最大自动切换次数</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="218"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="238"/>
         <source>连续失败时最多自动尝试的次数，避免无限跳歌</source>
         <translation>连续失败时最多自动尝试的次数，避免无限跳歌</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="225"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="245"/>
         <source>次</source>
         <translation>次</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="233"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="253"/>
         <source>防止系统休眠</source>
         <translation>防止系统休眠</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="234"/>
+        <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="254"/>
         <source>播放音乐时阻止系统进入睡眠</source>
         <translation>播放音乐时阻止系统进入睡眠</translation>
     </message>
@@ -12035,284 +12035,283 @@
     </message>
     <message>
         <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="17"/>
-        <source>部分音频输出设置修改后重启生效</source>
-        <translation>部分音频输出设置修改后重启生效</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="21"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="33"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="29"/>
         <source>普通预读时长</source>
         <translation>普通预读时长</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="22"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="18"/>
         <source>本地播放使用的解复用前读时长</source>
         <translation>本地播放使用的解复用前读时长</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="31"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="49"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="104"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="158"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="236"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="254"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="27"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="45"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="100"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="154"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="232"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="250"/>
         <source>秒</source>
         <translation>秒</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="39"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="51"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="35"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="47"/>
         <source>网络缓存时长上限</source>
         <translation>网络缓存时长上限</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="40"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="36"/>
         <source>与前向缓存上限共同限制网络预读；默认 3600000 秒表示基本不按时长限制</source>
         <translation>与前向缓存上限共同限制网络预读；默认 3600000 秒表示基本不按时长限制</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="57"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="66"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="53"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="62"/>
         <source>网络缓存模式</source>
         <translation>网络缓存模式</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="58"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="54"/>
         <source>自动时仅网络音频启用更大的 packet 缓存</source>
         <translation>自动时仅网络音频启用更大的 packet 缓存</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="63"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="172"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="187"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="202"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="217"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="59"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="168"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="183"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="198"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="213"/>
         <source>自动</source>
         <translation>自动</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="63"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="217"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="59"/>
         <source>开启</source>
         <translation>开启</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="63"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="217"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="59"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="213"/>
         <source>关闭</source>
         <translation>关闭</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="72"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="77"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="68"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="73"/>
         <source>磁盘缓存</source>
         <translation>磁盘缓存</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="73"/>
-        <source>缓存模式启用时将音频数据写入临时文件，结束读取后自动清理；重启生效</source>
-        <translation>缓存模式启用时将音频数据写入临时文件，结束读取后自动清理；重启生效</translation>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="69"/>
+        <source>缓存模式启用时将音频数据写入临时文件，结束读取后自动清理</source>
+        <translation>缓存模式启用时将音频数据写入临时文件，结束读取后自动清理</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="83"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="88"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="79"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="84"/>
         <source>缓存耗尽时暂停</source>
         <translation>缓存耗尽时暂停</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="84"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="80"/>
         <source>网络缓存不足时等待，不影响音频输出缓冲</source>
         <translation>网络缓存不足时等待，不影响音频输出缓冲</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="94"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="106"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="90"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="102"/>
         <source>缓存恢复等待</source>
         <translation>缓存恢复等待</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="95"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="91"/>
         <source>进入缓冲后，恢复播放前等待的可播放缓存时长</source>
         <translation>进入缓冲后，恢复播放前等待的可播放缓存时长</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="112"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="124"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="108"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="120"/>
         <source>前向缓存上限</source>
         <translation>前向缓存上限</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="113"/>
-        <source>解复用 packet 队列的前向缓存大小上限</source>
-        <translation>解复用 packet 队列的前向缓存大小上限</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="113"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="109"/>
         <source>磁盘缓存启用时限制前向包索引的内存占用，不限制临时文件大小</source>
         <translation>磁盘缓存启用时限制前向包索引的内存占用，不限制临时文件大小</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="122"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="140"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="109"/>
+        <source>解复用 packet 队列的前向缓存大小上限</source>
+        <translation>解复用 packet 队列的前向缓存大小上限</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="118"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="136"/>
         <source>MB</source>
         <translation>MB</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="130"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="142"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="126"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="138"/>
         <source>回退缓存上限</source>
         <translation>回退缓存上限</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="131"/>
-        <source>保留已读 packet 的回退缓存字节上限</source>
-        <translation>保留已读 packet 的回退缓存字节上限</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="131"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="127"/>
         <source>磁盘缓存启用时限制已读包索引的内存占用，不限制临时文件大小</source>
         <translation>磁盘缓存启用时限制已读包索引的内存占用，不限制临时文件大小</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="148"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="160"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="127"/>
+        <source>保留已读 packet 的回退缓存字节上限</source>
+        <translation>保留已读 packet 的回退缓存字节上限</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="144"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="156"/>
         <source>音频设备缓冲</source>
         <translation>音频设备缓冲</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="149"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="145"/>
         <source>输出设备侧的小缓冲，蓝牙设备可适当调高以减少断续，但会增加响应延迟</source>
         <translation>输出设备侧的小缓冲，蓝牙设备可适当调高以减少断续，但会增加响应延迟</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="166"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="175"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="162"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="171"/>
         <source>音频采样率</source>
         <translation>音频采样率</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="167"/>
-        <source>自动时优先对齐输出设备，固定后由引擎重采样到目标采样率</source>
-        <translation>自动时优先对齐输出设备，固定后由引擎重采样到目标采样率</translation>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="163"/>
+        <source>自动：共享输出对齐系统，独占输出优先跟随音源；固定值需要设备支持。选择“优先连续播放”时，后续歌曲可能重采样</source>
+        <translation>自动：共享输出对齐系统，独占输出优先跟随音源；固定值需要设备支持。选择“优先连续播放”时，后续歌曲可能重采样</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="172"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="168"/>
         <source>44.1 kHz</source>
         <translation>44.1 kHz</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="172"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="168"/>
         <source>48 kHz</source>
         <translation>48 kHz</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="172"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="168"/>
         <source>96 kHz</source>
         <translation>96 kHz</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="172"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="168"/>
         <source>192 kHz</source>
         <translation>192 kHz</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="181"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="190"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="177"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="186"/>
         <source>音频声道</source>
         <translation>音频声道</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="182"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="178"/>
         <source>安全自动会在音效需要立体声时升到双声道</source>
         <translation>安全自动会在音效需要立体声时升到双声道</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="187"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="183"/>
         <source>安全自动</source>
         <translation>安全自动</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="187"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="183"/>
         <source>立体声</source>
         <translation>立体声</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="187"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="183"/>
         <source>单声道</source>
         <translation>单声道</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="196"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="205"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="192"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="201"/>
         <source>输出采样格式</source>
         <translation>输出采样格式</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="197"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="193"/>
         <source>仅独占输出下生效，普通输出使用系统混音格式</source>
         <translation>仅独占输出下生效，普通输出使用系统混音格式</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="202"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="198"/>
         <source>32-bit Float</source>
         <translation>32-bit Float</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="202"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="198"/>
         <source>16-bit Integer</source>
         <translation>16-bit Integer</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="202"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="198"/>
         <source>32-bit Integer</source>
         <translation>32-bit Integer</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="211"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="220"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="207"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="216"/>
         <source>无缝播放</source>
         <translation>无缝播放</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="212"/>
-        <source>自动：采样率或声道变化时重开输出；开启：始终复用输出；关闭：每首歌重开输出</source>
-        <translation>自动：采样率或声道变化时重开输出；开启：始终复用输出；关闭：每首歌重开输出</translation>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="208"/>
+        <source>自动：尽量连续播放，需要改变采样率或声道时重新打开输出；优先连续播放：必要时重采样以保持衔接；关闭：每首歌重新打开输出，可能短暂停顿。独占自动跨采样率切歌时不应用歌曲过渡</source>
+        <translation>自动：尽量连续播放，需要改变采样率或声道时重新打开输出；优先连续播放：必要时重采样以保持衔接；关闭：每首歌重新打开输出，可能短暂停顿。独占自动跨采样率切歌时不应用歌曲过渡</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="226"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="238"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="213"/>
+        <source>优先连续播放</source>
+        <translation>优先连续播放</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="222"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="234"/>
         <source>播放恢复超时</source>
         <translation>播放恢复超时</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="227"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="223"/>
         <source>长时间暂停后恢复播放可能卡住，超时后自动重新加载音频源。设为 0 禁用</source>
         <translation>长时间暂停后恢复播放可能卡住，超时后自动重新加载音频源。设为 0 禁用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="244"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="256"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="240"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="252"/>
         <source>播放卡死自动恢复</source>
         <translation>播放卡死自动恢复</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="245"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="241"/>
         <source>播放中进度超过该秒数无推进则判定为卡死，自动重取地址并从断点续播。设为 0 禁用</source>
         <translation>播放中进度超过该秒数无推进则判定为卡死，自动重取地址并从断点续播。设为 0 禁用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="265"/>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="277"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="261"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="273"/>
         <source>最大自动恢复次数</source>
         <translation>最大自动恢复次数</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="266"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="262"/>
         <source>同一首歌连续卡死时最多自动恢复的次数，超过则提示并按设置自动切下一首</source>
         <translation>同一首歌连续卡死时最多自动恢复的次数，超过则提示并按设置自动切下一首</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="275"/>
+        <location filename="../modules/EchoMusic/Settings/PlayerSettingsSection.qml" line="271"/>
         <source>次</source>
         <translation>次</translation>
     </message>
@@ -16826,6 +16825,74 @@
         <location filename="../modules/EchoMusic/Settings/WindowSettingsSection.qml" line="96"/>
         <source>启动后隐藏主窗口，在托盘中运行</source>
         <translation>启动后隐藏主窗口，在托盘中运行</translation>
+    </message>
+</context>
+<context>
+    <name>EchoMusic::PlayerEnginePreferences</name>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="78"/>
+        <source>普通预读时长</source>
+        <translation>普通预读时长</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="90"/>
+        <source>网络缓存时长上限</source>
+        <translation>网络缓存时长上限</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="102"/>
+        <source>缓存恢复等待</source>
+        <translation>缓存恢复等待</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="114"/>
+        <source>前向缓存上限</source>
+        <translation>前向缓存上限</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="126"/>
+        <source>回退缓存上限</source>
+        <translation>回退缓存上限</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="138"/>
+        <source>音频设备缓冲</source>
+        <translation>音频设备缓冲</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="170"/>
+        <source>网络缓存模式</source>
+        <translation>网络缓存模式</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="180"/>
+        <source>音频采样率</source>
+        <translation>音频采样率</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="190"/>
+        <source>音频声道</source>
+        <translation>音频声道</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="199"/>
+        <source>输出采样格式</source>
+        <translation>输出采样格式</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="208"/>
+        <source>无缝播放</source>
+        <translation>无缝播放</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="226"/>
+        <source>缓存耗尽时暂停</source>
+        <translation>缓存耗尽时暂停</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlayerEnginePreferences.cpp" line="235"/>
+        <source>磁盘缓存</source>
+        <translation>磁盘缓存</translation>
     </message>
 </context>
 </TS>

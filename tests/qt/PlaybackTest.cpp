@@ -151,6 +151,10 @@ public:
     {
         return p.m_audioSequence;
     }
+    static void outputFormatChanged(PlaybackService &p, quint64 sequence)
+    {
+        p.consumeOutputEvent({{"event", "output-format-changed"}, {"track_seq", qint64(sequence)}});
+    }
     static void nativeSequence(PlaybackService &p, quint64 sequence)
     {
         p.m_audioSequence = sequence;
@@ -2017,7 +2021,7 @@ private slots:
         QCOMPARE(format("automix-pro", 4.26, 12.04), QString("节奏融合 · 4.3 秒 · 跳过 12 秒"));
         QCOMPARE(format("automix-basic", 6, 0), QString("自然衔接 · 6 秒"));
         QCOMPARE(format("fade", 0.01, 0.01), QString("淡入淡出"));
-        QCOMPARE(format("gapless", 7, 2.26), QString("无缝 · 跳过 2.3 秒"));
+        QCOMPARE(format("gapless", 7, 2.26), QString("直接衔接 · 跳过 2.3 秒"));
         QCOMPARE(format("fade", -1, -3), QString("淡入淡出"));
         QVERIFY(format("none", 4, 5).isEmpty());
         QVERIFY(format("unknown", 4, 5).isEmpty());
@@ -2156,8 +2160,49 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         QTRY_COMPARE_WITH_TIMEOUT(apiClosed.size(), 1, 15000);
     }
+    void outputModeFormatChangeInvalidatesPreparationWithoutChangingTrackOrMediaIntent()
+    {
+        QTemporaryDir directory;
+        EchoMusic::SettingsStore settings(directory.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, settings);
+        QTRY_VERIFY_WITH_TIMEOUT(PlaybackServiceTestAccess::ready(playback), 15000);
+        PlaybackServiceTestAccess::holdNativeEvents(playback);
+        PlaybackServiceTestAccess::prepareHistoryStart(playback, track(0), "local", true);
+        PlaybackServiceTestAccess::loaded(playback);
+        PlaybackServiceTestAccess::acknowledge(playback, true);
+        auto &transition = *playback.transition();
+        const auto sequence = PlaybackServiceTestAccess::audioSequence(playback);
+        const auto current = playback.currentTrack().key();
+        const auto mode = transition.mode();
+        const auto index = playback.queue()->currentIndex();
+        TrackTransitionControllerTestAccess::seedResolved(transition);
+        PlaybackServiceTestAccess::outputFormatChanged(playback, sequence + 1);
+        QVERIFY(TrackTransitionControllerTestAccess::prepared(transition));
+        PlaybackServiceTestAccess::outputFormatChanged(playback, sequence);
+        QVERIFY(!TrackTransitionControllerTestAccess::prepared(transition));
+        QCOMPARE(playback.currentTrack().key(), current);
+        QCOMPARE(playback.queue()->currentIndex(), index);
+        QCOMPARE(PlaybackServiceTestAccess::audioSequence(playback), sequence);
+        QCOMPARE(transition.mode(), mode);
+        QVERIFY(PlaybackServiceTestAccess::loaded(static_cast<const PlaybackService &>(playback)));
+        QVERIFY(playback.playing());
+        QTRY_COMPARE(PlaybackServiceTestAccess::publishedMediaPlaying(playback), 1);
+        QSignalSpy closed(&playback, &PlaybackService::closed), apiClosed(&api, &ApiClient::closed);
+        playback.shutdown();
+        api.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(apiClosed.size(), 1, 15000);
+    }
+    void nativePreparedBoundaryRetainsQueueUntilCommit_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("ordinary-gapless-full-track") << QString("none");
+        QTest::newRow("silence-trim-transition") << QString("gapless");
+    }
     void nativePreparedBoundaryRetainsQueueUntilCommit()
     {
+        QFETCH(QString, mode);
         // Real local readers/output, with no simulated protocol response. The
         // generated tone is muted; this covers handoff identity, not listening.
         QTemporaryDir dir;
@@ -2216,7 +2261,7 @@ private slots:
                     QCOMPARE(playback.currentTrack().key(), tracks[0].key());
                     QCOMPARE(history.size(), 1);
                 });
-        playback.transition()->setMode("gapless");
+        playback.transition()->setMode(mode);
         QCOMPARE(notices.size(), 0); // Settings and preparation are not audible boundaries.
         playback.playTracks(tracks, 0, "Transition", "transition-test");
         QTRY_VERIFY_WITH_TIMEOUT(playback.playing(), 15000);
@@ -2241,15 +2286,16 @@ private slots:
         QTRY_COMPARE(playback.coverColor(), QColor("#20b060"));
         for (const auto &accent : accents)
             QVERIFY(accent == QColor("#d03050") || accent == QColor("#20b060"));
-        QTRY_COMPARE(notices.size(), 1);
-        QCOMPARE(notices.first().first().toString(), QString("无缝"));
+        const int expectedNotices = mode == "none" ? 0 : 1;
+        QTRY_COMPARE(notices.size(), expectedNotices);
+        if (expectedNotices)
+            QCOMPARE(notices.first().first().toString(), QString("直接衔接"));
         QVERIFY2(playback.errorMessage().isEmpty(), qPrintable(playback.errorMessage()));
         QTRY_VERIFY_WITH_TIMEOUT(playback.playing(), 5000);
         playback.next();
         QTRY_COMPARE(playback.currentTrack().key(), tracks[0].key());
         QCOMPARE(playback.queue()->currentIndex(), 0);
-        QCOMPARE(notices.size(),
-                 1); // Manual selection does not emit another native adoption notice.
+        QCOMPARE(notices.size(), expectedNotices);
         QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 10000);
         QTRY_COMPARE(history[0].toObject()["track"].toObject()["id"].toString(), tracks[0].id);
         QCOMPARE(history[0].toObject()["play_count"].toInteger(), 2);
@@ -2261,11 +2307,14 @@ private slots:
                                   5000);
         QVERIFY(progress.contains(PlaybackService::ProgressReady));
         const auto retired = TrackTransitionControllerTestAccess::revision(*playback.transition());
+        const bool preparedBefore =
+            TrackTransitionControllerTestAccess::prepared(*playback.transition());
         playback.transition()->handleEvent({{"event", "next-source-prepared"},
                                             {"preparation_revision", qint64(retired - 1)},
                                             {"prepared", true}});
-        QVERIFY(!TrackTransitionControllerTestAccess::prepared(*playback.transition()));
-        QCOMPARE(notices.size(), 1); // A retired preparation cannot re-announce a transition.
+        QCOMPARE(TrackTransitionControllerTestAccess::prepared(*playback.transition()),
+                 preparedBefore);
+        QCOMPARE(notices.size(), expectedNotices);
         // Close while the real decoder is seeking: QML must receive Ready
         // immediately, even though shutdown no longer emits general changed().
         connect(&playback, &PlaybackService::progressBusyReasonChanged, &observations, [&] {
