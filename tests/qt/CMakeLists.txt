@@ -396,8 +396,9 @@ set(ECHO_CONTROLS_TEST_GROUPS
     controls-ui-inputs controls-ui-popups controls-ui-typography controls-ui-effects
     controls-ui-behavior controls-selective-pixel-snap
 )
-add_test(NAME popup-loader-optional-properties COMMAND echo-controls-ui-test
-                                                       popupLoaderAcceptsOptionalProperties
+add_test(NAME popup-loader-optional-properties
+         COMMAND echo-controls-ui-test popupLoaderAcceptsOptionalProperties
+                 popupTriggersKeepPressToggleAndRetireAcrossInput
 )
 set_tests_properties(
     popup-loader-optional-properties PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30
@@ -1012,8 +1013,8 @@ add_test(
     NAME desktop-pages-popups
     COMMAND
         echo-desktop-pages-test productionQualityPopupContainsAndScrollsAllOptions
-        productionPopoversSwitchOnOneOutsideClick productionVolumeGainSurfaces
-        taskIndicatorUsesSingleDot
+        productionPopoversSwitchOnOneOutsideClick productionPopoverButtonsToggleAcrossThemesAndZoom
+        productionVolumeGainSurfaces taskIndicatorUsesSingleDot
 )
 add_test(NAME volume-gain-ui COMMAND echo-desktop-pages-test productionVolumeGainSurfaces)
 set_tests_properties(
@@ -1217,6 +1218,14 @@ set(ECHO_PLUGINS_TEST_GROUPS
     plugin-runtime-window-network
     plugin-runtime-ecosystem
 )
+add_test(NAME plugin-shared-popup-trigger COMMAND echo-plugin-runtime-test
+                                                  pluginSharedPopupTriggersUseHostControls
+)
+set_tests_properties(
+    plugin-shared-popup-trigger
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 45
+               RUN_SERIAL TRUE
+)
 add_test(
     NAME plugin-runtime-favorites
     COMMAND
@@ -1307,8 +1316,10 @@ add_test(
         rootDiscoverySkipsStoresAndContinuesPastInvalidInput
         refreshReloadsAllInstalledPluginsAndPreservesDisabledState
         directoryActionOpensTheDisplayedRoot managementUpdateRollsBackPackageAndPrivateData
-        localBatchContinuesAfterInvalidPackage arrivingInstallFilesCompleteDependencyBatch
-        qtFileOpenQueuesBeforeServiceInitialization githubMirrorFallbackAndPostShareUnifiedProxy
+        manualReplacementPreservesDataAndRollsBack manualReplacementBatchCancellation
+        manualReplacementConfirmationUi localBatchContinuesAfterInvalidPackage
+        arrivingInstallFilesCompleteDependencyBatch qtFileOpenQueuesBeforeServiceInitialization
+        githubMirrorFallbackAndPostShareUnifiedProxy
         marketplaceIconsUseAcceleratorAndOriginFallback
         marketplaceFreshContentAndValidationFallback sourceCatalogNetworkCacheAndOfficialProtection
         managementHeaderAndLoadingContentStayAligned marketplaceNetworkFailureClassification

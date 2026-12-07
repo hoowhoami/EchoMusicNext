@@ -149,7 +149,7 @@ RoutePage {
                         glyph: "message-circle"
                         accent: page.settings.mvBarrageEnabled
                         enabled: page.detail.sourceHash.length > 0
-                        onClicked: barrageOwner.open()
+                        onClicked: barrageOwner.toggle()
                     }
                 }
                 Rectangle {

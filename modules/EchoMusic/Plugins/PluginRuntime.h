@@ -116,7 +116,8 @@ public:
     /// back the immutable package, identity and enabled preference after SQL drain.
     bool installDirectory(const QString &directory, const QVariantMap &origin = {},
                           const QVariantMap &expectedManifest = {},
-                          QSharedPointer<QTemporaryDir> sourceLease = {});
+                          QSharedPointer<QTemporaryDir> sourceLease = {},
+                          const QString &confirmedSourceIdentity = {});
     Q_INVOKABLE bool uninstall(const QString &installation, bool removeData);
     Q_INVOKABLE EchoMusic::EchoPluginContext *settingsContext(const QString &installation) const
     {

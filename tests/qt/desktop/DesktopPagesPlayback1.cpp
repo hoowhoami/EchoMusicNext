@@ -130,6 +130,13 @@ void DesktopPagesTest::miniScaleAndMenuUseProductionSurfaces()
                 QPointer<QObject> menu;
                 QTRY_VERIFY((menu = owner->property("item").value<QObject *>()));
                 QTRY_VERIFY(menu->property("opened").toBool());
+                // A persistent Menu trigger must collapse the native window
+                // without immediately opening a new menu on the same click.
+                QTest::mouseClick(mini, Qt::LeftButton, Qt::NoModifier, point);
+                QTRY_VERIFY(menu.isNull());
+                QTest::mouseClick(mini, Qt::LeftButton, Qt::NoModifier, point);
+                QTRY_VERIFY((menu = owner->property("item").value<QObject *>()));
+                QTRY_VERIFY(menu->property("opened").toBool());
                 QCOMPARE(menu->property("uiScale").toReal(), scale);
                 QVERIFY(menu->property("width").toReal() >= 180 * scale);
                 auto *content = menu->property("contentItem").value<QQuickItem *>();

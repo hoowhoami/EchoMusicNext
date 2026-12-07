@@ -578,6 +578,13 @@ Rectangle {
                     Layout.fillWidth: true
                 }
                 PluginActionButton {
+                    objectName: "pluginMarketplaceReplace"
+                    visible: card.managingInstalled && !!card.record.compatible
+                    text: qsTr("覆盖安装")
+                    enabled: !card.busy && !card.manager.runtime.loading
+                    onClicked: card.manager.install(card.record.key)
+                }
+                PluginActionButton {
                     objectName: "pluginMarketplaceInstall"
                     visible: card.marketplace
                     implicitWidth: Math.max(64, Math.ceil(contentItem.implicitWidth + leftPadding + rightPadding))

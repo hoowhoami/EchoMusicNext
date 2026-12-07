@@ -250,7 +250,7 @@ Item {
                     replyRow: delegate.kind === "reply"
                     resourceActive: root.resourceActive && !delegate.pooled
                     onReplyRequested: (target, rootId) => root.controller.beginReply(target, rootId)
-                    onDeleteRequested: (target, rootId, anchor) => deleteOwner.open({
+                    onDeleteRequested: (target, rootId, anchor) => deleteOwner.toggle({
                             target: target,
                             rootId: rootId,
                             anchorItem: anchor

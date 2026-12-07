@@ -164,7 +164,7 @@ EchoUiPartHost {
             collapsed: sidebar.collapsed
             collapseProgress: sidebar.collapseProgress
             resourceActive: sidebar.visible && sidebar.Window.window !== null && sidebar.Window.window.visible && sidebar.Window.window.visibility !== Window.Minimized
-            onEditRequested: (section, trigger) => layoutPopupOwner.open({
+            onEditRequested: (section, trigger) => layoutPopupOwner.toggle({
                     initialSection: section,
                     anchorItem: trigger
                 })
@@ -215,7 +215,7 @@ EchoUiPartHost {
                             objectName: "sidebarLayoutTrigger"
                             glyph: "layout-sidebar"
                             text: qsTr("编辑侧栏布局")
-                            onClicked: layoutPopupOwner.open({
+                            onClicked: layoutPopupOwner.toggle({
                                 initialSection: "",
                                 anchorItem: layoutTrigger
                             })

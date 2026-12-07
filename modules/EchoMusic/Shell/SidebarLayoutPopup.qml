@@ -66,7 +66,7 @@ EchoAnchoredPopup {
     EchoPopupAnchor {
         id: sidebarGeometry
         item: panel.sidebarItem
-        coordinateItem: panel.parent
+        coordinateItem: panel.placementItem
     }
     contentItem: ColumnLayout {
         id: body

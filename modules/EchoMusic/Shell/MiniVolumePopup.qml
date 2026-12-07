@@ -17,7 +17,7 @@ EchoAnchoredPopup {
     readonly property real naturalBodyHeight: volumePanel.implicitHeight + 32
     readonly property real bodyHeight: Math.max(0, height / contentScale - tipHeight)
     readonly property real tipHeight: 9
-    readonly property real tipX: Math.max(28, Math.min((anchorRect.x + anchorRect.width / 2 - x) / contentScale, logicalWidth - 28))
+    readonly property real tipX: Math.max(28, Math.min((anchorRect.x + anchorRect.width / 2 - placementX) / contentScale, logicalWidth - 28))
     popupType: Popup.Window
     // An application-modal window blocks the Mini underneath and can let macOS
     // hand activation to another app while the pinned Mini is nonactivating.

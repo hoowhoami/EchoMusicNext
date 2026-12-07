@@ -209,7 +209,7 @@ EchoUiPartHost {
             Layout.leftMargin: 12
             glyph: "dots"
             text: qsTr("更多")
-            onClicked: moreMenuOwner.open()
+            onClicked: moreMenuOwner.toggle()
         }
         Rectangle {
             visible: bar.width >= 400

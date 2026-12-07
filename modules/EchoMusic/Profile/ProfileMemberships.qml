@@ -99,7 +99,9 @@ ColumnLayout {
                 onClicked: {
                     memberships.expiryAnchor = expiryInfo;
                     memberships.expiryMembership = membership;
-                    expiryPopupOwner.open();
+                    expiryPopupOwner.toggle({
+                        triggerItem: member
+                    });
                 }
                 background: Rectangle {
                     radius: Theme.cardRadius
@@ -180,7 +182,9 @@ ColumnLayout {
                                         expiryClose.stop();
                                         memberships.expiryAnchor = expiryInfo;
                                         memberships.expiryMembership = member.membership;
-                                        expiryPopupOwner.open();
+                                        expiryPopupOwner.open({
+                                            triggerItem: member
+                                        });
                                     } else {
                                         expiryClose.restart();
                                     }
@@ -188,7 +192,9 @@ ColumnLayout {
                                 onClicked: {
                                     memberships.expiryAnchor = expiryInfo;
                                     memberships.expiryMembership = member.membership;
-                                    expiryPopupOwner.open();
+                                    expiryPopupOwner.open({
+                                        triggerItem: member
+                                    });
                                 }
                             }
                         }

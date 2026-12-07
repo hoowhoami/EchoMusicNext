@@ -63,7 +63,7 @@ EchoDialog {
                     implicitHeight: 36
                     Accessible.name: qsTr("打开颜色选择器")
                     onClicked: {
-                        spectrumSurfaceOwner.open({
+                        spectrumSurfaceOwner.toggle({
                             anchorItem: spectrumAction
                         });
                     }

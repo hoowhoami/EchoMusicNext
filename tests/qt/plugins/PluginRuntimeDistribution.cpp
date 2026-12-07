@@ -175,9 +175,22 @@ void PluginRuntimeTest::crossRepositoryCatalogInstallAndFailureIsolation()
     QCOMPARE(row.value("repository").toString(), "author/independent");
     QVERIFY(requests.contains(
         "https://raw.githubusercontent.com/author/independent/release%2Fv1/manifest.json"));
+    // Manual marketplace installation can replace a local development copy.
+    const auto development = host.temporary.path() + "/development";
+    QVERIFY(PluginPackage::extractArchive(archiveFile.fileName(), development).isEmpty());
+    QVERIFY(host.runtime.installDirectory(development));
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installedBefore = host.runtime.installationForId("org.test.catalog");
+    QVERIFY(!installedBefore.isEmpty());
     QVERIFY(manager.install(row.value("key").toString()));
+    QTRY_VERIFY(!manager.replacementRequest().isEmpty());
+    QVERIFY(manager.busy());
+    QCOMPARE(host.runtime.record(installedBefore).value("origin").toMap().value("kind").toString(),
+             QString("local"));
+    manager.decideReplacement(manager.replacementRequest().value("requestId").toString(), true);
     QTRY_VERIFY(!manager.busy());
     const auto installation = host.runtime.installationForId("org.test.catalog");
+    QCOMPARE(installation, installedBefore);
     QVERIFY(!installation.isEmpty());
     QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
     QCOMPARE(

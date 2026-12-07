@@ -345,10 +345,6 @@ Control {
                 // The search input is in the trigger, outside Popup's focus scope.
                 // Taking focus during enter would swallow characters after the first.
                 focus: !control.filterable
-                modal: false
-                // Tags, clear action and search belong to the same trigger interaction.
-                // Keep them clickable while Qt still dismisses presses elsewhere.
-                closePolicy: Popup.CloseOnEscape | (control.hovered ? Popup.NoAutoClose : Popup.CloseOnPressOutside)
                 implicitHeight: optionList.implicitHeight + 12
                 onAboutToShow: {
                     control.popupActive = true;

@@ -310,7 +310,7 @@ RoutePage {
                     EchoButton {
                         objectName: "pluginShareInstall"
                         visible: page.resolveState === "ready"
-                        text: page.manager.shareRecord.updateAvailable ? qsTr("更新插件") : qsTr("安装插件")
+                        text: page.manager.shareRecord.replacementAvailable ? qsTr("覆盖安装") : page.manager.shareRecord.updateAvailable ? qsTr("更新插件") : qsTr("安装插件")
                         size: EchoControlSize.Standard
                         enabled: !page.working && !!page.manager.shareRecord.compatible
                         onClicked: page.manager.installShared()

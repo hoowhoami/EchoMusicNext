@@ -164,7 +164,7 @@ RoutePage {
                             color: Theme.secondaryText
                         }
                     }
-                    onClicked: configOwner.open()
+                    onClicked: configOwner.toggle()
                     background: EchoDashedFrame {
                         resourceActive: page.pageActive
                         strokeColor: Theme.colors.strongBorder
@@ -179,6 +179,7 @@ RoutePage {
         id: configOwner
         hostItem: page
         sourceComponent: RecommendationConfigPopup {
+            triggerItem: addCard
             layout: page.service.recommendationCards
             uiScale: page.settings.uiScale
         }

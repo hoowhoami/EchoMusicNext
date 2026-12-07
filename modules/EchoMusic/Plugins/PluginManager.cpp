@@ -65,7 +65,7 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
     });
     connect(&runtime, &PluginRuntime::managementStarted, this,
             [this](const QString &installation, const QString &pluginId) {
-                if (m_busy && pluginId == m_pendingPluginId)
+                if (m_busy && m_replacementRequest.isEmpty() && pluginId == m_pendingPluginId)
                     m_pendingInstallation = installation;
             });
     connect(&runtime, &PluginRuntime::managementFinished, this,
@@ -259,5 +259,8 @@ void PluginManager::shutdown()
     m_staging.clear();
     m_updateQueue.clear();
     m_localQueue.clear();
+    m_replacement = {};
+    m_replacementRequest.clear();
+    emit changed();
 }
 } // namespace EchoMusic

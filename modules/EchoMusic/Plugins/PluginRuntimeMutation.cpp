@@ -7,7 +7,8 @@ namespace EchoMusic
 using namespace PluginRuntimeDetail;
 bool PluginRuntime::installDirectory(const QString &directory, const QVariantMap &origin,
                                      const QVariantMap &expected,
-                                     QSharedPointer<QTemporaryDir> sourceLease)
+                                     QSharedPointer<QTemporaryDir> sourceLease,
+                                     const QString &confirmedSourceIdentity)
 {
     if (m_closing || m_maintenance || m_imports)
         return false;
@@ -21,22 +22,24 @@ bool PluginRuntime::installDirectory(const QString &directory, const QVariantMap
         ++m_imports;
         emit loadingChanged();
         auto *watcher = new QFutureWatcher<QString>(this);
-        connect(watcher, &QFutureWatcherBase::finished, this,
-                [this, watcher, stage, origin, expected, requestedEnabled] {
-                    --m_imports;
-                    auto error = watcher->result();
-                    watcher->deleteLater();
-                    if (!m_closing && error.isEmpty())
-                        m_importEnabled[QFileInfo(stage->path()).canonicalFilePath()] =
-                            requestedEnabled;
-                    if (m_closing || !error.isEmpty() ||
-                        !installDirectory(stage->path(), origin, expected, stage))
-                        emit managementFinished(
-                            {}, false, error.isEmpty() ? tr("无法安装 .echomod 插件包") : error);
-                    queueReconcile();
-                    emit loadingChanged();
-                    checkClosed();
-                });
+        connect(
+            watcher, &QFutureWatcherBase::finished, this,
+            [this, watcher, stage, origin, expected, requestedEnabled, confirmedSourceIdentity] {
+                --m_imports;
+                auto error = watcher->result();
+                watcher->deleteLater();
+                if (!m_closing && error.isEmpty())
+                    m_importEnabled[QFileInfo(stage->path()).canonicalFilePath()] =
+                        requestedEnabled;
+                if (m_closing || !error.isEmpty() ||
+                    !installDirectory(stage->path(), origin, expected, stage,
+                                      confirmedSourceIdentity))
+                    emit managementFinished(
+                        {}, false, error.isEmpty() ? tr("无法安装 .echomod 插件包") : error);
+                queueReconcile();
+                emit loadingChanged();
+                checkClosed();
+            });
         watcher->setFuture(QtConcurrent::run([directory, stage] {
             if (!stage->isValid())
                 return QStringLiteral("Cannot create plugin staging directory");
@@ -64,8 +67,12 @@ bool PluginRuntime::installDirectory(const QString &directory, const QVariantMap
     for (const auto &other : m_entries)
         if (other->context && plan.errors.contains(other->package.id))
             return false;
-    if (target && identityKey(descriptor.id, target->origin) !=
-                      identityKey(descriptor.id, installationOrigin))
+    // Only a user-confirmed manual replacement may reuse this ID's data across
+    // origins. Background updates and developer reloads never grant that consent.
+    if (target &&
+        identityKey(descriptor.id, target->origin) !=
+            identityKey(descriptor.id, installationOrigin) &&
+        PluginPaths::sourceIdentity(target->origin) != confirmedSourceIdentity)
         return false;
     if (target && (target->mutation != Entry::None || target->state == Discovered ||
                    target->state == Activating || target->state == Deactivating))
@@ -137,8 +144,7 @@ bool PluginRuntime::installDirectory(const QString &directory, const QVariantMap
                     entry->importedInput = rootFile;
                 // Only external developer sources remain live inputs for explicit reload.
                 const auto external = externalSource && rootSource(directory, m_root).isEmpty() &&
-                                      installationOrigin.value("kind") != "marketplace" &&
-                                      !expected.size();
+                                      installationOrigin.value("kind") != "marketplace";
                 entry->source =
                     external ? directory : PluginPaths(m_root).code(entry->pendingPackage.id);
                 entry->mutation = Entry::Updating;

@@ -268,7 +268,7 @@ EchoUiPartHost {
                     scaleFeedback: true
                     onClicked: {
                         bar.lastActionAnchor = more;
-                        overflowOwner.open();
+                        overflowOwner.toggle();
                     }
                 }
             }

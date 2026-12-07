@@ -879,11 +879,15 @@ void ControlsUiTest::selectSearchMultiKeyboardPlacementAndVirtualization()
     QTRY_VERIFY((popup = selector->property("popup").value<QObject *>()));
     QTRY_VERIFY(popup->property("opened").toBool());
     QTRY_COMPARE(projection->count(), 50000);
-    const auto scale = popup->property("uiScale").toDouble();
-    const auto x = popup->property("x").toDouble(), y = popup->property("y").toDouble();
-    QVERIFY(x >= 12 && y >= 12);
-    QVERIFY(x + popup->property("width").toDouble() * scale <= session.window->width() - 12);
-    QVERIFY(y + popup->property("height").toDouble() * scale <= session.window->height() - 12);
+    // Popup coordinates are relative to the trigger. Check the actual rendered
+    // surface against the window, including ancestor scale and Qt placement.
+    auto *content = popup->property("contentItem").value<QQuickItem *>();
+    QVERIFY(content && content->parentItem());
+    auto *surface = content->parentItem();
+    const auto bounds = surface->mapRectToScene(surface->boundingRect());
+    QVERIFY(bounds.left() >= 12 && bounds.top() >= 12);
+    QVERIFY(bounds.right() <= session.window->width() - 12);
+    QVERIFY(bounds.bottom() <= session.window->height() - 12);
     int delegates = 0;
     const auto count = [&](auto &&self, QQuickItem *item) -> void {
         if (item->objectName().startsWith("selectOption-"))

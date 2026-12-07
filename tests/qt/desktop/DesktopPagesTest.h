@@ -99,6 +99,7 @@ private slots:
     void productionEffectPanelAlignmentAndCompactContentTabs();
     void productionResolvedQualityMarksPickerAndToolbar();
     void productionQualityPopupContainsAndScrollsAllOptions();
+    void productionPopoverButtonsToggleAcrossThemesAndZoom();
     void productionPopoversSwitchOnOneOutsideClick();
     void productionVolumeGainSurfaces_data();
     void productionVolumeGainSurfaces();

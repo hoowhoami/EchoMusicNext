@@ -18,7 +18,7 @@ Item {
     }
     function openBarrage(): void {
         if (resourceActive && service.barrageAvailable)
-            barrageOwner.open();
+            barrageOwner.toggle();
     }
     function updatePresentation(): void {
         service.setPresented(resourceActive);

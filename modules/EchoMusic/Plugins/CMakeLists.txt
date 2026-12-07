@@ -28,6 +28,7 @@ qt_add_qml_module(
     PluginDataDialog.qml
     PluginShareResolvePage.qml
     PluginUninstallDialog.qml
+    PluginInstallConfirmation.qml
     PluginFailureDialog.qml
     PluginSettingsDialog.qml
     PluginLocalInstallOverlay.qml

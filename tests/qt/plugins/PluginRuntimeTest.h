@@ -75,6 +75,7 @@ private slots:
     void authSnapshotAuthorizationCurrentSessionAndCancellation();
     void pluginClipboardWritesAndScopeCancellation();
     void pluginMainWindowDialogsLifecycle();
+    void pluginSharedPopupTriggersUseHostControls();
     void pluginDialogReservedHeightLifecycle();
     void pluginTitlebarActionRapidActivationDialogRace();
     void playbackClockNativeSamplesAndPluginLifetime();
@@ -227,6 +228,10 @@ private slots:
     void directoryActionOpensTheDisplayedRoot();
     void managementUpdateRollsBackPackageAndPrivateData();
     void metadataCommitFailureRetiresNewCodeAndRetainsRecoverySnapshot();
+    void manualReplacementPreservesDataAndRollsBack();
+    void manualReplacementBatchCancellation();
+    void manualReplacementConfirmationUi_data();
+    void manualReplacementConfirmationUi();
     void localBatchContinuesAfterInvalidPackage();
     void arrivingInstallFilesCompleteDependencyBatch();
     void qtFileOpenQueuesBeforeServiceInitialization();

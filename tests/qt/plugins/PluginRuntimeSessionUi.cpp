@@ -1,6 +1,7 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeEcosystemFixture.h"
 #include "EchoPluginDialog.h"
+#include "NativeWindow.h"
 #include "ApiInterceptors.h"
 #include "ShellActionModel.h"
 #include <QBuffer>
@@ -46,6 +47,27 @@ Item {
     }
 })");
     write(path + "/Broken.qml", "invalid qml");
+    write(path + "/PopupPanel.qml", R"(import QtQuick
+import EchoMusic.PluginSdk
+import EchoMusic.Controls
+Item {
+    id: panel
+    required property EchoPluginContext plugin
+    required property EchoPluginDialog dialog
+    objectName: "pluginSharedPopupPanel"
+    implicitHeight: 120
+    property alias popup: owner.item
+    EchoButton {
+        id: trigger; objectName: "pluginSharedPopupTrigger"; text: "插件浮层"
+        onClicked: owner.toggle()
+    }
+    EchoPopupLoader {
+        id: owner; hostItem: panel
+        sourceComponent: EchoAnchoredPopup {
+            anchorItem: trigger; implicitHeight: 80; preferredWidth: 200
+        }
+    }
+})");
     write(path + "/Slow.qml", R"(import QtQuick
 import EchoMusic.PluginSdk
 Item {
@@ -283,6 +305,64 @@ ApplicationWindow { width: 900; height: 700; visible: true })");
     QVERIFY(lastPopup);
     QVERIFY(host.runtime.setEnabled(host.runtime.installationForId("session-ui"), false));
     QTRY_VERIFY(lastPopup.isNull());
+}
+
+void PluginRuntimeTest::pluginSharedPopupTriggersUseHostControls()
+{
+    Host host;
+    host.theme.setMotionEnabled(false);
+    auto window = ecosystemWindow(host, R"(import QtQuick
+import QtQuick.Controls.Basic
+ApplicationWindow { width: 800; height: 600; visible: true }
+)");
+    auto *mainWindow = qobject_cast<QQuickWindow *>(window.get());
+    QVERIFY(mainWindow && Test::prepareNativeInput(mainWindow));
+    host.mainWindow = mainWindow;
+    auto *scope = sessionPlugin(host);
+    QVERIFY(scope);
+    auto *open = scope->ui()->showDialog({{"component", "PopupPanel.qml"}});
+    QTRY_VERIFY(open->finished());
+    QVERIFY2(open->state() == EchoPluginOperation::Succeeded, qPrintable(open->errorMessage()));
+    const auto retained = host.engine.newQObject(open);
+    auto *handle = open->result().value<EchoPluginDialog *>();
+    QVERIFY(handle);
+    auto *panel = handle->findChild<QQuickItem *>("pluginSharedPopupPanel");
+    auto *trigger = handle->findChild<QQuickItem *>("pluginSharedPopupTrigger");
+    QVERIFY(panel && trigger);
+    QVERIFY(!panel->property("popup").value<QObject *>());
+    // SDK readiness means the body exists; its native frame can still be
+    // polishing the natural-height dialog and its centered position.
+    QRectF previous;
+    int stable = 0;
+    for (int frame = 0; frame < 60 && stable < 2; ++frame) {
+        Test::FrameSpy frames(mainWindow);
+        mainWindow->update();
+        QVERIFY(!frames.isEmpty() || frames.wait(2000));
+        const auto bounds = trigger->mapRectToScene(trigger->boundingRect());
+        stable = bounds == previous && !bounds.isEmpty() ? stable + 1 : 0;
+        previous = bounds;
+    }
+    QVERIFY(stable >= 2);
+    QVERIFY(Test::prepareNativeInput(mainWindow));
+    const auto point = trigger->mapToScene(trigger->boundingRect().center()).toPoint();
+    for (int cycle = 0; cycle < 3; ++cycle) {
+        Test::moveNativePointer(mainWindow, point);
+        QTest::mouseClick(mainWindow, Qt::LeftButton, Qt::NoModifier, point);
+        QPointer<QObject> popup = panel->property("popup").value<QObject *>();
+        QVERIFY(popup);
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QTest::mousePress(mainWindow, Qt::LeftButton, Qt::NoModifier, point);
+        QVERIFY(popup && popup->property("opened").toBool());
+        QTest::mouseRelease(mainWindow, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_VERIFY(popup.isNull());
+        QVERIFY(handle->active());
+    }
+    QTest::mouseClick(mainWindow, Qt::LeftButton, Qt::NoModifier, point);
+    QPointer<QObject> popup = panel->property("popup").value<QObject *>();
+    QVERIFY(popup);
+    QTRY_VERIFY(popup->property("opened").toBool());
+    handle->close();
+    QTRY_VERIFY(popup.isNull());
 }
 
 void PluginRuntimeTest::pluginMainWindowDialogsLifecycle()

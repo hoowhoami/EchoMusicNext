@@ -31,6 +31,7 @@ class PluginManager final : public QObject
     Q_PROPERTY(EchoMusic::PluginListModel *sources READ sources CONSTANT)
     Q_PROPERTY(bool catalogLoading READ catalogLoading NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
+    Q_PROPERTY(QVariantMap replacementRequest READ replacementRequest NOTIFY changed)
     Q_PROPERTY(int localInstallCount READ localInstallCount NOTIFY changed)
     Q_PROPERTY(bool updatingAll READ updatingAll NOTIFY changed)
     Q_PROPERTY(QString updateAllLabel READ updateAllLabel NOTIFY changed)
@@ -95,6 +96,11 @@ public:
     {
         return m_busy;
     }
+    QVariantMap replacementRequest() const
+    {
+        return m_replacementRequest;
+    }
+    Q_INVOKABLE void decideReplacement(const QString &requestId, bool accept);
     bool updatingAll() const
     {
         return m_batch;
@@ -199,11 +205,11 @@ private:
     void refreshCatalogImpl(bool force, bool installedOnly);
     void rebuild();
     /// One deterministic publication per ID, with all enabled source memberships.
-    QVariantList catalogOffers() const;
+    QVariantList catalogOffers(const QString &manualSource = {}) const;
     void refreshStatistics(bool force = false, bool reorder = true);
     void reportInstallation(const QVariantMap &record, bool success);
     void save();
-    void finishInstall(bool success, const QString &error);
+    void finishInstall(bool success, const QString &error, bool cancelled = false);
     void startLocalNext();
     void startUpdateNext();
     void updateBatch(const QStringList &keys);
@@ -222,6 +228,16 @@ private:
     bool catalogCheckSucceeded() const;
     void resolveShared();
     void extractLocal(const QString &archive, const QVariantMap &entry);
+    void installPrepared(const QString &directory, const QVariantMap &origin,
+                         const QVariantMap &manifest, QSharedPointer<QTemporaryDir> lease = {});
+    struct Replacement
+    {
+        QString directory;
+        QVariantMap origin, manifest, installed;
+        QSharedPointer<QTemporaryDir> lease;
+    };
+    Replacement m_replacement;
+    QVariantMap m_replacementRequest;
     static QVariantMap normalizeSource(const QString &url, const QString &name);
     static bool safePath(const QString &path);
     QVariantMap entry(const QString &key) const;
@@ -254,7 +270,7 @@ private:
     QList<QUrl> m_localQueue;
     QString m_pendingPluginId, m_pendingInstallation;
     int m_localTotal = 0, m_localDone = 0;
-    bool m_localBatch = false, m_localFailed = false;
+    bool m_localBatch = false, m_localFailed = false, m_localCancelled = false;
     QSharedPointer<QTemporaryDir> m_staging;
     QSharedPointer<PluginArchiveDownload> m_archiveDownload;
     quint64 m_generation = 0;

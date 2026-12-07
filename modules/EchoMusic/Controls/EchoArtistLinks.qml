@@ -42,20 +42,13 @@ Item {
     function toggleOverflow(): void {
         if (!links.componentReady || !links.resourceActive)
             return;
-        if (overflowOwner.visible) {
-            overflowOwner.close();
-            return;
-        }
         // Popup.Item dimensions live in the overlay, outside ancestor scaling.
         const origin = links.mapToItem(null, 0, 0);
         const unit = links.mapToItem(null, 1, 0);
         const density = Math.hypot(unit.x - origin.x, unit.y - origin.y);
-        const menu = overflowOwner.create({
-            parent: overflowButton,
+        overflowOwner.togglePopup(overflowButton, 0, overflowButton.height, {
             uiScale: density
-        }) as EchoMenu;
-        if (menu)
-            menu.popup(overflowButton, 0, overflowButton.height);
+        });
     }
     onArtistsChanged: if (componentReady)
         overflowOwner.close()

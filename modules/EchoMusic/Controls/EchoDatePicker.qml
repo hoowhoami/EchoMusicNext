@@ -212,7 +212,7 @@ Control {
             glyph: "calendar"
             text: qsTr("打开日期选择器")
             colors: picker.colors
-            onClicked: calendarOwner.open()
+            onClicked: calendarOwner.toggle()
         }
     }
     EchoPopupLoader {

@@ -145,7 +145,7 @@ Item {
             glyph: "chevron-down"
             text: qsTr("个人信息与账号切换")
             Accessible.role: Accessible.Button
-            onClicked: panelOwner.visible ? panelOwner.close() : panelOwner.open()
+            onClicked: panelOwner.toggle()
         }
     }
     EchoToolTip {

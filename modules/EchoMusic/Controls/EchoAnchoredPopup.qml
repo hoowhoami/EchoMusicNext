@@ -10,6 +10,10 @@ Popup {
         surface: popup
     }
     required property Item anchorItem
+    // Placement can use a wider field/header; only the actual trigger is
+    // excluded from outside dismissal. Qt owns mouse and touch delivery.
+    property Item triggerItem: anchorItem
+    readonly property Item placementItem: anchorItem ? anchorItem.Overlay.overlay : null
     // Avoid Popup.Right (TransformOrigin): an inherited enum name resolves
     // differently in callers and in this component.
     enum Side {
@@ -28,7 +32,7 @@ Popup {
     // Native Popup.Window surfaces may extend beyond a small host (Mini),
     // while ordinary application popovers remain bounded by their overlay.
     property bool screenBounded: false
-    readonly property rect placementRect: screenBounded ? geometry.screenRect : Qt.rect(0, 0, parent ? parent.width : preferredWidth, parent ? parent.height : 0)
+    readonly property rect placementRect: screenBounded ? geometry.screenRect : Qt.rect(0, 0, placementItem ? placementItem.width : preferredWidth, placementItem ? placementItem.height : 0)
     readonly property real edge: 12 * uiScale
     readonly property rect anchorRect: geometry.rect
     readonly property real aboveSpace: Math.max(0, anchorRect.y - placementRect.y - edge - sideOffset * uiScale)
@@ -38,19 +42,27 @@ Popup {
     // Geometry is in overlay pixels; public sizes and padding are logical DIP.
     // Scale available space before applying the caller's logical height limit.
     readonly property real contentHeightLimit: Math.max(0, Math.min(maximumHeight, placementHeight / uiScale) - topPadding - bottomPadding)
-    parent: Overlay.overlay
+    parent: triggerItem
     scale: uiScale
     transformOrigin: Popup.TopLeft
     width: Math.max(0, Math.min(preferredWidth, placementRect.width / uiScale - 24))
     height: Math.min(implicitHeight, contentHeightLimit + topPadding + bottomPadding)
-    x: Math.max(placementRect.x + edge, Math.min(side === EchoAnchoredPopup.Beside ? anchorRect.x + anchorRect.width + sideOffset * uiScale : contentAlign === "end" ? anchorRect.x + anchorRect.width - width * uiScale : contentAlign === "start" ? anchorRect.x : anchorRect.x + (anchorRect.width - width * uiScale) / 2, placementRect.x + placementRect.width - edge - width * uiScale))
-    y: side === EchoAnchoredPopup.Beside ? Math.max(placementRect.y + edge, Math.min(alignEnd ? anchorRect.y + anchorRect.height - height * uiScale : anchorRect.y, placementRect.y + placementRect.height - edge - height * uiScale)) : placedAbove ? anchorRect.y - sideOffset * uiScale - height * uiScale : anchorRect.y + anchorRect.height + sideOffset * uiScale
+    property real placementX: Math.max(placementRect.x + edge, Math.min(side === EchoAnchoredPopup.Beside ? anchorRect.x + anchorRect.width + sideOffset * uiScale : contentAlign === "end" ? anchorRect.x + anchorRect.width - width * uiScale : contentAlign === "start" ? anchorRect.x : anchorRect.x + (anchorRect.width - width * uiScale) / 2, placementRect.x + placementRect.width - edge - width * uiScale))
+    property real placementY: side === EchoAnchoredPopup.Beside ? Math.max(placementRect.y + edge, Math.min(alignEnd ? anchorRect.y + anchorRect.height - height * uiScale : anchorRect.y, placementRect.y + placementRect.height - edge - height * uiScale)) : placedAbove ? anchorRect.y - sideOffset * uiScale - height * uiScale : anchorRect.y + anchorRect.height + sideOffset * uiScale
+    readonly property point parentPosition: {
+        // mapFromItem does not notify on transforms. Read the observed rect
+        // even when edge clamping keeps the desired overlay position constant.
+        const anchor = anchorRect;
+        return parent && placementItem ? parent.mapFromItem(placementItem, placementX, placementY) : Qt.point(placementX, placementY);
+    }
+    x: parentPosition.x
+    y: parentPosition.y
     padding: 8
     focus: true
     // EchoMusic popovers dismiss on an outside press while letting the same
     // gesture reach the background control. Drawers and dialogs own modality.
     modal: false
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutsideParent
     Overlay.modal: Item {}
     onOpened: {
         // Qt 6.12 can restore window focus when an older popup finishes exiting
@@ -73,7 +85,7 @@ Popup {
             resourceActive: popup.visible
             width: 14
             height: 8
-            x: Math.max(Theme.popoverRadius, Math.min((popup.anchorRect.x + popup.anchorRect.width / 2 - popup.x) / popup.uiScale - width / 2, popup.width - Theme.popoverRadius - width))
+            x: Math.max(Theme.popoverRadius, Math.min((popup.anchorRect.x + popup.anchorRect.width / 2 - popup.placementX) / popup.uiScale - width / 2, popup.width - Theme.popoverRadius - width))
             y: above ? popup.height - 1 : -height + 1
         }
     }
@@ -88,7 +100,7 @@ Popup {
     EchoPopupAnchor {
         id: geometry
         item: popup.anchorItem
-        coordinateItem: popup.parent
+        coordinateItem: popup.placementItem
         onGeometryChanged: if (!geometry.available && popup.visible)
             popup.close()
     }

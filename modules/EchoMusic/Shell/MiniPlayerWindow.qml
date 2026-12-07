@@ -224,7 +224,7 @@ Window {
                             glyph: "dots"
                             text: qsTr("歌词操作")
                             colors: window.miniColors
-                            onClicked: lyricMenuOwner.popup(lyricMenuAction, 0, lyricMenuAction.height)
+                            onClicked: lyricMenuOwner.togglePopup(lyricMenuAction, 0, lyricMenuAction.height)
                         }
                         EchoIconButton {
                             objectName: "miniPlayerLyricSettingsAction"
@@ -601,7 +601,7 @@ Window {
                                 text: qsTr("音量")
                                 tooltipText: !window.playback ? qsTr("音量") : window.playback.volume > 100 && !window.playback.cast.remote ? qsTr("音量 %1% · 软件增益").arg(Math.round(window.playback.volume)) : qsTr("音量 %1%").arg(Math.round(window.playback.volume))
                                 Accessible.description: window.playback && window.playback.volume > 100 && !window.playback.cast.remote ? qsTr("已启用软件增益，可能影响音质") : ""
-                                onClicked: volumePopupOwner.visible ? volumePopupOwner.close() : volumePopupOwner.open()
+                                onClicked: volumePopupOwner.toggle()
                                 PlaybackVolumeBoostMark {
                                     playback: window.playback
                                     colors: window.miniColors

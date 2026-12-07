@@ -45,11 +45,14 @@ Item {
         Repeater {
             model: header.playlistTab === 0 ? 1 : 0
             delegate: PlaylistAction {
+                id: addTrigger
                 objectName: "sidebarPlaylistAdd"
                 glyph: "plus"
                 text: qsTr("添加歌单")
                 enabled: header.service.signedIn && !header.service.busy
-                onClicked: addMenuOwner.open()
+                onClicked: addMenuOwner.toggle({
+                    triggerItem: this
+                })
             }
         }
     }

@@ -11,7 +11,7 @@ EchoDialog {
     objectName: "recommendationConfigPopup"
     heading: qsTr("管理推荐")
     preferredWidth: 520
-    maximumHeight: parent ? parent.height / uiScale - 24 : 620
+    maximumHeight: placementItem ? Math.max(0, (placementItem.height - placementY) / uiScale - 12) : 620
     modal: false
     flushBody: true
     windowHeightMargin: 24
@@ -30,8 +30,10 @@ EchoDialog {
             new: "vinyl",
             "3107": "music-discount"
         })
-    x: parent ? parent.width - width * uiScale - 12 * uiScale : 0
-    y: 12 * uiScale
+    placementX: placementItem ? placementItem.width - width * uiScale - 12 * uiScale : 0
+    // Keep the persistent trigger available for the second click; placing this
+    // modeless panel at the overlay's top would cover the page's add button.
+    placementY: triggerItem ? triggerRect.y + triggerRect.height + 8 * uiScale : 12 * uiScale
     body: Component {
         ListView {
             id: selected

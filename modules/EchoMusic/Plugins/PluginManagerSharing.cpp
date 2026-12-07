@@ -141,8 +141,8 @@ void PluginManager::resolveShared()
             error = tr("插件源中未找到分享的插件");
         } else {
             // The link identifies a publisher through its source record. Once
-            // resolved, use the same publication as cards and update tasks.
-            for (const auto &value : catalogOffers()) {
+            // resolved, use that source's publication for a manual install.
+            for (const auto &value : catalogOffers(m_shareTarget.value("sourceId").toString())) {
                 const auto offer = value.toMap();
                 if (offer.value("id") == record.value("id") &&
                     offer.value("repository")
@@ -166,7 +166,10 @@ void PluginManager::resolveShared()
             const auto current =
                 m_runtime.record(m_runtime.installationForId(record.value("id").toString()));
             const bool update = availableUpdate(current, record);
-            state = !current.isEmpty() && !update ? "installed" : "ready";
+            const bool replacement =
+                !current.isEmpty() && !sameMarketplacePublisher(current, record);
+            state = !current.isEmpty() && !update && !replacement ? "installed" : "ready";
+            record["replacementAvailable"] = replacement;
             record["installedVersion"] = current.value("version");
             record["updateAvailable"] = update;
         }

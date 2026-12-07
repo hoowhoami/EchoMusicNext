@@ -1768,6 +1768,12 @@ Window {
         QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, inputPoint);
         QTRY_VERIFY((popup = session.root->findChild<QObject *>("searchSuggestionsPopup")));
         QTRY_VERIFY(popup->property("opened").toBool());
+        const QPointer<QObject> editingPopup = popup;
+        QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, inputPoint);
+        QVERIFY(editingPopup && editingPopup->property("opened").toBool());
+        QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, inputPoint);
+        QCOMPARE(session.root->findChild<QObject *>("searchSuggestionsPopup"), editingPopup.data());
+        QVERIFY(input->hasActiveFocus());
         QTest::keyClick(session.window, Qt::Key_Escape);
         QTRY_VERIFY(popup.isNull());
         QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, inputPoint);

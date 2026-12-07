@@ -262,8 +262,9 @@ RoutePage {
                     }
                     foreground: hovered ? Theme.accentText : Theme.secondaryText
                     onClicked: {
-                        page.service.audio.refreshInputs();
-                        sourceOwner.open();
+                        if (!sourceOwner.visible || sourceOwner.closing)
+                            page.service.audio.refreshInputs();
+                        sourceOwner.toggle();
                     }
                 }
                 EchoSoftButton {

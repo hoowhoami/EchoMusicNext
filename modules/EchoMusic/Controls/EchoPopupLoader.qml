@@ -17,6 +17,7 @@ QtObject {
     property bool keepOnMinimize: false
     readonly property bool hostMinimized: hostWindow !== null && hostWindow.visible && hostWindow.visibility === Window.Minimized
     property T.Popup item: null
+    property bool closing: false
     readonly property bool visible: item !== null && item.visible
     readonly property bool opened: item !== null && item.opened
     readonly property var hostWindow: hostItem?.Window?.window ?? null
@@ -29,10 +30,13 @@ QtObject {
             return null;
         ++revision;
         if (!item) {
-            const initial = Object.assign({
-                parent: popupParent
-            }, properties || {});
+            // Preserve a recipe's visual parent (anchored popups use their
+            // trigger for Qt's CloseOnPressOutsideParent). Other surfaces keep
+            // the owner's overlay fallback.
+            const initial = Object.assign({}, properties || {});
             item = sourceComponent.createObject(owner, initial) as T.Popup;
+            if (item && !item.parent)
+                item.parent = popupParent;
         } else if (properties) {
             for (const key of Object.keys(properties))
                 item[key] = properties[key];
@@ -45,13 +49,31 @@ QtObject {
         if (surface)
             surface.open();
     }
+    // A shared owner can present several options or anchors. Switching the
+    // target keeps opening; activating the same target again closes it.
+    function toggle(properties = undefined): void {
+        const surface = item;
+        const sameTarget = !properties || Object.keys(properties).every(key => surface && surface[key] === properties[key]);
+        if (surface && surface.visible && !closing && sameTarget)
+            close();
+        else
+            open(properties);
+    }
     // Menu.popup keeps Qt's item-relative coordinates and Popup.Window behavior.
-    function popup(anchor: Item, x: real, y: real): void {
-        const menu = create({
+    function popup(anchor: Item, x: real, y: real, properties = undefined): void {
+        const menu = create(Object.assign({}, properties || {}, {
             parent: anchor
-        }) as T.Menu;
+        })) as T.Menu;
         if (menu)
             menu.popup(anchor, x, y);
+    }
+    function togglePopup(anchor: Item, x: real, y: real, properties = undefined): void {
+        if (item && item.visible && !closing && item.parent === anchor)
+            close();
+        else
+            popup(anchor, x, y, Object.assign({}, properties || {}, {
+                closePolicy: T.Popup.CloseOnEscape | T.Popup.CloseOnPressOutsideParent
+            }));
     }
     function close(): void {
         const surface = item;
@@ -95,6 +117,12 @@ QtObject {
     }
     property Connections surfaceEvents: Connections {
         target: owner.item
+        function onAboutToShow(): void {
+            owner.closing = false;
+        }
+        function onAboutToHide(): void {
+            owner.closing = true;
+        }
         function onClosed(): void {
             owner.releaseAfterClose();
         }

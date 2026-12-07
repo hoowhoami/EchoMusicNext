@@ -74,6 +74,11 @@ ApplicationWindow {
 
     // Application-owned recovery remains reachable even if a plugin hides the
     // shell or replaces its controls. No contribution can target this surface.
+    PluginInstallConfirmation {
+        hostItem: mainWindow.contentItem
+        manager: mainWindow.pluginManager
+        uiScale: mainWindow.uiScale
+    }
     Shortcut {
         sequences: ["Ctrl+Shift+F12", "Meta+Shift+F12"]
         context: Qt.ApplicationShortcut
@@ -800,13 +805,13 @@ ApplicationWindow {
                 } else if (kind === "queue") {
                     playbackQueueLoader.open();
                 } else if (kind === "effect") {
-                    effectLoader.open();
+                    effectLoader.toggle();
                 } else if (kind === "cast") {
-                    castLoader.open();
+                    castLoader.toggle();
                 } else if (kind === "sleep-timer") {
-                    sleepTimerLoader.open();
+                    sleepTimerLoader.toggle();
                 } else {
-                    playbackOptionsLoader.open({
+                    playbackOptionsLoader.toggle({
                         kind: kind
                     });
                 }

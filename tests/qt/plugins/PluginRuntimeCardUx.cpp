@@ -325,7 +325,7 @@ Window { id:win; required property PluginManager manager; required property Rout
         QCOMPARE(list->property("contentY").toReal(), position);
     }
     // Installed cards offer a useful management action, including a local
-    // installation which cannot be replaced by this marketplace source.
+    // installation which can also be explicitly replaced by this marketplace source.
     QVERIFY(list->setProperty("contentY", 0.));
     QVERIFY(host.runtime.installDirectory(
         pluginPackage(host.temporary.path(), "card-0", "export function activate(){}")));

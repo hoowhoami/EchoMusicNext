@@ -1,5 +1,7 @@
 #include "DesktopPagesTest.h"
 #include "DesktopPagesTestFixture.h"
+#include "DiscoveryRouteCoordinator.h"
+#include "DiscoveryService.h"
 
 namespace EchoMusic
 {
@@ -70,6 +72,136 @@ void DesktopPagesTest::productionPopoversSwitchOnOneOutsideClick()
             }
         }
     }
+    QCOMPARE(warnings.size(), 0);
+}
+
+void DesktopPagesTest::productionPopoverButtonsToggleAcrossThemesAndZoom()
+{
+    Session session;
+    session.initialRoute = "home";
+    session.shell.acceptUserAgreement();
+    session.preferences.setValue("playback/volume", 0);
+    PlaybackService playback(session.api, session.preferences);
+    PlaybackServiceTestAccess::quality(playback, "hi_res");
+    DiscoveryService discovery(session.api, playback, session.accounts.account);
+    DiscoveryRouteCoordinator discoveryRoutes(discovery, session.router, false);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create(&playback));
+    const auto cleanup = qScopeGuard([&session] {
+        session.router.shutdown();
+        session.root.reset();
+        session.window = nullptr;
+    });
+    session.theme.setFloatingFrosted(false);
+    session.window->resize(1400, 900);
+    auto *actions = session.commands.playerbarActions();
+    const auto captures = qEnvironmentVariable("ECHO_POPUP_INPUT_CAPTURES");
+    if (!captures.isEmpty())
+        QVERIFY(QDir().mkpath(captures));
+    for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        for (const auto zoom : {1., 1.25}) {
+            session.shell.resetZoom();
+            while (session.shell.uiScale() < zoom - .001)
+                session.shell.zoomIn();
+            for (const QString kind :
+                 {"volume", "speed", "quality", "play-mode", "effect", "cast", "sleep-timer"}) {
+                // Pin just this command so the test clicks the persistent real
+                // trigger, rather than a row retired with the More menu.
+                for (int row = 0; row < actions->rowCount(); ++row) {
+                    const auto index = actions->index(row, 0);
+                    const auto id = index.data(ShellActionModel::IdRole).toString();
+                    if (QStringList{"volume", "speed", "quality", "play-mode", "effect", "cast",
+                                    "sleep-timer"}
+                            .contains(id))
+                        QVERIFY(actions->setPlacement(
+                            index.data(ShellActionModel::KeyRole).toString(),
+                            id == kind ? ShellActionModel::Right : ShellActionModel::More));
+                }
+                const auto name = kind == "effect"        ? "playbackEffectPopup"
+                                  : kind == "cast"        ? "playbackCastPopup"
+                                  : kind == "sleep-timer" ? "sleepTimerPopup"
+                                                          : "playbackOptionsPopup";
+                auto popup = session.openPlayerPopup(kind, name);
+                QVERIFY2(popup, qPrintable(kind));
+                QVERIFY(session.clickPlayerAction(kind));
+                QTRY_VERIFY(popup.isNull());
+                popup = session.openPlayerPopup(kind, name);
+                QVERIFY2(popup, qPrintable(kind));
+                QTest::keyClick(session.window, Qt::Key_Escape);
+                QTRY_VERIFY(popup.isNull());
+            }
+            for (const auto &entry : QList<QPair<QString, QString>>{
+                     {"titlebarMoreAction", "titlebarMorePopup"},
+                     {"playerbarMoreAction", "playerbarMorePopup"},
+                     {"sidebarAccountTrigger", "sidebarAccountPopover"},
+                     {"sidebarLayoutTrigger", "sidebarLayoutPopup"},
+                     {"recommendationAddCard", "recommendationConfigPopup"}}) {
+                QVERIFY2(session.clickItem(entry.first), qPrintable(entry.first));
+                QObject *popupHost = entry.first == "recommendationAddCard"
+                                         ? visual(session.window->contentItem(), "homePage")
+                                         : session.root.data();
+                QVERIFY(popupHost);
+                QPointer<QObject> popup;
+                QTRY_VERIFY2((popup = popupHost->findChild<QObject *>(entry.second)),
+                             qPrintable(entry.first));
+                QTRY_VERIFY(popup->property("opened").toBool());
+                auto *content = popup->property("contentItem").value<QQuickItem *>();
+                auto *trigger = visual(session.window->contentItem(), entry.first);
+                QVERIFY(content && content->parentItem() && trigger);
+                auto *surface = content->parentItem();
+                const auto bounds = surface->mapRectToScene(surface->boundingRect());
+                QVERIFY2(!bounds.contains(trigger->mapToScene(trigger->boundingRect().center())),
+                         qPrintable(entry.first));
+                if (!captures.isEmpty() && entry.first == "titlebarMoreAction") {
+                    QVERIFY(session.settleScene());
+                    QVERIFY(session.window->grabWindow().save(
+                        captures + QString("/toggle-%1-%2.png").arg(int(mode)).arg(zoom)));
+                }
+                QVERIFY(session.clickItem(entry.first));
+                QTRY_VERIFY2(popup.isNull(), qPrintable(entry.first));
+            }
+        }
+    }
+    auto page = session.openOwnedPopup("playbackPageOwner");
+    QVERIFY(page);
+    QQuickItem *pageBar = nullptr;
+    QTRY_VERIFY((pageBar = page->property("toastAnchor").value<QQuickItem *>()));
+    for (const QString kind :
+         {"volume", "speed", "quality", "play-mode", "effect", "cast", "sleep-timer"}) {
+        for (int row = 0; row < actions->rowCount(); ++row) {
+            const auto index = actions->index(row, 0);
+            const auto id = index.data(ShellActionModel::IdRole).toString();
+            if (QStringList{"volume", "speed", "quality", "play-mode", "effect", "cast",
+                            "sleep-timer"}
+                    .contains(id))
+                QVERIFY(actions->setPlacement(index.data(ShellActionModel::KeyRole).toString(),
+                                              id == kind ? ShellActionModel::Right
+                                                         : ShellActionModel::More));
+        }
+        QQuickItem *trigger = nullptr;
+        QTRY_VERIFY((trigger = visual(pageBar, "playerbar-action-" + kind)));
+        QVERIFY(session.clickItem(trigger));
+        const auto name = kind == "effect"        ? "playbackEffectPopup"
+                          : kind == "cast"        ? "playbackCastPopup"
+                          : kind == "sleep-timer" ? "sleepTimerPopup"
+                                                  : "playbackOptionsPopup";
+        QPointer<QObject> popup;
+        QTRY_VERIFY((popup = session.root->findChild<QObject *>(name)));
+        QTRY_VERIFY(popup->property("opened").toBool());
+        QVERIFY(session.clickItem(trigger));
+        QTRY_VERIFY(popup.isNull());
+        QVERIFY(page && page->property("opened").toBool());
+    }
+    auto *more = visual(pageBar, "playerbarMoreAction");
+    QVERIFY(more && session.clickItem(more));
+    QPointer<QObject> menu;
+    QTRY_VERIFY((menu = pageBar->findChild<QObject *>("playerbarMorePopup")));
+    QTRY_VERIFY(menu->property("opened").toBool());
+    QVERIFY(session.clickItem(more));
+    QTRY_VERIFY(menu.isNull());
+    QVERIFY(QMetaObject::invokeMethod(page, "close"));
+    QTRY_VERIFY(page.isNull());
     QCOMPARE(warnings.size(), 0);
 }
 

@@ -54,6 +54,168 @@ void ControlsUiTest::popupLoaderAcceptsOptionalProperties()
     QTRY_VERIFY(!popup());
 }
 
+void ControlsUiTest::popupTriggersKeepPressToggleAndRetireAcrossInput()
+{
+    ControlsSession session;
+    session.theme.attachToEngine(session.engine);
+    session.theme.setFloatingFrosted(false);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QQmlComponent component(&session.engine);
+    component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Controls
+ApplicationWindow {
+    id: host; width: 800; height: 640; visible: true
+    property real zoom: 1
+    property alias panel: owner.item
+    property alias dialog: dialogOwner.item
+    property alias colorDialog: paletteOwner.item
+    function switchKind(kind: string) { owner.toggle({kind: kind}) }
+    function closePanel() { owner.close() }
+    function showPalette() { paletteOwner.open() }
+    Item {
+        id: scaled; x: 80; y: 80; width: 400; height: 300
+        scale: host.zoom; transformOrigin: Item.TopLeft
+        EchoButton {
+            id: trigger; objectName: "toggleTrigger"; text: "浮层"
+            onClicked: owner.toggle({kind: "volume"})
+        }
+        EchoButton {
+            id: other; objectName: "dialogTrigger"; x: 180; text: "非模态面板"
+            onClicked: dialogOwner.toggle()
+        }
+        EchoDatePicker { y: 80; width: 230 }
+        EchoArtistLinks {
+            y: 140; width: 150; availableWidth: width
+            artists: [{id: "1", name: "First artist with a long name"}, {id: "2", name: "Second artist"}]
+        }
+    }
+    EchoPopupLoader {
+        id: owner; hostItem: scaled
+        sourceComponent: EchoAnchoredPopup {
+            anchorItem: trigger; uiScale: host.zoom
+            property string kind: "volume"
+            implicitHeight: 140
+            preferredWidth: 220
+        }
+    }
+    EchoPopupLoader {
+        id: dialogOwner; hostItem: scaled
+        sourceComponent: EchoDialog {
+            triggerItem: other; modal: false; uiScale: host.zoom
+            heading: "非模态面板"
+            body: Component { Item { implicitHeight: 60 } }
+        }
+    }
+    EchoPopupLoader {
+        id: paletteOwner; hostItem: scaled
+        sourceComponent: EchoColorPickerDialog { uiScale: host.zoom }
+    }
+})",
+                      QUrl("popup-trigger-input.qml"));
+    session.root.reset(component.create());
+    QVERIFY2(session.root, qPrintable(component.errorString()));
+    session.window = qobject_cast<QQuickWindow *>(session.root.data());
+    QVERIFY(session.window && Test::prepareNativeInput(session.window));
+    const auto panel = [&] { return session.root->property("panel").value<QObject *>(); };
+    const auto point = [&](const QString &name) {
+        auto *item = session.item(name);
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    auto *device = QTest::createTouchDevice();
+    for (const auto zoom : {1., 1.25, 1.5}) {
+        session.root->setProperty("zoom", zoom);
+        for (const bool motion : {false, true}) {
+            session.theme.setMotionEnabled(motion);
+            const auto trigger = point("toggleTrigger");
+            QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, trigger);
+            QPointer<QObject> first = panel();
+            QVERIFY(first);
+            QTRY_VERIFY(first->property("opened").toBool());
+            QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, trigger);
+            QVERIFY(first->property("opened").toBool());
+            // A cancelled click must not dismiss a panel from its trigger press.
+            const auto away = trigger + QPoint(0, 500);
+            QTest::mouseMove(session.window, away);
+            QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, away);
+            QVERIFY(first && first->property("opened").toBool());
+
+            QVERIFY(QMetaObject::invokeMethod(session.root.data(), "switchKind",
+                                              Q_ARG(QString, "speed")));
+            QCOMPARE(panel(), first.data());
+            QCOMPARE(first->property("kind").toString(), "speed");
+            QVERIFY(first->property("visible").toBool());
+            QVERIFY(QMetaObject::invokeMethod(session.root.data(), "switchKind",
+                                              Q_ARG(QString, "speed")));
+            // Reopen before queued destruction/exit finishes. The old callback
+            // must not destroy the newly opened surface.
+            QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, trigger);
+            QPointer<QObject> reopened = panel();
+            QVERIFY(reopened);
+            QTRY_VERIFY(reopened->property("opened").toBool());
+            QCOMPARE(reopened->property("kind").toString(), "volume");
+            QTest::qWait(200);
+            QCOMPARE(panel(), reopened.data());
+
+            // Keyboard activation follows the same owner toggle without an
+            // outside pointer event or a hover-dependent close policy.
+            session.item("toggleTrigger")->forceActiveFocus();
+            QTest::keyClick(session.window, Qt::Key_Space);
+            QTRY_VERIFY(reopened.isNull());
+            session.item("toggleTrigger")->forceActiveFocus();
+            QTest::keyClick(session.window, Qt::Key_Space);
+            QPointer<QObject> touch = panel();
+            QVERIFY(touch);
+            QTRY_VERIFY(touch->property("opened").toBool());
+            QTest::touchEvent(session.window, device).press(0, trigger, session.window);
+            QVERIFY(touch && touch->property("opened").toBool());
+            QTest::touchEvent(session.window, device).release(0, trigger, session.window);
+            QTRY_VERIFY(touch.isNull());
+
+            const auto dialogTrigger = point("dialogTrigger");
+            QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, dialogTrigger);
+            QPointer<QObject> dialog = session.root->property("dialog").value<QObject *>();
+            QVERIFY(dialog);
+            QTRY_VERIFY(dialog->property("opened").toBool());
+            QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, dialogTrigger);
+            QVERIFY(dialog->property("opened").toBool());
+            QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, dialogTrigger);
+            QTRY_VERIFY(dialog.isNull());
+            for (const auto &entry :
+                 QList<QPair<QString, QString>>{{"dateCalendar", "datePickerCalendar"},
+                                                {"artistOverflowButton", "artistOverflowMenu"}}) {
+                auto *button = session.item(entry.first);
+                QVERIFY(button && button->isVisible());
+                const auto position = point(entry.first);
+                QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, position);
+                QPointer<QObject> popup = session.root->findChild<QObject *>(entry.second);
+                QVERIFY(popup);
+                QTRY_VERIFY(popup->property("opened").toBool());
+                QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, position);
+                QVERIFY(popup && popup->property("visible").toBool());
+                QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, position);
+                QTRY_VERIFY(popup.isNull());
+            }
+            QVERIFY(QMetaObject::invokeMethod(session.root.data(), "showPalette"));
+            QPointer<QObject> palette = session.root->property("colorDialog").value<QObject *>();
+            QVERIFY(palette);
+            QTRY_VERIFY(palette->property("opened").toBool());
+            const auto spectrum = point("colorSpectrumAction");
+            QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, spectrum);
+            QPointer<QObject> colors = palette->property("spectrumPopup").value<QObject *>();
+            QVERIFY(colors);
+            QTRY_VERIFY(colors->property("opened").toBool());
+            QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, spectrum);
+            QTRY_VERIFY(colors.isNull());
+            QVERIFY(palette && palette->property("opened").toBool());
+            QVERIFY(QMetaObject::invokeMethod(palette, "close"));
+            QTRY_VERIFY(palette.isNull());
+        }
+    }
+    QCOMPARE(warnings.size(), 0);
+}
+
 void ControlsUiTest::scaledPopupTextKeepsNativePixelResolution()
 {
     ControlsSession session;
@@ -223,12 +385,12 @@ ApplicationWindow {
     EchoButton {
         id: anchor; objectName: "popupAnchor"
         x: 60; y: 80; text: "浮层"
-        onClicked: owner.open()
+        onClicked: owner.toggle()
     }
     EchoButton {
         id: siblingAnchor; objectName: "siblingAnchor"
         x: 600; y: 80; text: "另一个浮层"
-        onClicked: siblingOwner.open()
+        onClicked: siblingOwner.toggle()
     }
     EchoButton {
         objectName: "outsideAction"
@@ -320,6 +482,23 @@ ApplicationWindow {
             session.theme.setMotionEnabled(true);
             QVERIFY(click("popupAnchor"));
             QPointer<QObject> panel = session.root->property("panel").value<QObject *>();
+            QVERIFY(panel);
+            QTRY_VERIFY(panel->property("opened").toBool());
+            // The press must leave the surface open until the trigger's
+            // click toggles it. A close/reopen would preserve this pointer.
+            QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier,
+                              session.item("popupAnchor")
+                                  ->mapToScene(session.item("popupAnchor")->boundingRect().center())
+                                  .toPoint());
+            QVERIFY(panel && panel->property("visible").toBool());
+            QTest::mouseRelease(
+                session.window, Qt::LeftButton, Qt::NoModifier,
+                session.item("popupAnchor")
+                    ->mapToScene(session.item("popupAnchor")->boundingRect().center())
+                    .toPoint());
+            QTRY_VERIFY(panel.isNull());
+            QVERIFY(click("popupAnchor"));
+            panel = session.root->property("panel").value<QObject *>();
             QVERIFY(panel);
             QTRY_VERIFY(panel->property("opened").toBool());
             const auto outsideBefore = session.root->property("outsideClicks").toInt();

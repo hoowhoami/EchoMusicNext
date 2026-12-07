@@ -644,7 +644,7 @@ Item {
         id: deferredSurfaceOwner
         objectName: "pluginLocalInstallOverlayOwner"
         hostItem: page
-        requestedVisible: page.context.active && page.visible && (drop.containsDrag || page.manager.busy && !page.manager.installingKey.length)
+        requestedVisible: page.context.active && page.visible && !page.manager.replacementRequest.requestId && (drop.containsDrag || page.manager.busy && !page.manager.installingKey.length)
         sourceComponent: Component {
             PluginLocalInstallOverlay {
                 id: deferredSurface

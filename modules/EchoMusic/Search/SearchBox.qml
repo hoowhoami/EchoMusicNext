@@ -220,15 +220,16 @@ EchoInputBackground {
         objectName: "searchSuggestionsPopupOwner"
         hostItem: box
         sourceComponent: Component {
-            Popup {
+            EchoAnchoredPopup {
                 id: panel
+                anchorItem: box
+                uiScale: box.uiScale
                 function revealSuggestion(index: int): void {
                     suggestionList.positionViewAtIndex(index, ListView.Contain);
                 }
                 objectName: "searchSuggestionsPopup"
                 // Popup geometry uses the window overlay's coordinates. Mixing the
                 // search-box local origin with overlay positioning clips wide discovery.
-                parent: box.Overlay.overlay
                 focus: false
                 modal: false
                 scale: box.uiScale
@@ -237,24 +238,20 @@ EchoInputBackground {
                 readonly property point searchOrigin: {
                     // mapToItem does not track transforms or the overlay's initial
                     // geometry correction. Include those binding dependencies explicitly.
-                    const viewport = box.window.width + box.uiScale + box.titlebarSurface.width + box.x + panel.parent.x + panel.parent.y;
-                    return box.mapToItem(panel.parent, 0, box.height + viewport * 0);
+                    const viewport = box.window.width + box.uiScale + box.titlebarSurface.width + box.x + panel.placementItem.x + panel.placementItem.y;
+                    return box.mapToItem(panel.placementItem, 0, box.height + viewport * 0);
                 }
                 readonly property point titlebarOrigin: {
-                    const viewport = box.window.width + box.uiScale + box.titlebarSurface.width + panel.parent.x + panel.parent.y;
-                    return box.titlebarSurface.mapToItem(panel.parent, 0, box.titlebarSurface.height + viewport * 0);
+                    const viewport = box.window.width + box.uiScale + box.titlebarSurface.width + panel.placementItem.x + panel.placementItem.y;
+                    return box.titlebarSurface.mapToItem(panel.placementItem, 0, box.titlebarSurface.height + viewport * 0);
                 }
                 width: Math.max(0, Math.min(hasQuery ? 440 : box.titlebarSurface.width - 24, box.window.width / box.uiScale - 24))
-                x: Math.max(12 * box.uiScale, Math.min(hasQuery ? searchOrigin.x : titlebarOrigin.x + 12 * box.uiScale, box.window.width - 12 * box.uiScale - width * box.uiScale))
-                y: (hasQuery ? searchOrigin.y : titlebarOrigin.y) + 8 * box.uiScale
-                height: Math.max(0, Math.min(520, (box.window.height - y) / box.uiScale - 12, hasQuery ? box.service.suggestions.loading ? 188 : box.service.suggestions.rowCount() ? suggestionList.implicitHeight + 38 : 118 : discoveryColumn.implicitHeight + 16))
+                placementX: Math.max(12 * box.uiScale, Math.min(hasQuery ? searchOrigin.x : titlebarOrigin.x + 12 * box.uiScale, box.window.width - 12 * box.uiScale - width * box.uiScale))
+                placementY: (hasQuery ? searchOrigin.y : titlebarOrigin.y) + 8 * box.uiScale
+                height: Math.max(0, Math.min(520, (box.window.height - placementY) / box.uiScale - 12, hasQuery ? box.service.suggestions.loading ? 188 : box.service.suggestions.rowCount() ? suggestionList.implicitHeight + 38 : 118 : discoveryColumn.implicitHeight + 16))
                 padding: 0
                 topPadding: hasQuery ? 0 : 8
                 bottomPadding: topPadding
-                closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
-                EchoPopupLifecycle {
-                    surface: panel
-                }
                 onOpened: {
                     box.service.setDiscoveryActive(!hasQuery);
                     box.service.suggestions.setActive(true);
@@ -266,7 +263,7 @@ EchoInputBackground {
                     input.focus = false;
                 }
                 onHasQueryChanged: box.service.setDiscoveryActive(opened && !hasQuery)
-                background: EchoFloatingSurface {
+                background: EchoPopupSurface {
                     color: Theme.elevated
                     radius: Theme.cardRadius
                     border.width: 1

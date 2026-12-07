@@ -15,6 +15,11 @@ Dialog {
     property bool verificationSurface: false
     // Protected host-owned tools may opt out of plugin targeting.
     property string echoUiSurface: ""
+    // Optional for a modeless dialog opened by a persistent button. Modal
+    // dialogs keep their overlay parent and input-blocking semantics.
+    property Item triggerItem: null
+    readonly property Item placementItem: triggerItem && !modal ? triggerItem.Overlay.overlay : parent
+    readonly property rect triggerRect: triggerGeometry.rect
     property real uiScale: 1
     property real preferredWidth: 420
     property int headingPixelSize: 18
@@ -44,15 +49,26 @@ Dialog {
     // Entrances may name the control or refine its accessible label; layout,
     // hit target and dismissal stay owned by this shared dialog.
     readonly property alias closeButton: sharedClose
-    readonly property real bodyHeightLimit: Math.max(0, (parent ? Math.min(maximumHeight, parent.height / uiScale - windowHeightMargin) : 600) - topPadding - bottomPadding - headingRow.implicitHeight - (descriptionLabel.visible ? descriptionLabel.implicitHeight + dialog.descriptionSpacing : 0) - footerLoader.implicitHeight - 24)
-    parent: Overlay.overlay
+    readonly property real bodyHeightLimit: Math.max(0, (placementItem ? Math.min(maximumHeight, placementItem.height / uiScale - windowHeightMargin) : 600) - topPadding - bottomPadding - headingRow.implicitHeight - (descriptionLabel.visible ? descriptionLabel.implicitHeight + dialog.descriptionSpacing : 0) - footerLoader.implicitHeight - 24)
+    parent: triggerItem && !modal ? triggerItem : Overlay.overlay
     scale: uiScale
     transformOrigin: Popup.TopLeft
-    width: Math.min(preferredWidth, parent ? Math.max(0, parent.width / uiScale - 32) : preferredWidth)
+    width: Math.min(preferredWidth, placementItem ? Math.max(0, placementItem.width / uiScale - 32) : preferredWidth)
     implicitHeight: content.implicitHeight + topPadding + bottomPadding
-    height: Math.min(maximumHeight, implicitHeight, parent ? Math.max(120, parent.height / uiScale - windowHeightMargin) : implicitHeight)
-    x: parent ? (parent.width - width * uiScale) / 2 : 0
-    y: parent ? Math.max(12 * uiScale, parent.height * 0.46 - height * uiScale / 2) : 0
+    height: Math.min(maximumHeight, implicitHeight, placementItem ? Math.max(120, placementItem.height / uiScale - windowHeightMargin) : implicitHeight)
+    property real placementX: placementItem ? (placementItem.width - width * uiScale) / 2 : 0
+    property real placementY: placementItem ? Math.max(12 * uiScale, placementItem.height * 0.46 - height * uiScale / 2) : 0
+    readonly property point parentPosition: {
+        const anchor = triggerGeometry.rect;
+        return triggerItem && !modal && placementItem ? triggerItem.mapFromItem(placementItem, placementX, placementY) : Qt.point(placementX, placementY);
+    }
+    x: parentPosition.x
+    y: parentPosition.y
+    EchoPopupAnchor {
+        id: triggerGeometry
+        item: dialog.triggerItem && !dialog.modal ? dialog.triggerItem : null
+        coordinateItem: dialog.placementItem
+    }
     modal: true
     focus: true
     Shortcut {
@@ -64,7 +80,7 @@ Dialog {
     rightPadding: 0
     header: null
     footer: null
-    closePolicy: Popup.CloseOnEscape | Popup.CloseOnPressOutside
+    closePolicy: Popup.CloseOnEscape | (triggerItem && !modal ? Popup.CloseOnPressOutsideParent : Popup.CloseOnPressOutside)
     Overlay.modal: Rectangle {
         id: dimSurface
         readonly property string echoUiSurface: dialog.echoUiSurface

@@ -390,12 +390,15 @@ ApplicationWindow {
     auto *install = visual(window->contentItem(), "pluginShareInstall");
     QVERIFY(install && !install->isEnabled());
     QCOMPARE(warning->property("text").toString(), "缺少所需能力");
-    // A real installed fixture determines the installed branch, including
+    // A complete installed fixture determines the installed branch, including
     // its source-owned version/update decision.
     const auto packagePath =
         pluginPackage(host.temporary.path(), "test.share", "export function activate() {} ");
-    QVERIFY(host.runtime.installDirectory(packagePath,
-                                          {{"kind", "marketplace"}, {"id", source.value("id")}}));
+    entry["repository"] = "test/share";
+    QVERIFY(
+        host.runtime.installDirectory(packagePath, {{"kind", "marketplace"},
+                                                    {"id", source.value("id")},
+                                                    {"repository", entry.value("repository")}}));
     QTRY_VERIFY(!host.runtime.installationForId("test.share").isEmpty());
     entry["compatible"] = true;
     entry["error"] = "";
@@ -506,14 +509,9 @@ void PluginRuntimeTest::catalogInstallationSourceIsNotCompatibility()
                              {"path", entry.value("path")},
                              {"version", "2.0.0"}};
     manager.resolveShared();
-    QCOMPARE(manager.shareState(), matchingPublisher ? QString("ready") : QString("installed"));
+    QCOMPARE(manager.shareState(), QString("ready"));
     QCOMPARE(manager.shareRecord().value("updateAvailable").toBool(), matchingPublisher);
     if (!matchingPublisher) {
-        QSignalSpy notices(&manager, &PluginManager::notice);
-        QVERIFY(!manager.install("catalog-origin"));
-        QVERIFY(!notices.isEmpty());
-        QVERIFY(!notices.last()[1].toBool());
-        QVERIFY(notices.last()[2].toBool());
         manager.updateAll();
         QVERIFY(!manager.busy());
         QVERIFY(manager.m_updateQueue.isEmpty());
@@ -897,6 +895,213 @@ void PluginRuntimeTest::managementUpdateRollsBackPackageAndPrivateData()
     QTRY_COMPARE(finished.count(), 5);
     QVERIFY(!QDir(PluginPaths(host.runtime.directory()).data("test.runtime")).exists());
     QVERIFY(QDir(source).exists()); // Uninstall never removes an external author workspace.
+}
+
+void PluginRuntimeTest::manualReplacementPreservesDataAndRollsBack()
+{
+    Host host;
+    PluginManager manager(host.runtime, host.settings);
+    const QVariantMap published{{"kind", "marketplace"}, {"repository", "test/original"}};
+    const auto source =
+        package(host.temporary.path(),
+                "import {awaitOperation} from 'echo:plugin-sdk'; export function activate(c) { "
+                "return awaitOperation(c.io.writeValue('kept',41)); }");
+    QVERIFY(host.runtime.installDirectory(source, published));
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installation = host.installation();
+    const auto before = host.runtime.record(installation);
+    const auto generation = host.runtime.context(installation)->activationGeneration();
+    // Same-version replacement is a valid manual install. It cannot change the
+    // old scope or data until the user confirms the new source.
+    write(source + "/entry.mjs", "export function activate(c) {}");
+    QVERIFY(!host.runtime.installDirectory(source));
+    QVERIFY(manager.installLocal(QUrl::fromLocalFile(source)));
+    QVERIFY(!manager.replacementRequest().isEmpty());
+    auto request = manager.replacementRequest().value("requestId").toString();
+    manager.decideReplacement("stale-request", true);
+    QVERIFY(manager.busy());
+    QCOMPARE(host.runtime.context(installation)->activationGeneration(), generation);
+    manager.decideReplacement(request, false);
+    QVERIFY(!manager.busy());
+    QCOMPARE(host.runtime.record(installation).value("origin"), before.value("origin"));
+    QVERIFY(manager.installLocal(QUrl::fromLocalFile(source)));
+    request = manager.replacementRequest().value("requestId").toString();
+    QVERIFY(host.runtime.installDirectory(source, published));
+    QTRY_VERIFY(!host.runtime.loading());
+    QVERIFY(!manager.replacementRequest().isEmpty());
+    manager.decideReplacement(request, true);
+    QVERIFY(!manager.busy());
+    QCOMPARE(host.runtime.record(installation).value("origin"), before.value("origin"));
+    QVERIFY(manager.installLocal(QUrl::fromLocalFile(source)));
+    request = manager.replacementRequest().value("requestId").toString();
+    manager.decideReplacement(request, true);
+    manager.decideReplacement(request, true); // A double click cannot repeat consent.
+    QTRY_VERIFY(!manager.busy() && !host.runtime.loading());
+    QCOMPARE(host.installation(), installation);
+    QCOMPARE(host.runtime.record(installation).value("installedAt"), before.value("installedAt"));
+    QCOMPARE(host.runtime.record(installation).value("origin").toMap().value("kind").toString(),
+             QString("local"));
+    auto *read = host.runtime.context(installation)->io()->readValue("kept");
+    auto guard = host.engine.newQObject(read);
+    QTRY_VERIFY(read->finished());
+    QCOMPARE(read->result().toInt(), 41);
+    // Manifest binding during confirmation must keep external developer input
+    // live for the existing reload action.
+    const auto liveGeneration = host.runtime.context(installation)->activationGeneration();
+    write(source + "/entry.mjs", "export function activate(c) { c.ui.setState({reloaded:true}); }");
+    QVERIFY(host.runtime.reload(installation));
+    QTRY_VERIFY(!host.runtime.loading());
+    QVERIFY(host.runtime.context(installation)->activationGeneration() != liveGeneration);
+    QVERIFY(host.runtime.context(installation)->ui()->state().value("reloaded").toBool());
+    // A different repository may also be manually installed, including a lower
+    // version. A failed activation must restore both origin and managed data.
+    const auto next = pluginPackage(
+        host.temporary.path(), "test.runtime",
+        "import {awaitOperation} from 'echo:plugin-sdk'; export function activate(c) { "
+        "return awaitOperation(c.io.writeValue('kept',99)).then(function(){throw new "
+        "Error('replacement failed');});}",
+        {{"version", "0.9.0"}});
+    const QVariantMap other{{"kind", "marketplace"}, {"repository", "test/other"}};
+    manager.m_busy = true;
+    manager.m_pendingPluginId = "test.runtime";
+    manager.installPrepared(next, other, PluginPackage::inspectDirectory(next).manifest);
+    QVERIFY(!manager.replacementRequest().isEmpty());
+    manager.decideReplacement(manager.replacementRequest().value("requestId").toString(), true);
+    QTRY_VERIFY(!manager.busy() && !host.runtime.loading());
+    QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    QCOMPARE(host.runtime.record(installation).value("version").toString(), QString("1.0.0"));
+    QCOMPARE(host.runtime.record(installation).value("origin").toMap().value("kind").toString(),
+             QString("local"));
+    read = host.runtime.context(installation)->io()->readValue("kept");
+    guard = host.engine.newQObject(read);
+    QTRY_VERIFY(read->finished());
+    QCOMPARE(read->result().toInt(), 41);
+    write(next + "/entry.mjs", "export function activate(c) {}");
+    manager.m_busy = true;
+    manager.m_pendingPluginId = "test.runtime";
+    manager.installPrepared(next, other, PluginPackage::inspectDirectory(next).manifest);
+    manager.decideReplacement(manager.replacementRequest().value("requestId").toString(), true);
+    QTRY_VERIFY(!manager.busy() && !host.runtime.loading());
+    QCOMPARE(host.runtime.record(installation).value("version").toString(), QString("0.9.0"));
+    QCOMPARE(host.runtime.record(installation).value("origin").toMap(), other);
+    // The same-origin case does not ask again, and retains disabled preference.
+    QVERIFY(host.runtime.setEnabled(installation, false));
+    QTRY_VERIFY(!host.runtime.loading());
+    manager.m_busy = true;
+    manager.m_pendingPluginId = "test.runtime";
+    manager.installPrepared(next, other, PluginPackage::inspectDirectory(next).manifest);
+    QVERIFY(manager.replacementRequest().isEmpty());
+    QTRY_VERIFY(!manager.busy() && !host.runtime.loading());
+    QVERIFY(!host.runtime.record(installation).value("enabled").toBool());
+    QCOMPARE(host.runtime.state(installation), PluginRuntime::Disabled);
+}
+
+void PluginRuntimeTest::manualReplacementBatchCancellation()
+{
+    Host host;
+    PluginManager manager(host.runtime, host.settings);
+    QSignalSpy notices(&manager, &PluginManager::notice);
+    const auto archive = QFINDTESTDATA("../fixtures/plugins/marketplace/archive.echomod");
+    const auto initial = host.temporary.path() + "/initial";
+    QVERIFY(PluginPackage::extractArchive(archive, initial).isEmpty());
+    const QVariantMap origin{{"kind", "marketplace"}, {"repository", "test/original"}};
+    QVERIFY(host.runtime.installDirectory(initial, origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installation = host.runtime.installationForId("org.test.catalog");
+    const auto another =
+        pluginPackage(host.temporary.path(), "test.another", "export function activate(){}");
+    QVERIFY(
+        manager.installLocalBatch({QUrl::fromLocalFile(archive), QUrl::fromLocalFile(another)}));
+    QTRY_VERIFY(!manager.replacementRequest().isEmpty());
+    const auto stage = manager.m_staging->path();
+    manager.decideReplacement(manager.replacementRequest().value("requestId").toString(), false);
+    QTRY_VERIFY(!manager.busy() && !host.runtime.loading());
+    QVERIFY(!QDir(stage).exists());
+    QCOMPARE(host.runtime.record(installation).value("origin").toMap(), origin);
+    QVERIFY(!host.runtime.installationForId("test.another").isEmpty());
+    QVERIFY(!notices.last()[1].toBool());
+    QVERIFY(notices.last()[0].toString().contains("已跳过取消"));
+    QVERIFY(manager.installLocal(QUrl::fromLocalFile(archive)));
+    QTRY_VERIFY(!manager.replacementRequest().isEmpty());
+    const auto pendingStage = manager.m_staging->path();
+    manager.shutdown();
+    QVERIFY(manager.replacementRequest().isEmpty());
+    QVERIFY(!QDir(pendingStage).exists());
+    QCOMPARE(host.runtime.record(installation).value("origin").toMap(), origin);
+}
+
+void PluginRuntimeTest::manualReplacementConfirmationUi_data()
+{
+    QTest::addColumn<QString>("mode");
+    QTest::addColumn<double>("scale");
+    QTest::newRow("light-100") << QString("light") << 1.;
+    QTest::newRow("dark-100") << QString("dark") << 1.;
+    QTest::newRow("light-125") << QString("light") << 1.25;
+    QTest::newRow("dark-125") << QString("dark") << 1.25;
+}
+
+void PluginRuntimeTest::manualReplacementConfirmationUi()
+{
+    QFETCH(QString, mode);
+    QFETCH(double, scale);
+    Host host;
+    host.theme.setMode(mode == "dark" ? ThemeStore::Dark : ThemeStore::Light);
+    host.theme.setMotionEnabled(false);
+    PluginManager manager(host.runtime, host.settings);
+    const auto source = package(host.temporary.path(), "export function activate(){}");
+    const QVariantMap origin{{"kind", "marketplace"}, {"repository", "test/original"}};
+    QVERIFY(host.runtime.installDirectory(source, origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    QQmlComponent component(&host.engine);
+    component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Plugins
+ApplicationWindow {
+ id: win
+ required property PluginManager manager
+ property real uiScale: 1
+ width: 720; height: 620; visible: true
+ PluginInstallConfirmation { objectName: "replacementOwner"; hostItem: win.contentItem; manager: win.manager; uiScale: win.uiScale }
+})",
+                      QUrl("qrc:/manual-replacement-ui.qml"));
+    std::unique_ptr<QObject> root(component.createWithInitialProperties(
+        {{"manager", QVariant::fromValue(&manager)}, {"uiScale", scale}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *owner = root->findChild<QObject *>("replacementOwner");
+    QVERIFY(owner);
+    QVERIFY(!owner->property("item").value<QObject *>());
+    for (int attempt = 0; attempt < 3; ++attempt) {
+        QVERIFY(manager.installLocal(QUrl::fromLocalFile(source)));
+        QTRY_VERIFY(owner->property("opened").toBool());
+        QPointer<QObject> popup = owner->property("item").value<QObject *>();
+        QVERIFY(popup);
+        auto *button = visual(window->contentItem(),
+                              attempt == 2 ? "pluginReplacementAccept" : "pluginReplacementCancel");
+        QVERIFY(button && button->isVisible() && button->isEnabled());
+        QVERIFY(button->width() > 0 && button->height() == 36);
+        const auto output = qEnvironmentVariable("ECHO_PLUGIN_REPLACEMENT_ARTIFACTS");
+        if (!output.isEmpty() && attempt == 0) {
+            QVERIFY(QDir().mkpath(output));
+            QVERIFY(window->grabWindow().save(output + '/' + mode + '-' + QString::number(scale) +
+                                              ".png"));
+        }
+        QTest::mouseClick(
+            window, Qt::LeftButton, Qt::NoModifier,
+            button->mapToScene({button->width() / 2, button->height() / 2}).toPoint());
+        QTRY_VERIFY(!manager.busy() && !host.runtime.loading());
+        QTRY_VERIFY(popup.isNull());
+        QVERIFY(!owner->property("item").value<QObject *>());
+        QCOMPARE(host.runtime.record(host.installation())
+                     .value("origin")
+                     .toMap()
+                     .value("kind")
+                     .toString(),
+                 attempt == 2 ? QString("local") : QString("marketplace"));
+    }
 }
 
 void PluginRuntimeTest::localBatchContinuesAfterInvalidPackage()

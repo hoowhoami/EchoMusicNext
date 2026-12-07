@@ -151,8 +151,8 @@ void PluginRuntimeTest::marketplaceCatalogGroupsIdsAndSelectsPublisher()
     QCOMPARE(resets.size(), 0);
     manager.setSourceFilter(foreignSource.value("id").toString());
     QCOMPARE(manager.catalog()->rowCount(), 1);
-    QCOMPARE(row().value("key"),
-             newer.value("key")); // Membership does not change the selected author.
+    QCOMPARE(row().value("key"), foreign.value("key")); // Explicit manual source selection.
+    QCOMPARE(manager.catalogOffers().first().toMap().value("key"), newer.value("key"));
     QCOMPARE(manager.catalogCount(), 2);
     manager.setSourceFilter({});
     manager.setSearch("共享插件源");
@@ -354,7 +354,9 @@ ApplicationWindow {
              foreign.value("key")); // Installed publisher wins over the official index.
     QCOMPARE(manager.updateCount(), 1);
     QCOMPARE(manager.updateEntries().size(), 1);
+    manager.m_batch = true;
     QVERIFY(!manager.install(first.value("key").toString()));
+    manager.m_batch = false;
     QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
 }
 

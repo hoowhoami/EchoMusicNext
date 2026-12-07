@@ -595,7 +595,7 @@ QVariantMap PluginManager::sourceErrorDetail() const
     }
     return {};
 }
-QVariantList PluginManager::catalogOffers() const
+QVariantList PluginManager::catalogOffers(const QString &manualSource) const
 {
     QHash<QString, int> sourceOrder;
     for (qsizetype i = 0; i < m_sources.size(); ++i) {
@@ -638,15 +638,21 @@ QVariantList PluginManager::catalogOffers() const
                       return l != r ? l < r
                                     : left.value("key").toString() < right.value("key").toString();
                   });
-        const auto first = offers.first().toMap();
+        auto first = offers.first().toMap();
+        if (!manualSource.isEmpty())
+            for (const auto &offer : offers)
+                if (offer.toMap().value("sourceId") == manualSource) {
+                    first = offer.toMap();
+                    break;
+                }
         const auto installed =
             m_runtime.record(m_runtime.installationForId(first.value("id").toString()));
         const auto origin = installed.value("origin").toMap();
         const auto installedRepository = origin.value("repository").toString().toLower();
-        const auto publisher =
-            origin.value("kind") == "marketplace" && !installedRepository.isEmpty()
-                ? installedRepository
-                : first.value("repository").toString().toLower();
+        const auto publisher = manualSource.isEmpty() && origin.value("kind") == "marketplace" &&
+                                       !installedRepository.isEmpty()
+                                   ? installedRepository
+                                   : first.value("repository").toString().toLower();
         QVariantMap selected;
         QStringList ids, names;
         QSet<QString> repositories;
@@ -659,6 +665,8 @@ QVariantList PluginManager::catalogOffers() const
             }
             const auto repository = offer.value("repository").toString().toLower();
             repositories.insert(repository);
+            if (!manualSource.isEmpty() && sourceId != manualSource)
+                continue;
             if (repository != publisher)
                 continue;
             const bool compatible = offer.value("compatible").toBool();
@@ -678,11 +686,11 @@ QVariantList PluginManager::catalogOffers() const
             (origin.value("kind") == "marketplace" && !installedRepository.isEmpty() &&
              !repositories.contains(installedRepository));
         selected["sourceConflict"] = conflict;
-        selected["sourceConflictMessage"] = conflict
-                                                ? tr("此 ID 的作者仓库存在差异。当前发布来自 "
-                                                     "%1；已安装插件仅接受原作者仓库的更新。")
-                                                      .arg(selected.value("repository").toString())
-                                                : QString();
+        selected["sourceConflictMessage"] =
+            conflict ? tr("此 ID 的发布仓库存在差异。当前发布来自 "
+                          "%1；手动覆盖安装可切换来源，更新检查仍沿原来源。")
+                           .arg(selected.value("repository").toString())
+                     : QString();
         result.append(selected);
     }
     return result;
@@ -708,9 +716,12 @@ void PluginManager::rebuild()
     cacheManifests();
     QVariantList rows;
     const auto enabled = sourceIds();
-    auto offers = catalogOffers();
+    // A source filter is an explicit browsing choice for manual installation.
+    // Update counts/tasks keep using the unfiltered, origin-bound candidates.
+    auto offers = catalogOffers(m_sourceFilter);
     QHash<QString, QVariantMap> installedStats;
-    for (const auto &value : offers) {
+    const auto statisticsOffers = m_sourceFilter.isEmpty() ? offers : catalogOffers();
+    for (const auto &value : statisticsOffers) {
         const auto offer = value.toMap();
         const auto installation = m_runtime.installationForId(offer.value("id").toString());
         const auto current = m_runtime.record(installation);

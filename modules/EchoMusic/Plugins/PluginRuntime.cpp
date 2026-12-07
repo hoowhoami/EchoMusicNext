@@ -426,6 +426,7 @@ QVariantMap PluginRuntime::record(const QString &installation) const
             : tr("未运行");
     auto result = entry->package.manifest;
     result.insert("installationId", installation);
+    result.insert("contentHash", entry->package.contentHash);
     result.insert("installedAt",
                   entry->installedAt > 0 ? QVariant(entry->installedAt) : QVariant());
     result.insert("status", status);

@@ -44,6 +44,12 @@
 
 通过 `ctx.plugins` 查询依赖、注册服务，使用 `pluginService<Contract>()` 调用服务。对应的能力声明为 `plugins.dependencies` 和 `plugins.services`。
 
+## 共享弹窗触发
+
+插件 QML 可以 `import EchoMusic.Controls`，直接使用 `EchoPopupLoader` 与 `EchoAnchoredPopup`。按钮调用 `owner.toggle()`；浮层设置 `anchorItem`，默认将其作为触发区，Qt 在点击该区域时保留浮层，随后点击切换负责收起。定位与触发区不同时指定 `triggerItem`。`toggle({kind: value, anchorItem: trigger})` 对同一组目标属性切换开关，对不同目标切换内容；程序化展示、悬停和编辑输入继续使用 `open()`。可点击的非模态 `EchoDialog` 指定 `triggerItem` 后使用相同约定；模态对话框保留遮罩。
+
+原生 `EchoMenu` 的按钮入口使用 `togglePopup(trigger, x, y)`，共享所有者自动应用触发区排除及 Escape 关闭；右键上下文菜单继续使用 `popup()`。关闭后共享所有者释放整个实例；重开后重新取得可空的 `owner.item`，不要缓存旧实例或自行用 `visible` 判断同次按下/点击。此能力属于共享 QML 控件，`ctx.ui.showDialog()` 保留原创建及句柄契约。完整示例见作者仓库 `docs/appearance.md` 的共享弹窗触发章节。
+
 ## 公开界面区域与样式
 
 `ctx.ui.parts`提供类型化区域引用的`query/queryAll/observe/mount`；`ctx.ui.styles.registerRule(id, selector, values, priority)`注册逐属性视觉规则，返回可更新、调整优先级及撤销的句柄。manifest以`ui.parts`、`ui.styles`协商能力，SDK版本保持1.0.0。
