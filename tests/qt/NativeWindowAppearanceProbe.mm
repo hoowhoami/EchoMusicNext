@@ -85,6 +85,8 @@ QVariantMap nativeWindowAppearance(QWindow *window)
             {"buttonTargets", targets},
             {"buttonActions", actions},
             {"nativeFullscreen", bool(native.styleMask & NSWindowStyleMaskFullScreen)},
+            {"fullSizeContentView", bool(native.styleMask & NSWindowStyleMaskFullSizeContentView)},
+            {"titlebarTransparent", bool(native.titlebarAppearsTransparent)},
             {"backgroundAlpha", native.backgroundColor.alphaComponent},
             {"opaque", bool(native.opaque)},
             {"shadow", bool(native.hasShadow)},

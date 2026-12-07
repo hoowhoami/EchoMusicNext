@@ -20,9 +20,14 @@ void configureMacWindow(QQuickWindow *window)
         if (!window)
             return;
         // Qt owns the native window and its standard buttons. Keep their default
-        // AppKit layout; only suppress the redundant title over the custom chrome.
+        // AppKit layout; suppress the native title and background over custom chrome.
         auto *content = reinterpret_cast<NSView *>(window->winId());
         content.window.titleVisibility = NSWindowTitleHidden;
+        // Qt 6.12.1 assigns the raw 0x00800000 flag to AppKit BOOL, which is a
+        // signed char on x86_64 and truncates to NO. Normalize explicitly after
+        // native creation and Qt's window-state updates, including fullscreen exit.
+        content.window.titlebarAppearsTransparent =
+            window->flags().testFlag(Qt::NoTitleBarBackgroundHint) ? YES : NO;
         // Expanded titlebar content is still an AppKit drag surface even when
         // Quick accepts its controls. Only the explicit controller move may enable
         // native movement; do not replace Qt's view/class or native button targets.

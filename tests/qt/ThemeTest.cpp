@@ -1112,6 +1112,9 @@ elif sys.argv[1] == 'dispatch':
         const auto handle = session.window->winId();
         const auto verify = [&] {
             const auto current = nativeWindowAppearance(session.window);
+            if (!current.value("titlebarTransparent").toBool() ||
+                !current.value("fullSizeContentView").toBool())
+                return false;
             const auto frames = current.value("buttonFrames").toList();
             if (frames != systemFrames)
                 return false;
@@ -1134,6 +1137,12 @@ elif sys.argv[1] == 'dispatch':
                 }
             }
         }
+        session.window->showMaximized();
+        QTRY_COMPARE(session.window->visibility(), QWindow::Maximized);
+        QTRY_VERIFY(verify());
+        session.window->showNormal();
+        QTRY_COMPARE(session.window->visibility(), QWindow::Windowed);
+        QTRY_VERIFY(verify());
         session.window->showMinimized();
         QTRY_COMPARE(session.window->visibility(), QWindow::Minimized);
         session.window->showNormal();
