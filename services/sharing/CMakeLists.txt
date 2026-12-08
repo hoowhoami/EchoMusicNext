@@ -1,4 +1,7 @@
-add_library(echo_sharing STATIC ShareTarget.h ShareTarget.cpp SharingCommands.h SharingCommands.cpp)
+add_library(
+    echo_sharing STATIC ShareTarget.h ShareTarget.cpp SharingCommands.h SharingCommands.cpp
+                        SharingExtensions.h SharingExtensions.cpp
+)
 target_include_directories(echo_sharing PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(
     echo_sharing

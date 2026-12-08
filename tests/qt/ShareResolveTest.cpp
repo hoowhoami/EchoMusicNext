@@ -8,6 +8,8 @@
 #include "ThemeStore.h"
 #include "WindowController.h"
 #include <QDir>
+#include <QClipboard>
+#include <QMimeData>
 #include <QJsonArray>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -108,8 +110,9 @@ struct Fixture
     DetailsService details{api, playback, router, false};
     ShellController shell{settings, router};
     WindowController window{settings, false};
-    ShareResolveService shares{api, commands, router, shell, window};
-    Fixture()
+    ShareResolveService shares;
+    explicit Fixture(bool sharingNetwork = true)
+        : shares(api, commands, router, shell, window, sharingNetwork)
     {
         shares.registerRoutes(router);
         api.setNetworkTransport(1); // No network adapter: controlled native-domain callbacks only.
@@ -153,6 +156,100 @@ private slots:
     void initTestCase()
     {
         QQuickStyle::setStyle("Basic");
+    }
+    void externalProviderResolutionUsesProductionRouteAndCancelsOldInput()
+    {
+        Fixture f(false);
+        SharingExtensions::Reply reply;
+        QPointer<QObject> attempt;
+        SharingExtensions::Provider provider;
+        provider.key = "generic:shareResolver:input";
+        provider.revision = "1";
+        provider.resolver = true;
+        provider.valid = [] { return true; };
+        provider.invoke = [&](const QVariantMap &input, QObject *lifetime,
+                              SharingExtensions::Reply done) {
+            QCOMPARE(input.value("source").toString(), "external");
+            attempt = lifetime;
+            reply = std::move(done);
+        };
+        QVERIFY(f.commands.extensions()->add(provider));
+        QVERIFY(f.shares.openText("third-party://share/first"));
+        QTRY_VERIFY(attempt);
+        QCOMPARE(f.router.current()->name(), "home");
+        const auto oldReply = reply;
+        const QPointer<QObject> oldAttempt(attempt);
+        QVERIFY(f.shares.openText("third-party://share/second"));
+        QVERIFY(!oldAttempt);
+        oldReply({shareTargetValue({ShareResource::Album, "999", {}}), {}});
+        QCOMPARE(f.router.current()->name(), "home");
+        QTRY_VERIFY(attempt);
+        reply({shareTargetValue({ShareResource::Album, "123", {}}), {}});
+        QCOMPARE(f.router.current()->name(), "share-resolve");
+        QCOMPARE(f.shares.targetId(), "123");
+        QVERIFY(!attempt);
+        // Explicit plugin open uses exactly the same native destination path.
+        QVERIFY(f.commands.openTarget({ShareResource::Artist, "456", {}}));
+        QCOMPARE(f.shares.targetId(), "456");
+        QVERIFY(f.shares.openText("third-party://share/pending"));
+        QTRY_VERIFY(attempt);
+        const auto accountReply = reply;
+        QVERIFY(f.api.setDeviceIdentity(DeviceIdentity::temporary()));
+        QVERIFY(!attempt);
+        accountReply({shareTargetValue({ShareResource::Album, "late", {}}), {}});
+        QVERIFY(f.shares.targetId() != "late");
+    }
+    void clipboardProviderOffersConfirmationAndIgnoresStaleCompletion()
+    {
+        Fixture f(false);
+        QQuickWindow window;
+        f.window.attach(&window);
+        window.resize(400, 300);
+        window.show();
+        window.requestActivate();
+        QTRY_VERIFY(f.window.mainWindowActive());
+        auto *clipboard = QGuiApplication::clipboard();
+        auto previous = std::make_unique<QMimeData>();
+        if (const auto *mime = clipboard->mimeData())
+            for (const auto &format : mime->formats())
+                previous->setData(format, mime->data(format));
+        const auto restore = qScopeGuard([&] { clipboard->setMimeData(previous.release()); });
+        SharingExtensions::Reply reply;
+        QPointer<QObject> attempt;
+        SharingExtensions::Provider provider;
+        provider.key = "generic:shareResolver:clipboard";
+        provider.revision = "1";
+        provider.resolver = true;
+        provider.valid = [] { return true; };
+        provider.invoke = [&](const QVariantMap &input, QObject *lifetime,
+                              SharingExtensions::Reply done) {
+            QCOMPARE(input.value("source").toString(), "clipboard");
+            attempt = lifetime;
+            reply = std::move(done);
+        };
+        QVERIFY(f.commands.extensions()->add(provider));
+        clipboard->setText("a generic external share");
+        f.shares.startClipboardMonitoring();
+        QTRY_VERIFY(attempt);
+        const auto oldReply = reply;
+        const QPointer<QObject> oldAttempt(attempt);
+        clipboard->setText("another external share");
+        QVERIFY(!oldAttempt);
+        oldReply({shareTargetValue({ShareResource::Album, "stale", {}}), {}});
+        QVERIFY(!f.shell.toasts()->visible());
+        QTRY_VERIFY(attempt);
+        reply({shareTargetValue({ShareResource::Album, "123", {}}), {}});
+        QCOMPARE(f.router.current()->name(), "home");
+        QCOMPARE(f.shell.toasts()->actionLabel(), QString::fromUtf8("打开"));
+        f.shell.toasts()->triggerAction(f.shell.toasts()->noticeId());
+        QCOMPARE(f.router.current()->name(), "share-resolve");
+        QCOMPARE(f.shares.targetId(), "123");
+        while (f.shell.toasts()->visible())
+            f.shell.toasts()->dismiss(f.shell.toasts()->noticeId());
+        QVERIFY(f.commands.copyTarget({ShareResource::Album, "456", {}}));
+        f.commands.extensions()->remove(provider.key, provider.revision);
+        QTest::qWait(20);
+        QVERIFY(!f.shell.toasts()->visible());
     }
     void liveLegacySharePlayback_data()
     {

@@ -33,6 +33,7 @@ public:
     ~ShareResolveService() override;
     bool openUrl(const QUrl &);
     bool openText(const QString &);
+    bool openTarget(const ShareTarget &);
     void setPluginOpener(std::function<bool(const ShareTarget &)> opener);
     void startClipboardMonitoring();
     void inspectClipboard();
@@ -85,6 +86,8 @@ private:
     void finishSong(bool complete = false);
     void resolved(const QString &route, const QVariantMap &query, const QString &id = {});
     bool active() const;
+    void offerClipboard(const ShareTarget &);
+    void cancelIncoming();
     ApiClient &m_api;
     SharingCommands &m_commands;
     RouteController &m_router;
@@ -96,6 +99,8 @@ private:
     std::optional<ShareSongRecovery> m_song;
     quint64 m_generation = 0;
     QTimer m_spinnerTimer;
+    QTimer m_clipboardTimer;
+    QPointer<QObject> m_incoming, m_clipboardJob;
     QString m_reason = "invalid", m_lastClipboardText, m_error;
     QJsonObject m_roomDetail;
     int m_roomPending = 0;

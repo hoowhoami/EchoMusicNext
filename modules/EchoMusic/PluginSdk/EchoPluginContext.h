@@ -15,6 +15,7 @@
 #include "EchoPluginKugou.h"
 #include "EchoPluginUi.h"
 #include "EchoPluginClipboard.h"
+#include "EchoPluginSharing.h"
 #include "EchoPluginHost.h"
 #include "EchoPluginCover.h"
 #include "EchoPluginAppIcons.h"
@@ -58,6 +59,7 @@ class BackupHost;
 class AppIconService;
 class NetworkPreferences;
 class FloatingPlayerController;
+class SharingCommands;
 struct PluginHost
 {
     PlaybackService &playback;
@@ -78,6 +80,7 @@ struct PluginHost
     AppIconService *appIcons = nullptr;
     std::function<QQuickWindow *()> mainWindow = {};
     NetworkPreferences *network = nullptr;
+    SharingCommands *sharing = nullptr;
 };
 /// One activation's GUI-thread scope. No raw host object is exposed to JS/QML.
 /// beginRetire invalidates delivery before cleanup, then waits for SQL drain.
@@ -109,6 +112,7 @@ class EchoPluginContext final : public QObject
     Q_PROPERTY(EchoMusic::EchoPluginPlayer *player READ player CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginUi *ui READ ui CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginClipboard *clipboard READ clipboard CONSTANT)
+    Q_PROPERTY(EchoMusic::EchoPluginSharing *sharing READ sharing CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginShortcuts *shortcuts READ shortcuts CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginToast *toast READ toast CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginKugou *kugou READ kugou CONSTANT)
@@ -221,6 +225,10 @@ public:
     EchoPluginClipboard *clipboard() const
     {
         return m_clipboard;
+    }
+    EchoPluginSharing *sharing() const
+    {
+        return m_sharing;
     }
     EchoPluginUi *ui()
     {
@@ -382,6 +390,7 @@ private:
     EchoPluginSettings *m_settings;
     EchoPluginUi *m_ui;
     EchoPluginClipboard *m_clipboard;
+    EchoPluginSharing *m_sharing;
     EchoPluginTasks *m_tasks;
     EchoPluginShortcuts *m_shortcuts;
     EchoPluginToast *m_toast;

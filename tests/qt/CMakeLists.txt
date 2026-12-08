@@ -1179,6 +1179,7 @@ target_sources(
             plugins/PluginRuntimeFavorites.cpp
             plugins/PluginRuntimeHostAccess.cpp
             plugins/PluginRuntimeSessionUi.cpp
+            plugins/PluginRuntimeSharing.cpp
             plugins/PluginRuntimeProcessIntercept.cpp
             plugins/PluginRuntimeWindowNetwork.cpp
             plugins/PluginRuntimeWebSocketClient.cpp

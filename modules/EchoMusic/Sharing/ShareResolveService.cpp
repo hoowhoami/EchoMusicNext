@@ -19,6 +19,7 @@ ShareResolveService::ShareResolveService(ApiClient &api, SharingCommands &comman
 {
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
     connect(&router, &RouteController::pageActivated, this, [this](RouteContext *context) {
+        delete m_incoming.data();
         if (context->name() == "share-resolve")
             begin(context->query());
         else {
@@ -31,15 +32,36 @@ ShareResolveService::ShareResolveService(ApiClient &api, SharingCommands &comman
     connect(&api, &ApiClient::failed, this,
             [this](quint64 id, int, const QByteArray &bytes) { reject(id, bytes); });
     connect(&api, &ApiClient::sessionChanged, this, [this] {
+        cancelIncoming();
+        m_commands.invalidateSession();
+        m_lastClipboardText.clear();
         cancel();
         if (active())
             begin(m_router.current()->query());
     });
     connect(&api, &ApiClient::closed, this, &ShareResolveService::shutdown);
-    connect(&m_commands, &SharingCommands::copied, this,
-            [this](const QString &text) { m_lastClipboardText = text.trimmed(); });
+    connect(&m_commands, &SharingCommands::copied, this, [this](const QString &text) {
+        delete m_clipboardJob.data();
+        m_lastClipboardText = text.trimmed();
+    });
     connect(&window, &WindowController::mainWindowActivated, this,
             &ShareResolveService::inspectClipboard);
+    m_commands.setOpener([this](const ShareTarget &target) { return openTarget(target); });
+    m_clipboardTimer.setSingleShot(true);
+    connect(&m_clipboardTimer, &QTimer::timeout, this, &ShareResolveService::inspectClipboard);
+    if (qGuiApp)
+        connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [this] {
+            delete m_clipboardJob.data();
+            if (m_clipboardMonitoring && m_window.mainWindowActive())
+                m_clipboardTimer.start(0);
+        });
+    connect(m_commands.extensions(), &SharingExtensions::changed, this, [this] {
+        delete m_clipboardJob.data();
+        if (!parseShareTarget(m_lastClipboardText))
+            m_lastClipboardText.clear();
+        if (m_clipboardMonitoring && m_window.mainWindowActive())
+            m_clipboardTimer.start(0);
+    });
     m_spinnerTimer.setSingleShot(true);
     m_spinnerTimer.setInterval(220);
     connect(&m_spinnerTimer, &QTimer::timeout, this, [this] {
@@ -97,10 +119,28 @@ bool ShareResolveService::openText(const QString &text)
 {
     if (m_closed)
         return false;
+    delete m_incoming.data();
     const auto target = parseShareTarget(text);
-    if (!target)
-        return m_router.navigate("share-resolve", {{"invalid", "1"}});
-    const auto appUrl = shareAppUrl(*target);
+    if (target)
+        return openTarget(*target);
+    m_incoming = m_commands.extensions()->resolve(
+        text, "external", this, [this](SharingExtensions::Result result) {
+            m_incoming.clear();
+            if (m_closed || result.errorCode == "Canceled")
+                return;
+            if (const auto resolved = shareTargetFromValue(result.value))
+                openTarget(*resolved);
+            else
+                m_router.navigate("share-resolve", {{"invalid", "1"}});
+        });
+    return m_incoming != nullptr;
+}
+bool ShareResolveService::openTarget(const ShareTarget &target)
+{
+    if (m_closed)
+        return false;
+    delete m_incoming.data();
+    const auto appUrl = shareAppUrl(target);
     if (appUrl.isEmpty())
         return m_router.navigate("share-resolve", {{"invalid", "1"}});
     return m_router.navigate("share-resolve", {{"target", appUrl.toString(QUrl::FullyEncoded)}});
@@ -432,21 +472,49 @@ void ShareResolveService::inspectClipboard()
     const auto text = QGuiApplication::clipboard()->text().trimmed();
     if (text == m_lastClipboardText)
         return;
+    delete m_clipboardJob.data();
+    m_lastClipboardText = text;
+    if (text.isEmpty() || text.size() > 65536)
+        return;
     const auto target = parseShareTarget(text);
-    if (!target) {
-        m_lastClipboardText.clear();
+    if (target) {
+        offerClipboard(*target);
         return;
     }
-    m_lastClipboardText = text;
-    m_shell.toasts()->showAction(
-        *this, tr("检测到 EchoMusic %1分享").arg(shareResourceLabel(target->type)), tr("打开"),
-        [this, target = *target] { openUrl(shareAppUrl(target)); });
+    m_clipboardJob = m_commands.extensions()->resolve(
+        text, "clipboard", this, [this, text](SharingExtensions::Result result) {
+            m_clipboardJob.clear();
+            if (m_closed || !m_window.mainWindowActive() ||
+                QGuiApplication::clipboard()->text().trimmed() != text)
+                return;
+            if (const auto resolved = shareTargetFromValue(result.value))
+                offerClipboard(*resolved);
+        });
+}
+void ShareResolveService::offerClipboard(const ShareTarget &target)
+{
+    const auto session = m_api.sessionRevision();
+    m_shell.toasts()->showAction(*this,
+                                 tr("检测到 EchoMusic %1分享").arg(shareResourceLabel(target.type)),
+                                 tr("打开"), [this, target, session] {
+                                     if (!m_closed && session == m_api.sessionRevision())
+                                         openTarget(target);
+                                 });
+}
+void ShareResolveService::cancelIncoming()
+{
+    m_clipboardTimer.stop();
+    delete m_incoming.data();
+    delete m_clipboardJob.data();
 }
 void ShareResolveService::shutdown()
 {
     if (m_closed)
         return;
     m_closed = true;
+    cancelIncoming();
+    m_commands.setOpener({});
+    m_commands.invalidateSession();
     cancel();
     m_clipboardMonitoring = m_loading = false;
     m_pluginOpener = {};

@@ -127,6 +127,8 @@ QJsonObject pluginSdkContract()
                                         &EchoPluginReadModel::staticMetaObject,
                                         &EchoPluginDialog::staticMetaObject,
                                         &EchoPluginClipboard::staticMetaObject,
+                                        &EchoPluginSharing::staticMetaObject,
+                                        &EchoPluginShareRequest::staticMetaObject,
                                         &EchoPluginUi::staticMetaObject,
                                         &EchoPluginIo::staticMetaObject,
                                         &EchoPluginBackups::staticMetaObject,

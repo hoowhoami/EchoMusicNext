@@ -238,7 +238,11 @@ Qt组件纹理可通过EchoGpuSurface.importTextureSource借用到RHI采样：�
 
 `ctx.ui.showDialog({ component: 'Panel.qml', width: 400, modal: true, closeOnMask: true })` 返回 operation，正文准备完成后得到 `EchoPluginDialog` 句柄；`close()` 关闭，`active`/`closed` 通知生命周期。可选 `title` 默认插件名，width 为160..2048逻辑px并受主窗口约束。QML 根必须是 Item，声明 `required property EchoPluginContext plugin` 和 `required property EchoPluginDialog dialog`，通过 `dialog.close()` 关闭。默认模态、Escape关闭及点击遮罩关闭，使用共享主题、应用缩放和浮层；不离开路由、不创建OS窗口。取消打开operation、账号变化、调用者退休或宿主隐藏会清理，最小化保留实例。最多同时8个弹窗，正文自行提供自然高度及必要滚动。
 
-`ctx.clipboard.write(text)` / `ctx.clipboard.writeImage(bytes)` 返回可等待的operation，分别写系统文本剪贴板（上限1MiB UTF-8）与编码图片（PNG/JPEG 等，上限8MiB；工作线程解码，单边≤4096、总像素≤16M，GUI 只做剪贴板交付）；`writeImage` 的参数必须是编码字节的 ArrayBuffer（`Uint8Array` 会被按空字节处理，base64 字符串不会自动解码），空输入返回 `InvalidArgument`。不读取剪贴板、不需要焦点。账号变化/停用会取消尚未执行的写入。三项能力可分别通过 `kugou.authSnapshot`、`ui.dialogs`、`clipboard.write` feature 声明；`clipboard.write` 同时覆盖文本与图片写入。
+`ctx.clipboard.write(text)` / `ctx.clipboard.writeImage(bytes)` 返回可等待的operation，分别写系统文本剪贴板（上限1MiB UTF-8）与编码图片（PNG/JPEG 等，上限8MiB；工作线程解码，单边≤4096、总像素≤16M，GUI 只做剪贴板交付）；`writeImage` 的参数必须是编码字节的 ArrayBuffer（`Uint8Array` 会被按空字节处理，base64 字符串不会自动解码），空输入返回 `InvalidArgument`。写入不授予剪贴板读取权限，不需要焦点。账号变化/停用会取消尚未执行的写入。三项能力可分别通过 `kugou.authSnapshot`、`ui.dialogs`、`clipboard.write` feature 声明；`clipboard.write` 同时覆盖文本与图片写入。
+
+`ctx.clipboard.read()` 在独立 `clipboardRead` 授权后返回完整系统文本（上限1MiB UTF-8，超限报错）；先授权再 `onChanged(id, callback, immediate?)` 注册原生变化通知，回调中按需读取。通知合并且不轮询，返回租约可dispose，换账号/撤权/停用退休；分别声明 `clipboard.read` / `clipboard.changed`。
+
+`ctx.sharing` 需要 `sharing` 授权，提供 `registerResolver`、`registerHandler` 及 `resolve/open/share/copy`。解析器接收 `{text,source,request}`，可异步返回六类原生分享目标或null；处理器接收类型化目标、标题、公开资料及宿主生成的文案/链接，可异步返回boolean。原生链接优先；优先级降序/稳定键仲裁，失败沿链回退到默认复制，取消不重放；`copy`显式绕过处理器。`request.context` 只用于本轮I/O，随完成/超时/取消退休；需持续的UI用主激活context。剪贴板候选交给已授权解析器，识别后仍经“打开”确认。声明 `sharing.resolvers` / `sharing.handlers` / `sharing.operations`。完整用法见[分享与剪贴板指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sharing-clipboard.md)。
 
 插件设置与 `ui.showDialog` 的正文显式使用 `Theme.floating`：文字、卡片和共享控件的 `colors` 保持同一浮层配色，不能混用随壁纸变化的 `Theme.text`。宿主不会自动重写插件正文的颜色绑定，内部控件也不会自动继承外层 `colors`。页面与弹窗共用正文时以 `ThemeColors` 参数传入 `Theme.colors` 或 `Theme.floating`。外框跟随“弹出层毛玻璃”，自绘浮层复用 `EchoPopupSurface` 默认材质绑定，不写死 `frostedEnabled: true`；正文不重复绘制整窗背景。完整示例见[作者配色指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md#页面与弹出层配色)。
 

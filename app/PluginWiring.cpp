@@ -71,6 +71,7 @@ void AppContext::createPlugins()
     pluginHost.mainWindow = [&window] { return window.mainWindow(); };
     pluginHost.settings = m_shell.get();
     pluginHost.network = &network;
+    pluginHost.sharing = &shareCommands;
     pluginHost.appIcons = &window.appIcons();
     pluginHost.attachPluginWindow = [&window](QQuickWindow *surface) {
         window.attachPluginWindow(surface);

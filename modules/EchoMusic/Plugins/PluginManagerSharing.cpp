@@ -33,12 +33,12 @@ void PluginManager::share(const QString &key)
     if (e.isEmpty())
         return;
     if (m_sharing) {
-        m_sharing->copyTarget({ShareResource::Plugin,
-                               e.value("id").toString(),
-                               {{"source", e.value("sourceUrl").toString()},
-                                {"version", e.value("version").toString()},
-                                {"path", e.value("path").toString()}}},
-                              e.value("name").toString());
+        m_sharing->shareTarget({ShareResource::Plugin,
+                                e.value("id").toString(),
+                                {{"source", e.value("sourceUrl").toString()},
+                                 {"version", e.value("version").toString()},
+                                 {"path", e.value("path").toString()}}},
+                               e.value("name").toString());
         return;
     }
     QUrl url("echomusicnext://plugin");

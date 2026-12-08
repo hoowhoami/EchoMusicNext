@@ -124,6 +124,7 @@ struct Host
     EchoMusic::SettingsStore settings{temporary.path() + "/settings.ini"};
     ApiClient api{DeviceIdentity::temporary()};
     AccountService account{api};
+    SharingCommands sharing{account};
     PlaybackService playback{api, settings, nullptr, temporary.path() + "/playback.sqlite"};
     ThemeStore theme{settings};
     RouteController router;
@@ -146,7 +147,7 @@ struct Host
                                    attachPluginWindow(window);
                            },
                            &shellSettings, nullptr, [this] { return mainWindow.data(); },
-                           network.get()},
+                           network.get(), &sharing},
                           temporary.path() + "/plugins"};
     explicit Host(const std::function<void(const QString &)> &prepareRoot = {},
                   bool withNetwork = false)

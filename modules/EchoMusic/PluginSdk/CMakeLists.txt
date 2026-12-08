@@ -117,6 +117,8 @@ qt_add_qml_module(
     EchoPluginDialog.cpp
     EchoPluginClipboard.h
     EchoPluginClipboard.cpp
+    EchoPluginSharing.h
+    EchoPluginSharing.cpp
     EchoPluginUi.h
     EchoPluginUi.cpp
     EchoPluginUiEntries.cpp

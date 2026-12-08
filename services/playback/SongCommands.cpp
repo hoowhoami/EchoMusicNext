@@ -56,7 +56,8 @@ bool SongCommands::share(const PlaybackTrack &track)
 {
     if (m_sharing)
         return m_sharing->shareSong(track.hash, track.title, track.albumId,
-                                    track.songId ? track.songId : track.id.toULongLong());
+                                    track.songId ? track.songId : track.id.toULongLong(),
+                                    track.publicValue());
     const auto text = songShareText(track, sharerName());
     // 没有有效分享目标时静默返回。
     if (text.isEmpty())

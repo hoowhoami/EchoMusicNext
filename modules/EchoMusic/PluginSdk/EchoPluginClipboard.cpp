@@ -64,6 +64,102 @@ DecodedImage decodeImage(const QByteArray &bytes)
 EchoPluginClipboard::EchoPluginClipboard(EchoPluginContext &scope) : QObject(&scope), m_scope(scope)
 {
 }
+EchoPluginOperation *EchoPluginClipboard::read()
+{
+    return m_scope.permissions()->authorize(
+        "clipboardRead", tr("读取系统剪贴板文本"), [](auto *op) {
+            auto *clipboard = QGuiApplication::clipboard();
+            if (!clipboard) {
+                op->fail("Unavailable", "System clipboard is unavailable");
+                return;
+            }
+            const auto text = clipboard->text(QClipboard::Clipboard);
+            if (text.toUtf8().size() > 1024 * 1024) {
+                op->fail("LimitExceeded", "Clipboard text exceeds 1 MiB");
+                return;
+            }
+            op->succeed(text);
+        });
+}
+EchoPluginRegistration *EchoPluginClipboard::onChanged(const QString &id, const QJSValue &callback,
+                                                       bool immediate)
+{
+    auto *clipboard = QGuiApplication::clipboard();
+    if (!clipboard || !callback.isCallable() || !m_scope.permissions()->granted("clipboardRead"))
+        return nullptr;
+    auto *lease = m_scope.registration("clipboard", id);
+    if (!lease)
+        return nullptr;
+    // Disposed handles can remain readable while JS retains them, but the
+    // activation must not accumulate every past subscription/registration.
+    m_scope.engine().newQObject(lease);
+    connect(lease, &EchoPluginRegistration::activeChanged, lease, [lease] {
+        if (!lease->active())
+            QTimer::singleShot(0, lease, [lease] {
+                lease->setParent(nullptr);
+                QQmlEngine::setObjectOwnership(lease, QQmlEngine::JavaScriptOwnership);
+            });
+    });
+    const QPointer<EchoPluginRegistration> guard(lease);
+    const auto epoch = m_scope.accountEpoch();
+    auto *timer = new QTimer(lease);
+    timer->setSingleShot(true);
+    struct State
+    {
+        bool dirty = false;
+        QPointer<EchoPluginOperation> operation;
+    };
+    auto state = std::make_shared<State>();
+    connect(timer, &QTimer::timeout, lease, [this, guard, timer, callback, epoch, state] {
+        if (!guard || !guard->active() || !m_scope.active() || epoch != m_scope.accountEpoch() ||
+            !m_scope.permissions()->granted("clipboardRead"))
+            return;
+        state->dirty = false;
+        auto *op = m_scope.invokeRegistered(callback, guard, {});
+        state->operation = op;
+        const auto finished = [guard, state, timer] {
+            state->operation.clear();
+            if (guard && guard->active() && state->dirty)
+                timer->start(0);
+        };
+        connect(op, &EchoPluginOperation::completed, guard, finished);
+        if (op->finished())
+            finished();
+    });
+    lease->stage(
+        [clipboard, guard, timer, state, immediate] {
+            if (!guard || !guard->active())
+                return false;
+            connect(clipboard, &QClipboard::dataChanged, guard, [timer, state] {
+                state->dirty = true;
+                if (!state->operation)
+                    timer->start(0);
+            });
+            if (immediate)
+                timer->start(0);
+            return true;
+        },
+        [clipboard, guard, timer, state] {
+            timer->stop();
+            timer->deleteLater();
+            if (guard)
+                disconnect(clipboard, nullptr, guard, nullptr);
+            if (state->operation)
+                state->operation->cancel();
+        });
+    connect(&m_scope, &EchoPluginContext::sessionInvalidated, lease,
+            &EchoPluginRegistration::dispose);
+    connect(m_scope.host().permissions, &PluginPermissionStore::revoked, lease,
+            [scope = QPointer<EchoPluginContext>(&m_scope), guard](const QString &installation,
+                                                                   const QString &capability) {
+                if (scope && guard && installation == scope->installationId() &&
+                    capability == "clipboardRead")
+                    guard->dispose();
+            });
+    if (m_scope.committed() && !lease->commit())
+        lease->dispose();
+    return lease;
+}
 EchoPluginOperation *EchoPluginClipboard::write(const QString &text)
 {
     auto *op = m_scope.operation();

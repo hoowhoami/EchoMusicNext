@@ -224,7 +224,12 @@ QStringList PluginPackage::supportedFeatures()
                          "kugou.authSnapshot",
                          "ui.dialogs",
                          "ui.dialogs.height",
-                         "clipboard.write"};
+                         "clipboard.write",
+                         "clipboard.read",
+                         "clipboard.changed",
+                         "sharing.resolvers",
+                         "sharing.handlers",
+                         "sharing.operations"};
 #ifdef ECHO_HAS_ICU_SEGMENTATION
     features.append("text.segmentation");
 #endif
@@ -238,7 +243,8 @@ QStringList PluginPackage::supportedCapabilities()
             "backups",       "sqlite",          "theme",      "lyricsPage",
             "tcp",           "webServer",       "webSocket",  "windows",
             "process",       "serverIntercept", "navigation", "hostSettings",
-            "cover",         "appearance",      "appIcons"};
+            "cover",         "appearance",      "appIcons",   "clipboardRead",
+            "sharing"};
 }
 namespace
 {

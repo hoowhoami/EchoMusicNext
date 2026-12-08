@@ -70,6 +70,10 @@ QString label(const QString &cap)
 {
     if (cap == "mediaRead")
         return QObject::tr("读取当前播放的音频文件");
+    if (cap == "clipboardRead")
+        return QObject::tr("读取系统剪贴板文本并订阅变化");
+    if (cap == "sharing")
+        return QObject::tr("解析分享输入（含剪贴板候选文本）并处理宿主分享操作");
     if (cap == "appearance")
         return QObject::tr("临时调整宿主外观");
     if (cap == "appIcons")
@@ -96,9 +100,10 @@ QString label(const QString &cap)
 }
 bool supported(const QString &cap)
 {
-    return QStringList{"webSocket",       "tcp",        "webServer",    "windows", "process",
-                       "serverIntercept", "navigation", "hostSettings", "cover",   "appearance",
-                       "appIcons",        "kugouAuth",  "mediaRead"}
+    return QStringList{
+        "webSocket",       "tcp",        "webServer",    "windows",       "process",
+        "serverIntercept", "navigation", "hostSettings", "cover",         "appearance",
+        "appIcons",        "kugouAuth",  "mediaRead",    "clipboardRead", "sharing"}
         .contains(cap);
 }
 } // namespace
