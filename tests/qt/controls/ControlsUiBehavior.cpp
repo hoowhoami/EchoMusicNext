@@ -3,6 +3,10 @@
 #include "EchoUiContentFactory.h"
 #include "EchoActionCursor.h"
 #include <QOperatingSystemVersion>
+#include <QMetaProperty>
+#include <memory>
+#include <vector>
+#include <private/qquickpixmap_p.h>
 
 void ControlsUiTest::actionCursorsFollowAvailabilityAndPreserveEditing()
 {
@@ -409,6 +413,214 @@ Item {
         host->setProperty("positioningMode", 1);
     }
     QCOMPARE(warnings.count(), 0);
+}
+
+void ControlsUiTest::themeTintKeepsIconsReady_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::addColumn<qreal>("zoom");
+    QTest::addColumn<bool>("evict");
+    for (const bool dark : {false, true})
+        for (const qreal zoom : {1., 1.25})
+            for (const bool evict : {false, true})
+                QTest::newRow(qPrintable(QString("%1-%2-%3")
+                                             .arg(dark ? "dark" : "light")
+                                             .arg(zoom)
+                                             .arg(evict ? "pressure" : "warm")))
+                    << dark << zoom << evict;
+}
+
+void ControlsUiTest::themeTintKeepsIconsReady()
+{
+    QFETCH(bool, dark);
+    QFETCH(qreal, zoom);
+    QFETCH(bool, evict);
+    ControlsSession session;
+    session.theme.setMotionEnabled(false);
+    session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+    session.theme.useCoverAccent();
+    session.theme.setCoverColor(QColor("#bd3650"));
+    QVERIFY(session.create());
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QQmlComponent component(&session.engine);
+    component.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+import EchoMusic.Theme
+Item {
+    required property real zoom
+    readonly property color playFill: playAction.background.color
+    readonly property color buttonFill: ordinaryAction.background.color
+    width: 540; height: 180; z: 10000
+    scale: zoom; transformOrigin: Item.TopLeft
+    Rectangle { anchors.fill: parent; color: Theme.main }
+    EchoSoftButton { id: playAction; objectName: "tintPlay"; x: 16; y: 16; text: "播放"; glyph: "play"; accent: true }
+    EchoButton { id: ordinaryAction; objectName: "tintButton"; x: 160; y: 16; text: "设置"; glyph: "settings" }
+    EchoIconButton { objectName: "tintFavorite"; x: 320; y: 16; glyph: "heart-filled"; foreground: Theme.accentText; hoverBackground: false }
+    EchoPlayPauseIcon { objectName: "tintTransport"; x: 16; y: 100; width: 24; height: 24; color: Theme.accentText }
+    EchoIcon { objectName: "tintFloating"; x: 100; y: 100; width: 24; height: 24; name: "settings"; color: Theme.floating.accentText }
+    EchoIcon { objectName: "tintHalf"; x: 180; y: 100; width: 24; height: 24; name: "heart-filled"; color: Qt.rgba(Theme.accentText.r, Theme.accentText.g, Theme.accentText.b, .5) }
+    EchoIcon { objectName: "tintZero"; x: 260; y: 100; width: 24; height: 24; name: "play"; color: "transparent" }
+})",
+                      QUrl("qrc:/theme-icon-transition.qml"));
+    QScopedPointer<QObject> object(component.createWithInitialProperties({{"zoom", zoom}}));
+    QVERIFY2(object, qPrintable(component.errorString()));
+    auto *host = qobject_cast<QQuickItem *>(object.data());
+    QVERIFY(host);
+    host->setParentItem(session.window->contentItem());
+    Test::moveNativePointer(session.window,
+                            {session.window->width() - 4, session.window->height() - 4});
+    QList<QQuickItem *> images;
+    QList<QPointer<QQuickItem>> lifetimes;
+    QList<QPointer<QQuickItem>> silhouettes;
+    const auto collect = [&](const auto &self, QQuickItem *item) -> void {
+        if (item->objectName() == "iconSilhouette")
+            silhouettes.append(item);
+        if (item->objectName() == "iconImage") {
+            images.append(item);
+            lifetimes.append(item);
+        }
+        for (auto *child : item->childItems())
+            self(self, child);
+    };
+    QTRY_VERIFY(findVisual(host, "buttonGlyph"));
+    QVERIFY(Test::settleNativeItem(host));
+    collect(collect, host);
+    QCOMPARE(images.size(), 8);
+    QCOMPARE(silhouettes.size(), images.size());
+    for (auto *image : images) {
+        QVERIFY2(!image->property("source").toUrl().isEmpty(),
+                 qPrintable(image->parentItem()->parentItem()->objectName()));
+        QTRY_COMPARE(image->property("status").toInt(), 1);
+    }
+    auto *transport = findVisual(host, "tintTransport");
+    auto *playAction = findVisual(host, "tintPlay");
+    auto *ordinaryAction = findVisual(host, "tintButton");
+    QVERIFY(transport && playAction && ordinaryAction);
+    QTRY_VERIFY(transport->property("ready").toBool());
+    QList<QUrl> sources;
+    QList<QSize> sizes;
+    std::vector<std::unique_ptr<QSignalSpy>> sourceChanges, statusChanges;
+    for (auto *image : images) {
+        sources.append(image->property("source").toUrl());
+        sizes.append(image->property("sourceSize").toSize());
+        const auto meta = image->metaObject();
+        sourceChanges.push_back(std::make_unique<QSignalSpy>(
+            image, meta->property(meta->indexOfProperty("source")).notifySignal()));
+        statusChanges.push_back(std::make_unique<QSignalSpy>(
+            image, meta->property(meta->indexOfProperty("status")).notifySignal()));
+        QVERIFY(sourceChanges.back()->isValid() && statusChanges.back()->isValid());
+    }
+    session.theme.setMotionEnabled(true);
+    if (evict)
+        QQuickPixmap::purgeCache();
+    const auto start = session.theme.accent();
+    session.theme.setCoverColor(QColor("#30a865"));
+    QVERIFY(session.theme.colorTransitionActive());
+    int middleFrames = 0;
+    const auto output = qEnvironmentVariable("ECHO_ICON_MOTION_ARTIFACTS");
+    if (!output.isEmpty())
+        QVERIFY(QDir().mkpath(output));
+    while (session.theme.colorTransitionActive()) {
+        Test::FrameSpy rendered(session.window);
+        session.window->update();
+        QVERIFY(rendered.wait());
+        const auto frame = session.window->grabWindow();
+        QVERIFY(!frame.isNull());
+        QVERIFY(transport->property("ready").toBool());
+        QVERIFY(!transport->property("transitioning").toBool());
+        QCOMPARE(transport->property("phase").toReal(), 0.);
+        const auto density = frame.width() / qreal(session.window->width());
+        for (qsizetype i = 0; i < images.size(); ++i) {
+            QVERIFY(lifetimes[i]);
+            auto *image = images[i];
+            QVERIFY(silhouettes[i]);
+            QCOMPARE(silhouettes[i]->property("source").toUrl(), sources[i]);
+            QCOMPARE(silhouettes[i]->property("sourceSize").toSize(), sizes[i]);
+            QCOMPARE(silhouettes[i]->property("status").toInt(), 1);
+            QCOMPARE(image->property("source").toUrl(), sources[i]);
+            QCOMPARE(image->property("sourceSize").toSize(), sizes[i]);
+            QCOMPARE(image->property("status").toInt(), 1);
+            QVERIFY(sourceChanges[i]->isEmpty());
+            // ColorImage can republish Ready while synchronously tinting its
+            // cached bitmap. No notification may retire it or enter Loading.
+            for (const auto &notification : *statusChanges[i])
+                QCOMPARE(notification.first().toInt(), 1);
+            auto *glyph = image->parentItem()->parentItem();
+            const auto color = glyph->property("color").value<QColor>();
+            qreal alpha = color.alphaF();
+            for (auto *ancestor = glyph; ancestor; ancestor = ancestor->parentItem())
+                alpha *= ancestor->opacity();
+            const auto bounds = image->mapRectToScene(image->boundingRect());
+            const QRect pixels(qCeil(bounds.left() * density), qCeil(bounds.top() * density),
+                               qFloor(bounds.width() * density), qFloor(bounds.height() * density));
+            auto background = session.theme.main();
+            QColor fill;
+            if (playAction->isAncestorOf(glyph))
+                fill = host->property("playFill").value<QColor>();
+            else if (ordinaryAction->isAncestorOf(glyph))
+                fill = host->property("buttonFill").value<QColor>();
+            if (fill.isValid()) {
+                background = QColor(
+                    qRound(fill.red() * fill.alphaF() + background.red() * (1 - fill.alphaF())),
+                    qRound(fill.green() * fill.alphaF() + background.green() * (1 - fill.alphaF())),
+                    qRound(fill.blue() * fill.alphaF() + background.blue() * (1 - fill.alphaF())));
+            }
+            const QColor expected(qRound(color.red() * alpha + background.red() * (1 - alpha)),
+                                  qRound(color.green() * alpha + background.green() * (1 - alpha)),
+                                  qRound(color.blue() * alpha + background.blue() * (1 - alpha)));
+            // The inactive pause glyph overlaps the visible play glyph. The
+            // standalone transparent glyph still has to leave no visible ink.
+            if (alpha == 0 && glyph->objectName() != "tintZero")
+                continue;
+            bool foundInk = false;
+            for (int y = pixels.top(); y < pixels.top() + pixels.height(); ++y)
+                for (int x = pixels.left(); x < pixels.left() + pixels.width(); ++x) {
+                    const auto pixel = frame.pixelColor(x, y);
+                    const auto distance = qAbs(pixel.red() - expected.red()) +
+                                          qAbs(pixel.green() - expected.green()) +
+                                          qAbs(pixel.blue() - expected.blue());
+                    if (alpha > 0)
+                        foundInk = foundInk || distance < 12;
+                    else
+                        QVERIFY(distance < 6);
+                }
+            if (alpha > 0)
+                QVERIFY2(foundInk, qPrintable(glyph->objectName()));
+        }
+        if (session.theme.accent() != start) {
+            ++middleFrames;
+            if (!output.isEmpty() && middleFrames == 5)
+                QVERIFY(frame.save(output + "/icons-" +
+                                   QString::fromLatin1(QTest::currentDataTag()) + ".png"));
+        }
+        if (evict && (middleFrames == 5 || middleFrames == 12)) {
+            const auto presented = session.theme.accent();
+            session.theme.setCoverColor(QColor(middleFrames == 5 ? "#4362d8" : "#d09a40"));
+            QCOMPARE(session.theme.accent(), presented);
+        }
+        if (evict)
+            QQuickPixmap::purgeCache();
+    }
+    QVERIFY(middleFrames > 2);
+    host->setVisible(false);
+    for (const auto &image : lifetimes)
+        QTRY_VERIFY(!image || image->property("source").toUrl().isEmpty());
+    for (const auto &image : silhouettes)
+        QTRY_VERIFY(!image || image->property("source").toUrl().isEmpty());
+    host->setVisible(true);
+    QTRY_VERIFY(findVisual(host, "buttonGlyph"));
+    QVERIFY(Test::settleNativeItem(host));
+    images.clear();
+    lifetimes.clear();
+    silhouettes.clear();
+    collect(collect, host);
+    QCOMPARE(images.size(), 8);
+    QCOMPARE(silhouettes.size(), images.size());
+    for (auto *image : images)
+        QTRY_COMPARE(image->property("status").toInt(), 1);
+    QCOMPARE(warnings.size(), 0);
+    qInfo() << "Continuous icon tint frames" << middleFrames;
 }
 
 void ControlsUiTest::iconRasterTracksZoomAndReleasesWhenHidden()

@@ -66,6 +66,8 @@ void drainRetiredContent()
 void ControlsUiTest::plainTextRetainsInkWithoutTagLayouts()
 {
     ControlsSession session;
+    // Compare two static recipes at the same palette, not different animation frames.
+    session.theme.setMotionEnabled(false);
     session.theme.attachToEngine(session.engine);
     QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
     QQmlComponent component(&session.engine);
@@ -281,7 +283,75 @@ Item {
     auto *artists = findVisual(host, "artists"), *textOnly = findVisual(host, "textOnly");
     QVERIFY(tag && button && artists && textOnly);
     QCOMPARE(footprint(tag).inkMetrics, 1);
-    QCOMPARE(footprint(artists).inkMetrics, 1); // no hidden final slash
+    QCOMPARE(footprint(artists).inkMetrics, 1); // only the visible artist label
+    session.theme.setMotionEnabled(false);
+    host->setTransformOrigin(QQuickItem::TopLeft);
+    const QVariantList credits{QVariantMap{{"id", "1"}, {"name", "歌手 Artist"}},
+                               QVariantMap{{"id", "2"}, {"name", "第二位 Artist"}},
+                               QVariantMap{{"id", "3"}, {"name", "Third Artist"}}};
+    QSignalSpy artistRequests(artists, SIGNAL(artistRequested(QString)));
+    for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        for (const qreal scale : {1., 1.25}) {
+            host->setScale(scale);
+            artists->setProperty("artists", credits);
+            artists->setWidth(450);
+            QTRY_COMPARE(artists->property("visibleCount").toInt(), 3);
+            QTRY_COMPARE(footprint(artists).inkMetrics, 5); // 3 names, 2 separators
+            host->forceActiveFocus();
+            QVERIFY(Test::settleNativeItem(artists));
+            const auto sceneBounds = artists->mapRectToScene(artists->boundingRect());
+            QVERIFY(QRectF(0, 0, session.window->width(), session.window->height())
+                        .contains(sceneBounds));
+            const auto pixels = [&] {
+                const auto image = session.window->grabWindow();
+                const auto density = image.width() / qreal(session.window->width());
+                const auto rect = artists->mapRectToScene(artists->boundingRect());
+                return image.copy(
+                    QRectF(rect.topLeft() * density, rect.size() * density).toAlignedRect());
+            };
+            const auto before = pixels();
+            QPointer<QObject> separator = findVisual(artists, "artistSeparator");
+            QVERIFY(separator);
+            for (int cycle = 0; cycle < 2; ++cycle) {
+                artists->setWidth(90);
+                QTRY_COMPARE(artists->property("visibleCount").toInt(), 1);
+                QCOMPARE(artists->property("hiddenCount").toInt(), 2);
+                QTRY_COMPARE(footprint(artists).inkMetrics, 2); // name and +2 only
+                QTRY_VERIFY(separator.isNull());
+                QPointer<QObject> counter = findVisual(artists, "artistOverflowLabel");
+                QVERIFY(counter);
+                auto *first = findVisual(artists, "artistLink-0");
+                QVERIFY(first && first->isEnabled());
+                first->forceActiveFocus(Qt::TabFocusReason);
+                QTest::keyClick(session.window, Qt::Key_Space);
+                QVERIFY(!artistRequests.isEmpty());
+                QCOMPARE(artistRequests.takeFirst().first().toString(), QString("1"));
+                QVERIFY(QMetaObject::invokeMethod(artists, "toggleOverflow"));
+                QTRY_VERIFY(artists->property("overflowVisible").toBool());
+                QTest::keyClick(session.window, Qt::Key_Escape);
+                QTRY_VERIFY(!artists->property("overflowVisible").toBool());
+                QTRY_COMPARE(footprint(artists).inkMetrics, 2);
+                artists->setWidth(5);
+                QTRY_COMPARE(footprint(artists).inkMetrics, 1); // no room for a counter
+                QTRY_VERIFY(counter.isNull());
+                artists->setWidth(450);
+                QTRY_COMPARE(footprint(artists).inkMetrics, 5);
+            }
+            host->forceActiveFocus();
+            QVERIFY(Test::settleNativeItem(artists));
+            QCOMPARE(pixels(), before);
+            const auto output = qEnvironmentVariable("ECHO_ARTIST_LABEL_ARTIFACTS");
+            if (!output.isEmpty()) {
+                QVERIFY(QDir().mkpath(output));
+                QVERIFY(
+                    before.save(output + QString("/artists-%1-%2.png").arg(int(mode)).arg(scale)));
+            }
+            artists->setProperty("artists", QVariantList{});
+            QTRY_COMPARE(footprint(artists).inkMetrics, 0);
+        }
+    }
+    host->setScale(1);
     QVERIFY(!findVisual(textOnly, "buttonGlyph"));
     QVERIFY(!findVisual(textOnly, "buttonSpinner"));
     QVERIFY(!findVisual(button, "iconImage"));

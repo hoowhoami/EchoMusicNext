@@ -69,14 +69,17 @@ Item {
                     })
                 height: links.height
                 spacing: links.separatorSpacing
-                EchoTextLine {
-                    visible: entry.index > 0
-                    width: visible ? implicitWidth : 0
+                Loader {
+                    active: entry.index > 0
+                    visible: active
                     height: links.height
-                    text: "/"
-                    font: links.font
-                    color: links.color
-                    lineHeight: links.lineHeight
+                    sourceComponent: EchoTextLine {
+                        objectName: "artistSeparator"
+                        text: "/"
+                        font: links.font
+                        color: links.color
+                        lineHeight: links.lineHeight
+                    }
                 }
                 AbstractButton {
                     id: button
@@ -112,19 +115,23 @@ Item {
             enabled: links.resourceActive
             width: visible ? Math.min(links.width, implicitWidth) : 0
             height: links.height
-            implicitWidth: overflowLabel.implicitWidth
+            implicitWidth: overflowContent.implicitWidth
             text: "+" + links.hiddenCount
             Accessible.name: qsTr("查看全部 %1 位歌手").arg(links.artists.length)
             focusPolicy: Qt.StrongFocus
             hoverEnabled: true
             padding: 0
             background: null
-            contentItem: EchoTextLine {
-                id: overflowLabel
-                text: overflowButton.text
-                font: links.font
-                color: overflowButton.hovered || overflowButton.visualFocus || overflowOwner.visible ? links.hoverColor : links.color
-                lineHeight: links.lineHeight
+            contentItem: EchoContentLoader {
+                id: overflowContent
+                active: overflowButton.visible
+                sourceComponent: EchoTextLine {
+                    objectName: "artistOverflowLabel"
+                    text: overflowButton.text
+                    font: links.font
+                    color: overflowButton.hovered || overflowButton.visualFocus || overflowOwner.visible ? links.hoverColor : links.color
+                    lineHeight: links.lineHeight
+                }
             }
             EchoActionCursor {}
             onClicked: links.toggleOverflow()

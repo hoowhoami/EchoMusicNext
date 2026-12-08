@@ -460,7 +460,7 @@ add_test(
         coverKeepsNativeResolutionUnderAncestorZoom coverCropAndRoundedPixels
         pixelSnapTracksScenePositionAcrossReparentAndWindows thinSurfacesKeepDeviceGrid
         viewPoolResetIsCanceledWithOwner iconRasterTracksZoomAndReleasesWhenHidden
-        clearActionIsOneUserEditButProgrammaticClearIsNot
+        themeTintKeepsIconsReady clearActionIsOneUserEditButProgrammaticClearIsNot
         boundedListAutoHeightSurvivesReopenAndVariableRows progressClimaxTicksAndWaitPreview
         playPauseTransitionKeepsEndpointsAndInterrupts progressBusyRendersAndRetiresNativeAnimation
         sourcePauseKeepsComparableInkToPlay disabledIconHoverIsOptInAndNeverActivates

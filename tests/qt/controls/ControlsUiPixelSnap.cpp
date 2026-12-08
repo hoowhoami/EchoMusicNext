@@ -305,6 +305,8 @@ Window {
 void ControlsUiTest::thinSurfacesKeepDeviceGrid()
 {
     ControlsSession session;
+    // Device-row assertions compare a fixed 8-bit surface with its theme color.
+    session.theme.setMotionEnabled(false);
     session.theme.attachToEngine(session.engine);
     QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
     QQmlComponent component(&session.engine);

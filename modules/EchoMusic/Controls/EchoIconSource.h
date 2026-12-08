@@ -14,6 +14,8 @@ namespace EchoMusic
 {
 /// Stateless, reentrant rasterization of bundled monochrome glyphs. The QML
 /// image cache shares results by glyph/color/requested pixel size, not theme.
+/// EchoIcon requests a white silhouette and tints that cached image in Qt, so
+/// changing its foreground never adds an animated color to the source key.
 class EchoIconImageProvider final : public QQuickImageProvider
 {
 public:

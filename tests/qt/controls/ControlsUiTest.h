@@ -27,6 +27,8 @@ private slots:
     void viewPoolResetIsCanceledWithOwner();
     void contentHostKeepsItemAcrossTransientFactoryFlap();
     void iconRasterTracksZoomAndReleasesWhenHidden();
+    void themeTintKeepsIconsReady_data();
+    void themeTintKeepsIconsReady();
     void pixelSnapTracksScenePositionAcrossReparentAndWindows();
     void thinSurfacesKeepDeviceGrid();
     void pixelSnapOnlyTouchesExplicitDrawingSurfaces();

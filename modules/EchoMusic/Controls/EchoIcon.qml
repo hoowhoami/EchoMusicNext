@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.impl as ControlsImpl
 import EchoMusic.Theme
 
 Item {
@@ -41,12 +42,33 @@ Item {
         scale: control.visualScale
         width: control.width
         height: control.height
+        // ColorImage owns its tinted bitmap, not the original cached silhouette.
+        // Keep that source referenced while active so cache eviction cannot turn
+        // a color update back into an asynchronous request. This hidden Image
+        // creates no scene-graph node; retiring the glyph clears both sources.
         Image {
+            id: silhouette
+            objectName: "iconSilhouette"
+            anchors.fill: parent
+            visible: false
+            source: control.resourceActive && control.visible ? EchoIconSource.urlFor(control.name, "white") : ""
+            sourceSize: Qt.size(control.rasterSize, control.rasterSize)
+            fillMode: Image.PreserveAspectFit
+            asynchronous: image.asynchronous
+        }
+        ControlsImpl.ColorImage {
             id: image
             objectName: "iconImage"
             anchors.fill: parent
-            source: control.resourceActive && control.visible ? EchoIconSource.urlFor(control.name, control.color) : ""
-            sourceSize: Qt.size(control.rasterSize, control.rasterSize)
+            // Keep one cached silhouette while the foreground changes. Color
+            // must not create a new asynchronous SVG request on every frame.
+            source: silhouette.source
+            defaultColor: "white"
+            // Qt ColorImage treats transparent tint as "keep original". Apply
+            // alpha separately so zero and partial foregrounds remain exact.
+            color: Qt.rgba(control.color.r, control.color.g, control.color.b, 1)
+            opacity: control.color.a
+            sourceSize: silhouette.sourceSize
             fillMode: Image.PreserveAspectFit
             asynchronous: true
         }
