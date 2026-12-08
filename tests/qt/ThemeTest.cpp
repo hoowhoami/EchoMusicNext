@@ -2156,6 +2156,8 @@ elif sys.argv[1] == 'dispatch':
             playback.shutdown();
         });
         session.shell.setMotionEnabled(false);
+        // This compares route material at identical static palette values.
+        session.theme.setMotionEnabled(false);
         QVERIFY(session.create());
         session.window->resize(1150, 800);
         auto *panel = session.item("mainPanelSurface");
@@ -2339,6 +2341,238 @@ elif sys.argv[1] == 'dispatch':
         QCoreApplication::processEvents();
         QVERIFY(ready.isEmpty());
     }
+    void sharedPaletteTransition_data()
+    {
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<qreal>("zoom");
+        for (const bool dark : {false, true})
+            for (const qreal zoom : {1., 1.25})
+                QTest::newRow(qPrintable(QString("%1-%2").arg(dark ? "dark" : "light").arg(zoom)))
+                    << dark << zoom;
+    }
+    void sharedPaletteTransition()
+    {
+        QFETCH(bool, dark);
+        QFETCH(qreal, zoom);
+        QTemporaryDir dir;
+        SettingsStore preferences(dir.filePath("theme.ini"));
+        ThemeStore theme(preferences);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.useCoverAccent();
+        theme.setCoverAtmosphere(true);
+        theme.setMotionEnabled(false);
+        theme.setCoverColor(QColor("#d03050"));
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Theme
+import EchoMusic.Controls
+Window {
+    id: host
+    required property real zoom
+    width: 640 * zoom; height: 260 * zoom; visible: true
+    color: Theme.main
+    Item {
+        width: 640; height: 260
+        scale: host.zoom; transformOrigin: Item.TopLeft
+        ThemeBackground { anchors.fill: parent }
+        Rectangle { objectName: "primarySample"; x: 20; y: 20; width: 140; height: 80; color: Theme.accent }
+        Rectangle { objectName: "floatingSample"; x: 180; y: 20; width: 140; height: 80; color: Theme.floating.accent }
+        Rectangle { objectName: "atmosphereSample"; x: 340; y: 20; width: 140; height: 80; color: Theme.store.coverAtmosphereColor }
+        EchoButton { objectName: "sharedAccentAction"; x: 20; y: 120; text: "共享主题色" }
+    }
+})",
+                          QUrl("qrc:/shared-palette-transition.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties({{"zoom", zoom}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        QVERIFY(Test::prepareNativeInput(window));
+        auto *primary = visual(window->contentItem(), "primarySample");
+        auto *floating = visual(window->contentItem(), "floatingSample");
+        auto *atmosphere = visual(window->contentItem(), "atmosphereSample");
+        auto *button = visual(window->contentItem(), "sharedAccentAction");
+        QVERIFY(primary && floating && atmosphere && button);
+        Test::moveNativePointer(window, {window->width() - 4, window->height() - 4});
+        theme.setMotionEnabled(true);
+        const auto start = theme.accent();
+        const auto target = normalizeAccent(QColor("#20b060"), dark);
+        theme.setCoverColor(QColor("#20b060"));
+        QVERIFY(theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), start);
+        bool middle = false;
+        int frames = 0;
+        const auto output = qEnvironmentVariable("ECHO_COLOR_MOTION_ARTIFACTS");
+        if (!output.isEmpty())
+            QVERIFY(QDir().mkpath(output));
+        while (theme.colorTransitionActive()) {
+            Test::FrameSpy frameSpy(window);
+            window->update();
+            QVERIFY(frameSpy.wait());
+            const auto frame = window->grabWindow();
+            QVERIFY(!frame.isNull());
+            const auto color = theme.accent();
+            QCOMPARE(primary->property("color").value<QColor>(), color);
+            QCOMPARE(floating->property("color").value<QColor>(), theme.floatingAccent());
+            QCOMPARE(atmosphere->property("color").value<QColor>(), theme.coverAtmosphereColor());
+            QCOMPARE(button->property("foreground").value<QColor>(), theme.accentText());
+            auto *fill = button->property("background").value<QQuickItem *>();
+            QVERIFY(fill);
+            const auto buttonColor = fill->property("color").value<QColor>();
+            QVERIFY(qAbs(buttonColor.red() - color.red()) < 3 &&
+                    qAbs(buttonColor.green() - color.green()) < 3 &&
+                    qAbs(buttonColor.blue() - color.blue()) < 3);
+            QVERIFY(ThemeStore::contrast(theme.onAccent(), theme.accent()) >= 4.5);
+            QVERIFY(ThemeStore::contrast(theme.accentText(), theme.main()) >= 4.5);
+            if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+                for (auto *sample : {primary, floating, atmosphere}) {
+                    const auto point = sample->mapToScene(sample->boundingRect().center());
+                    const auto density = frame.width() / qreal(window->width());
+                    const auto pixel =
+                        frame.pixelColor(qRound(point.x() * density), qRound(point.y() * density));
+                    const auto expected = sample->property("color").value<QColor>();
+                    QVERIFY(qAbs(pixel.red() - expected.red()) < 3 &&
+                            qAbs(pixel.green() - expected.green()) < 3 &&
+                            qAbs(pixel.blue() - expected.blue()) < 3);
+                }
+            }
+            if (color != start && color != target) {
+                middle = true;
+                ++frames;
+                if (!output.isEmpty() && frames == 5)
+                    QVERIFY(frame.save(output + "/palette-" +
+                                       QString::fromLatin1(QTest::currentDataTag()) + ".png"));
+            }
+        }
+        QVERIFY(middle && frames > 2);
+        QCOMPARE(theme.accent(), target);
+        // Fast changes start at the presented palette, and only the last target wins.
+        theme.setCoverColor(QColor("#e3bd35"));
+        QTest::qWait(90);
+        const auto interrupted = theme.accent();
+        theme.setCoverColor(QColor("#4362d8"));
+        QCOMPARE(theme.accent(), interrupted);
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), normalizeAccent(QColor("#4362d8"), dark));
+        // Manual colors and light/dark/theme changes use the same publisher.
+        theme.setAccent(QColor("#9b4bbe"));
+        QVERIFY(theme.colorTransitionActive());
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), normalizeAccent(QColor("#9b4bbe"), dark));
+        theme.setMode(dark ? ThemeStore::Light : ThemeStore::Dark);
+        QVERIFY2(
+            theme.colorTransitionActive(),
+            qPrintable(QString("mode=%1 visible=%2 visibility=%3 state=%4 opacity=%5 motion=%6")
+                           .arg(theme.mode())
+                           .arg(window->isVisible())
+                           .arg(window->visibility())
+                           .arg(window->windowState())
+                           .arg(window->opacity())
+                           .arg(theme.motionEnabled())));
+        while (theme.colorTransitionActive()) {
+            QTest::qWait(8);
+            QVERIFY(ThemeStore::contrast(theme.text(), theme.main()) >= 4.5);
+            QVERIFY(ThemeStore::contrast(theme.accentText(), theme.main()) >= 4.5);
+            QVERIFY(ThemeStore::contrast(theme.onAccent(), theme.accent()) >= 4.5);
+            QVERIFY(ThemeStore::contrast(theme.floatingAccentText(), theme.floatingBackground()) >=
+                    4.5);
+        }
+        QCOMPARE(theme.accent(), normalizeAccent(QColor("#9b4bbe"), !dark));
+        theme.useThemeAccent();
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        const auto previousAccent = theme.accent();
+        theme.selectSolid(QColor("#d08040"));
+        QVERIFY(theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), previousAccent);
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), QColor("#d08040"));
+        const QVariantMap contribution{{"palette", QVariantMap{{"accent", "#cd4271"}}}};
+        QVERIFY(theme.overrides().put("transition-test",
+                                      {{"light", contribution}, {"dark", contribution}}, 0, {}));
+        QVERIFY(theme.colorTransitionActive());
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), QColor("#cd4271"));
+        theme.overrides().remove("transition-test");
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), QColor("#d08040"));
+        const auto beforeContinuousInput = theme.accent();
+        for (int i = 0; i < 6; ++i) {
+            theme.setAccent(QColor(30 + i * 3, 115, 215));
+            QTest::qWait(16);
+        }
+        const auto responding = theme.accent();
+        QVERIFY(qAbs(responding.red() - beforeContinuousInput.red()) +
+                    qAbs(responding.green() - beforeContinuousInput.green()) +
+                    qAbs(responding.blue() - beforeContinuousInput.blue()) >
+                5);
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        QCOMPARE(theme.accent(), normalizeAccent(QColor(45, 115, 215), !dark));
+        // Explicit translucent theme text keeps its alpha during interpolation;
+        // readability correction applies only to opaque semantic foregrounds.
+        const QVariantMap translucent{
+            {"palette", QVariantMap{{"text", "#20000000"}, {"secondaryText", "#40000000"}}},
+            {"floating", QVariantMap{{"text", "#20000000"}, {"secondaryText", "#40000000"}}}};
+        QVERIFY(theme.overrides().put("alpha-test", {{"light", translucent}, {"dark", translucent}},
+                                      0, {}));
+        QTest::qWait(80);
+        QVERIFY(theme.colorTransitionActive());
+        QVERIFY(theme.text().alpha() < 255 && theme.secondaryText().alpha() < 255 &&
+                theme.floatingText().alpha() < 255 && theme.floatingSecondaryText().alpha() < 255);
+        QTRY_VERIFY(!theme.colorTransitionActive());
+        QCOMPARE(theme.text(), QColor("#20000000"));
+        theme.overrides().remove("alpha-test");
+        // Exercise window retirement last: Cocoa's native minimize completion
+        // can arrive after Qt has already published its requested state.
+        theme.setMotionEnabled(false);
+        theme.selectEcho();
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.useCoverAccent();
+        theme.setCoverColor(QColor("#4362d8"));
+        theme.setMotionEnabled(true);
+        theme.setCoverColor(QColor("#d03050"));
+        QTest::qWait(30);
+        theme.setMotionEnabled(false);
+        QCOMPARE(theme.accent(), normalizeAccent(QColor("#d03050"), dark));
+        QVERIFY(!theme.colorTransitionActive());
+        theme.setMotionEnabled(true);
+        theme.setCoverColor(QColor("#20b060"));
+        QTest::qWait(90);
+        window->hide();
+        QTRY_VERIFY_WITH_TIMEOUT(!theme.colorTransitionActive(), 50);
+        QCOMPARE(theme.accent(), target);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QVERIFY(Test::prepareNativeInput(window));
+        render(window);
+        QVERIFY(!theme.colorTransitionActive());
+        auto *resumedFill = button->property("background").value<QQuickItem *>();
+        QVERIFY(resumedFill);
+        const auto resumed = resumedFill->property("color").value<QColor>();
+        QVERIFY(qAbs(resumed.red() - target.red()) < 3 &&
+                qAbs(resumed.green() - target.green()) < 3 &&
+                qAbs(resumed.blue() - target.blue()) < 3);
+        theme.setCoverColor(QColor("#d03050"));
+        window->showMinimized();
+        QTRY_VERIFY_WITH_TIMEOUT(!theme.colorTransitionActive(), 50);
+        theme.setAccent(QColor("#7085c4"));
+        QVERIFY(!theme.colorTransitionActive());
+        auto *hiddenFill = button->property("background").value<QQuickItem *>();
+        QVERIFY(hiddenFill);
+        auto *feedback = hiddenFill->findChild<QObject *>("actionColorFeedback");
+        QVERIFY(feedback);
+        QTRY_VERIFY_WITH_TIMEOUT(!feedback->property("running").toBool(), 50);
+        window->showNormal();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTRY_VERIFY(window->isVisible() && window->windowState() != Qt::WindowMinimized &&
+                    window->visibility() != QWindow::Minimized);
+        QVERIFY(Test::prepareNativeInput(window));
+        QVERIFY(!theme.colorTransitionActive());
+        QCOMPARE(warnings.size(), 0);
+        qInfo() << "Shared palette intermediate frames" << frames;
+    }
     void defaultBrandAccentIsBlue()
     {
         QTemporaryDir directory;
@@ -2465,7 +2699,7 @@ elif sys.argv[1] == 'dispatch':
         const auto retired = PlaybackServiceTestAccess::artworkSequence(playback);
         QTRY_VERIFY(requests.contains("/blue"));
         QCOMPARE(playback.coverColor(), red);
-        QCOMPARE(session.theme.accent(), normalizeAccent(red, dark));
+        QTRY_COMPARE(session.theme.accent(), normalizeAccent(red, dark));
         QVERIFY(capture("waiting"));
         // Select again before the previous HTTP response arrives.
         playback.playTracks({song(3, "/green")}, 0, "Artwork", "artwork-test");
@@ -2474,7 +2708,7 @@ elif sys.argv[1] == 'dispatch':
         QCOMPARE(playback.coverColor(), red);
         QVERIFY(respond("/green", green));
         QTRY_COMPARE(playback.coverColor(), green);
-        QCOMPARE(session.theme.accent(), normalizeAccent(green, dark));
+        QTRY_COMPARE(session.theme.accent(), normalizeAccent(green, dark));
         QVERIFY(capture("green"));
         // Waiting for replacement pixels must not flash the default accent.
         QVERIFY(!colors.isEmpty());
@@ -2510,7 +2744,7 @@ elif sys.argv[1] == 'dispatch':
         QVERIFY(respond("/gray", QColor("#808080")));
         QTRY_COMPARE(playback.coverColor(), brand);
         QVERIFY(!playback.coverPng().isEmpty());
-        QCOMPARE(session.theme.accent(), normalizeAccent(brand, dark));
+        QTRY_COMPARE(session.theme.accent(), normalizeAccent(brand, dark));
         QVERIFY(capture("fallback-blue"));
         PlaybackServiceTestAccess::lateArtwork(playback, retired);
         QCOMPARE(playback.coverColor(), brand);

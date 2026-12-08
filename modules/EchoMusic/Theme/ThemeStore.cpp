@@ -11,6 +11,7 @@
 #include <QEvent>
 #include "AccentPalette.h"
 #include <QGuiApplication>
+#include <QQuickWindow>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QStyleHints>
@@ -52,6 +53,15 @@ QColor readableSurface(QColor surface, const QColor &text, bool dark)
     for (int i = 0; i < 24 && ThemeStore::contrast(text, surface) < 7; ++i)
         surface = mix(surface, dark ? QColor("#111114") : QColor("#ffffff"), 0.12);
     return surface;
+}
+bool hasColorPresentation(QWindow *excluded = nullptr)
+{
+    for (auto *window : QGuiApplication::allWindows())
+        if (window != excluded && qobject_cast<QQuickWindow *>(window) && window->isVisible() &&
+            window->visibility() != QWindow::Minimized &&
+            window->windowState() != Qt::WindowMinimized && window->opacity() > 0)
+            return true;
+    return false;
 }
 bool opaque(const QColor &color)
 {
@@ -149,6 +159,16 @@ ThemeStore::ThemeStore(EchoMusic::SettingsStore &settings, QObject *parent,
                            ? imageDirectory
                            : settings.files("theme-images", SettingsDomain::Portable))
 {
+    m_colorTransition.setStartValue(0.);
+    m_colorTransition.setEndValue(1.);
+    m_colorTransition.setDuration(colorTransitionDuration());
+    m_colorTransition.setEasingCurve(QEasingCurve::OutCubic);
+    connect(&m_colorTransition, &QVariantAnimation::stateChanged, this, [this] { emit changed(); });
+    connect(&m_colorTransition, &QVariantAnimation::valueChanged, this,
+            [this](const QVariant &value) {
+                applyColorTransition(value.toReal());
+                emit changed();
+            });
     m_imageWorkers.setMaxThreadCount(1);
     m_sampleTimer.setSingleShot(true);
     m_sampleTimer.setInterval(100);
@@ -230,6 +250,7 @@ ThemeStore::~ThemeStore()
 }
 void ThemeStore::cancelImageWorkForShutdown()
 {
+    finishColorTransition();
     m_imageWorkClosing = true;
     ++m_importRevision;
     ++m_sampleRevision;
@@ -371,6 +392,43 @@ bool ThemeStore::eventFilter(QObject *object, QEvent *event)
     // the actual ApplicationFontChange event so Text and Controls update together.
     if (object == qApp && event->type() == QEvent::ApplicationFontChange)
         emit fontChanged();
+    if (event->type() == QEvent::Show) {
+        if (auto *window = qobject_cast<QQuickWindow *>(object)) {
+            const auto name = QStringLiteral("theme-color-window-%1").arg(quintptr(window), 0, 16);
+            if (!findChild<QObject *>(name, Qt::FindDirectChildrenOnly)) {
+                auto *watch = new QObject(this);
+                watch->setObjectName(name);
+                const auto retired = [this, window] {
+                    if (!hasColorPresentation(window))
+                        finishColorTransition();
+                };
+                connect(window, &QWindow::windowStateChanged, watch,
+                        [retired](Qt::WindowState state) {
+                            if (state == Qt::WindowMinimized)
+                                retired();
+                        });
+                connect(window, &QWindow::visibleChanged, watch, [retired](bool visible) {
+                    if (!visible)
+                        retired();
+                });
+                connect(window, &QWindow::opacityChanged, watch, [retired](qreal opacity) {
+                    if (opacity <= 0)
+                        retired();
+                });
+                connect(window, &QObject::destroyed, watch, [watch, retired] {
+                    retired();
+                    watch->setObjectName({});
+                    watch->deleteLater();
+                });
+            }
+        }
+    }
+    if (m_colorTransition.state() == QAbstractAnimation::Running &&
+        qobject_cast<QQuickWindow *>(object) &&
+        (event->type() == QEvent::Hide || event->type() == QEvent::WindowStateChange ||
+         event->type() == QEvent::Close || event->type() == QEvent::Expose) &&
+        !colorMotionAllowed())
+        finishColorTransition();
     return QObject::eventFilter(object, event);
 }
 QColor ThemeStore::controlHover() const
@@ -424,6 +482,11 @@ QColor ThemeStore::extensionSurface(const QString &name, const QColor &base) con
 }
 void ThemeStore::resolve()
 {
+    const auto from = colorFrame();
+    const auto oldTarget = m_colorTo;
+    const bool wasRunning = colorTransitionActive();
+    m_tone = dark() ? Qt::white : Qt::black;
+    m_coverAtmosphereColor = accentPalette(m_coverColor, dark(), {}).atmosphere;
     const bool sampleSelected = !m_imageWorkClosing && m_key == "custom" && !m_imageId.isEmpty() &&
                                 (!m_extensions || !m_extensions->theme());
     if (!sampleSelected || !m_sampleDirty)
@@ -506,7 +569,12 @@ void ThemeStore::resolve()
         contrast(m_floatingSecondary, m_floatingCard) < 4.5)
         m_floatingSecondary = m_floatingText;
     m_floatingBorder = mix(m_floatingBackground, m_floatingText, 0.2);
-    m_floatingAccentText = readableText(floatingAccent(), {m_floatingBackground, m_floatingCard});
+    const QColor floatingAccentOverride(
+        m_extensionAppearance.value("floating").toMap().value("accent").toString());
+    m_floatingAccent = !m_customAccent && !m_coverAccent && floatingAccentOverride.isValid()
+                           ? floatingAccentOverride
+                           : m_accent;
+    m_floatingAccentText = readableText(m_floatingAccent, {m_floatingBackground, m_floatingCard});
     const auto floating = m_extensionAppearance.value("floating").toMap();
     applyColor(m_floatingText, floating, "text");
     applyColor(m_floatingSecondary, floating, "secondaryText");
@@ -533,6 +601,30 @@ void ThemeStore::resolve()
     m_accentPressed = accentColors.pressed;
     m_atmosphere = accentColors.atmosphere;
     m_palette.secondary = readableText(m_palette.secondary, contentSurfaces, m_palette.text);
+    // Every source (cover, custom accent, built-in/extension theme or mode)
+    // publishes through this one palette boundary. Providers resolve only once.
+    m_colorTo = colorFrame();
+    bool changedVisible = false;
+    for (std::size_t i = 0; i < colorCount - 1; ++i)
+        changedVisible = changedVisible || from[i] != m_colorTo[i];
+    changedVisible = changedVisible || (m_coverAtmosphere && from.back() != m_colorTo.back());
+    const bool animate = from.front().isValid() && colorMotionAllowed();
+    if (animate && wasRunning && oldTarget == m_colorTo) {
+        const auto members = colorMembers();
+        for (std::size_t i = 0; i < colorCount; ++i)
+            *members[i] = from[i];
+    } else if (animate && changedVisible) {
+        m_colorFrom = from;
+        applyColorTransition(0);
+        // Keep the registered Qt clock when retargeting. Continuous color input
+        // must advance on the next frame, not repeatedly wait for a first tick.
+        if (wasRunning)
+            m_colorTransition.setCurrentTime(0);
+        else
+            m_colorTransition.start();
+    } else {
+        m_colorTransition.stop();
+    }
     emit changed();
 }
 QVariantMap ThemeStore::previewPalette(bool dark, const QColor &seed, bool solid) const
@@ -651,6 +743,83 @@ void ThemeStore::useCoverAccent()
     save();
     resolve();
 }
+std::array<QColor *, ThemeStore::colorCount> ThemeStore::colorMembers()
+{
+    return std::array{&m_palette.shell,  &m_palette.sidebar,
+                      &m_palette.main,   &m_palette.player,
+                      &m_palette.card,   &m_palette.elevated,
+                      &m_palette.text,   &m_palette.secondary,
+                      &m_palette.border, &m_accent,
+                      &m_accentText,     &m_onAccent,
+                      &m_accentHover,    &m_accentPressed,
+                      &m_atmosphere,     &m_floatingBackground,
+                      &m_floatingText,   &m_floatingSecondary,
+                      &m_floatingCard,   &m_floatingBorder,
+                      &m_floatingAccent, &m_floatingAccentText,
+                      &m_tone,           &m_coverAtmosphereColor};
+}
+ThemeStore::ColorFrame ThemeStore::colorFrame()
+{
+    ColorFrame colors;
+    const auto members = colorMembers();
+    for (std::size_t i = 0; i < colors.size(); ++i)
+        colors[i] = *members[i];
+    return colors;
+}
+bool ThemeStore::colorMotionAllowed() const
+{
+    return m_motion && !m_imageWorkClosing && hasColorPresentation();
+}
+void ThemeStore::applyColorTransition(qreal progress)
+{
+    const auto members = colorMembers();
+    for (std::size_t i = 0; i < members.size(); ++i) {
+        if (progress <= 0 || progress >= 1) {
+            *members[i] = progress >= 1 ? m_colorTo[i] : m_colorFrom[i];
+            continue;
+        }
+        const auto &from = m_colorFrom[i], &to = m_colorTo[i];
+        const qreal a = from.alphaF() * (1 - progress), b = to.alphaF() * progress;
+        const auto alpha = a + b;
+        *members[i] = alpha > 0
+                          ? QColor::fromRgbF((from.redF() * a + to.redF() * b) / alpha,
+                                             (from.greenF() * a + to.greenF() * b) / alpha,
+                                             (from.blueF() * a + to.blueF() * b) / alpha, alpha)
+                          : QColor(Qt::transparent);
+    }
+    if (progress > 0 && progress < 1) {
+        // Interpolated semantic colors must remain readable between endpoints.
+        const auto readableFrame = [](const QColor &preferred, const QList<QColor> &surfaces,
+                                      const QColor &target = QColor()) {
+            if (!opaque(preferred))
+                return preferred;
+            auto color = readableText(preferred, surfaces, target);
+            // During mode changes the surfaces may straddle black/white's
+            // contrast boundary. Prefer the role's primary surface in that frame.
+            if (contrast(color, surfaces.front()) < 4.5)
+                color = readableText(preferred, {surfaces.front()});
+            return color;
+        };
+        m_palette.text = readableFrame(m_palette.text, {m_palette.main});
+        m_palette.secondary = readableFrame(m_palette.secondary, {m_palette.main}, m_palette.text);
+        m_floatingText = readableFrame(m_floatingText, {m_floatingBackground});
+        m_floatingSecondary =
+            readableFrame(m_floatingSecondary, {m_floatingBackground}, m_floatingText);
+        m_onAccent = readableFrame(m_onAccent, {m_accent, m_accentHover, m_accentPressed});
+        m_accentText = readableFrame(m_accentText, {main(), panelBackdrop(), card()});
+        m_floatingAccentText =
+            readableFrame(m_floatingAccentText, {m_floatingBackground, m_floatingCard});
+    }
+}
+void ThemeStore::finishColorTransition()
+{
+    if (m_colorTransition.state() != QAbstractAnimation::Running)
+        return;
+    // Publish the final palette while local color feedback is still bypassed.
+    applyColorTransition(1);
+    emit changed();
+    m_colorTransition.stop();
+}
 void ThemeStore::setCoverColor(const QColor &color)
 {
     if (!opaque(color) || color == m_coverColor)
@@ -660,7 +829,7 @@ void ThemeStore::setCoverColor(const QColor &color)
 }
 QColor ThemeStore::coverAtmosphereColor() const
 {
-    return accentPalette(m_coverColor, dark(), {}).atmosphere;
+    return m_coverAtmosphereColor;
 }
 void ThemeStore::setCoverAtmosphere(bool enabled)
 {

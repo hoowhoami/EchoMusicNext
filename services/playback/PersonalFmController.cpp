@@ -99,6 +99,44 @@ const PlaybackTrack *PersonalFmController::displayTrack() const
     }
     return m_buffer.isEmpty() ? nullptr : &m_buffer.first();
 }
+const PlaybackTrack *PersonalFmController::presentationTrack() const
+{
+    if (!m_presentationId.isEmpty() && m_presentationSequence == m_playback.m_sequence) {
+        if (m_pendingTrack && identity(*m_pendingTrack) == m_presentationId)
+            return &*m_pendingTrack;
+        for (const auto &track : m_buffer)
+            if (identity(track) == m_presentationId)
+                return &track;
+        if (const auto *queue = model())
+            for (const auto &track : queue->tracks())
+                if (identity(track) == m_presentationId)
+                    return &track;
+    }
+    return displayTrack();
+}
+void PersonalFmController::presentIntent(const PlaybackTrack &track)
+{
+    const auto id = identity(track);
+    if (m_presentationId == id && m_presentationSequence == m_playback.m_sequence)
+        return;
+    m_presentationId = id;
+    m_presentationSequence = m_playback.m_sequence;
+    emit changed();
+}
+void PersonalFmController::presentNextIntent()
+{
+    if (const auto next = decision(); next && next->source == queueKey())
+        presentIntent(next->track);
+    else
+        clearPresentationIntent();
+}
+void PersonalFmController::clearPresentationIntent()
+{
+    if (m_presentationId.isEmpty())
+        return;
+    m_presentationId.clear();
+    emit changed();
+}
 QVariantMap PersonalFmController::presentation(const PlaybackTrack &track) const
 {
     const auto *history = model();
@@ -136,14 +174,14 @@ QVariantMap PersonalFmController::presentation(const PlaybackTrack &track) const
 }
 QVariantMap PersonalFmController::current() const
 {
-    const auto *track = displayTrack();
+    const auto *track = presentationTrack();
     return track ? presentation(*track) : QVariantMap{};
 }
 QVariantList PersonalFmController::sideTracks() const
 {
     QVariantList result;
     QSet<QString> seen;
-    if (const auto *track = displayTrack())
+    if (const auto *track = presentationTrack())
         seen.insert(identity(*track));
     const auto add = [&](const PlaybackTrack &track) {
         const auto key = identity(track);
@@ -165,7 +203,7 @@ QVariantList PersonalFmController::sideTracks() const
 }
 bool PersonalFmController::currentPlaying() const
 {
-    const auto *track = displayTrack();
+    const auto *track = presentationTrack();
     return track && active() && m_playback.trackId() == track->id && m_playback.playing();
 }
 void PersonalFmController::savePreferences()
@@ -351,6 +389,7 @@ void PersonalFmController::abandonQueue(bool preserveReports)
     m_buffer.clear();
     watchMetadata();
     m_pendingTrack.reset();
+    m_presentationId.clear();
     m_waiting = false;
     m_playAfterReset = false;
     m_committed = m_reported = false;
@@ -588,6 +627,8 @@ void PersonalFmController::play(const QString &id)
 }
 void PersonalFmController::startCandidate(const PlaybackTrack &track, bool preserveFailureChain)
 {
+    m_playback.cancelPauseFade();
+    presentIntent(track);
     if (!track.payloadLoaded) {
         m_playback.hydrateForPlayback(track, [this, preserveFailureChain](auto full) {
             if (!m_closed)
@@ -615,6 +656,7 @@ void PersonalFmController::startCandidate(const PlaybackTrack &track, bool prese
     m_waiting = false;
     m_playback.startTrack(track, -1, preserveFailureChain);
     m_loadSequence = m_playback.m_sequence;
+    m_presentationSequence = m_loadSequence;
     m_starting = false;
     emit changed();
 }
@@ -636,6 +678,7 @@ void PersonalFmController::commit(const PlaybackTrack &track)
         [&](const auto &candidate) { return identity(candidate) == identity(track); });
     watchMetadata();
     m_pendingTrack.reset();
+    m_presentationId.clear();
     m_committed = true;
     m_resetPending = false;
     m_reported = false;
@@ -647,6 +690,9 @@ void PersonalFmController::playbackChanged()
 {
     if (m_closed || m_starting || m_committing)
         return;
+    if (m_presentationSequence != m_playback.m_sequence ||
+        (!m_playback.loading() && !m_playback.errorMessage().isEmpty()))
+        m_presentationId.clear();
     if (m_pendingTrack) {
         if (!active() || m_loadSequence != m_playback.m_sequence)
             m_pendingTrack.reset();
@@ -826,5 +872,6 @@ void PersonalFmController::shutdown()
     m_buffer.clear();
     watchMetadata();
     m_pendingTrack.reset();
+    m_presentationId.clear();
 }
 } // namespace EchoMusic

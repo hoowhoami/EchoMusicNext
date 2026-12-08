@@ -3,6 +3,7 @@
 #include "UserPlaylistModel.h"
 #include "PlaylistMutationService.h"
 #include "PlaybackService.h"
+#include "PlaybackPreferences.h"
 #include "DiscoveryService.h"
 #include "DiscoveryRouteCoordinator.h"
 #include "AccountService.h"
@@ -31,6 +32,7 @@
 #include <QUuid>
 #include <QtTest>
 #include <algorithm>
+#include <memory>
 #include <iostream>
 using namespace EchoMusic;
 namespace EchoMusic
@@ -52,6 +54,22 @@ public:
         p.m_loaded = true;
         p.m_error.clear();
         emit p.changed();
+    }
+    static void playing(PlaybackService &p)
+    {
+        p.m_loaded = true;
+        p.m_loading = p.m_startPending = false;
+        p.m_playing = true;
+        emit p.changed();
+    }
+    static bool fadePending(const PlaybackService &p)
+    {
+        return p.m_pauseFadePending;
+    }
+    static void finishFade(PlaybackService &p)
+    {
+        p.m_playing = false;
+        p.completePauseFade(p.m_pauseFadeSerial);
     }
     static void failure(PlaybackService &p)
     {
@@ -75,6 +93,14 @@ public:
 class PersonalFmControllerTestAccess
 {
 public:
+    // Change only the controller's presentation input, without starting audio/network writes.
+    static void present(PersonalFmController &fm, const QJsonArray &entries)
+    {
+        fm.m_buffer.clear();
+        for (const auto &entry : entries)
+            fm.m_buffer.append(PlaybackTrack::fromDomain(entry.toObject()));
+        emit fm.changed();
+    }
     static PersonalFmProfile *profile(PersonalFmController &fm)
     {
         return fm.m_profile.get();
@@ -628,8 +654,7 @@ Window {
         const auto output = qEnvironmentVariable("ECHO_FM_BLOCK_ARTIFACTS");
         if (!output.isEmpty()) {
             QVERIFY(QDir().mkpath(output));
-            QTRY_COMPARE(
-                visual(window->contentItem(), "personalFmPoster")->property("status").toInt(), 1);
+            QVERIFY(visual(window->contentItem(), "personalFmPosterPaint"));
             QSignalSpy frames(window, &QQuickWindow::frameSwapped);
             window->requestUpdate();
             QTRY_VERIFY(!frames.isEmpty());
@@ -642,6 +667,297 @@ Window {
         f.playback->shutdown();
         QTRY_COMPARE(drained.size(), 1);
         f.api.shutdown();
+    }
+    void discMotionRetainsArtwork_data()
+    {
+        QTest::addColumn<bool>("homepage");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<qreal>("zoom");
+        for (const bool homepage : {false, true})
+            for (const bool dark : {false, true})
+                for (const qreal zoom : {1., 1.25})
+                    QTest::newRow(qPrintable(QString("%1-%2-%3")
+                                                 .arg(homepage ? "home" : "page")
+                                                 .arg(dark ? "dark" : "light")
+                                                 .arg(zoom)))
+                        << homepage << dark << zoom;
+    }
+    void discMotionRetainsArtwork()
+    {
+        QFETCH(bool, homepage);
+        QFETCH(bool, dark);
+        QFETCH(qreal, zoom);
+        Fixture f;
+        f.preview();
+        auto entries = songs();
+        const QStringList colors{"a55338", "3f6987", "509655", "9061a6", "b69537"};
+        for (int i = 0; i < entries.size(); ++i) {
+            auto entry = entries[i].toObject();
+            entry["cover_url"] =
+                QString(
+                    "data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='180' "
+                    "height='180'><rect width='180' height='180' fill='%23%1'/></svg>")
+                    .arg(colors[i]);
+            entries[i] = entry;
+        }
+        PersonalFmControllerTestAccess::present(f.fm(), entries);
+        ThemeStore theme(f.prefs);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+        theme.setMotionEnabled(true);
+        theme.useCoverAccent();
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Discovery
+import EchoMusic.Playback
+import EchoMusic.Theme
+Window {
+    id: host
+    required property PersonalFmController fm
+    required property bool homepage
+    required property real zoom
+    width: 1100 * zoom; height: 300 * zoom; visible: true
+    color: Theme.main
+    PersonalFmHero {
+        fm: host.fm; boundedPreview: host.homepage
+        width: host.width / host.zoom
+        scale: host.zoom; transformOrigin: Item.TopLeft
+    }
+})",
+                          QUrl("qrc:/fm-disc-motion-test.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"fm", QVariant::fromValue(&f.fm())}, {"homepage", homepage}, {"zoom", zoom}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *hero = visual(window->contentItem(), "personalFmHero");
+        QVERIFY(hero);
+        QTRY_VERIFY(visual(hero, "personalFmSideDisc-2"));
+        Test::moveNativePointer(window, {8, window->height() - 8});
+        QPointer<QQuickItem> next = visual(hero, "personalFmSideDisc-0");
+        QPointer<QQuickItem> image = visual(next, "coverImage");
+        QVERIFY(image);
+        QTRY_COMPARE(image->property("status").toInt(), 1);
+        auto *cover = next->property("contentItem").value<QQuickItem *>();
+        QVERIFY(cover);
+        QTRY_COMPARE(cover->property("revealOpacity").toReal(), 1.);
+        const auto source = image->property("source");
+        const auto status =
+            image->metaObject()->property(image->metaObject()->indexOfProperty("status"));
+        QSignalSpy reloads(image, status.notifySignal());
+        struct Artwork
+        {
+            QPointer<QQuickItem> disc, image, cover;
+            QUrl source;
+            QColor color;
+            std::shared_ptr<QSignalSpy> changes;
+        };
+        QList<Artwork> retained;
+        for (int i = 0; i < 3; ++i) {
+            auto *disc = visual(hero, QString("personalFmSideDisc-%1").arg(i));
+            auto *art = visual(disc, "coverImage");
+            auto *surface = disc->property("contentItem").value<QQuickItem *>();
+            QVERIFY(art && surface);
+            QTRY_COMPARE(art->property("status").toInt(), 1);
+            QTRY_COMPARE(surface->property("revealOpacity").toReal(), 1.);
+            const auto property =
+                art->metaObject()->property(art->metaObject()->indexOfProperty("status"));
+            auto changes = std::make_shared<QSignalSpy>(art, property.notifySignal());
+            retained.append({disc, art, surface, art->property("source").toUrl(),
+                             QColor("#" + colors[i + 1]), changes});
+        }
+        QPointer<QQuickItem> poster = visual(hero, "personalFmPoster");
+        QVERIFY(poster);
+        QPointer<QQuickItem> posterDrawing = visual(poster, "personalFmPosterPaint");
+        QVERIFY(posterDrawing);
+        QVERIFY(!visual(poster, "coverImage"));
+        const auto initialX = next->mapToItem(hero, QPointF()).x();
+        const auto finalX = initialX - 204.;
+        auto advanced = entries;
+        advanced.removeAt(0);
+        PersonalFmControllerTestAccess::present(f.fm(), advanced);
+        QTRY_COMPARE(visual(hero, "personalFmCurrentDisc"), next.data());
+        QCOMPARE(visual(next, "coverImage"), image.data());
+        bool intermediate = false;
+        int rendered = 0;
+        int palette = 0;
+        const QColor paletteColors[] = {QColor("#cd496b"), QColor("#569b46"), QColor("#9c64be")};
+        const auto output = qEnvironmentVariable("ECHO_FM_MOTION_ARTIFACTS");
+        if (!output.isEmpty())
+            QVERIFY(QDir().mkpath(output));
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < 450) {
+            Test::FrameSpy frames(window);
+            window->update();
+            QVERIFY(frames.wait());
+            const auto frame = window->grabWindow();
+            QVERIFY(!frame.isNull());
+            const auto x = next->mapToItem(hero, QPointF()).x();
+            if (x > finalX + 1 && x < initialX - 1) {
+                intermediate = true;
+                if (!output.isEmpty() && rendered == 0)
+                    QVERIFY(frame.save(output + "/" + QString::fromLatin1(QTest::currentDataTag()) +
+                                       "-moving.png"));
+                ++rendered;
+            }
+            if (palette < 3 && elapsed.elapsed() > palette * 90) {
+                theme.setCoverColor(paletteColors[palette++]);
+            }
+            QCOMPARE(visual(hero, "personalFmPoster"), poster.data());
+            QVERIFY(posterDrawing);
+            QCOMPARE(visual(poster, "personalFmPosterPaint"), posterDrawing.data());
+            QVERIFY(!visual(poster, "coverImage"));
+            QCOMPARE(poster->opacity(), 1.);
+            QCOMPARE(image->property("status").toInt(), 1);
+            QCOMPARE(image->property("source"), source);
+            QCOMPARE(cover->property("revealOpacity").toReal(), 1.);
+            // Every retained cover must stay intact, including the tail disc
+            // that could otherwise be covered by newly created incoming media.
+            for (const auto &art : retained) {
+                QVERIFY(art.disc && art.image && art.cover);
+                QCOMPARE(visual(art.disc, "coverImage"), art.image.data());
+                QCOMPARE(art.image->property("status").toInt(), 1);
+                QCOMPARE(art.image->property("source").toUrl(), art.source);
+                QCOMPARE(art.cover->property("revealOpacity").toReal(), 1.);
+                QCOMPARE(art.changes->size(), 0);
+                if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+                    const auto point = art.cover->mapToScene(
+                        QPointF(art.cover->width() * .75, art.cover->height() / 2));
+                    const auto density = frame.width() / qreal(window->width());
+                    const auto ink =
+                        frame.pixelColor(qRound(point.x() * density), qRound(point.y() * density));
+                    QVERIFY2(qAbs(ink.red() - art.color.red()) < 16 &&
+                                 qAbs(ink.green() - art.color.green()) < 16 &&
+                                 qAbs(ink.blue() - art.color.blue()) < 16,
+                             qPrintable("Moving FM artwork flashed for " +
+                                        art.disc->property("trackId").toString() + ": " +
+                                        ink.name()));
+                }
+            }
+        }
+        QVERIFY2(intermediate, "FM track adoption must render intermediate horizontal positions");
+        QVERIFY(qAbs(next->mapToItem(hero, QPointF()).x() - finalX) < .01);
+        QCOMPARE(reloads.size(), 0);
+        verifyFmDiscSpacing(hero);
+        // Reverse and interrupt a move; the retained disc starts at its presented position.
+        PersonalFmControllerTestAccess::present(f.fm(), entries);
+        window->update();
+        QTRY_VERIFY_WITH_TIMEOUT(next->mapToItem(hero, QPointF()).x() > finalX + 1 &&
+                                     next->mapToItem(hero, QPointF()).x() < initialX - 1,
+                                 200);
+        const auto interruptedX = next->mapToItem(hero, QPointF()).x();
+        PersonalFmControllerTestAccess::present(f.fm(), advanced);
+        QTest::qWait(1);
+        QVERIFY(qAbs(next->mapToItem(hero, QPointF()).x() - interruptedX) < 20);
+        theme.setMotionEnabled(false);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(next->mapToItem(hero, QPointF()).x() - finalX) < .01, 50);
+        PersonalFmControllerTestAccess::present(f.fm(), entries);
+        QTRY_VERIFY(qAbs(next->mapToItem(hero, QPointF()).x() - initialX) < .01);
+        theme.setMotionEnabled(true);
+        PersonalFmControllerTestAccess::present(f.fm(), advanced);
+        QTest::qWait(32);
+        QCOMPARE(reloads.size(), 0);
+        window->hide();
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(next->mapToItem(hero, QPointF()).x() - finalX) < .01, 50);
+        QTRY_VERIFY(image->property("source").toUrl().isEmpty());
+        auto *mask = visual(next, "coverMaskOwner");
+        QVERIFY(mask);
+        QTRY_VERIFY(!mask->property("item").value<QObject *>());
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTest::qWait(32);
+        QVERIFY(qAbs(next->mapToItem(hero, QPointF()).x() - finalX) < .01);
+        PersonalFmControllerTestAccess::present(f.fm(), entries);
+        QTest::qWait(32);
+        hero->setProperty("resourceActive", false);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(next->mapToItem(hero, QPointF()).x() - initialX) < .01, 50);
+        hero->setProperty("resourceActive", true);
+        PersonalFmControllerTestAccess::present(f.fm(), advanced);
+        QTest::qWait(32);
+        window->setVisibility(QWindow::Minimized);
+        QTRY_VERIFY_WITH_TIMEOUT(qAbs(next->mapToItem(hero, QPointF()).x() - finalX) < .01, 50);
+        window->showNormal();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        // Exercise the real play command with audio adoption deliberately withheld.
+        // The earlier frame matrix changes only presentation inputs. Native
+        // initialization has now finished; hold source resolution at this boundary.
+        PlaybackServiceTestAccess::hold(*f.playback);
+        f.fm().play();
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        QCOMPARE(f.playback->queue()->rowCount(), 1);
+        QPointer<QQuickItem> selected = visual(hero, "personalFmSideDisc-0");
+        QVERIFY(selected);
+        const auto selectedId = selected->property("trackId").toString();
+        const auto selectedStart = selected->mapToItem(hero, QPointF()).x();
+        f.fm().play(selectedId);
+        QCOMPARE(f.fm().current().value("id").toString(), selectedId);
+        QCOMPARE(visual(hero, "personalFmCurrentDisc"), selected.data());
+        QVERIFY(f.playback->loading());
+        QCOMPARE(f.playback->queue()->rowCount(), 1);
+        QTRY_VERIFY_WITH_TIMEOUT(selected->mapToItem(hero, QPointF()).x() < selectedStart - 1, 100);
+        QTest::qWait(300);
+        QVERIFY(f.playback->loading());
+        QCOMPARE(f.playback->queue()->rowCount(), 1);
+        const auto adoptedX = selected->mapToItem(hero, QPointF()).x();
+        QCOMPARE(adoptedX, finalX);
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        QCOMPARE(f.playback->queue()->rowCount(), 2);
+        QCOMPARE(visual(hero, "personalFmCurrentDisc"), selected.data());
+        QCOMPARE(selected->mapToItem(hero, QPointF()).x(), adoptedX);
+        QTest::qWait(32);
+        QCOMPARE(selected->mapToItem(hero, QPointF()).x(), adoptedX);
+        QCOMPARE(warnings.size(), 0);
+        qInfo() << "FM intent moves before adoption; dynamic poster retains drawing; intermediate "
+                   "frames"
+                << rendered;
+        root.reset();
+        QVERIFY(next.isNull() && image.isNull());
+    }
+    void switchIntentPrecedesFadeAndAdoption()
+    {
+        Fixture f;
+        f.preview();
+        f.fm().play();
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        const auto first = f.playback->trackId();
+        const auto second = f.fm().sideTracks().first().toMap().value("id").toString();
+        f.playback->preferences()->setVolumeFade(true);
+        f.playback->preferences()->setVolumeFadeMs(400);
+        PlaybackServiceTestAccess::playing(*f.playback);
+        f.playback->next();
+        QVERIFY(PlaybackServiceTestAccess::fadePending(*f.playback));
+        QCOMPARE(f.playback->trackId(), first);
+        QCOMPARE(f.fm().current().value("id").toString(), second);
+        QCOMPARE(f.playback->queue()->rowCount(), 1);
+        QCOMPARE(PersonalFmControllerTestAccess::bufferCount(f.fm()), 4);
+        // Explicit resume cancels the delayed skip and its presentation intent.
+        f.playback->play();
+        QCOMPARE(f.fm().current().value("id").toString(), first);
+        PlaybackServiceTestAccess::playing(*f.playback);
+        f.playback->next();
+        QCOMPARE(f.fm().current().value("id").toString(), second);
+        PlaybackServiceTestAccess::finishFade(*f.playback);
+        QCOMPARE(f.playback->trackId(), second);
+        QVERIFY(f.playback->loading());
+        QCOMPARE(f.fm().current().value("id").toString(), second);
+        QCOMPARE(f.playback->queue()->rowCount(), 1);
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        QCOMPARE(f.fm().current().value("id").toString(), second);
+        QCOMPARE(f.playback->queue()->rowCount(), 2);
+        // Failed selection retires the intent and never consumes a candidate.
+        const auto third = f.fm().sideTracks().first().toMap().value("id").toString();
+        f.fm().play(third);
+        QCOMPARE(f.fm().current().value("id").toString(), third);
+        PlaybackServiceTestAccess::failure(*f.playback);
+        QCOMPARE(f.fm().current().value("id").toString(), second);
+        QCOMPARE(f.playback->queue()->rowCount(), 2);
+        QVERIFY(f.api.setAccount(0, {}));
+        QVERIFY(f.fm().current().isEmpty());
     }
     void preferencesSurviveProcessRestartAndFailureRollback()
     {

@@ -37,6 +37,10 @@ QtObject {
         return alpha > 0 ? Qt.rgba((base.r * a + tint.r * b) / alpha, (base.g * a + tint.g * b) / alpha, (base.b * a + tint.b * b) / alpha, alpha) : Qt.rgba(0, 0, 0, 0);
     }
     readonly property ThemeStore store: ThemeStore
+    // A host palette frame is already eased. Local hover colors must not chase it
+    // with another animation on every frame; normal feedback resumes afterwards.
+    readonly property int colorFeedbackDuration: store.colorTransitionActive ? 0 : fastDuration
+    readonly property int colorTransitionDuration: store.motionEnabled ? store.colorTransitionDuration : 0
     readonly property bool dark: store.dark
     readonly property color shell: store.shell
     readonly property color sidebar: store.sidebar

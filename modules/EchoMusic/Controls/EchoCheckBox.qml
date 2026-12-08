@@ -43,7 +43,7 @@ CheckBox {
             enabled: motion.allowed
             ColorAnimation {
                 id: fillColor
-                duration: Theme.fastDuration
+                duration: Theme.colorFeedbackDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
             }
@@ -52,7 +52,7 @@ CheckBox {
             enabled: motion.allowed
             ColorAnimation {
                 id: ringColor
-                duration: Theme.fastDuration
+                duration: Theme.colorFeedbackDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
             }

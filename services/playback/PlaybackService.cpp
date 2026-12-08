@@ -1284,13 +1284,17 @@ void PlaybackService::play()
 void PlaybackService::cancelPauseFade()
 {
     m_pauseFadePending = false;
+    const bool cancelSkip = bool(m_afterPauseFade);
     m_afterPauseFade = {};
+    if (cancelSkip && m_personalFm)
+        m_personalFm->clearPresentationIntent();
 }
 void PlaybackService::completePauseFade(quint64 requestId)
 {
     if (!m_pauseFadePending || requestId != m_pauseFadeSerial || m_playing)
         return;
     auto action = std::move(m_afterPauseFade);
+    m_afterPauseFade = {};
     cancelPauseFade();
     if (action)
         action();
@@ -1400,16 +1404,27 @@ void PlaybackService::seek(qint64 position)
 }
 void PlaybackService::previous()
 {
-    if (deferManualSkip([this] { previous(); }))
+    if (deferManualSkip([this] { previous(); })) {
+        if (m_personalFm->active()) {
+            const auto index = m_transition->previousIndex();
+            if (const auto *track = queue()->at(index))
+                m_personalFm->presentIntent(*track);
+            else
+                m_personalFm->clearPresentationIntent();
+        }
         return;
+    }
     const auto index = m_transition->previousIndex();
     if (index >= 0)
         playIndex(index);
 }
 void PlaybackService::next(bool automatic)
 {
-    if (!automatic && deferManualSkip([this] { next(false); }))
+    if (!automatic && deferManualSkip([this] { next(false); })) {
+        if (m_personalFm->active())
+            m_personalFm->presentNextIntent();
         return;
+    }
     if (automatic && m_listenTogether->suppressAutomaticNext())
         return;
     if (!hasTrack())

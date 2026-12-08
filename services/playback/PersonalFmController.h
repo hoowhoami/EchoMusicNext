@@ -104,6 +104,11 @@ private:
     std::optional<Decision> decision() const;
     PlaybackQueueModel *model() const;
     const PlaybackTrack *displayTrack() const;
+    // Presentation follows accepted transport intent; history still follows audible adoption.
+    const PlaybackTrack *presentationTrack() const;
+    void presentIntent(const PlaybackTrack &track);
+    void presentNextIntent();
+    void clearPresentationIntent();
     QVariantMap presentation(const PlaybackTrack &track) const;
     void resetPreview(int mode, int pool, ApiClient::FmAction action, bool preserveQueue);
     quint64 request(ApiClient::FmRequest request, Pending pending);
@@ -134,6 +139,8 @@ private:
     quint64 m_epoch = 0, m_resetRequest = 0, m_refillRequest = 0, m_loadSequence = 0;
     quint64 m_waitSequence = 0;
     quint64 m_requestSequence = 0, m_appliedSyncSequence = 0;
+    QString m_presentationId;
+    quint64 m_presentationSequence = 0;
     QString m_markList;
     QStringList m_likedHashes;
     std::optional<quint64> m_syncPoint;

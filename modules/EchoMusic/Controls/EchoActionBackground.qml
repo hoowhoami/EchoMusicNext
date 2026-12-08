@@ -6,6 +6,11 @@ import EchoMusic.Theme
 // Transparent fills must not expose the shadow inside the surface.
 Rectangle {
     id: actionSurface
+    EchoMotionScope {
+        id: colorMotion
+        target: actionSurface
+        animations: [fill]
+    }
     property EchoUiPart publicPart: null
     function visual(name: string, fallback: var): var {
         return publicPart ? publicPart.value(name, fallback) : fallback;
@@ -20,8 +25,11 @@ Rectangle {
     border.width: visual("borderWidth", 0)
     border.color: visual("borderColor", "transparent")
     Behavior on color {
+        enabled: colorMotion.allowed
         ColorAnimation {
-            duration: Theme.fastDuration
+            id: fill
+            objectName: "actionColorFeedback"
+            duration: Theme.colorFeedbackDuration
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Theme.easeStandard
         }

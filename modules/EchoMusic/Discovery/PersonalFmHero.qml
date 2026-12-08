@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
+import QtQuick.Shapes
 import EchoMusic.Controls
 import EchoMusic.Theme
 import EchoMusic.Playback
@@ -32,74 +33,184 @@ Item {
     }
     objectName: "personalFmHero"
     height: implicitHeight
-    PersonalFmVinyl {
-        id: currentDisc
-        objectName: "personalFmCurrentDisc"
-        x: hero.boundedPreview ? poster.width - 88 : 160
-        y: (parent.height - height) / 2
-        z: 1
-        visible: hero.hasTrack || hero.initialLoading
-        artwork: hero.track.cover || ""
-        text: (hero.fm.currentPlaying ? qsTr("暂停 %1") : qsTr("播放 %1")).arg(hero.track.title || "")
-        tooltipText: hero.hasTrack ? [hero.track.title || "", hero.track.artist || ""].filter(part => part.length > 0).join(" - ") : ""
-        tooltipEnabled: !hero.track.played
-        trackId: hero.track.id || ""
-        spinning: hero.fm.currentPlaying
-        resourceActive: hero.resourcesActive && visible
-        loading: hero.initialLoading
-        onClicked: hero.fm.play()
+    readonly property real discWidth: 176
+    readonly property real discStart: boundedPreview ? poster.width - 88 : 160
+    readonly property int visibleSideCount: Math.max(0, Math.min(3, Math.floor((width - discStart - discWidth) / (discWidth + discSpacing))))
+    // Only presentation identities are retained here; song data stays with fm.
+    function entryFor(key: string): var {
+        if (String(fm.current.id || "") === key)
+            return fm.current;
+        for (const entry of fm.sideTracks)
+            if (String(entry.id || "") === key)
+                return entry;
+        return ({});
     }
-    Item {
-        id: sideDiscs
-        // Continue from the actual current disc, including its poster overlap.
-        x: currentDisc.x + currentDisc.width + hero.discSpacing
-        width: Math.max(0, hero.width - x)
-        height: parent.height
-        // Only complete discs own media; all gaps use the same geometry.
-        readonly property int visibleCount: Math.max(0, Math.min(3, Math.floor((width + hero.discSpacing) / (currentDisc.width + hero.discSpacing))))
-        Row {
-            y: (parent.height - currentDisc.height) / 2
-            spacing: hero.discSpacing
-            Repeater {
-                // A changing numeric model recreates every disc,
-                // replaying image loading/reveal on each resize.
-                // Keep three cheap slots; only visible slots own media.
-                model: 3
-                delegate: Loader {
-                    id: sideSlot
-                    required property int index
-                    readonly property var entry: hero.fm.sideTracks[index] || ({})
-                    active: index < Math.min(sideDiscs.visibleCount, hero.initialLoading ? 2 : hero.fm.sideTracks.length)
-                    visible: active
-                    width: currentDisc.width
-                    height: currentDisc.height
-                    sourceComponent: PersonalFmVinyl {
-                        id: sideDisc
-                        objectName: "personalFmSideDisc-" + sideSlot.index
-                        artwork: sideSlot.entry.cover || ""
-                        text: qsTr("播放 %1 · %2").arg(sideSlot.entry.title || "").arg(sideSlot.entry.artist || "")
-                        tooltipText: [sideSlot.entry.title || "", sideSlot.entry.artist || ""].filter(part => part.length > 0).join(" - ")
-                        tooltipEnabled: !sideSlot.entry.played
-                        resourceActive: hero.resourcesActive
-                        loading: hero.initialLoading
-                        onClicked: hero.fm.play(String(sideSlot.entry.id || ""))
-                    }
-                }
+    function syncDiscs(): void {
+        const keys = [];
+        const currentId = String(fm.current.id || "");
+        if (currentId.length > 0) {
+            keys.push(currentId);
+            for (const entry of fm.sideTracks.slice(0, visibleSideCount))
+                keys.push(String(entry.id));
+        } else if (initialLoading) {
+            for (let i = 0; i <= Math.min(2, visibleSideCount); ++i)
+                keys.push("loading-" + i);
+        }
+        if (keys.length === discs.count && keys.every((key, index) => discs.get(index).trackKey === key))
+            return;
+        const previous = [];
+        for (let i = 0; i < discRepeater.count; ++i) {
+            const item = discRepeater.itemAt(i) as Disc;
+            if (item)
+                previous.push({
+                    key: item.trackKey,
+                    layoutX: item.x,
+                    presentedX: item.mapToItem(discRow, 0, 0).x
+                });
+        }
+        // Remove retired discs before adding newcomers, keeping media bounded.
+        for (let i = discs.count - 1; i >= 0; --i)
+            if (keys.indexOf(discs.get(i).trackKey) < 0)
+                discs.remove(i);
+        for (let i = 0; i < keys.length; ++i) {
+            let existing = i;
+            while (existing < discs.count && discs.get(existing).trackKey !== keys[i])
+                ++existing;
+            if (existing === discs.count)
+                discs.insert(i, {
+                    trackKey: keys[i]
+                });
+            else if (existing !== i)
+                discs.move(existing, i, 1);
+        }
+        // Native Row owns placement; the shared transform owns only presentation.
+        // Capture the rendered position before reordering so rapid changes continue
+        // from the current frame instead of jumping to the previous destination.
+        discRow.forceLayout();
+        for (let i = 0; i < discRepeater.count; ++i) {
+            const item = discRepeater.itemAt(i) as Disc;
+            if (!item)
+                continue;
+            const old = previous.find(entry => entry.key === item.trackKey);
+            if (old && old.layoutX !== item.x) {
+                item.movement.fromX = old.presentedX - item.x;
+                item.movement.play();
             }
         }
     }
-    EchoCover {
+    Component.onCompleted: syncDiscs()
+    onVisibleSideCountChanged: syncDiscs()
+    Connections {
+        target: hero.fm
+        function onChanged(): void {
+            hero.syncDiscs();
+        }
+    }
+    ListModel {
+        id: discs
+    }
+    Row {
+        id: discRow
+        x: hero.discStart
+        y: (hero.height - hero.discWidth) / 2
+        z: 1
+        spacing: hero.discSpacing
+        Repeater {
+            id: discRepeater
+            model: discs
+            delegate: Disc {}
+        }
+    }
+    component Disc: PersonalFmVinyl {
+        id: disc
+        required property int index
+        required property string trackKey
+        readonly property var entry: hero.entryFor(trackKey)
+        readonly property bool current: index === 0
+        property EchoSlideMotion movement: EchoSlideMotion {
+            target: disc
+            active: hero.resourcesActive
+            duration: Theme.panelDuration
+            curve: Theme.easeStandard
+        }
+        // Keep incoming tail media behind the discs still moving out of its slot.
+        z: 4 - index
+        objectName: current ? "personalFmCurrentDisc" : "personalFmSideDisc-" + (index - 1)
+        artwork: entry.cover || ""
+        text: (current && hero.fm.currentPlaying ? qsTr("暂停 %1") : qsTr("播放 %1")).arg(entry.title || "")
+        tooltipText: [entry.title || "", entry.artist || ""].filter(part => part.length > 0).join(" - ")
+        tooltipEnabled: !entry.played
+        trackId: trackKey
+        spinning: current && hero.fm.currentPlaying
+        resourceActive: hero.resourcesActive
+        loading: hero.initialLoading
+        onClicked: hero.fm.play(current ? "" : trackKey)
+    }
+    Rectangle {
         id: poster
         objectName: "personalFmPoster"
         width: hero.boundedPreview ? Math.min(248, Math.max(0, hero.width - 88)) : 248
         height: 248
         z: 2
-        cornerRadius: Theme.cardRadius
-        resourceActive: hero.resourcesActive
-        readonly property color base: "#0b1620"
-        readonly property color first: Qt.tint(base, Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, .30))
-        readonly property color second: Qt.tint(base, Qt.rgba(Theme.accent.r, Theme.accent.g, Theme.accent.b, .40))
-        source: "data:image/svg+xml;utf8," + encodeURIComponent('<svg xmlns="http://www.w3.org/2000/svg" width="248" height="248"><defs><linearGradient id="g" x1="0.280814" y1="-0.102208" x2="0.719186" y2="1.102208"><stop stop-color="' + first + '"/><stop offset=".56" stop-color="' + second + '"/><stop offset="1" stop-color="#0b1620"/></linearGradient><radialGradient id="r" cx=".16" cy=".18" r=".352165"><stop stop-color="' + Theme.accent + '" stop-opacity=".28"/><stop offset="1" stop-color="' + Theme.accent + '" stop-opacity="0"/></radialGradient></defs><rect width="248" height="248" fill="url(#g)"/><rect width="248" height="248" fill="url(#r)"/></svg>')
+        radius: Theme.cardRadius
+        color: "#0b1620"
+        // Colors are uniforms on retained native gradient geometry. A shared
+        // theme transition must not generate/decode a new SVG on every frame.
+        Shape {
+            objectName: "personalFmPosterPaint"
+            anchors.fill: parent
+            visible: hero.resourcesActive
+            preferredRendererType: Shape.CurveRenderer
+            ShapePath {
+                strokeWidth: -1
+                fillGradient: LinearGradient {
+                    x1: poster.width / 2 + poster.height * (.280814 - .5)
+                    y1: poster.height * -.102208
+                    x2: poster.width / 2 + poster.height * (.719186 - .5)
+                    y2: poster.height * 1.102208
+                    GradientStop {
+                        position: 0
+                        color: Theme.mix(poster.color, Theme.accent, .30)
+                    }
+                    GradientStop {
+                        position: .56
+                        color: Theme.mix(poster.color, Theme.accent, .40)
+                    }
+                    GradientStop {
+                        position: 1
+                        color: poster.color
+                    }
+                }
+                PathRectangle {
+                    width: poster.width
+                    height: poster.height
+                    radius: poster.radius
+                }
+            }
+            ShapePath {
+                strokeWidth: -1
+                fillGradient: RadialGradient {
+                    centerX: poster.width / 2 + poster.height * (.16 - .5)
+                    centerY: poster.height * .18
+                    centerRadius: poster.height * .352165
+                    focalX: centerX
+                    focalY: centerY
+                    GradientStop {
+                        position: 0
+                        color: Theme.withAlpha(Theme.accent, .28)
+                    }
+                    GradientStop {
+                        position: 1
+                        color: Theme.withAlpha(Theme.accent, 0)
+                    }
+                }
+                PathRectangle {
+                    width: poster.width
+                    height: poster.height
+                    radius: poster.radius
+                }
+            }
+        }
         Rectangle {
             anchors.fill: parent
             radius: Theme.cardRadius

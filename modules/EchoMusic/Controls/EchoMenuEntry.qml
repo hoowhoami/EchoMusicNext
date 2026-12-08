@@ -68,7 +68,7 @@ MenuItem {
             enabled: motion.allowed
             ColorAnimation {
                 id: fill
-                duration: Theme.fastDuration
+                duration: Theme.colorFeedbackDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
             }

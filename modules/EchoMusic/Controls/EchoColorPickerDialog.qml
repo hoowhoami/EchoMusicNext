@@ -193,13 +193,13 @@ EchoDialog {
                         thickness: dynamicAction.visualFocus ? 2 : 1
                         Behavior on strokeColor {
                             ColorAnimation {
-                                duration: Theme.fastDuration
+                                duration: Theme.colorFeedbackDuration
                             }
                         }
                     }
                     Behavior on color {
                         ColorAnimation {
-                            duration: Theme.fastDuration
+                            duration: Theme.colorFeedbackDuration
                         }
                     }
                 }

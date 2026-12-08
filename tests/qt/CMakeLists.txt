@@ -663,7 +663,8 @@ target_link_libraries(
     echo-theme-test PRIVATE echo_accountui echo_libraryui echo_playlists echo_playlistsplugin
 )
 add_test(NAME theme COMMAND echo-theme-test)
-set_tests_properties(theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45)
+# Includes async artwork and the finite palette transition/source matrix.
+set_tests_properties(theme PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 if(CMAKE_SYSTEM_NAME STREQUAL "Linux")
     qt_add_executable(echo-wayland-background-effect-test WaylandBackgroundEffectTest.cpp)
     set_target_properties(

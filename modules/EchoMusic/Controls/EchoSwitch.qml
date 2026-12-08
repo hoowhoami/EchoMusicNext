@@ -38,7 +38,7 @@ Switch {
             enabled: motion.allowed
             ColorAnimation {
                 id: trackColor
-                duration: Theme.fastDuration
+                duration: Theme.colorFeedbackDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
             }
@@ -47,7 +47,7 @@ Switch {
             enabled: motion.allowed
             ColorAnimation {
                 id: trackBorder
-                duration: Theme.fastDuration
+                duration: Theme.colorFeedbackDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
             }

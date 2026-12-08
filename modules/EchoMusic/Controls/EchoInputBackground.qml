@@ -19,7 +19,7 @@ Rectangle {
         enabled: motion.allowed
         ColorAnimation {
             id: fill
-            duration: Theme.fastDuration
+            duration: Theme.colorFeedbackDuration
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Theme.easeStandard
         }
@@ -28,7 +28,7 @@ Rectangle {
         enabled: motion.allowed
         ColorAnimation {
             id: ring
-            duration: Theme.fastDuration
+            duration: Theme.colorFeedbackDuration
             easing.type: Easing.BezierSpline
             easing.bezierCurve: Theme.easeStandard
         }

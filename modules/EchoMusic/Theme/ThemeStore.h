@@ -12,6 +12,8 @@
 #include <QRectF>
 #include <QThreadPool>
 #include <QTimer>
+#include <QVariantAnimation>
+#include <array>
 #include <QUrl>
 #include <QtQml/qqmlregistration.h>
 
@@ -32,6 +34,8 @@ class ThemeStore final : public QObject
     Q_PROPERTY(QVariantMap extensionAppearance READ extensionAppearance NOTIFY changed)
     Q_PROPERTY(QVariantList temporaryAppearance READ temporaryAppearance NOTIFY changed)
     Q_PROPERTY(bool motionEnabled READ motionEnabled NOTIFY changed)
+    Q_PROPERTY(int colorTransitionDuration READ colorTransitionDuration CONSTANT)
+    Q_PROPERTY(bool colorTransitionActive READ colorTransitionActive NOTIFY changed)
     Q_PROPERTY(QFont applicationFont READ applicationFont NOTIFY fontChanged)
     Q_PROPERTY(QString globalFont READ globalFont WRITE setGlobalFont NOTIFY fontChanged)
     // 全局字号缩放（百分比）与全局字重偏移：作用于所有 Theme.font() 请求。
@@ -197,8 +201,18 @@ public:
     {
         if (m_motion != enabled) {
             m_motion = enabled;
+            if (!enabled)
+                finishColorTransition();
             emit changed();
         }
+    }
+    static constexpr int colorTransitionDuration()
+    {
+        return 400;
+    }
+    bool colorTransitionActive() const
+    {
+        return m_colorTransition.state() == QAbstractAnimation::Running;
     }
     Mode mode() const
     {
@@ -256,7 +270,7 @@ public:
     }
     QColor tone() const
     {
-        return dark() ? QColor(Qt::white) : QColor(Qt::black);
+        return m_tone;
     }
     QColor floatingBackground() const
     {
@@ -331,9 +345,7 @@ public:
     }
     QColor floatingAccent() const
     {
-        const QColor value(
-            m_extensionAppearance.value("floating").toMap().value("accent").toString());
-        return !m_customAccent && !m_coverAccent && value.isValid() ? value : m_accent;
+        return m_floatingAccent;
     }
     QColor floatingAccentText() const
     {
@@ -474,6 +486,13 @@ private:
     QFont resolvedLyricFont(const QString &family) const;
     QColor extensionSurface(const QString &, const QColor &) const;
     void resolve();
+    static constexpr std::size_t colorCount = 24;
+    using ColorFrame = std::array<QColor, colorCount>;
+    std::array<QColor *, colorCount> colorMembers();
+    ColorFrame colorFrame();
+    void applyColorTransition(qreal progress);
+    void finishColorTransition();
+    bool colorMotionAllowed() const;
     void save();
     QJsonObject backgroundDraft() const;
     void restoreBackgroundDraft(const QJsonObject &draft);
@@ -493,7 +512,9 @@ private:
     bool m_coverAccent = false, m_coverAtmosphere = false, m_floatingFrosted = false,
          m_windowFrosted = false;
     int m_atmosphereHeight = 70, m_atmosphereStrength = 100, m_transparency = 0;
-    QColor m_coverColor = QColor("#0071e3");
+    QColor m_coverColor = QColor("#0071e3"), m_coverAtmosphereColor;
+    QVariantAnimation m_colorTransition;
+    ColorFrame m_colorFrom, m_colorTo;
     QString m_imageDirectory, m_imageId, m_imageError;
     QSize m_imageSize;
     QRectF m_crop;
@@ -507,7 +528,7 @@ private:
     std::shared_ptr<std::atomic_bool> m_importCancellation;
     QTimer m_sampleTimer;
     QColor m_floatingBackground, m_floatingText, m_floatingSecondary, m_floatingCard,
-        m_floatingBorder, m_floatingAccentText;
-    QColor m_onAccent, m_accentHover, m_accentPressed, m_atmosphere;
+        m_floatingBorder, m_floatingAccent, m_floatingAccentText;
+    QColor m_onAccent, m_accentHover, m_accentPressed, m_atmosphere, m_tone;
 };
 } // namespace EchoMusic
