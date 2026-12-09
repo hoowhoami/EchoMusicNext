@@ -1,11 +1,13 @@
 #include "SongCatalogActions.h"
 #include "SongSourceCache.h"
+#include "DelegateInstances.h"
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <QPropertyAnimation>
 #include <QJsonDocument>
 #include <QTimer>
 #include <algorithm>
+#include <memory>
 #include "SongCommands.h"
 #include "SearchModel.h"
 #include "SearchResultModel.h"
@@ -112,6 +114,14 @@ private slots:
         catalog.enableSessionStorage(database);
         SongCatalogActions actions(catalog, playback);
         ThemeStore theme(settings);
+        std::unique_ptr<Test::DelegateInstances> instances;
+        std::unique_ptr<Test::DelegateInstances> loadingInstances;
+        if (qEnvironmentVariable("ECHO_COUNT_DELEGATES") == "1") {
+            instances = std::make_unique<Test::DelegateInstances>(
+                [](const QString &name) { return name == "songDelegate"; });
+            loadingInstances = std::make_unique<Test::DelegateInstances>(
+                [](const QString &name) { return name == "songSkeletonRow"; });
+        }
         QQmlEngine engine;
         theme.attachToEngine(engine);
         QQmlComponent component(&engine);
@@ -124,6 +134,7 @@ Window {
  id: window
  required property SongCatalogModel catalog
  required property SongCatalogActions actions
+ readonly property var scrollbar: body.listView.ScrollBar.vertical
  width: 1100; height: 800; visible: true; color: Theme.main
  EchoPageScrollContainer {
   id: viewport; anchors.fill: parent; scrollView: body.listView
@@ -140,6 +151,10 @@ Window {
         QVERIFY2(root, qPrintable(component.errorString()));
         auto *window = qobject_cast<QQuickWindow *>(root.data());
         QVERIFY(window);
+        if (instances)
+            instances->watch(window->contentItem());
+        if (loadingInstances)
+            loadingInstances->watch(window->contentItem());
         engine.setIncubationController(window->incubationController());
         QVERIFY(Test::prepareNativeInput(window));
         auto *view = find(window->contentItem(), "discoverySongs");
@@ -193,6 +208,10 @@ Window {
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QCOMPARE(catalog.count(), 5000);
         QTest::qWait(300);
+        const int initialInstances = instances ? instances->created() : 0;
+        if (instances)
+            QVERIFY2(initialInstances > 0 && initialInstances < 70,
+                     "Initial song view constructed the full source");
         const auto loadMax = *std::max_element(gaps.cbegin(), gaps.cend());
         gaps.clear();
         previous = 0;
@@ -205,6 +224,8 @@ Window {
                 frames.append(double(now - previousFrame) / 1e6);
             previousFrame = now;
         });
+        const bool dragScrollbar = qEnvironmentVariable("ECHO_SCROLL_INPUT") == "drag";
+        QList<double> inputDurations;
         QPropertyAnimation scroll(view, "contentY");
         scroll.setDuration(4000);
         scroll.setStartValue(0.);
@@ -212,26 +233,82 @@ Window {
         scroll.setEasingCurve(QEasingCurve::Linear);
         QEventLoop scrolling;
         connect(&scroll, &QAbstractAnimation::finished, &scrolling, &QEventLoop::quit);
-        scroll.start();
+        QTimer drag;
+        drag.setTimerType(Qt::PreciseTimer);
+        drag.setInterval(16);
+        if (dragScrollbar) {
+            auto *bar = qobject_cast<QQuickItem *>(root->property("scrollbar").value<QObject *>());
+            QVERIFY(bar);
+            auto *thumb =
+                qobject_cast<QQuickItem *>(bar->property("contentItem").value<QObject *>());
+            QVERIFY(thumb && thumb->height() > 0);
+            const auto start =
+                thumb->mapToScene(QPointF(thumb->width() / 2, thumb->height() / 2)).toPoint();
+            const auto travel = (bar->property("availableHeight").toReal() - thumb->height()) * .6;
+            QVERIFY(travel > 0);
+            QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+            QVERIFY(bar->property("pressed").toBool());
+            const auto began = clock.nsecsElapsed();
+            connect(&drag, &QTimer::timeout, &scrolling, [&, start, travel, began] {
+                const auto progress = qMin(1., double(clock.nsecsElapsed() - began) / 4e9);
+                const auto before = clock.nsecsElapsed();
+                const auto position = start + QPoint(0, qRound(travel * progress));
+                QTest::mouseMove(window, position, 0);
+                inputDurations.append(double(clock.nsecsElapsed() - before) / 1e6);
+                if (progress >= 1) {
+                    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, position);
+                    drag.stop();
+                    scrolling.quit();
+                }
+            });
+            drag.start();
+        } else {
+            scroll.start();
+        }
         scrolling.exec();
+        if (dragScrollbar) {
+            QVERIFY(!inputDurations.isEmpty());
+            QVERIFY(view->property("contentY").toReal() > 150000);
+        }
         heartbeat.stop();
         QVERIFY(!frames.isEmpty());
         std::sort(frames.begin(), frames.end());
-        qInfo().noquote() << "catalog-responsiveness"
-                          << QJsonDocument(
-                                 QJsonObject{{"platform", QGuiApplication::platformName()},
-                                             {"rows", catalog.count()},
-                                             {"loadMs", double(ingestNs) / 1e6},
-                                             {"loadingHeartbeatMaxMs", loadMax},
-                                             {"scrollHeartbeatMaxMs",
-                                              *std::max_element(gaps.cbegin(), gaps.cend())},
-                                             {"scrollFrameCount", frames.size()},
-                                             {"scrollFrameP95Ms", frames[frames.size() * 95 / 100]},
-                                             {"scrollFrameMaxMs", frames.last()}})
-                                 .toJson(QJsonDocument::Compact);
+        std::sort(inputDurations.begin(), inputDurations.end());
+        qInfo().noquote()
+            << "catalog-responsiveness"
+            << QJsonDocument(
+                   QJsonObject{
+                       {"platform", QGuiApplication::platformName()},
+                       {"rows", catalog.count()},
+                       {"input", dragScrollbar ? "scrollbar-drag" : "contentY-animation"},
+                       {"finalContentY", view->property("contentY").toReal()},
+                       {"inputEventCount", inputDurations.size()},
+                       {"inputEventMaxMs", inputDurations.isEmpty() ? 0 : inputDurations.last()},
+                       {"countingDelegates", bool(instances)},
+                       {"initialDelegateInstances", initialInstances},
+                       {"peakDelegateInstancesIncludingPool",
+                        instances ? instances->peakLive() : 0},
+                       {"totalDelegateInstancesCreated", instances ? instances->created() : 0},
+                       {"loadingRowInstancesCreated",
+                        loadingInstances ? loadingInstances->created() : 0},
+                       {"peakLoadingRowInstances",
+                        loadingInstances ? loadingInstances->peakLive() : 0},
+                       {"loadMs", double(ingestNs) / 1e6},
+                       {"loadingHeartbeatMaxMs", loadMax},
+                       {"scrollHeartbeatMaxMs", *std::max_element(gaps.cbegin(), gaps.cend())},
+                       {"scrollFrameCount", frames.size()},
+                       {"scrollFrameP95Ms", frames[frames.size() * 95 / 100]},
+                       {"scrollFrameMaxMs", frames.last()}})
+                   .toJson(QJsonDocument::Compact);
         catalog.setPresentationWindow(window, -1, -1);
         engine.setIncubationController(nullptr);
         root.reset();
+        if (instances) {
+            QVERIFY(instances->peakLive() < 70);
+            QTRY_COMPARE(instances->live(), 0);
+            QVERIFY(loadingInstances->created() <= instances->created());
+            QTRY_COMPARE(loadingInstances->live(), 0);
+        }
         database.shutdown();
     }
     void elidedSongTitleShowsFullToolTip_data()

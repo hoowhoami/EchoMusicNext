@@ -251,11 +251,17 @@ Item {
                     value: row.presentationReady
                 }
                 Loader {
+                    id: coldPlaceholder
+                    // Keep this lightweight tree with its bounded native row
+                    // pool. Cold role updates must not rebuild it on every reuse.
+                    property bool retained: false
                     anchors.fill: parent
-                    active: !row.presentationReady && row.resourceActive
+                    active: retained || (!row.presentationReady && row.resourceActive)
+                    visible: !row.presentationReady && row.resourceActive
+                    onLoaded: retained = true
                     sourceComponent: SongSkeletonRow {
                         geometry: songs.geometry
-                        animate: row.resourceActive
+                        animate: coldPlaceholder.visible && !songs.moving && !songs.EchoWheelScroll.running && !songs.ScrollBar.vertical.pressed
                     }
                 }
                 contextTarget: root.menuSongId.length > 0 && resourceId === root.menuSongId

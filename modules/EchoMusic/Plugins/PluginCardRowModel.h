@@ -6,8 +6,8 @@
 
 namespace EchoMusic
 {
-/// A visible grid row owns only its bounded record projection. Source data
-/// changes update existing Repeater delegates instead of replacing a JS array.
+/// A native grid row owns a bounded projection, retained through pooling.
+/// Range/data changes update existing card delegates when cardinality matches.
 class PluginCardRowModel : public QAbstractListModel
 {
     Q_OBJECT
@@ -61,15 +61,15 @@ public:
                         if (begin <= end)
                             emit dataChanged(index(begin), index(end), {Qt::UserRole + 1});
                     });
-            connect(source, &QAbstractItemModel::modelReset, this, &PluginCardRowModel::reset);
-            connect(source, &QAbstractItemModel::rowsInserted, this, &PluginCardRowModel::reset);
-            connect(source, &QAbstractItemModel::rowsRemoved, this, &PluginCardRowModel::reset);
+            connect(source, &QAbstractItemModel::modelReset, this, [this] { reset(true); });
+            connect(source, &QAbstractItemModel::rowsInserted, this, [this] { reset(); });
+            connect(source, &QAbstractItemModel::rowsRemoved, this, [this] { reset(); });
             connect(source, &QObject::destroyed, this, [this] {
                 m_source = nullptr;
                 reset();
             });
         }
-        reset();
+        reset(true);
         emit changed();
     }
     void setStart(int value)
@@ -94,11 +94,18 @@ signals:
     void changed();
 
 private:
-    void reset()
+    void reset(bool force = false)
     {
+        const auto role = m_source ? m_source->roleNames().key("pluginRecord", -1) : -1;
+        const auto count = m_source ? std::clamp(m_source->rowCount() - m_start, 0, m_limit) : 0;
+        if (!force && role == m_recordRole && count == m_count) {
+            if (m_count)
+                emit dataChanged(index(0), index(m_count - 1), {Qt::UserRole + 1});
+            return;
+        }
         beginResetModel();
-        m_recordRole = m_source ? m_source->roleNames().key("pluginRecord", -1) : -1;
-        m_count = m_source ? std::clamp(m_source->rowCount() - m_start, 0, m_limit) : 0;
+        m_recordRole = role;
+        m_count = count;
         endResetModel();
     }
     QPointer<QAbstractItemModel> m_source;

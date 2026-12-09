@@ -44,19 +44,27 @@ public:
     }
     static int residentViews(const SongCatalogModel &model)
     {
-        int count = 0;
-        for (int i = 0; i < model.totalCount(); ++i)
-            count += bool(model.viewFor(i));
-        return count;
+        QSet<int> rows;
+        for (const auto source : model.m_hotViews.keys())
+            rows.insert(source);
+        for (int i = 0; i < model.m_entries.size(); ++i)
+            if (model.m_entries[i].view)
+                rows.insert(i);
+        return rows.size();
     }
-    static bool onlyValueProjections(const SongCatalogModel &model)
+    static bool onlyWantedViews(const SongCatalogModel &model)
     {
-        for (int i = 0; i < model.totalCount(); ++i) {
-            const auto value = model.viewFor(i);
-            if (!value || value->domainSong.value("metadata").toObject().contains("opaque"))
+        for (const auto source : model.m_hotViews.keys())
+            if (!model.m_presentedSources.contains(source))
                 return false;
-        }
+        for (int source = 0; source < model.m_entries.size(); ++source)
+            if (model.m_entries[source].view && !model.m_presentedSources.contains(source))
+                return false;
         return true;
+    }
+    static bool reading(const SongCatalogModel &model)
+    {
+        return model.m_loadingViews;
     }
     static bool windowsMatchCurrentOrder(const SongCatalogModel &model)
     {
@@ -68,10 +76,13 @@ public:
         }
         return model.m_presentedSources == expected;
     }
-    static void releaseBorrowedViews(SongCatalogModel &model)
+    static void consumeReadyReadDemand(SongCatalogModel &model)
     {
-        for (auto &entry : model.m_entries)
-            entry.view.reset();
+        model.flushViewReads();
+    }
+    static void evictViews(SongCatalogModel &model)
+    {
+        model.m_hotViews.clear();
     }
 };
 } // namespace EchoMusic
@@ -100,155 +111,38 @@ class SongCatalogStorageTest : public QObject
         QTRY_COMPARE(closed.size(), 1);
     }
 private slots:
-    void residentDisplayReadsAndWindowMovesNeverWaitForSql()
+    void displayWindowNotifiesRangesWithoutIdentityOrSelectionChanges()
     {
         QTemporaryDir directory;
         SessionDatabase database(directory.path());
         {
-            SongSourceCache source(database);
             SongCatalogModel model;
             model.enableSessionStorage(database);
-            QObject consumer;
-            QJsonArray songs;
-            for (int i = 0; i < 300; ++i)
-                songs.append(song(i));
-            bool loaded = false;
-            source.cache(songs, &consumer, [&](auto rows, auto error) {
-                QVERIFY2(error.isEmpty(), qPrintable(error));
-                model.replaceCachedRows(rows);
-                loaded = true;
-            });
-            QTRY_VERIFY(loaded);
-            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 300);
-            QVERIFY(SongCatalogStorageTestAccess::onlyValueProjections(model));
-            model.toggleSelected("3");
-            const QPersistentModelIndex selected(model.index(3));
-            auto gate = std::make_shared<QSemaphore>();
-            const auto release = qScopeGuard([gate] { gate->release(); });
-            QVERIFY(database.submit(
-                this, [gate](QSqlDatabase &, const QString &) { return gate->tryAcquire(1, 5000); },
-                [](bool) {}));
+            QJsonArray rows;
+            for (int i = 1; i <= 1000; ++i)
+                rows.append(song(i));
+            model.replaceSongs(rows);
+            QTRY_VERIFY(SongCatalogStorageTestAccess::stored(model));
             QSignalSpy changes(&model, &QAbstractItemModel::dataChanged);
-            for (int first : {0, 280, 40, 140}) {
-                model.setPresentationWindow(&consumer, first, first + 19);
-                const auto item = model.item(first + 10);
-                QCOMPARE(item.value("title").toString(), QString("Song %1").arg(first + 10));
-                QVERIFY(item.value("presentationReady").toBool());
-            }
-            model.clearPresentationWindow(&consumer);
-            QCOMPARE(changes.size(), 0);
-            QCOMPARE(selected.data(SongCatalogModel::ResourceId).toString(), "3");
-            QVERIFY(selected.data(SongCatalogModel::Selected).toBool());
-            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 300);
-            // Releasing a model's borrowed pointers must not evict its source values.
-            SongCatalogStorageTestAccess::releaseBorrowedViews(model);
-            QCOMPARE(model.item(299).value("title").toString(), "Song 299");
-            QCOMPARE(database.pendingJobs(), 1); // Only the intentionally blocked job.
-        }
-        close(database);
-    }
-    void sharedSourcesPublishCompletionsToEveryBorrowerAndRetireTogether()
-    {
-        QTemporaryDir directory;
-        SessionDatabase database(directory.path());
-        {
-            SongSourceCache source(database);
-            QJsonObject input = song(1);
-            input["artists"] = QJsonArray{};
-            input["album_id"] = "123";
-            input["album_title"] = "Album";
-            QList<SongDatasetStore::CachedRow> records;
-            bool loaded = false;
-            source.cache({input}, this, [&](auto rows, auto error) {
-                QVERIFY2(error.isEmpty(), qPrintable(error));
-                records = std::move(rows);
-                loaded = true;
-            });
-            QTRY_VERIFY(loaded);
-            auto generation = records.first().generation;
-            std::weak_ptr<SongDisplayCell> cell = records.first().reference.display;
-            SongCatalogModel first, second;
-            first.enableSessionStorage(database);
-            second.enableSessionStorage(database);
-            first.replaceCachedRows(records);
-            second.replaceSourceRange(first, 0, 1);
-            QVERIFY(source.store().displayCost(generation) > 0);
-            QSignalSpy updates(&second, &QAbstractItemModel::dataChanged);
-            first.applyPresentations({QJsonObject{
-                {"id", "1"},
-                {"title", "Completed title"},
-                {"artists", QJsonArray{QJsonObject{{"id", "50"}, {"name", "Artist"}}}}}});
-            second.applyPresentations(
-                {QJsonObject{{"id", "1"}, {"cover_url", "https://example.test/shared.jpg"}}});
-            QTRY_VERIFY(SongCatalogStorageTestAccess::stored(first) &&
-                        SongCatalogStorageTestAccess::stored(second));
-            QCOMPARE(first.item(0).value("title").toString(), "Completed title");
-            QCOMPARE(second.item(0).value("title").toString(), "Completed title");
-            QCOMPARE(first.item(0).value("coverUrl").toString(), "https://example.test/shared.jpg");
-            QCOMPARE(second.item(0).value("coverUrl").toString(),
-                     "https://example.test/shared.jpg");
-            QVERIFY(updates.size() > 0);
-            QVERIFY(first.incompletePresentationIds().isEmpty());
-            QVERIFY(second.incompletePresentationIds().isEmpty());
-            {
-                const auto a = source.store().display(generation, records.first().reference.record);
-                QVERIFY(a && a->value == records.first().reference.display->value);
-            }
-            // Opaque resources/unknown facts still come from the full SQL source.
-            PlaybackTracks tracks;
-            bool complete = false;
-            first.requestTracks(false, this, [&](auto values) {
-                tracks = std::move(values);
-                complete = true;
-            });
-            QTRY_VERIFY(complete);
-            QCOMPARE(tracks.first().catalogMetadata.value("opaque"),
-                     input.value("metadata").toObject().value("opaque"));
-            records.clear();
-            generation.reset();
-            first.clear();
-            QVERIFY(!cell.expired());
-            second.clear();
-            // The last borrower, not the last visible viewport, owns retirement.
-            QTRY_VERIFY(cell.expired());
-        }
-        close(database);
-    }
-    void aSmallPreviewDoesNotPinTheOtherSourceRows()
-    {
-        QTemporaryDir directory;
-        SessionDatabase database(directory.path());
-        {
-            SongSourceCache source(database);
-            QList<SongDatasetStore::CachedRow> records;
-            QJsonArray songs;
-            for (int i = 0; i < 100; ++i)
-                songs.append(song(i));
-            bool loaded = false;
-            source.cache(songs, this, [&](auto rows, auto error) {
-                QVERIFY2(error.isEmpty(), qPrintable(error));
-                records = std::move(rows);
-                loaded = true;
-            });
-            QTRY_VERIFY(loaded);
-            auto generation = records.first().generation;
-            std::weak_ptr<SongDisplayCell> previewCell = records.first().reference.display;
-            std::weak_ptr<SongDisplayCell> otherCell = records.last().reference.display;
-            SongCatalogModel full, preview;
-            full.enableSessionStorage(database);
-            preview.enableSessionStorage(database);
-            full.replaceCachedRows(records);
-            preview.replaceSourceRange(full, 0, 3);
-            const auto fullCost = source.store().displayCost(generation);
-            records.clear();
-            full.clear();
-            QTRY_VERIFY(otherCell.expired());
-            QVERIFY(!previewCell.expired());
-            QVERIFY(source.store().displayCost(generation) < fullCost / 10);
-            QCOMPARE(preview.item(0).value("title").toString(), "Song 0");
-            preview.clear();
-            QTRY_VERIFY(previewCell.expired());
-            QCOMPARE(source.store().displayCost(generation), 0);
+            QSignalSpy aggregate(&model, &SongCatalogModel::changed);
+            QObject viewport;
+            model.setPresentationWindow(&viewport, 0, 19);
+            QCOMPARE(changes.size(), 1);
+            const auto notification = changes.first();
+            QCOMPARE(notification[0].value<QModelIndex>().row(), 0);
+            QCOMPARE(notification[1].value<QModelIndex>().row(), 19);
+            const auto roles = notification[2].value<QList<int>>();
+            QVERIFY(roles.contains(SongCatalogModel::Title));
+            QVERIFY(roles.contains(SongCatalogModel::PresentationReady));
+            QVERIFY(!roles.contains(SongCatalogModel::ResourceId));
+            QVERIFY(!roles.contains(SongCatalogModel::Selected));
+            QVERIFY(!roles.contains(SongCatalogModel::CatalogPlayable));
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QCOMPARE(changes.size(), 2);
+            QCOMPARE(changes.last()[2].value<QList<int>>(), roles);
+            QCOMPARE(model.count(), 1000);
+            QCOMPARE(model.selectedCount(), 0);
+            QCOMPARE(aggregate.size(), 0);
         }
         close(database);
     }
@@ -327,25 +221,39 @@ private slots:
         }
         close(database);
     }
-    void sourceCommitReplacesRichPayloadWithResidentDisplayValues()
+    void aCommittedVisibleRowIsOwnedByTheWindowNotTheReadQueue()
     {
         QTemporaryDir directory;
         SessionDatabase database(directory.path());
         {
             SongCatalogModel model;
             model.enableSessionStorage(database);
+            auto gate = std::make_shared<QSemaphore>();
+            struct Release
+            {
+                std::shared_ptr<QSemaphore> gate;
+                ~Release()
+                {
+                    gate->release();
+                }
+            } release{gate};
+            QVERIFY(database.submit(
+                this, [gate](QSqlDatabase &, const QString &) { return gate->tryAcquire(1, 5000); },
+                [](bool) {}));
+            QObject consumer;
+            model.setPresentationWindow(&consumer, 0, 19);
             QJsonArray rows;
             for (int i = 1; i <= 100; ++i)
                 rows.append(song(i));
             model.replaceSongs(rows);
+            // Ready rows need no SQL read. Consuming that scheduling demand
+            // must not withdraw the view's ownership when its source commits.
+            SongCatalogStorageTestAccess::consumeReadyReadDemand(model);
+            gate->release();
             QTRY_VERIFY(SongCatalogStorageTestAccess::stored(model));
-            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 100);
-            QVERIFY(SongCatalogStorageTestAccess::onlyValueProjections(model));
-            QObject consumer;
-            model.setPresentationWindow(&consumer, 0, 19);
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QVERIFY(SongCatalogStorageTestAccess::onlyWantedViews(model));
             model.clearPresentationWindow(&consumer);
-            QCOMPARE(model.item(99).value("title").toString(), "Song 100");
-            model.clear();
             QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
         }
         close(database);
@@ -376,19 +284,19 @@ private slots:
             QObject consumer;
             model.setPresentationWindow(&consumer, 0, 19);
             model.replaceCachedRows(*a);
-            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 100);
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
             model.replaceCachedRows(*b);
             // Check before an asynchronous read can index the retired backing order.
             QVERIFY(SongCatalogStorageTestAccess::windowsMatchCurrentOrder(model));
-            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 100);
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
             QCOMPARE(model.data(model.index(0), SongCatalogModel::Title).toString(),
                      QString("Song 101"));
             model.clearPresentationWindow(&consumer);
-            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 100);
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
         }
         close(database);
     }
-    void displayRemainsResidentAndReplacementCancelsTheFullRead()
+    void viewportDemandReleasesOldRowsAndRejectsLateReads()
     {
         QTemporaryDir directory;
         SessionDatabase database(directory.path());
@@ -399,28 +307,63 @@ private slots:
             for (int i = 1; i <= 1000; ++i)
                 rows.append(song(i));
             model.replaceSongs(rows);
+            rows = {};
             QTRY_VERIFY(SongCatalogStorageTestAccess::stored(model));
-            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 1000);
-            QVERIFY(SongCatalogStorageTestAccess::onlyValueProjections(model));
+            QObject first;
+            model.setPresentationWindow(&first, 0, 19);
+            QTRY_COMPARE(model.data(model.index(19), SongCatalogModel::Title).toString(),
+                         QString("Song 20"));
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QVERIFY(SongCatalogStorageTestAccess::onlyWantedViews(model));
+            model.setPresentationWindow(&first, 700, 719);
+            QTRY_COMPARE(model.data(model.index(719), SongCatalogModel::Title).toString(),
+                         QString("Song 720"));
+            QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 20);
+            QVERIFY(SongCatalogStorageTestAccess::onlyWantedViews(model));
+            QCOMPARE(model.data(model.index(0), SongCatalogModel::ResourceId).toString(),
+                     QString("1"));
+            QVERIFY(model.data(model.index(0), SongCatalogModel::Title).toString().isEmpty());
+            {
+                QObject second;
+                model.setPresentationWindow(&second, 10, 14, true);
+                QTRY_COMPARE(model.data(model.index(14), SongCatalogModel::Title).toString(),
+                             QString("Song 15"));
+                QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(model), 25);
+                model.clearPresentationWindow(&first);
+                QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 5);
+            }
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
+            // A hidden list can still execute a command from the full SQL source.
+            const auto tracks = readCatalogTracks(&model);
+            QCOMPARE(tracks.size(), 1000);
+            QCOMPARE(tracks.last()
+                         .catalogMetadata.value("opaque")
+                         .toObject()
+                         .value("data")
+                         .toString()
+                         .size(),
+                     4000);
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
             auto gate = std::make_shared<QSemaphore>();
-            const auto release = qScopeGuard([gate] { gate->release(); });
+            struct Release
+            {
+                std::shared_ptr<QSemaphore> gate;
+                ~Release()
+                {
+                    gate->release();
+                }
+            } release{gate};
             QVERIFY(database.submit(
                 this, [gate](QSqlDatabase &, const QString &) { return gate->tryAcquire(1, 5000); },
                 [](bool) {}));
-            QObject consumer;
-            model.setPresentationWindow(&consumer, 900, 919);
-            QCOMPARE(model.item(919).value("title").toString(), "Song 920");
-            model.clearPresentationWindow(&consumer);
-            QCOMPARE(model.item(0).value("title").toString(), "Song 1");
-            bool delivered = false;
-            model.requestTrack("920", &consumer, [&](auto) { delivered = true; });
-            QCoreApplication::processEvents();
-            QVERIFY(!delivered); // Complete resources still require SQL.
-            model.replaceSongs({song(2000)});
+            model.setPresentationWindow(&first, 900, 919);
+            QTRY_VERIFY(SongCatalogStorageTestAccess::reading(model));
+            model.clearPresentationWindow(&first);
             gate->release();
-            QTRY_VERIFY(SongCatalogStorageTestAccess::stored(model));
-            QCOMPARE(model.item(0).value("title").toString(), "Song 2000");
-            QVERIFY(!delivered);
+            QTRY_VERIFY(!SongCatalogStorageTestAccess::reading(model));
+            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 0);
+            QVERIFY(SongCatalogStorageTestAccess::richPayloadRetired(model));
+            QCOMPARE(model.totalCount(), 1000);
         }
         close(database);
     }
@@ -450,7 +393,7 @@ private slots:
             second.replaceCachedRows(*records);
             QCOMPARE(first.totalCount(), 600);
             QCOMPARE(second.totalCount(), 600);
-            QVERIFY(SongCatalogStorageTestAccess::residentViews(first) == first.totalCount());
+            QVERIFY(SongCatalogStorageTestAccess::residentViews(first) == 0);
             QTRY_COMPARE(first.sourceItem(599).value("title").toString(), QString("Song 600"));
             first.setQuery("Song 60");
             first.toggleSort(2);
@@ -490,7 +433,7 @@ private slots:
                 [&](int value) { count = value; }));
             QTRY_VERIFY(count.has_value());
             QCOMPARE(*count, 600);
-            QVERIFY(SongCatalogStorageTestAccess::residentViews(second) == second.totalCount());
+            QVERIFY(SongCatalogStorageTestAccess::residentViews(second) <= 256);
         }
         close(database);
     }
@@ -535,7 +478,7 @@ private slots:
         }
         close(database);
     }
-    void residentDisplaysAndActionsResolveTheFrozenWholeList()
+    void coldWindowsStayBoundedAndActionsResolveTheFrozenWholeList()
     {
         QTemporaryDir directory;
         SessionDatabase database(directory.path());
@@ -549,8 +492,8 @@ private slots:
                 songs.append(song(i));
             model.replaceSongs(songs);
             QTRY_VERIFY(SongCatalogStorageTestAccess::stored(model));
-            QVERIFY(SongCatalogStorageTestAccess::residentViews(model) == model.totalCount());
-            SongCatalogStorageTestAccess::releaseBorrowedViews(model);
+            QVERIFY(SongCatalogStorageTestAccess::residentViews(model) <= 256);
+            SongCatalogStorageTestAccess::evictViews(model);
             const auto key = model.trackProjection("1199");
             QVERIFY(key.has_value());
             QCOMPARE(key->hash, QString(32, 'a'));
@@ -576,7 +519,7 @@ private slots:
             QTRY_VERIFY(actual.has_value());
             QCOMPARE(actual->size(), 2);
             QCOMPARE(actual->last().toDomain(), PlaybackTrack::fromDomain(song(1200)).toDomain());
-            QVERIFY(SongCatalogStorageTestAccess::residentViews(model) == model.totalCount());
+            QVERIFY(SongCatalogStorageTestAccess::residentViews(model) <= 256);
         }
         close(database);
     }

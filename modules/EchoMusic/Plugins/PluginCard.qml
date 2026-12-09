@@ -12,6 +12,7 @@ Rectangle {
     required property var record
     required property PluginManager manager
     property bool marketplace: false
+    property bool resourceActive: true
     property bool highlighted: false
     signal uninstallRequested(string installation)
     signal settingsRequested(string installation)
@@ -101,9 +102,12 @@ Rectangle {
     }
     // Hover lifts the card without adding a border.
     transform: Translate {
-        y: hover.hovered && Theme.store.motionEnabled ? -1 : 0
+        y: card.resourceActive && hover.hovered && Theme.store.motionEnabled ? -1 : 0
         Behavior on y {
+            enabled: motion.allowed
             NumberAnimation {
+                id: lift
+                objectName: "pluginCardLift"
                 duration: Theme.normalDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
@@ -112,6 +116,12 @@ Rectangle {
     }
     HoverHandler {
         id: hover
+    }
+    EchoMotionScope {
+        id: motion
+        target: card
+        active: card.resourceActive
+        animations: [lift]
     }
     ColumnLayout {
         id: content
@@ -209,6 +219,7 @@ Rectangle {
                     objectName: "pluginCardIcon"
                     anchors.fill: parent
                     manager: card.manager
+                    resourceActive: card.resourceActive
                     iconSource: card.record.iconUrl || ""
                     cornerRadius: Theme.cardRadius
                     placeholderOpacity: 0

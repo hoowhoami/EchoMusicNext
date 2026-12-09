@@ -2,13 +2,22 @@
 #include "SongCatalogModel.h"
 #include "SongMetadataService.h"
 #include "SongRowFacts.h"
-#include "SongPresentation.h"
 #include <QJsonObject>
 #include <QRegularExpression>
 #include <algorithm>
 #include <numeric>
 namespace EchoMusic
 {
+namespace
+{
+QString baseSortText(const QString &text)
+{
+    // Qt collation retains accent differences. Normalize sort keys once for
+    // case- and accent-insensitive comparison rather than during every comparison.
+    static const QRegularExpression marks(QStringLiteral(R"(\p{M})"));
+    return text.normalized(QString::NormalizationForm_D).remove(marks);
+}
+} // namespace
 SongCatalogModel::SongCatalogModel(QObject *parent) : QAbstractListModel(parent)
 {
     connect(this, &QAbstractItemModel::modelReset, this,
@@ -16,6 +25,8 @@ SongCatalogModel::SongCatalogModel(QObject *parent) : QAbstractListModel(parent)
     connect(this, &QAbstractItemModel::rowsInserted, this,
             &SongCatalogModel::syncPresentationWindows);
 
+    m_viewLoad.setSingleShot(true);
+    connect(&m_viewLoad, &QTimer::timeout, this, &SongCatalogModel::flushViewReads);
     m_metadataLoad.setSingleShot(true);
     connect(&m_metadataLoad, &QTimer::timeout, this, &SongCatalogModel::flushMetadata);
     m_metadataRefresh.setSingleShot(true);
@@ -184,13 +195,11 @@ void SongCatalogModel::refreshMetadata(const QStringList &rows)
     }
     notifyPresentations(changed, orderMayChange);
 }
-void SongCatalogModel::notifyPresentations(const QSet<int> &changed, bool orderMayChange,
-                                           bool persist)
+void SongCatalogModel::notifyPresentations(const QSet<int> &changed, bool orderMayChange)
 {
     if (changed.isEmpty())
         return;
-    if (persist)
-        queuePresentations(changed);
+    queuePresentations(changed);
     QStringList identities;
     for (const auto source : changed)
         identities.append(m_entries[source].id);
@@ -379,15 +388,34 @@ SongCatalogModel::Entry SongCatalogModel::songEntry(const QJsonObject &song)
 {
     const auto track = PlaybackTrack::fromDomain(song);
     Entry entry;
-    entry.view = SongPresentation::display(song, track);
+    entry.view = new Presentation;
+    entry.view->domainSong = song;
+    entry.view->albumId = track.albumId;
+    entry.view->durationMs = track.durationMs;
     entry.trackPlayable = track.playable();
+    entry.view->original = track.catalogMetadata.value("originality_code").toInt() > 0;
     entry.id = track.id;
     entry.domainId = track.id;
     entry.hash = track.hash;
     entry.path = track.localPath;
     entry.songId = track.songId;
     entry.completionId = SongMetadataService::completionId(song);
+    if (entry.completionId == entry.id)
+        entry.completionId = entry.id;
     entry.incomplete = SongMetadataService::needsCompletion(song);
+    const auto listens = track.catalogMetadata.value("listen_count");
+    if (listens.isDouble())
+        entry.view->extra = QString::number(listens.toInteger()) + tr("次");
+    entry.view->title = track.title;
+    entry.view->artist = track.artist;
+    entry.view->album = track.album;
+    entry.view->cover = track.cover;
+    entry.view->titleSort = baseSortText(entry.view->title.trimmed());
+    entry.view->artistSort = baseSortText(entry.view->artist);
+    entry.view->albumSort = baseSortText(entry.view->album);
+    entry.view->badges = songPrivilegeTags(track);
+    entry.view->quality = songQualityLabel(track);
+    entry.view->qualityTags = songQualityTags(track);
     entry.playable = track.catalogPrivilege != 40;
     return entry;
 }
@@ -399,10 +427,6 @@ void SongCatalogModel::applyEntryPresentation(Entry &entry, const QJsonObject &s
         // presentation fields can change through shared metadata completion.
         next.record = entry.record;
         next.source = entry.source;
-        next.display = entry.display;
-        next.presentationBase = entry.presentationBase.isEmpty()
-                                    ? SongPresentation::projection(entry.view->domainSong)
-                                    : entry.presentationBase;
         next.view->badges = entry.view->badges;
         next.view->quality = entry.view->quality;
         next.view->qualityTags = entry.view->qualityTags;
@@ -463,8 +487,10 @@ std::optional<PlaybackTrack> SongCatalogModel::trackProjection(const QString &id
     if (it == m_indices.cend())
         return std::nullopt;
     const auto &entry = m_entries[*it];
-    if (const auto view = viewFor(*it))
-        return PlaybackTrack::fromDomain(view->domainSong);
+    if (entry.view)
+        return PlaybackTrack::fromDomain(entry.view->domainSong);
+    if (auto view = m_hotViews.lookup(*it))
+        return PlaybackTrack::fromDomain((*view)->domainSong);
     PlaybackTrack key;
     key.id = entry.domainId;
     key.hash = entry.hash;
@@ -697,7 +723,6 @@ void SongCatalogModel::replaceEntries(QList<Entry> entries, bool cards, bool pre
     for (int i = 0; i < m_entries.size(); ++i) {
         m_indices.insert(m_entries[i].id, i);
         m_domainIndices.insert(m_entries[i].domainId, i);
-        bindDisplay(i);
     }
     for (int row = 0; row < m_order.size(); ++row)
         m_viewRows[m_order[row]] = row;

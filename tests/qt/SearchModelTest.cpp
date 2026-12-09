@@ -191,11 +191,7 @@ private slots:
                     !SongMetadataService::observationInput(song).contains("search_presentation"));
                 catalog->clearPresentationWindow(&viewport);
                 cached.setPageActive(false);
-                // Hiding retires QML resources, while the loaded source keeps
-                // its pure display values ready for another view/return.
-                QVERIFY(cached.data(cached.index(0), SearchModel::PresentationReady).toBool());
-                QCOMPARE(cached.data(cached.index(0), SearchModel::SearchPresentation).toMap(),
-                         presentation.toVariantMap());
+                QTRY_VERIFY(!cached.data(cached.index(0), SearchModel::PresentationReady).toBool());
                 cached.setPageActive(true);
             }
         }

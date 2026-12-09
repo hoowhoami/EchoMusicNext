@@ -8,7 +8,6 @@ add_library(
     SongRightsFacts.h
     SongPresentation.cpp
     SongPresentation.h
-    SongDisplayData.h
     SongSourceCache.cpp
     SongSourceCache.h
     FavoriteSongIndex.cpp

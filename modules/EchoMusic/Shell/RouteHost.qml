@@ -40,7 +40,7 @@ Item {
             Loader {
                 id: construction
                 anchors.fill: parent
-                active: route.pageContext.presented && !route.hasPresentedBefore && pageLoader.status !== Loader.Error && route.pageContext.loadingComponent.toString().length > 0
+                active: route.pageContext.presented && (!route.hasPresentedBefore || pageLoader.status !== Loader.Ready || !pageLoader.presentation.ready) && pageLoader.status !== Loader.Error && route.pageContext.loadingComponent.toString().length > 0
                 enabled: false
                 opacity: pageLoader.presentation.ready ? Math.max(0, 1 - pageLoader.opacity) : 1
                 onLoaded: item.objectName = "routeLoadingSurface"
@@ -92,9 +92,10 @@ Item {
                 visible: active
                 enabled: pageContext.active && presentation.ready
                 z: pageContext.active ? 1 : 0
-                // Reuse the compiled component and cached data in one GUI turn on
-                // return; cold construction still yields to the window incubator.
-                asynchronous: !hasLoadedBefore
+                // Cached domain data does not make recreating the QML tree
+                // cheap. Both cold and returning pages yield to the window
+                // incubator, leaving the shell responsive during construction.
+                asynchronous: true
                 transform: [
                     Translate {
                         id: offset

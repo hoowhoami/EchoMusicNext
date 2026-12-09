@@ -1643,6 +1643,89 @@ QtObject {
         root.reset();
         routes.shutdown();
     }
+    void cachedPageConstructionLeavesTheRealSidebarInteractive()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        ShellSettings settings(prefs);
+        settings.acceptUserAgreement();
+        WindowController windows(prefs, false);
+        ApiClient api(DeviceIdentity::temporary());
+        Test::AccountUiFixture account{api};
+        SearchModel search(api);
+        RouteController routes;
+        ShellController shell(prefs, routes);
+        auto favorites = definition("favorites");
+        favorites.path = "/favorites";
+        auto cloud = definition("cloud");
+        cloud.path = "/cloud";
+        QVERIFY(routes.registerPage(favorites));
+        QVERIFY(routes.registerPage(cloud));
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine, QUrl("qrc:/qt/qml/EchoMusic/App/Main.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"libraryController", QVariant::fromValue(&account.library)},
+             {"accountController", QVariant::fromValue(&account.controller)},
+             {"shellController", QVariant::fromValue(&shell)},
+             {"shellSettings", QVariant::fromValue(&settings)},
+             {"router", QVariant::fromValue(&routes)},
+             {"windowService", QVariant::fromValue(&windows)},
+             {"searchService", QVariant::fromValue(&search)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        windows.attach(window);
+        window->resize(1150, 750);
+        QVERIFY(Test::prepareNativeInput(window));
+        QQmlIncubationController incubation;
+        engine.setIncubationController(&incubation);
+        const auto cleanup = qScopeGuard([&] {
+            root.reset();
+            engine.setIncubationController(nullptr);
+            windows.shutdown();
+            routes.shutdown();
+            api.shutdown();
+        });
+        const auto finish = [&] {
+            return QTest::qWaitFor([&] {
+                incubation.incubateFor(5);
+                return probe(root.data(), routes.current()) &&
+                       incubation.incubatingObjectCount() == 0;
+            });
+        };
+        QVERIFY(routes.navigate("favorites"));
+        QVERIFY(finish());
+        QPointer<RouteContext> cached = routes.current();
+        QPointer<QObject> previous = probe(root.data(), cached);
+        previous->setProperty("visualScroll", 413);
+        QVERIFY(routes.navigate("cloud"));
+        QVERIFY(finish());
+        QTRY_VERIFY(!previous);
+        routes.back();
+        QCOMPARE(routes.current(), cached.data());
+        // No database or network is involved: cached QML reconstruction must
+        // still yield. Pausing the incubator keeps the page genuinely pending.
+        QVERIFY2(!probe(root.data(), cached), "Cached page was rebuilt synchronously");
+        QVERIFY(incubation.incubatingObjectCount() > 0);
+        auto *target = findVisibleVisual(window->contentItem(), "sidebarMenu-cloud");
+        QVERIFY(target && target->isEnabled());
+        const auto center = target->mapToScene({target->width() / 2, target->height() / 2});
+        QTest::mouseMove(window, center.toPoint());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, center.toPoint());
+        QCOMPARE(routes.current()->name(), "cloud");
+        QVERIFY(!probe(root.data(), cached));
+        QVERIFY(finish());
+        routes.back();
+        QVERIFY(finish());
+        auto *restored = probe(root.data(), cached);
+        QVERIFY(restored);
+        QTRY_COMPARE(restored->property("visualScroll").toInt(), 413);
+        QCOMPARE(warnings.size(), 0);
+    }
     void initialLoadingPresentationDoesNotWaitForData_data()
     {
         QTest::addColumn<bool>("cached");

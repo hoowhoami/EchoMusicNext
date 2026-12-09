@@ -2767,10 +2767,12 @@ endif()
 qt_add_executable(echo-session-database-test SessionDatabaseTest.cpp)
 target_link_libraries(echo-session-database-test PRIVATE echo_session_cache Qt6::Test)
 add_test(NAME session-database COMMAND echo-session-database-test)
-qt_add_executable(echo-song-dataset-store-test SongDatasetStoreTest.cpp)
+qt_add_executable(
+    echo-song-dataset-store-test SongDatasetStoreTest.cpp ../../services/library/SongDatasetStore.h
+    ../../services/library/SongDatasetStore.cpp
+)
 target_include_directories(echo-song-dataset-store-test PRIVATE ../../services/library)
-target_link_libraries(echo-song-dataset-store-test PRIVATE echo_library Qt6::Test)
-echo_copy_rust_runtime(echo-song-dataset-store-test)
+target_link_libraries(echo-song-dataset-store-test PRIVATE echo_session_cache Qt6::Test)
 add_test(NAME song-dataset-store COMMAND echo-song-dataset-store-test)
 
 qt_add_executable(echo-json-record-store-test JsonRecordStoreTest.cpp)

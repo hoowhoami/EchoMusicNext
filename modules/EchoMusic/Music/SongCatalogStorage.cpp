@@ -40,6 +40,7 @@ void SongCatalogModel::enableSessionStorage(SessionDatabase &database)
         flushPresentations();
         flushStorage();
         flushQuery();
+        flushViewReads();
         flushMetadata();
     });
 }
@@ -103,13 +104,11 @@ void SongCatalogModel::replaceCachedRows(const QList<SongDatasetStore::CachedRow
                 entry.presentationRevision = old.presentationRevision;
                 entry.incomplete = old.incomplete;
                 entry.view = old.view;
-                entry.presentationBase = old.presentationBase;
+                if (!entry.view)
+                    if (const auto cached = m_hotViews.lookup(*found))
+                        entry.view = *cached;
             }
         }
-        entry.display = row.reference.display ? row.reference.display
-                                              : m_store->display(entry.source, entry.record);
-        if (!entry.view && entry.display)
-            entry.view = entry.display->value;
         entries.append(std::move(entry));
     }
     const auto previousSelection = m_selected;
@@ -138,8 +137,6 @@ void SongCatalogModel::replaceCachedRows(const QList<SongDatasetStore::CachedRow
                 m_order.append(i);
         }
         m_writeCursor = m_entries.size();
-        for (int i = first; i < m_entries.size(); ++i)
-            bindDisplay(i);
         if (ordered && entries.size() > first)
             endInsertRows();
         if (m_metadata && entries.size() > first)
@@ -170,6 +167,7 @@ void SongCatalogModel::replaceCachedRows(const QList<SongDatasetStore::CachedRow
     QSet<int> reused;
     for (int i = 0; i < m_entries.size(); ++i)
         if (m_entries[i].view) {
+            m_viewDemand.insert(i, true, std::numeric_limits<qint64>::max());
             reused.insert(i);
         }
     retireViews(reused);
@@ -187,15 +185,13 @@ void SongCatalogModel::resetStorage(bool preserveCommands)
     ++m_storageEpoch;
     if (!preserveCommands)
         ++m_commandEpoch;
-    for (const auto &connection : m_displayWatches)
-        disconnect(connection);
-    m_displayWatches.clear();
-    m_displayRows.clear();
-    m_displayWriting.clear();
+    m_viewLoad.stop();
     m_metadataLoad.stop();
+    m_hotViews.clear();
+    m_viewDemand.clear();
     m_pendingMetadata.clear();
     m_pendingOverlays.clear();
-    m_metadataLoading = m_metadataWatching = false;
+    m_loadingViews = m_metadataLoading = m_metadataWatching = false;
     m_writing = m_storageFailed = false;
     m_writeCursor = 0;
     m_sharedSource = false;
@@ -219,7 +215,7 @@ void SongCatalogModel::failStorage(const QString &message)
 {
     finishCacheRecovery();
     m_storageFailed = m_presentationFailed = true;
-    m_metadataLoading = m_metadataWatching = false;
+    m_loadingViews = m_metadataLoading = m_metadataWatching = false;
     ++m_viewRevision;
     m_queryNeeded = m_querying = false;
     m_queryRefresh.stop();
@@ -238,6 +234,7 @@ bool SongCatalogModel::retryStorage()
     flushPresentations();
     flushStorage();
     m_metadataLoad.start();
+    m_viewLoad.start();
     m_metadataRefresh.start();
     rebuild();
     return true;
@@ -271,7 +268,6 @@ void SongCatalogModel::flushPresentations()
     const auto epoch = m_storageEpoch;
     QList<SongDatasetStore::Presentation> values;
     QHash<int, ViewPtr> admitted;
-    QHash<int, QJsonObject> bases;
     QSet<int> sources;
     SongDatasetStore::Generation generation;
     for (const auto source : m_dirtyPresentations) {
@@ -281,60 +277,34 @@ void SongCatalogModel::flushPresentations()
             continue;
         generation = owner;
         admitted.insert(source, entry.view);
-        bases.insert(source, entry.presentationBase);
         values.append({entry.record, entry.view->title, entry.view->artist, entry.view->album,
-                       entry.view->durationMs, presentationValue(entry), entry.presentationBase});
+                       entry.view->durationMs, presentationValue(entry)});
         sources.insert(source);
         if (values.size() == 128)
             break;
     }
     m_presentationWriting = true;
-    m_displayWriting = sources;
     if (m_store->updatePresentations(
-            generation, std::move(values), this,
-            [this, epoch, sources, admitted, bases](auto result) {
+            generation, std::move(values), this, [this, epoch, sources, admitted](auto result) {
                 if (epoch != m_storageEpoch)
                     return;
                 m_presentationWriting = false;
-                m_displayWriting.clear();
                 if (!result.error.isEmpty()) {
-                    for (const auto source : sources) {
+                    for (const auto source : sources)
                         if (!m_entries[source].view)
                             m_entries[source].view = admitted.value(source);
-                        m_entries[source].presentationBase = bases.value(source);
-                    }
                     m_dirtyPresentations.unite(sources);
                     failStorage(result.error);
                     return;
                 }
-                QSet<int> published;
-                bool orderMayChange = false;
-                for (const auto source : sources) {
-                    const auto before = m_entries[source].view;
-                    bindDisplay(source);
-                    const auto after = m_entries[source].view;
-                    if (before && after && *before == *after)
-                        continue;
-                    ++m_entries[source].presentationRevision;
-                    orderMayChange |= !before || !after || before->title != after->title ||
-                                      before->artist != after->artist ||
-                                      before->album != after->album ||
-                                      before->durationMs != after->durationMs;
-                    published.insert(source);
-                }
-                notifyPresentations(published, orderMayChange, false);
                 flushPresentations();
                 flushMetadata();
                 emit presentationProgress();
             })) {
         m_dirtyPresentations.subtract(sources);
-        for (const auto source : sources)
-            m_entries[source].presentationBase = {};
         retireViews(sources);
-    } else {
+    } else
         m_presentationWriting = false;
-        m_displayWriting.clear();
-    }
 }
 void SongCatalogModel::flushStorage()
 {
@@ -373,11 +343,8 @@ void SongCatalogModel::flushStorage()
                                      SongPresentation::projection(entry.view->domainSong);
                                  // Metadata can arrive while this source page waits for
                                  // SQL. Publish its latest view after the source commit.
-                                 if (presentationValue(entry) != admittedPresentations[i - first]) {
-                                     entry.presentationBase =
-                                         admittedPresentations[i - first].value("song").toObject();
+                                 if (presentationValue(entry) != admittedPresentations[i - first])
                                      changed.insert(i);
-                                 }
                              }
                              m_writeCursor = last;
                              queuePresentations(changed);

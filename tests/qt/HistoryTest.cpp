@@ -75,6 +75,8 @@ public:
     static int residentViews(const SongCatalogModel &model)
     {
         QSet<int> sources;
+        for (const auto source : model.m_hotViews.keys())
+            sources.insert(source);
         for (int i = 0; i < model.m_entries.size(); ++i)
             if (model.m_entries[i].view)
                 sources.insert(i);
@@ -82,13 +84,14 @@ public:
     }
     static bool windowReady(const SongCatalogModel &model)
     {
-        return !model.m_presentedSources.isEmpty() && !model.m_writing &&
+        return !model.m_presentedSources.isEmpty() && !model.m_loadingViews &&
+               model.m_viewDemand.size() == 0 && !model.m_writing &&
                model.m_writeCursor == model.m_entries.size();
     }
-    static bool presentedRowsReady(const SongCatalogModel &model)
+    static bool wantedOnly(const SongCatalogModel &model)
     {
-        for (const auto source : model.m_presentedSources)
-            if (!model.viewFor(source))
+        for (const auto source : model.m_hotViews.keys())
+            if (!model.m_presentedSources.contains(source))
                 return false;
         return true;
     }
@@ -1869,7 +1872,7 @@ Window {
             QTRY_VERIFY(SongCatalogStorageTestAccess::windowReady(model));
             QTRY_VERIFY_WITH_TIMEOUT(presented(), 3000);
             QCOMPARE(body->property("contentY").toReal(), position);
-            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), model.totalCount());
+            QVERIFY(SongCatalogStorageTestAccess::residentViews(model) < 30);
             const auto captures = qEnvironmentVariable("ECHO_HISTORY_ARTIFACTS");
             if (!captures.isEmpty()) {
                 Test::FrameSpy frame(window);
@@ -2108,13 +2111,13 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
-    void productionHistoryViewportRetiresUiAndKeepsDisplaysResident_data()
+    void productionHistoryViewportReleasesSqlPresentations_data()
     {
         QTest::addColumn<bool>("recent");
         QTest::newRow("rank") << false;
         QTest::newRow("merged-recent") << true;
     }
-    void productionHistoryViewportRetiresUiAndKeepsDisplaysResident()
+    void productionHistoryViewportReleasesSqlPresentations()
     {
         QFETCH(bool, recent);
         QTemporaryDir dir;
@@ -2180,15 +2183,15 @@ Window {
         auto *list = historyVisual(window->contentItem(), listName);
         QTRY_VERIFY(SongCatalogStorageTestAccess::windowReady(*model));
         QVERIFY(SongCatalogStorageTestAccess::residentViews(*model) > 0);
-        QCOMPARE(SongCatalogStorageTestAccess::residentViews(*model), model->totalCount());
+        QVERIFY(SongCatalogStorageTestAccess::residentViews(*model) < 30);
         auto *body = list->property("listView").value<QObject *>();
         QVERIFY(body);
         body->setProperty("contentY", 60. * 90);
         QTRY_VERIFY(SongCatalogStorageTestAccess::windowReady(*model));
         QTRY_VERIFY(model->data(model->index(95), SongCatalogModel::PresentationReady).toBool());
-        QVERIFY(SongCatalogStorageTestAccess::presentedRowsReady(*model));
-        QVERIFY(!model->data(model->index(0), SongCatalogModel::Title).toString().isEmpty());
-        QCOMPARE(SongCatalogStorageTestAccess::residentViews(*model), model->totalCount());
+        QVERIFY(SongCatalogStorageTestAccess::wantedOnly(*model));
+        QVERIFY(model->data(model->index(0), SongCatalogModel::Title).toString().isEmpty());
+        QVERIFY(SongCatalogStorageTestAccess::residentViews(*model) < 30);
         // Drawer uses source order independently of the page's filtered order.
         model->setQuery("歌曲 11");
         QTRY_VERIFY(!model->querying());
@@ -2205,11 +2208,11 @@ Window {
         QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
         QTRY_VERIFY(!owner->property("item").value<QObject *>());
         router.replaceQuery({{"tab", "stats"}});
-        QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(*model), model->totalCount());
+        QTRY_COMPARE(SongCatalogStorageTestAccess::residentViews(*model), 0);
         model->setQuery("");
         QTRY_VERIFY(!model->querying());
         QCOMPARE(readCatalogTracks(model).size(), 120);
-        QCOMPARE(SongCatalogStorageTestAccess::residentViews(*model), model->totalCount());
+        QCOMPARE(SongCatalogStorageTestAccess::residentViews(*model), 0);
         QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
         root.reset();
         service.shutdown();

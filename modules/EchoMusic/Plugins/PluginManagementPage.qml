@@ -527,8 +527,8 @@ Item {
                     ListView.onPooled: row.pooled = true
                     ListView.onReused: row.pooled = false
                     width: list.width
-                    // Pooling releases cards; preserve their last measured extent
-                    // until the reused row's native layout has measured its new cards.
+                    // Keep the bounded card tree in the native row pool. Its
+                    // artwork/motion retires separately; reuse updates records.
                     height: cardLayout.implicitHeight > 0 ? cardLayout.implicitHeight : measuredHeight
                     onHeightChanged: {
                         if (height > 0)
@@ -538,7 +538,7 @@ Item {
                     }
                     PluginCardRowModel {
                         id: cardRecords
-                        source: row.pooled ? null : rows.source
+                        source: rows.source
                         start: row.rowIndex * rows.columns
                         limit: rows.columns
                     }
@@ -557,6 +557,7 @@ Item {
                                 record: pluginRecord
                                 marketplace: page.marketplace
                                 manager: page.manager
+                                resourceActive: page.presentationActive && !row.pooled
                                 highlighted: page.highlightedPluginId === pluginRecord.id && (!page.marketplace || !page.locateSourceId || page.locateSourceId === pluginRecord.sourceId)
                                 onManageRequested: pluginId => {
                                     page.router.replaceQuery({

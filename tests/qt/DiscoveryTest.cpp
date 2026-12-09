@@ -1,4 +1,5 @@
 #include "CatalogRead.h"
+#include "DelegateInstances.h"
 #include "PlaybackRepository_p.h"
 #include "SongCatalogModel.h"
 #include "ArtistDirectorySliceModel.h"
@@ -76,26 +77,20 @@ public:
     {
         return bool(model.m_store);
     }
-    static int residentViews(const SongCatalogModel &model)
+    static auto statistics(const SongCatalogModel &model)
     {
-        int count = 0;
-        for (int i = 0; i < model.totalCount(); ++i)
-            count += bool(model.viewFor(i));
-        return count;
-    }
-    static bool metadataIdle(const SongCatalogModel &model)
-    {
-        return !model.m_metadataLoading && model.m_pendingMetadata.isEmpty();
+        return model.m_hotViews.statistics();
     }
     static bool metadataActive(const SongCatalogModel &model)
     {
         return model.m_metadataActive;
     }
-    static void scanUnchangedMetadata(SongCatalogModel &model)
+    static void raceUnchangedMetadataWithViewRead(SongCatalogModel &model)
     {
         model.m_pendingMetadata.insert(0);
         model.flushMetadata();
         model.data(model.index(0), SongCatalogModel::Title);
+        model.flushViewReads();
     }
 };
 class ExploreServiceTestAccess
@@ -1654,7 +1649,7 @@ Window {
                      QString("来源乙的推荐语"));
         QVERIFY(!SongMetadataService::observationInput(song)["metadata"].toObject().contains(
             "recommendation"));
-        QCOMPARE(SongCatalogStorageTestAccess::residentViews(first), first.totalCount());
+        QVERIFY(SongCatalogStorageTestAccess::statistics(first).entries <= 256);
         QSignalSpy closed(&database, &SessionDatabase::closed);
         database.shutdown();
         QTRY_COMPARE(closed.size(), 1);
@@ -3557,7 +3552,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QTest::newRow("wide-light-100") << false << 0 << 1400;
     }
 
-    void unchangedMetadataKeepsResidentPresentationWithoutNotifications()
+    void unchangedMetadataReadNotifiesColdPresentationDemand()
     {
         QTemporaryDir dir;
         SessionDatabase cache(dir.filePath("session"));
@@ -3565,12 +3560,11 @@ ApplicationWindow { id:host; required property RouteController router; required 
         model.enableSessionStorage(cache);
         model.replaceSongs({domainSong(1)});
         QTRY_VERIFY(model.storageReady());
-        QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 1);
+        QCOMPARE(SongCatalogStorageTestAccess::statistics(model).entries, 0);
         QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
-        SongCatalogStorageTestAccess::scanUnchangedMetadata(model);
+        SongCatalogStorageTestAccess::raceUnchangedMetadataWithViewRead(model);
         QTRY_VERIFY(model.data(model.index(0), SongCatalogModel::PresentationReady).toBool());
-        QTRY_VERIFY(SongCatalogStorageTestAccess::metadataIdle(model));
-        QCOMPARE(changed.size(), 0);
+        QVERIFY(!changed.isEmpty());
         QSignalSpy drained(&cache, &SessionDatabase::closed);
         cache.shutdown();
         QTRY_COMPARE(drained.size(), 1);
@@ -3615,6 +3609,10 @@ ApplicationWindow { id:host; required property RouteController router; required 
             for (const auto &m : messages)
                 warnings.append(m.toString());
         });
+        Test::DelegateInstances songInstances(
+            [](const QString &name) { return name == "homeSongCard"; });
+        Test::DelegateInstances panelInstances(
+            [](const QString &name) { return name.startsWith("recommendationPanel-"); });
         QQmlComponent component(&engine);
         component.setData(R"(
             import QtQuick
@@ -3639,6 +3637,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QVERIFY2(root, qPrintable(component.errorString()));
         auto *window = qobject_cast<QQuickWindow *>(root.data());
         QVERIFY(window);
+        songInstances.watch(window->contentItem());
+        panelInstances.watch(window->contentItem());
         QVERIFY(Test::prepareNativeInput(window));
         QVERIFY(router.navigate("home"));
         QJsonArray songs;
@@ -3738,6 +3738,9 @@ ApplicationWindow { id:host; required property RouteController router; required 
                  32.);
         QVERIFY(countVisual("homeSongCard") <= 40);
         QTRY_VERIFY(countVisual("homeSongCard") > 0);
+        const auto initialSongInstances = songInstances.created();
+        const auto initialPanelInstances = panelInstances.created();
+        QVERIFY(initialSongInstances > 0 && initialSongInstances < 70);
         QTRY_COMPARE(previewPresentationError(window->contentItem()), QString());
         auto *songRow = findVisual(window->contentItem(), "homeSongCard");
         auto *songTitle = findVisual(songRow, "recommendationSongTitle");
@@ -3932,7 +3935,9 @@ ApplicationWindow { id:host; required property RouteController router; required 
         const auto savedPanelY = savedPanel->mapToScene(QPointF()).y();
         auto *source = card->collection();
         QVERIFY(SongCatalogStorageTestAccess::hasStore(*source));
-        QCOMPARE(SongCatalogStorageTestAccess::residentViews(*source), source->totalCount());
+        const auto hot = SongCatalogStorageTestAccess::statistics(*source);
+        QVERIFY(hot.entries <= 256);
+        QVERIFY(hot.cost <= 4 * 1024 * 1024);
         QVERIFY(router.navigate("recommendation-detail", {}, "3001"));
         QTRY_VERIFY(view.isNull());
         QCOMPARE(service.detailCard()->collection(), source);
@@ -3954,6 +3959,13 @@ ApplicationWindow { id:host; required property RouteController router; required 
             QTRY_VERIFY((view = findVisual(window->contentItem(), "recommendationCardsView")));
         }
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        qInfo() << "Recommendation virtualization: songs-per-source=" << songs.size()
+                << "initial-song-instances=" << initialSongInstances
+                << "peak-song-instances-including-pool=" << songInstances.peakLive()
+                << "total-song-instances-created=" << songInstances.created()
+                << "initial-panel-instances=" << initialPanelInstances
+                << "peak-panel-instances=" << panelInstances.peakLive();
+        QVERIFY(songInstances.created() > 0 && songInstances.peakLive() < 70);
         root.reset();
         service.shutdown();
         QSignalSpy drained(&playback, &PlaybackService::closed);

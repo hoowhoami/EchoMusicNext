@@ -32,6 +32,8 @@ public:
     static int residentViews(const SongCatalogModel &model)
     {
         QSet<int> rows;
+        for (const auto source : model.m_hotViews.keys())
+            rows.insert(source);
         for (int i = 0; i < model.m_entries.size(); ++i)
             if (model.m_entries[i].view)
                 rows.insert(i);
@@ -323,7 +325,7 @@ private slots:
         }
         metadata.shutdown();
     }
-    void artistFanoutUpdatesEveryResidentDisplay()
+    void coldArtistFanoutPersistsAllViewsWithinTheWindowBudget()
     {
         QTemporaryDir directory;
         SessionDatabase database(directory.path());
@@ -363,11 +365,11 @@ private slots:
                            SongMetadataServiceTestAccess::pendingKeys(service) == 0;
                 },
                 10000));
-            QCOMPARE(maximum, model.totalCount());
+            QVERIFY(maximum <= 384);
             QTRY_COMPARE(model.data(model.index(1199), SongCatalogModel::CoverUrl).toString(),
                          avatar);
             QTRY_COMPARE(model.data(model.index(0), SongCatalogModel::CoverUrl).toString(), avatar);
-            QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), model.totalCount());
+            QVERIFY(SongCatalogStorageTestAccess::residentViews(model) <= 256);
         }
         service.shutdown();
         QSignalSpy closed(&database, &SessionDatabase::closed);

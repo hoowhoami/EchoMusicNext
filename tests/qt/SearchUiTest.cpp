@@ -1,4 +1,5 @@
 #include "AccountUiFixture.h"
+#include "DelegateInstances.h"
 #include "SearchModel.h"
 #include "SearchResultModel.h"
 #include "SearchRouteCoordinator.h"
@@ -1489,6 +1490,55 @@ Window {
         // and finish their creation before destroying the window/engine.
         QVERIFY(session.engine.incubationController());
         QTRY_COMPARE(session.engine.incubationController()->incubatingObjectCount(), 0);
+        QCOMPARE(warnings.count(), 0);
+    }
+    void largeResultViewsKeepActualInstancesBounded_data()
+    {
+        QTest::addColumn<SearchModel::Kind>("kind");
+        QTest::newRow("song") << SearchModel::Kind::Song;
+        QTest::newRow("lyric") << SearchModel::Kind::Lyric;
+        QTest::newRow("playlist") << SearchModel::Kind::Playlist;
+        QTest::newRow("album") << SearchModel::Kind::Album;
+        QTest::newRow("artist") << SearchModel::Kind::Artist;
+        QTest::newRow("mv") << SearchModel::Kind::Mv;
+    }
+    void largeResultViewsKeepActualInstancesBounded()
+    {
+        QFETCH(SearchModel::Kind, kind);
+        Session session;
+        QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+        Test::DelegateInstances instances([](const QString &name) {
+            return name == "songDelegate" || name == "contentDelegate";
+        });
+        QVERIFY(session.create());
+        instances.watch(session.window->contentItem());
+        QVERIFY(Test::prepareNativeInput(session.window));
+        QTRY_VERIFY(session.item("searchPage"));
+        constexpr int sourceCount = 10000;
+        SearchModelTestAccess::populate(session.search, kind, sourceCount);
+        const bool songs = kind == SearchModel::Kind::Song || kind == SearchModel::Kind::Lyric;
+        QQuickItem *view = nullptr;
+        QTRY_VERIFY((view = session.item(songs ? "searchResults" : "searchResultGrid")));
+        QTRY_COMPARE(view->property("count").toInt(), sourceCount);
+        QTRY_VERIFY(instances.created() > 0);
+        const int initial = instances.created();
+        QVERIFY(initial < 120);
+        // Exercise distant ranges and the final partial row in the real page.
+        // Count construction and pooled instances, not only visible children.
+        for (int row : {9999, 5000, 1000, 9000, 100, 0}) {
+            QVERIFY(QMetaObject::invokeMethod(view, "positionViewAtIndex", Q_ARG(int, row),
+                                              Q_ARG(int, 0)));
+            QTest::qWait(40);
+        }
+        qInfo() << "Search virtualization: source=" << sourceCount << "initial-created=" << initial
+                << "total-created=" << instances.created()
+                << "peak-instances-including-pool=" << instances.peakLive();
+        QVERIFY(instances.peakLive() < 120);
+        QVERIFY(instances.created() < 200);
+        // Retire through the router, preserving Session's normal shutdown order.
+        QVERIFY(session.routes.navigate("themes"));
+        QTRY_VERIFY(session.item("themeCenterPage"));
+        QTRY_COMPARE(instances.live(), 0);
         QCOMPARE(warnings.count(), 0);
     }
     void productionPageWheelReachesContentAndGutters()

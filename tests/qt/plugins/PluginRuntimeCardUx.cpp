@@ -1,6 +1,7 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
 #include "PluginCardRowModel.h"
+#include "../DelegateInstances.h"
 #include <QImage>
 
 void PluginRuntimeTest::pluginCatalogRecyclingRetainsScrollGeometry_data()
@@ -45,7 +46,8 @@ void PluginRuntimeTest::pluginCatalogRecyclingRetainsScrollGeometry()
     PluginManager manager(host.runtime, host.settings);
     manager.m_loaded = manager.m_catalogComplete = true;
     const auto sourceId = manager.m_sources.first().toMap().value("id");
-    for (int i = 0; i < 40; ++i) {
+    constexpr int catalogSize = 1000;
+    for (int i = 0; i < catalogSize; ++i) {
         const auto id = "scroll-" + QString::number(i);
         manager.m_entries.append(QVariantMap{
             {"key", id},
@@ -70,6 +72,8 @@ void PluginRuntimeTest::pluginCatalogRecyclingRetainsScrollGeometry()
                               false,
                               {}});
     QVERIFY(host.router.navigate("plugin-management", {{"view", "marketplace"}}));
+    Test::DelegateInstances instances(
+        [](const QString &name) { return name.startsWith("pluginCard-scroll-"); });
     QQmlComponent component(&host.engine);
     component.setData(R"(
 import QtQuick
@@ -103,13 +107,18 @@ Window {
          {"uiScale", scale}}));
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *window = qobject_cast<QQuickWindow *>(root.get());
-    QVERIFY(window && Test::prepareNativeInput(window));
+    QVERIFY(window);
+    instances.watch(window->contentItem());
+    QVERIFY(Test::prepareNativeInput(window));
     QQuickItem *list = nullptr;
     QTRY_VERIFY((list = visual(window->contentItem(), "pluginCardList")));
     QTRY_VERIFY(visual(list, "pluginCard-scroll-0"));
     QTRY_VERIFY(list->height() > 0 && list->property("contentHeight").toDouble() > list->height());
+    const auto initialCreated = instances.created();
+    QVERIFY(initialCreated > 0);
+    QVERIFY2(initialCreated < 40, "Initial construction enumerated the plugin catalog");
     QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
-    QTRY_VERIFY(visual(list, "pluginCard-scroll-39"));
+    QTRY_VERIFY(visual(list, "pluginCard-scroll-" + QString::number(catalogSize - 1)));
     auto *viewport = list->parentItem();
     while (viewport && !viewport->property("scrollView").isValid())
         viewport = viewport->parentItem();
@@ -154,11 +163,16 @@ Window {
         for (auto *row : contentItem->childItems()) {
             if (row->property("pooled").toBool()) {
                 ++pooledSamples;
-                // Unloading offscreen cards must not collapse the extent which
-                // ListView will use when it reuses this row.
+                // Pooled card resources retire without collapsing the row.
                 QVERIFY2(row->height() > 0, "A pooled row collapsed to zero height");
-                for (auto *projection : row->findChildren<PluginCardRowModel *>())
-                    QCOMPARE(projection->rowCount(), 0);
+                for (auto *projection : row->findChildren<PluginCardRowModel *>()) {
+                    QVERIFY(projection->rowCount() > 0);
+                    QVERIFY(projection->rowCount() <= projection->limit());
+                }
+                for (auto *image : row->findChildren<QQuickItem *>("pluginCardIcon"))
+                    QVERIFY(!image->property("resourceActive").toBool());
+                for (auto *lift : row->findChildren<QObject *>("pluginCardLift"))
+                    QVERIFY(!lift->property("running").toBool());
                 continue;
             }
             for (auto *projection : row->findChildren<PluginCardRowModel *>())
@@ -169,7 +183,7 @@ Window {
                 spans.append({begin, end});
         }
         peakCards = qMax(peakCards, cards);
-        QVERIFY2(cards < 20, "The viewport instantiated most of the 40-card catalog");
+        QVERIFY2(cards < 20, "The viewport instantiated too many plugin cards");
         std::sort(spans.begin(), spans.end());
         qreal covered = 0, end = 0;
         for (const auto &span : spans) {
@@ -191,6 +205,11 @@ Window {
     QVERIFY(QMetaObject::invokeMethod(viewport, "scrollTo", Q_ARG(double, 0.)));
     QTRY_VERIFY(visual(list, "pluginCard-scroll-0"));
     qInfo() << "Recycled rows checked:" << pooledSamples << "peak live cards:" << peakCards;
+    qInfo() << "Plugin virtualization: source=" << catalogSize
+            << "initial-created=" << initialCreated << "total-created=" << instances.created()
+            << "peak-instances-including-pool=" << instances.peakLive();
+    QVERIFY(instances.peakLive() < 40);
+    QVERIFY2(instances.created() < 80, "Recycling rebuilt the heavy card trees");
     root.reset();
     manager.shutdown();
 }
@@ -405,6 +424,8 @@ Window { id:win; required property PluginManager manager; required property Rout
 void PluginRuntimeTest::pluginCardPresentationStates()
 {
     Host host;
+    // This matrix verifies final states, independent of palette/hover transitions.
+    host.theme.setMotionEnabled(false);
     QStringList warnings;
     connect(&host.engine, &QQmlEngine::warnings, &host.engine, [&](const QList<QQmlError> &errors) {
         for (const auto &error : errors)

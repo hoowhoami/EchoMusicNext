@@ -7,6 +7,11 @@
 
 namespace EchoMusic
 {
+namespace
+{
+constexpr auto cacheLifetime = std::numeric_limits<qint64>::max();
+constexpr quint64 viewBudget = 4 * 1024 * 1024;
+} // namespace
 void SongCatalogModel::setPresentationWindow(QObject *consumer, int first, int last,
                                              bool sourceOrder)
 {
@@ -41,6 +46,10 @@ void SongCatalogModel::clearPresentationWindow(QObject *consumer)
     }
     syncPresentationWindows();
 }
+bool SongCatalogModel::presentationWanted(int source) const
+{
+    return !m_viewportManaged || m_presentedSources.contains(source);
+}
 void SongCatalogModel::syncPresentationWindows()
 {
     if (!m_viewportManaged)
@@ -52,106 +61,170 @@ void SongCatalogModel::syncPresentationWindows()
         for (int row = std::max(0, window.first); row <= last; ++row)
             wanted.insert(window.sourceOrder ? row : m_order[row]);
     }
+    auto changed = m_presentedSources;
+    changed.unite(wanted);
+    for (const auto source : m_presentedSources)
+        if (wanted.contains(source))
+            changed.remove(source);
     m_presentedSources = std::move(wanted);
+    for (const auto source : m_hotViews.keys())
+        if (!m_presentedSources.contains(source))
+            m_hotViews.remove(source);
+    m_viewDemand.clear();
+    for (const auto source : m_presentedSources)
+        if (source < m_entries.size() && !m_entries[source].view && !m_hotViews.peek(source))
+            m_viewDemand.insert(source, true, cacheLifetime);
+    if (!m_viewDemand.size())
+        m_viewLoad.stop();
+    else
+        m_viewLoad.start();
+    notifyViewRows(changed);
 }
 SongCatalogModel::ViewPtr SongCatalogModel::viewFor(int source) const
 {
-    if (m_cacheStale)
+    if (m_cacheStale || !presentationWanted(source))
         return {};
     const auto &entry = m_entries[source];
-    if (entry.view)
+    if (entry.view) {
+        m_viewDemand.insert(source, true, cacheLifetime);
         return entry.view;
-    if (m_store && entry.record)
-        if (const auto cell =
-                m_store->display(entry.source ? entry.source : m_generation, entry.record))
-            return cell->value;
+    }
+    if (auto cached = m_hotViews.lookup(source))
+        return *cached;
+    auto *model = const_cast<SongCatalogModel *>(this);
+    // Demand is bounded and coalesced. A fast jump retires old, unadmitted
+    // windows rather than queuing a read for every row passed along the way.
+    const int visible = source < m_viewRows.size() ? m_viewRows[source] : -1;
+    if (m_viewportManaged)
+        m_viewDemand.insert(source, true, cacheLifetime);
+    else if (visible >= 0)
+        for (int row = std::max(0, visible - 24); row < std::min(count(), visible + 49); ++row)
+            m_viewDemand.insert(m_order[row], true, cacheLifetime);
+    else
+        m_viewDemand.insert(source, true, cacheLifetime);
+    model->m_viewLoad.start();
     return {};
 }
 SongCatalogModel::Entry SongCatalogModel::storedEntry(const QJsonObject &value, const Entry &base)
 {
     auto result = base;
-    result.view = SongPresentation::storedDisplay(value);
+    result.view = songEntry(value.value("song").toObject()).view;
+    result.view->badges = value.value("badges").toArray().toVariantList();
+    result.view->quality = value.value("quality").toString();
+    result.view->qualityTags = value.value("quality_tags").toArray().toVariantList();
+    result.view->original = value.value("original").toBool();
+    result.view->extra = value.value("extra").toString();
     return result;
 }
 void SongCatalogModel::retireViews(const QSet<int> &sources)
 {
     if (!m_store || m_cards)
         return;
-    for (const auto source : sources)
-        bindDisplay(source);
-}
-void SongCatalogModel::bindDisplay(int source)
-{
-    auto &entry = m_entries[source];
-    if (!entry.record || !m_store)
-        return;
-    const auto generation = entry.source ? entry.source : m_generation;
-    if (const auto cell = m_store->display(generation, entry.record)) {
-        entry.display = cell;
-        if (!m_dirtyPresentations.contains(source) && !m_displayWriting.contains(source)) {
-            entry.view = cell->value;
-            entry.incomplete = SongMetadataService::needsCompletion(entry.view->domainSong);
+    for (const auto source : sources) {
+        auto &entry = m_entries[source];
+        if (!entry.record || !entry.view || m_dirtyPresentations.contains(source))
+            continue;
+        // Explicit windows remain owners after a ready row leaves the read
+        // queue. Source/metadata commits must not drop its visible projection.
+        if (presentationWanted(source) &&
+            (m_viewportManaged || m_viewDemand.lookup(source) || m_hotViews.lookup(source))) {
+            auto view = entry.view;
+            view.detach();
+            // Public plugin data is read for the menu/action, never retained
+            // as part of a scrolling row's presentation window.
+            view->domainSong = SongPresentation::projection(view->domainSong);
+            const auto cost = SongDatasetStore::estimateCost(view->domainSong) + 1024;
+            // One oversized presentation can still make progress. It occupies
+            // the entire declared window budget instead of causing read loops.
+            m_hotViews.insert(source, std::move(view), cacheLifetime, std::min(cost, viewBudget));
         }
+        m_viewDemand.remove(source);
+        entry.view.reset();
     }
-    if (!m_displayRows.contains(entry.record, source))
-        m_displayRows.insert(entry.record, source);
-    if (m_displayWatches.contains(generation.get()))
-        return;
-    const auto *owner = generation.get();
-    m_displayWatches.insert(
-        owner,
-        m_store->watchDisplays(generation, this, [this, owner](const QList<qint64> &records) {
-            if (m_cacheStale)
-                return;
-            QSet<int> changed;
-            bool orderMayChange = false;
-            for (const auto record : records)
-                for (const auto source : m_displayRows.values(record)) {
-                    auto &entry = m_entries[source];
-                    const auto generation = entry.source ? entry.source : m_generation;
-                    if (generation.get() != owner || m_dirtyPresentations.contains(source) ||
-                        m_displayWriting.contains(source))
-                        continue;
-                    const auto cell = m_store->display(generation, record);
-                    if (!cell || !cell->value)
-                        continue;
-                    const auto before = entry.view;
-                    entry.view = cell->value;
-                    entry.incomplete = SongMetadataService::needsCompletion(entry.view->domainSong);
-                    if (before && *before == *entry.view)
-                        continue;
-                    orderMayChange |= !before || before->title != entry.view->title ||
-                                      before->artist != entry.view->artist ||
-                                      before->album != entry.view->album ||
-                                      before->durationMs != entry.view->durationMs;
-                    ++entry.presentationRevision;
-                    changed.insert(source);
-                }
-            notifyPresentations(changed, orderMayChange, false);
-        }));
 }
 void SongCatalogModel::loadViews(QList<int> sources, QObject *consumer,
                                  std::function<void(QList<Entry>)> done)
 {
-    if (!consumer || m_cacheStale)
-        return;
-    QList<Entry> entries;
-    entries.reserve(sources.size());
-    for (const auto source : sources)
-        entries.append(m_entries[source]);
+    struct Read
+    {
+        QList<Entry> rows;
+        qsizetype cursor = 0;
+        bool waiting = false;
+        std::function<void(QList<Entry>)> done;
+    };
+    auto state = std::make_shared<Read>();
+    for (const auto source : sources) {
+        auto entry = m_entries[source];
+        if (!entry.view)
+            if (auto cached = m_hotViews.lookup(source))
+                entry.view = *cached;
+        state->rows.append(std::move(entry));
+    }
+    state->done = std::move(done);
     if (!m_store) {
-        done(std::move(entries));
+        state->done(std::move(state->rows));
         return;
     }
-    // Preserve the cancellable, bounded continuation contract for metadata and
-    // command scans. Reading display fields itself never queues a SQL job.
+    auto *request = new QObject(this);
+    connect(consumer, &QObject::destroyed, request, &QObject::deleteLater);
+    if (m_sessionDatabase)
+        connect(m_sessionDatabase, &SessionDatabase::aboutToInvalidate, request,
+                &QObject::deleteLater);
+    const QPointer<QObject> guard(consumer), lifetime(request);
     const auto epoch = m_storageEpoch;
-    QTimer::singleShot(0, consumer,
-                       [guard = QPointer<SongCatalogModel>(this), epoch,
-                        entries = std::move(entries), done = std::move(done)]() mutable {
-                           if (guard && epoch == guard->m_storageEpoch && !guard->m_cacheStale)
-                               done(std::move(entries));
-                       });
+    auto step = std::make_shared<std::function<void()>>();
+    std::weak_ptr<std::function<void()>> weak = step;
+    *step = [this, state, guard, lifetime, epoch, weak] {
+        if (!lifetime)
+            return;
+        if (!guard || epoch != m_storageEpoch) {
+            lifetime->deleteLater();
+            return;
+        }
+        if (state->waiting)
+            return;
+        while (state->cursor < state->rows.size() && state->rows[state->cursor].view)
+            ++state->cursor;
+        if (state->cursor == state->rows.size()) {
+            state->waiting = true;
+            lifetime->deleteLater();
+            state->done(std::move(state->rows));
+            return;
+        }
+        const auto first = state->cursor;
+        SongDatasetStore::Snapshot snapshot{m_generation, {}};
+        for (auto i = first; i < state->rows.size() && i < first + 128; ++i) {
+            const auto &entry = state->rows[i];
+            if (entry.view)
+                break;
+            snapshot.rows.append({entry.record, i, entry.id, entry.source});
+        }
+        state->waiting = true;
+        if (!m_store->readPresentations(
+                std::move(snapshot), 0, lifetime,
+                [this, state, first, guard, lifetime, epoch, step = weak.lock()](auto result) {
+                    if (!lifetime)
+                        return;
+                    if (!guard || epoch != m_storageEpoch) {
+                        lifetime->deleteLater();
+                        return;
+                    }
+                    if (!result.error.isEmpty()) {
+                        lifetime->deleteLater();
+                        failStorage(result.error);
+                        return;
+                    }
+                    for (qsizetype i = 0; i < result.values.size(); ++i)
+                        state->rows[first + i] =
+                            storedEntry(result.values[i], state->rows[first + i]);
+                    state->cursor += result.next;
+                    state->waiting = false;
+                    (*step)();
+                }))
+            state->waiting = false;
+    };
+    connect(m_sessionDatabase, &SessionDatabase::capacityAvailable, request, [step] { (*step)(); });
+    QTimer::singleShot(0, request, [step] { (*step)(); });
 }
 void SongCatalogModel::requestPresentations(const QStringList &ids, QObject *consumer,
                                             std::function<void(QJsonArray)> done)
@@ -218,6 +291,42 @@ void SongCatalogModel::requestCover(QObject *consumer, std::function<void(QStrin
     };
     (*step)();
 }
+void SongCatalogModel::flushViewReads()
+{
+    if (m_cacheStale || !m_store || m_loadingViews || m_storageFailed)
+        return;
+    QList<int> sources;
+    for (const auto source : m_viewDemand.keys()) {
+        if (m_entries[source].view || m_hotViews.lookup(source))
+            m_viewDemand.remove(source);
+        else {
+            sources.append(source);
+            if (sources.size() == 128)
+                break;
+        }
+    }
+    if (sources.isEmpty())
+        return;
+    const auto epoch = m_storageEpoch;
+    m_loadingViews = true;
+    loadViews(sources, this, [this, sources, epoch](auto entries) {
+        if (epoch != m_storageEpoch)
+            return;
+        m_loadingViews = false;
+        QSet<int> ready;
+        for (int i = 0; i < sources.size(); ++i) {
+            const auto source = sources[i];
+            if (!m_viewDemand.lookup(source))
+                continue;
+            if (!m_entries[source].view)
+                m_entries[source].view = entries[i].view;
+            ready.insert(source);
+        }
+        retireViews(ready);
+        notifyViewRows(ready);
+        flushViewReads();
+    });
+}
 void SongCatalogModel::flushMetadata()
 {
     if (m_cacheStale || !m_store || m_metadataLoading || m_pendingMetadata.isEmpty() ||
@@ -261,7 +370,15 @@ void SongCatalogModel::flushMetadata()
             changed.insert(source);
         }
         notifyPresentations(changed, orderMayChange);
+        // A metadata read can satisfy a pending cold view without changing
+        // the song. Retiring it consumes that demand, so publish readiness here
+        // rather than relying on a later view-read callback to find it again.
+        QSet<int> displayReady;
+        for (const auto source : loaded)
+            if (!changed.contains(source) && m_viewDemand.lookup(source))
+                displayReady.insert(source);
         retireViews(loaded);
+        notifyViewRows(displayReady);
         flushMetadata();
         flushQuery();
         emit presentationProgress();
@@ -288,7 +405,7 @@ void SongCatalogModel::notifyViewRows(const QSet<int> &sources)
             last = rows[i];
         emit dataChanged(index(first), index(last), roles);
     }
-    if (!sources.isEmpty())
-        emit changed();
+    // Count/query/sort did not change. Publishing their aggregate signal here
+    // also makes recommendation borrowers copy their entire source on scroll.
 }
 } // namespace EchoMusic
