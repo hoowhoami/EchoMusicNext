@@ -242,6 +242,8 @@ Qt组件纹理可通过EchoGpuSurface.importTextureSource借用到RHI采样：�
 
 `ctx.clipboard.write(text)` / `ctx.clipboard.writeImage(bytes)` 返回可等待的operation，分别写系统文本剪贴板（上限1MiB UTF-8）与编码图片（PNG/JPEG 等，上限8MiB；工作线程解码，单边≤4096、总像素≤16M，GUI 只做剪贴板交付）；`writeImage` 的参数必须是编码字节的 ArrayBuffer（`Uint8Array` 会被按空字节处理，base64 字符串不会自动解码），空输入返回 `InvalidArgument`。写入不授予剪贴板读取权限，不需要焦点。账号变化/停用会取消尚未执行的写入。三项能力可分别通过 `kugou.authSnapshot`、`ui.dialogs`、`clipboard.write` feature 声明；`clipboard.write` 同时覆盖文本与图片写入。
 
+`ctx.clipboard.writeImageCapture(lease)`（feature `clipboard.writeImageCapture`）直接接受就绪的 `ImageCaptureLease`，后台从其不可变文件解码并交付剪贴板；不要再经过 Canvas、PNG 重编码、data URL 或 ArrayBuffer。接受后在途任务持有文件，调用者可立即 `lease.dispose()`；未就绪/已释放租约报 `InvalidArgument`。两种图片写入共用全局两个在途名额，包含排队、取消后仍在运行的 worker 及待交付结果；超限报 `LimitExceeded`，沿用 8MiB/4096边/16M像素上限，账号/停用取消交付。
+
 `ctx.clipboard.read()` 在独立 `clipboardRead` 授权后返回完整系统文本（上限1MiB UTF-8，超限报错）；先授权再 `onChanged(id, callback, immediate?)` 注册原生变化通知，回调中按需读取。通知合并且不轮询，返回租约可dispose，换账号/撤权/停用退休；分别声明 `clipboard.read` / `clipboard.changed`。
 
 `ctx.sharing` 需要 `sharing` 授权，提供 `registerResolver`、`registerHandler` 及 `resolve/open/share/copy`。解析器接收 `{text,source,request}`，可异步返回六类原生分享目标或null；处理器接收类型化目标、标题、公开资料及宿主生成的文案/链接，可异步返回boolean。原生链接优先；优先级降序/稳定键仲裁，失败沿链回退到默认复制，取消不重放；`copy`显式绕过处理器。`request.context` 只用于本轮I/O，随完成/超时/取消退休；需持续的UI用主激活context。剪贴板候选交给已授权解析器，识别后仍经“打开”确认。声明 `sharing.resolvers` / `sharing.handlers` / `sharing.operations`。完整用法见[分享与剪贴板指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sharing-clipboard.md)。

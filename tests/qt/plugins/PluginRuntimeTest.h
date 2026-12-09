@@ -74,6 +74,7 @@ private slots:
     void reportedPackagesRestartFixture();
     void authSnapshotAuthorizationCurrentSessionAndCancellation();
     void pluginClipboardWritesAndScopeCancellation();
+    void pluginClipboardCaptureLifetimeAndAdmission();
     void pluginClipboardReadsSubscriptionsAndRevocation();
     void pluginSharingResolversHandlersAndCancellation();
     void pluginMainWindowDialogsLifecycle();

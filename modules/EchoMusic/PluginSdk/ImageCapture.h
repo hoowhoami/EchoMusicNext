@@ -58,6 +58,15 @@ signals:
 
 private:
     friend class ImageCapture;
+    friend class EchoPluginClipboard;
+    struct RetainedFile
+    {
+        QString path;
+        qint64 bytes = 0;
+        std::shared_ptr<const ImageCaptureArtifact> artifact;
+    };
+    // Native consumers pin the immutable artifact, never an arbitrary URL.
+    RetainedFile retainFile() const;
     explicit ImageCaptureLease(ImageCapture *, int, int);
     QPointer<ImageCapture> m_owner;
     QString m_status = "pending", m_error;

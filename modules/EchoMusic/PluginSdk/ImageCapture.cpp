@@ -211,6 +211,12 @@ qint64 ImageCaptureLease::encodedBytes() const
 {
     return m_artifact ? m_artifact->bytes : 0;
 }
+ImageCaptureLease::RetainedFile ImageCaptureLease::retainFile() const
+{
+    if (!ready() || !m_artifact)
+        return {};
+    return {m_artifact->path, m_artifact->bytes, m_artifact};
+}
 void ImageCaptureLease::dispose()
 {
     if (m_status == "disposed")

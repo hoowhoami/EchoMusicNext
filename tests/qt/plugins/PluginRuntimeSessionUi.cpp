@@ -1,6 +1,10 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeEcosystemFixture.h"
 #include "EchoPluginDialog.h"
+#include "ImageCapture.h"
+#include <QSemaphore>
+#include <QThreadPool>
+#include <QtConcurrentRun>
 #include "NativeWindow.h"
 #include "ApiInterceptors.h"
 #include "ShellActionModel.h"
@@ -217,6 +221,72 @@ void PluginRuntimeTest::pluginClipboardWritesAndScopeCancellation()
     QCOMPARE(cancelledImage->state(), EchoPluginOperation::Canceled);
     QTRY_VERIFY(!decode);
     QCOMPARE(clipboard->text(), "keep clipboard on cancellation");
+}
+void PluginRuntimeTest::pluginClipboardCaptureLifetimeAndAdmission()
+{
+    Host host;
+    auto window = ecosystemWindow(host, R"(import QtQuick
+Rectangle { width: 64; height: 32; color: "#123456" })");
+    auto *item = qobject_cast<QQuickItem *>(window.get());
+    QVERIFY(item);
+    QQuickWindow view;
+    view.resize(64, 32);
+    item->setParentItem(view.contentItem());
+    const auto detach = qScopeGuard([&] { item->setParentItem(nullptr); });
+    view.show();
+    QVERIFY(QTest::qWaitForWindowExposed(&view));
+    auto *scope = sessionPlugin(host);
+    QVERIFY(scope);
+    ImageCapture encoder;
+    auto *lease = encoder.encode(item, 64, 32, "png", 100);
+    QTRY_VERIFY_WITH_TIMEOUT(lease->ready(), 10000);
+    const auto file = lease->url().toLocalFile();
+    QVERIFY(QFile::exists(file));
+    QCOMPARE(scope->clipboard()->writeImageCapture(nullptr)->errorCode(), "InvalidArgument");
+    // Exercise the public QML method, not just the native C++ entry point.
+    host.engine.globalObject().setProperty("captureClipboard",
+                                           host.engine.newQObject(scope->clipboard()));
+    host.engine.globalObject().setProperty("captureLease", host.engine.newQObject(lease));
+    auto *pool = QThreadPool::globalInstance();
+    const int previousThreads = pool->maxThreadCount();
+    pool->waitForDone();
+    pool->setMaxThreadCount(1);
+    auto started = std::make_shared<QSemaphore>();
+    auto resume = std::make_shared<QSemaphore>();
+    auto blocker = QtConcurrent::run([started, resume] {
+        started->release();
+        resume->acquire();
+    });
+    const auto unblock = qScopeGuard([&] {
+        resume->release();
+        pool->waitForDone();
+        pool->setMaxThreadCount(previousThreads);
+    });
+    QVERIFY(started->tryAcquire(1, 5000));
+    auto publicResult = host.engine.evaluate("captureClipboard.writeImageCapture(captureLease)");
+    QVERIFY2(!publicResult.isError(), qPrintable(publicResult.toString()));
+    auto *accepted = qobject_cast<EchoPluginOperation *>(publicResult.toQObject());
+    QVERIFY(accepted);
+    auto *cancelled = scope->clipboard()->writeImageCapture(lease);
+    auto cancelledRoot = host.engine.newQObject(cancelled);
+    QCOMPARE(scope->clipboard()->writeImage("not decoded")->errorCode(), "LimitExceeded");
+    cancelled->cancel();
+    // Cancellation cannot admit another job while its queued worker still exists.
+    QCOMPARE(scope->clipboard()->writeImageCapture(lease)->errorCode(), "LimitExceeded");
+    lease->dispose();
+    QCOMPARE(scope->clipboard()->writeImageCapture(lease)->errorCode(), "InvalidArgument");
+    QVERIFY(QFile::exists(file));
+    resume->release();
+    QTRY_VERIFY_WITH_TIMEOUT(accepted->finished(), 10000);
+    QCOMPARE(accepted->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(cancelled->state(), EchoPluginOperation::Canceled);
+    auto *clipboard = QGuiApplication::clipboard();
+    QCOMPARE(clipboard->image().size(), QSize(64, 32));
+    QCOMPARE(clipboard->image().pixelColor(1, 1), QColor("#123456"));
+    QTRY_VERIFY_WITH_TIMEOUT(!QFile::exists(file), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(encoder.isDrained(), 10000);
+    host.engine.globalObject().deleteProperty("captureLease");
+    host.engine.globalObject().deleteProperty("captureClipboard");
 }
 void PluginRuntimeTest::pluginDialogReservedHeightLifecycle()
 {

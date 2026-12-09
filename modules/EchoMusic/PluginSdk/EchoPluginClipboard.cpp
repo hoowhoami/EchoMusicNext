@@ -1,5 +1,8 @@
 #include "EchoPluginClipboard.h"
 #include "EchoPluginContext.h"
+#include "ImageCapture.h"
+#include <QFile>
+#include <QSemaphore>
 #include <QBuffer>
 #include <QClipboard>
 #include <QFutureWatcher>
@@ -23,15 +26,9 @@ struct DecodedImage
     QString errorMessage;
 };
 
-DecodedImage decodeImage(const QByteArray &bytes)
+DecodedImage decodeImage(QIODevice &device)
 {
-    QBuffer buffer;
-    buffer.setData(bytes);
-    if (!buffer.open(QIODevice::ReadOnly))
-        return {{},
-                QStringLiteral("Unavailable"),
-                QStringLiteral("Clipboard image buffer is unavailable")};
-    QImageReader reader(&buffer);
+    QImageReader reader(&device);
     reader.setDecideFormatFromContent(true);
     // QImageReader's allocation limit is process-global, so this request relies on
     // its own edge/pixel budget instead of changing state for concurrent decodes.
@@ -59,6 +56,46 @@ DecodedImage decodeImage(const QByteArray &bytes)
                 QStringLiteral("LimitExceeded"),
                 QStringLiteral("Clipboard image exceeds 4096 pixels per edge or 16M pixels")};
     return {image, {}, {}};
+}
+// Admission includes queued work and GUI delivery: canceling an operation must
+// not refund its slot while its worker or decoded image is still retained.
+QSemaphore imageSlots(2);
+struct ImageSlot
+{
+    ~ImageSlot()
+    {
+        imageSlots.release();
+    }
+};
+template <typename Decode>
+EchoPluginOperation *writeDecodedImage(EchoPluginOperation *op, Decode decode)
+{
+    if (!imageSlots.tryAcquire()) {
+        op->fail("LimitExceeded", "At most two clipboard image writes may be in flight");
+        return op;
+    }
+    const auto slot = std::make_shared<ImageSlot>();
+    op->start();
+    auto *watcher = new QFutureWatcher<DecodedImage>(op);
+    QObject::connect(watcher, &QFutureWatcher<DecodedImage>::finished, op, [op, watcher, slot] {
+        const auto decoded = watcher->result();
+        watcher->deleteLater();
+        if (op->finished())
+            return;
+        if (!decoded.errorCode.isEmpty()) {
+            op->fail(decoded.errorCode, decoded.errorMessage);
+            return;
+        }
+        auto *clipboard = QGuiApplication::clipboard();
+        if (!clipboard) {
+            op->fail("Unavailable", "System clipboard is unavailable");
+            return;
+        }
+        clipboard->setImage(decoded.image, QClipboard::Clipboard);
+        op->succeed();
+    });
+    watcher->setFuture(QtConcurrent::run([decode = std::move(decode), slot] { return decode(); }));
+    return op;
 }
 } // namespace
 EchoPluginClipboard::EchoPluginClipboard(EchoPluginContext &scope) : QObject(&scope), m_scope(scope)
@@ -196,29 +233,32 @@ EchoPluginOperation *EchoPluginClipboard::writeImage(const QByteArray &bytes)
         op->fail("LimitExceeded", "Clipboard image exceeds 8 MiB");
         return op;
     }
-    op->start();
-    // Decode on the worker pool, never in the GUI callback. The watcher is parented
-    // to the operation so a canceled/deactivated scope drops the delivery entirely;
-    // cancellation is also re-checked before the clipboard handoff.
-    auto *watcher = new QFutureWatcher<DecodedImage>(op);
-    QObject::connect(watcher, &QFutureWatcher<DecodedImage>::finished, op, [op, watcher] {
-        const auto decoded = watcher->result();
-        watcher->deleteLater();
-        if (op->finished())
-            return;
-        if (!decoded.errorCode.isEmpty()) {
-            op->fail(decoded.errorCode, decoded.errorMessage);
-            return;
-        }
-        auto *clipboard = QGuiApplication::clipboard();
-        if (!clipboard) {
-            op->fail("Unavailable", "System clipboard is unavailable");
-            return;
-        }
-        clipboard->setImage(decoded.image, QClipboard::Clipboard);
-        op->succeed();
+    return writeDecodedImage(op, [bytes] {
+        QBuffer buffer;
+        buffer.setData(bytes);
+        buffer.open(QIODevice::ReadOnly);
+        return decodeImage(buffer);
     });
-    watcher->setFuture(QtConcurrent::run([bytes] { return decodeImage(bytes); }));
-    return op;
+}
+EchoPluginOperation *EchoPluginClipboard::writeImageCapture(ImageCaptureLease *capture)
+{
+    auto *op = m_scope.operation();
+    if (op->finished())
+        return op;
+    const auto retained = capture ? capture->retainFile() : ImageCaptureLease::RetainedFile{};
+    if (!retained.artifact) {
+        op->fail("InvalidArgument", "A ready image capture is required");
+        return op;
+    }
+    if (retained.bytes > kMaxImageBytes) {
+        op->fail("LimitExceeded", "Clipboard image exceeds 8 MiB");
+        return op;
+    }
+    return writeDecodedImage(op, [retained] {
+        QFile file(retained.path);
+        if (!file.open(QIODevice::ReadOnly) || file.size() != retained.bytes)
+            return DecodedImage{{}, "Unavailable", "Captured image is unavailable"};
+        return decodeImage(file);
+    });
 }
 } // namespace EchoMusic

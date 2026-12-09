@@ -46,6 +46,107 @@ PluginPackageDetail::FileCapture PluginPackageDetail::captureFile(QIODevice &fil
         return {{}, QStringLiteral("Package file changed during capture: file grew")};
     return {std::move(data), {}};
 }
+namespace
+{
+// The runtime image is identified by the same ordered byte stream as before.
+// Keep only small control files in memory; ordinary assets are hashed/copied
+// through one reusable buffer, including when checking an existing image.
+QString captureDirectory(const QString &root, const QStringList &files, const QByteArray &manifest,
+                         const QString &output, QString &digest)
+{
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QByteArray buffer(64 * 1024, Qt::Uninitialized);
+    qint64 capturedBytes = 0;
+    static const QRegularExpression nativePlugin("(?m)^\\s*(optional\\s+)?plugin\\s+");
+    for (const auto &relative : files) {
+        QFile source(root + '/' + relative);
+        const QFileInfo sourceInfo(source);
+        if (sourceInfo.isSymLink() || sourceInfo.isJunction())
+            return "Package symlinks are not supported: " + relative;
+        // Our reusable chunk is the read buffer. QFile's additional per-file
+        // buffering would churn another allocation for every small asset.
+        if (!source.open(QIODevice::ReadOnly | QIODevice::Unbuffered))
+            return "Cannot read package file: " + relative;
+        const auto size = source.size();
+        if (size < 0 || size > 128ll * 1024 * 1024 - capturedBytes)
+            return "Package exceeds the 128 MiB total capture byte limit";
+        if (relative == "manifest.json" && size != manifest.size())
+            return "Manifest changed during capture; retry import";
+        QFile target;
+        if (!output.isEmpty()) {
+            target.setFileName(output + '/' + relative);
+            if (!QDir().mkpath(QFileInfo(target).absolutePath()) ||
+                !target.open(QIODevice::WriteOnly))
+                return "Cannot write installed package: " + relative;
+        }
+        const auto append = [&](QByteArrayView bytes) {
+            hash.addData(bytes);
+            qsizetype written = 0;
+            while (target.isOpen() && written < bytes.size()) {
+                const auto count = target.write(bytes.data() + written, bytes.size() - written);
+                if (count <= 0)
+                    return false;
+                written += count;
+            }
+            return true;
+        };
+        hash.addData(relative.toUtf8());
+        hash.addData(QByteArrayView("\0", 1));
+        hash.addData(QByteArray::number(size));
+        hash.addData(QByteArrayView("\0", 1));
+        if (relative == "manifest.json" || QFileInfo(relative).fileName() == "qmldir") {
+            const auto capture =
+                PluginPackageDetail::captureFile(source, 128ll * 1024 * 1024 - capturedBytes);
+            if (!capture.error.isEmpty())
+                return capture.error + ": " + relative;
+            if (capture.bytes.size() != size)
+                return "Package file changed during capture: " + relative;
+            if (relative == "manifest.json" && capture.bytes != manifest)
+                return "Manifest changed during capture; retry import";
+            if (relative != "manifest.json" &&
+                nativePlugin.match(QString::fromUtf8(capture.bytes)).hasMatch())
+                return "UI packages cannot load native QML plugins";
+            if (!append(capture.bytes))
+                return "Cannot write installed package: " + relative;
+        } else {
+            qint64 received = 0;
+            while (received < size) {
+                const auto count =
+                    source.read(buffer.data(), std::min<qint64>(buffer.size(), size - received));
+                if (count < 0)
+                    return "Cannot read package file during capture: " + relative;
+                if (count == 0)
+                    return "Package file was truncated during capture: " + relative;
+                if (!append(QByteArrayView(buffer.constData(), count)))
+                    return "Cannot write installed package: " + relative;
+                received += count;
+            }
+            char extra;
+            const auto trailing = source.read(&extra, 1);
+            if (trailing < 0)
+                return "Cannot read package file during capture: " + relative;
+            if (trailing > 0)
+                return "Package file changed during capture: file grew: " + relative;
+        }
+        capturedBytes += size;
+        const auto executable =
+            sourceInfo.permissions() & (QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
+        if (executable)
+            hash.addData(QByteArrayLiteral("\0executable"));
+        if (target.isOpen()) {
+            if (!target.flush())
+                return "Cannot flush installed package: " + relative;
+            target.close();
+            if (!target.setPermissions(QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther |
+                                       executable))
+                return "Cannot set installed package permissions: " + relative;
+        }
+    }
+    digest = QString::fromLatin1(hash.result().toHex());
+    return {};
+}
+} // namespace
+
 QString PluginPackage::extractArchive(const QString &archive, const QString &destination)
 {
     if (!QDir().mkpath(destination))
@@ -226,6 +327,7 @@ QStringList PluginPackage::supportedFeatures()
                          "ui.dialogs.height",
                          "ui.dialogs.loading",
                          "clipboard.write",
+                         "clipboard.writeImageCapture",
                          "clipboard.read",
                          "clipboard.changed",
                          "sharing.resolvers",
@@ -568,83 +670,42 @@ PluginPackage PluginPackage::importDirectory(const QString &source, const QStrin
         files.append(QDir(result.root).relativeFilePath(info.filePath()));
     }
     std::sort(files.begin(), files.end());
-    QCryptographicHash hash(QCryptographicHash::Sha256);
-    QList<QByteArray> contents;
-    QList<QFileDevice::Permissions> modes;
-    qint64 capturedBytes = 0;
-    for (const auto &relative : files) {
-        QFile file(result.root + '/' + relative);
-        if (!file.open(QIODevice::ReadOnly))
-            return fail("Cannot read package file: " + relative);
-        const auto capture =
-            PluginPackageDetail::captureFile(file, 128ll * 1024 * 1024 - capturedBytes);
-        if (!capture.error.isEmpty())
-            return fail(capture.error + ": " + relative);
-        const auto &data = capture.bytes;
-        capturedBytes += data.size();
-        if (capturedBytes > 128 * 1024 * 1024)
-            return fail("Package exceeds the 128 MiB total capture byte limit");
-        if (!file.atEnd())
-            return fail("Package file changed during capture: " + relative);
-        if (relative == "manifest.json" && data != manifestBytes)
-            return fail("Manifest changed during capture; retry import");
-        if (QFileInfo(relative).fileName() == "qmldir" &&
-            QRegularExpression("(?m)^\\s*(optional\\s+)?plugin\\s+")
-                .match(QString::fromUtf8(data))
-                .hasMatch())
-            return fail("UI packages cannot load native QML plugins");
-        hash.addData(relative.toUtf8());
-        hash.addData(QByteArray(1, '\0'));
-        hash.addData(QByteArray::number(data.size()));
-        hash.addData(QByteArray(1, '\0'));
-        hash.addData(data);
-        const auto executable =
-            file.permissions() & (QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther);
-        // Keep the established content hash for packages without executables.
-        // Execution permission is part of the authorization identity.
-        if (executable)
-            hash.addData(QByteArrayLiteral("\0executable"));
-        modes.append(executable);
-        contents.append(data);
-    }
-    result.contentHash = QString::fromLatin1(hash.result().toHex());
+    const auto captureError =
+        captureDirectory(result.root, files, manifestBytes, {}, result.contentHash);
+    if (!captureError.isEmpty())
+        return fail(captureError);
     const auto parent = QDir(packages).absoluteFilePath(result.id);
     auto destination = parent + '/' + installationId + '-' + result.contentHash;
     if (!QDir().mkpath(parent))
         return fail("Cannot create package store");
     if (QDir(destination).exists()) {
-        bool matches = !QFileInfo(destination).isSymLink() && !QFileInfo(destination).isJunction();
-        for (qsizetype i = 0; matches && i < files.size(); ++i) {
-            QFile cached(destination + '/' + files[i]);
-            matches = !QFileInfo(cached).isSymLink() && cached.open(QIODevice::ReadOnly) &&
-                      cached.size() == contents[i].size() && cached.readAll() == contents[i] &&
-                      bool(cached.permissions() &
-                           (QFile::ExeOwner | QFile::ExeGroup | QFile::ExeOther)) == bool(modes[i]);
-        }
-        // Never overwrite a possibly leased URL. A corrupt cache is rebuilt at a
-        // fresh URL and reclaimed only after the old installation scope drains.
-        if (!matches)
+        QString cachedHash;
+        const auto cacheInfo = QFileInfo(destination);
+        const auto cacheError =
+            cacheInfo.isSymLink() || cacheInfo.isJunction()
+                ? QStringLiteral("Package image is a symlink")
+                : captureDirectory(destination, files, manifestBytes, {}, cachedHash);
+        // An active scope may still lease the old URL. Publish a repair at a new
+        // URL and let the existing retirement owner reclaim the corrupt image.
+        if (!cacheError.isEmpty() || cachedHash != result.contentHash)
             destination += "-repair-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
     }
     if (!QDir(destination).exists()) {
-        const auto staging =
-            parent + "/.staging-" + QUuid::createUuid().toString(QUuid::WithoutBraces);
-        QDir().mkpath(staging);
-        for (qsizetype i = 0; i < files.size(); ++i) {
-            const auto target = staging + '/' + files[i];
-            QDir().mkpath(QFileInfo(target).absolutePath());
-            QFile file(target);
-            if (!file.open(QIODevice::WriteOnly) || file.write(contents[i]) != contents[i].size()) {
-                QDir(staging).removeRecursively();
-                return fail("Cannot write installed package");
-            }
-            file.close();
-            file.setPermissions(QFile::ReadOwner | QFile::ReadGroup | QFile::ReadOther | modes[i]);
-        }
-        if (!QDir().rename(staging, destination)) {
-            QDir(staging).removeRecursively();
+        QTemporaryDir staging(parent + "/.capture-XXXXXX");
+        if (!staging.isValid())
+            return fail("Cannot create package staging directory");
+        QString copiedHash;
+        const auto copyError =
+            captureDirectory(result.root, files, manifestBytes, staging.path(), copiedHash);
+        if (!copyError.isEmpty())
+            return fail(copyError);
+        // The source may change between validation and the bounded copy. Never
+        // publish bytes under an identity computed from a different revision.
+        if (copiedHash != result.contentHash)
+            return fail("Package changed while creating its runtime image; retry import");
+        if (!QDir().rename(staging.path(), destination))
             return fail("Cannot publish installed package");
-        }
+        staging.setAutoRemove(false);
     }
     result.root = QFileInfo(destination).canonicalFilePath();
     return result;
