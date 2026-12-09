@@ -60,6 +60,51 @@ Item {
             ];
             picked.clear();
         }
+        function test_firstNameSurvivesColdRowReuse() {
+            links.artists = [
+                {
+                    name: "First",
+                    id: "11"
+                }
+            ];
+            const first = findChild(links, "artistLink-0");
+            verify(first !== null);
+            for (let i = 0; i < 10; ++i) {
+                links.artists = [];
+                compare(links.visibleCount, 0);
+                verify(!first.visible);
+                verify(!first.enabled);
+                links.artists = [
+                    {
+                        name: "Next " + i,
+                        id: String(100 + i)
+                    }
+                ];
+                compare(findChild(links, "artistLink-0"), first);
+                verify(first.visible);
+                compare(first.text, "Next " + i);
+                picked.clear();
+                mouseClick(first);
+                compare(picked.count, 1);
+                compare(picked.signalArguments[0][0], String(100 + i));
+            }
+            links.width = 500;
+            links.artists = [
+                {
+                    name: "One",
+                    id: "1"
+                },
+                {
+                    name: "Two",
+                    id: "2"
+                }
+            ];
+            compare(links.visibleCount, 2);
+            compare(findChild(links, "artistLink-0"), first);
+            links.artists = [];
+            compare(findChild(links, "artistLink-0"), first);
+            verify(!first.visible);
+        }
         function test_fullNamesCollapseAndMenuRetires() {
             compare(findChild(links, "artistOverflowMenu"), null);
             links.width = 110;

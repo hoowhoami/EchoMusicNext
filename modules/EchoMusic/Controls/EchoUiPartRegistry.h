@@ -139,6 +139,7 @@ private:
     void forgetAddress(const QString &identity);
     void refreshStyleDependencies();
     void flushScopeChanges();
+    void detach(EchoUiPartRegistration *, bool invalidateDescendantAddresses);
     QList<EchoUiPartRegistration *> declarationsWithin(QQuickItem *, bool visual) const;
     QSet<QString> m_styleDependencySources;
     QHash<QString, QSet<QString>> m_styleTargets, m_partStyleTokens;
@@ -148,7 +149,7 @@ private:
     QHash<EchoUiPartRegistration *, QQuickItem *> m_declarationTargets;
     QHash<QQuickItem *, EchoUiIndexSet<EchoUiPartRegistration *>> m_targetDeclarations;
     QSet<QQuickItem *> m_presentationRoots;
-    QList<QPointer<EchoUiPartRegistration>> m_scopePending;
+    QHash<EchoUiPartRegistration *, QPointer<EchoUiPartRegistration>> m_scopePending;
     bool m_scopeScheduled = false;
     mutable QHash<QString, QString> m_addresses, m_rawAddresses, m_scopes, m_resources;
     mutable QHash<QString, EchoUiIndexSet<QString>> m_addressMembers, m_scopeMembers,

@@ -536,9 +536,10 @@ Window {
         QVERIFY(body);
         auto *tabs = findVisual(surface, "loading-searchTypeTabs");
         QVERIFY(tabs);
-        QCOMPARE(tabs->property("labels").toStringList().size(), 6);
+        QCOMPARE(tabs->property("labels").toStringList(),
+                 (QStringList{"单曲", "歌单", "专辑", "歌手", "MV"}));
         QCOMPARE(tabs->property("currentIndex").toInt(),
-                 (QStringList{"song", "special", "album", "author", "lyric", "mv"}.indexOf(tab)));
+                 (QStringList{"song", "special", "album", "author", "mv"}.indexOf(tab)));
         QCOMPARE(body->property("songs").toBool(), tab == "song" || tab == "lyric");
         QCOMPARE(body->property("video").toBool(), tab == "mv");
         Test::FrameSpy painted(window);
@@ -1952,7 +1953,7 @@ Window {
         const auto artifacts = qEnvironmentVariable("ECHO_SEARCH_TAB_ARTIFACTS");
         if (!artifacts.isEmpty())
             QVERIFY(QDir().mkpath(artifacts));
-        for (const auto kind : {SearchModel::Kind::Song, SearchModel::Kind::Lyric}) {
+        for (const auto kind : {SearchModel::Kind::Song, SearchModel::Kind::Mv}) {
             SearchModelTestAccess::populate(session.search, kind, 30);
             for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
                 session.theme.setMode(mode);
@@ -1972,7 +1973,7 @@ Window {
                                     continue;
                                 if (candidate->objectName() == "searchTypeTabs") {
                                     categories = candidate;
-                                    return findVisual(categories, "detailTabLabel-5") != nullptr;
+                                    return findVisual(categories, "detailTabLabel-4") != nullptr;
                                 }
                                 pending.append(candidate->childItems());
                             }
@@ -1989,7 +1990,7 @@ Window {
                         QVERIFY(label && badge);
                         QTRY_VERIFY(badge->isVisible());
                         QCOMPARE(badge->property("count").toString(), QString("30"));
-                        for (int n = 0; n < 6; ++n) {
+                        for (int n = 0; n < 5; ++n) {
                             auto *caption =
                                 findVisual(categories, QString("detailTabLabel-%1").arg(n));
                             QVERIFY(caption);
@@ -2004,6 +2005,12 @@ Window {
                         auto *locate = session.item("searchLocate");
                         QVERIFY(actions && play && filter && locate);
                         QTRY_COMPARE(actions->height(), 56.);
+                        if (kind == SearchModel::Kind::Mv) {
+                            QVERIFY(!play->isVisible());
+                            QVERIFY(!filter->isVisible());
+                            QVERIFY(!locate->isVisible());
+                            continue;
+                        }
                         QCOMPARE(play->property("text").toString(), QStringLiteral("播放"));
                         QTRY_VERIFY(categories->mapToScene({categories->width(), 0}).x() <=
                                     play->mapToScene({0, 0}).x());
@@ -2042,7 +2049,7 @@ Window {
                             QVERIFY(capture.save(
                                 artifacts +
                                 QString("/%1-%2-%3-%4.png")
-                                    .arg(kind == SearchModel::Kind::Song ? "song" : "lyric")
+                                    .arg(kind == SearchModel::Kind::Song ? "song" : "mv")
                                     .arg(mode == ThemeStore::Light ? "light" : "dark")
                                     .arg(zoom)
                                     .arg(width)));

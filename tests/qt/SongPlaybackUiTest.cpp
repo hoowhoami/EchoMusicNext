@@ -1,5 +1,9 @@
 #include "SongCatalogActions.h"
 #include "SongSourceCache.h"
+#include "EchoUiPartRegistry.h"
+#include "EchoUiPartRegistration.h"
+#include "EchoUiStructure.h"
+#include <QWheelEvent>
 #include "DelegateInstances.h"
 #include <QElapsedTimer>
 #include <QEventLoop>
@@ -23,6 +27,7 @@
 #include <QJsonObject>
 #include <QQmlComponent>
 #include <QQmlEngine>
+#include <QQmlDebuggingEnabler>
 #include <QQmlProperty>
 #include <QQuickItem>
 #include <QQuickStyle>
@@ -100,10 +105,169 @@ class SongPlaybackUiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void warmRowsCanCreateColdPlaceholdersWithoutBindingLoops()
+    {
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ApiClient api;
+        PlaybackService playback(api, settings);
+        SessionDatabase database(directory.path());
+        SongCatalogModel catalog;
+        catalog.enableSessionStorage(database);
+        QJsonArray songs;
+        for (int i = 1; i <= 1000; ++i)
+            songs.append(QJsonObject{{"id", QString::number(i)},
+                                     {"hash", QString::number(i, 16).rightJustified(32, '0')},
+                                     {"title", QString("Cached song %1").arg(i)},
+                                     {"artists", QJsonArray{QJsonObject{{"name", "Artist"}}}},
+                                     {"duration_ms", 185000},
+                                     {"privilege", 10}});
+        catalog.replaceSongs(songs);
+        QTRY_VERIFY(catalog.storageReady());
+        QObject warmWindow;
+        catalog.setPresentationWindow(&warmWindow, 0, 49);
+        QTRY_VERIFY(catalog.data(catalog.index(49), SongCatalogModel::PresentationReady).toBool());
+        SongCatalogActions actions(catalog, playback);
+        ThemeStore theme(settings);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(import QtQuick
+import EchoMusic.Music
+import EchoMusic.Controls
+Window {
+ id: window
+ required property SongCatalogModel catalog
+ required property SongCatalogActions actions
+ width:1100; height:800; visible:true
+ EchoPageScrollContainer {
+  id: viewport; anchors.fill:parent; scrollView:body.listView
+  CatalogSongList {
+   id:body; anchors.fill:parent
+   collection:window.catalog; actions:window.actions; pageContainer:viewport
+  }
+ }
+})",
+                          QUrl("qrc:/warm-cold-rows.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"catalog", QVariant::fromValue(&catalog)},
+                                                   {"actions", QVariant::fromValue(&actions)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        engine.setIncubationController(window->incubationController());
+        Test::DelegateInstances rows([](const QString &name) { return name == "songDelegate"; });
+        Test::DelegateInstances placeholders(
+            [](const QString &name) { return name == "songSkeletonRow"; });
+        rows.watch(window->contentItem());
+        placeholders.watch(window->contentItem());
+        QVERIFY(Test::prepareNativeInput(window));
+        QTRY_VERIFY(rows.created() > 0);
+        auto *view = find(window->contentItem(), "discoverySongs");
+        QVERIFY(view);
+        QCOMPARE(placeholders.created(), 0);
+        catalog.clearPresentationWindow(&warmWindow);
+        for (const auto position : {12000., 0., 24000., 6000., 0.}) {
+            view->setProperty("contentY", position);
+            QTest::qWait(70);
+        }
+        QTRY_VERIFY(placeholders.created() > 0);
+        QCOMPARE(warnings.count(), 0);
+        qInfo() << "Warm/cold row reuse: rows created" << rows.created() << "peak"
+                << rows.peakLive() << "placeholders created" << placeholders.created();
+        QVERIFY(placeholders.created() <= rows.created());
+        // These discontinuous jumps include pending Qt releases/incubation;
+        // steady scrolling has its own bounded-instance measurement below.
+        engine.setIncubationController(nullptr);
+        root.reset();
+        QTRY_COMPARE(rows.live(), 0);
+        QTRY_COMPARE(placeholders.live(), 0);
+        database.shutdown();
+    }
+    void songRowsRetainLightweightControlsAcrossColdPresentations()
+    {
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(import QtQuick
+import EchoMusic.Music
+Window {
+ visible:true; width:1100; height:180
+ SongRow {
+  objectName:"retainedRow"; width:parent.width; y:40
+  geometry:SongListGeometry { rowCount:1 }
+  index:0; title:"Song"; artistText:"First"; albumText:"Album"
+  coverUrl:""; durationText:"3:05"; extraText:""; resourceId:"1"; albumId:""
+  artistLinks:[{name:"First",id:"11"}]
+  privilegeTags:[{label:"VIP",color:"#f59e0b"}]
+  qualityLabel:"FLAC"; showOriginal:true; original:true
+ }
+})",
+                          QUrl("qrc:/retained-song-controls.qml"));
+        QScopedPointer<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && Test::prepareNativeInput(window));
+        auto *row = find(window->contentItem(), "retainedRow");
+        QVERIFY(row);
+        QPointer<QQuickItem> artist = find(row, "artistLink-0");
+        QPointer<QQuickItem> badge = find(row, "songPrivilegeTag");
+        QPointer<QQuickItem> quality = find(row, "songQualityTag");
+        QPointer<QQuickItem> original = find(row, "songOriginalTag");
+        QVERIFY(artist && badge && quality && original);
+        QSignalSpy requested(row, SIGNAL(artistRequested(QString)));
+        QVERIFY(requested.isValid());
+        for (int i = 0; i < 5; ++i) {
+            row->setProperty("artistLinks", QVariantList{});
+            row->setProperty("privilegeTags", QVariantList{});
+            row->setProperty("qualityLabel", "");
+            row->setProperty("original", false);
+            QVERIFY(artist && badge && quality && original);
+            QVERIFY(!artist->isVisible() && !badge->isVisible() && !quality->isVisible() &&
+                    !original->isVisible());
+            const auto id = QString::number(100 + i);
+            row->setProperty("artistLinks",
+                             QVariantList{QVariantMap{{"name", "Next"}, {"id", id}}});
+            row->setProperty("privilegeTags",
+                             QVariantList{QVariantMap{{"label", "SVIP"}, {"color", "#06b6d4"}}});
+            row->setProperty("qualityLabel", "Hi-Res");
+            row->setProperty("original", true);
+            QCOMPARE(find(row, "artistLink-0"), artist.data());
+            QCOMPARE(find(row, "songPrivilegeTag"), badge.data());
+            QCOMPARE(find(row, "songQualityTag"), quality.data());
+            QCOMPARE(find(row, "songOriginalTag"), original.data());
+            QCOMPARE(badge->property("text").toString(), "SVIP");
+            QCOMPARE(quality->property("text").toString(), "Hi-Res");
+            QTRY_VERIFY(artist->isVisible() && artist->width() > 0);
+            QTest::mouseClick(
+                window, Qt::LeftButton, Qt::NoModifier,
+                artist->mapToScene(QPointF(artist->width() / 2, artist->height() / 2)).toPoint());
+            QCOMPARE(requested.count(), i + 1);
+            QCOMPARE(requested.last().first().toString(), id);
+        }
+        row->setProperty("privilegeTags",
+                         QVariantList{QVariantMap{{"label", "VIP"}, {"color", "#06b6d4"}},
+                                      QVariantMap{{"label", "限定"}, {"color", "#f59e0b"}}});
+        QCOMPARE(find(row, "songPrivilegeTag"), badge.data());
+        row->setProperty("privilegeTags", QVariantList{});
+        QVERIFY(badge);
+        QVERIFY(!badge->isVisible());
+        QCOMPARE(warnings.count(), 0);
+        root.reset();
+        QVERIFY(!artist && !badge && !quality && !original);
+    }
     void sharedCatalogLoadAndScrollResponsiveness()
     {
         if (qEnvironmentVariable("ECHO_RUN_UI_PERF") != "1")
             QSKIP("Opt-in Release shared catalog loading/scrolling measurement");
+        const bool residentControl = qEnvironmentVariable("ECHO_PERF_SOURCE") == "resident";
+        const bool minimalDelegate = qEnvironmentVariable("ECHO_PERF_DELEGATE") == "minimal";
+        const bool observeUi = qEnvironmentVariable("ECHO_PERF_UI_OBSERVER") == "1";
         QTemporaryDir directory;
         SettingsStore settings(directory.filePath("settings.ini"));
         ApiClient api;
@@ -111,7 +275,8 @@ private slots:
         SessionDatabase database(directory.path());
         SongSourceCache source(database);
         SongCatalogModel catalog;
-        catalog.enableSessionStorage(database);
+        if (!residentControl)
+            catalog.enableSessionStorage(database);
         SongCatalogActions actions(catalog, playback);
         ThemeStore theme(settings);
         std::unique_ptr<Test::DelegateInstances> instances;
@@ -124,6 +289,7 @@ private slots:
         }
         QQmlEngine engine;
         theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
         QQmlComponent component(&engine);
         component.setData(R"(import QtQuick
 import QtQuick.Controls.Basic
@@ -156,9 +322,56 @@ Window {
         if (loadingInstances)
             loadingInstances->watch(window->contentItem());
         engine.setIncubationController(window->incubationController());
+        QObject uiObserver;
+        auto *uiRegistry = EchoUiPartRegistry::forEngine(engine);
+        QHash<QString, QPointer<EchoUiPartRegistration>> observedUi;
+        int uiAdditions = 0;
+        if (observeUi) {
+            const QVariantMap selector{{"role", "control.iconButton"}};
+            const auto observe = [&, selector](EchoUiPartRegistration *part) {
+                if (!EchoUiPartRegistry::matches(*part, selector) ||
+                    observedUi.contains(part->identity()))
+                    return;
+                observedUi.insert(part->identity(), part);
+                ++uiAdditions;
+                part->acquireState();
+                uiRegistry->address(part);
+            };
+            connect(uiRegistry, &EchoUiPartRegistry::added, &uiObserver, observe);
+            connect(uiRegistry, &EchoUiPartRegistry::removed, &uiObserver, [&](const QString &id) {
+                if (auto part = observedUi.take(id))
+                    part->releaseState();
+            });
+            connect(uiRegistry, &EchoUiPartRegistry::structureChanged, &uiObserver,
+                    [&, selector, observe] {
+                        for (auto *part : uiRegistry->query(selector))
+                            observe(part);
+                    });
+            uiRegistry->acquireStructureFor(&uiObserver, selector);
+            for (auto *part : uiRegistry->query(selector))
+                observe(part);
+        }
         QVERIFY(Test::prepareNativeInput(window));
         auto *view = find(window->contentItem(), "discoverySongs");
         QVERIFY(view);
+        QQmlComponent controlDelegate(&engine);
+        if (minimalDelegate) {
+            controlDelegate.setData(R"(import QtQuick
+Item {
+ required property string title
+ required property string artistText
+ required property string albumText
+ required property string durationText
+ width: ListView.view.width; height: 60
+ Text { x: 70; y: 5; text: parent.title; font.pixelSize: 13 }
+ Text { x: 70; y: 28; text: parent.artistText; font.pixelSize: 12 }
+ Text { x: 550; y: 20; text: parent.albumText; font.pixelSize: 12 }
+ Text { x: 980; y: 20; text: parent.durationText; font.pixelSize: 12 }
+})",
+                                    QUrl("qrc:/catalog-control-delegate.qml"));
+            QVERIFY2(controlDelegate.isReady(), qPrintable(controlDelegate.errorString()));
+            QVERIFY(view->setProperty("delegate", QVariant::fromValue(&controlDelegate)));
+        }
         QJsonArray songs;
         for (int i = 0; i < 5000; ++i)
             songs.append(QJsonObject{
@@ -193,6 +406,13 @@ Window {
         qint64 ingestNs = 0;
         QTimer::singleShot(10, &loaded, [&] {
             const auto start = clock.nsecsElapsed();
+            if (residentControl) {
+                catalog.replaceSongs(songs);
+                catalog.setPresentationWindow(&source, 0, catalog.count() - 1);
+                ingestNs = clock.nsecsElapsed() - start;
+                loaded.quit();
+                return;
+            }
             source.cache(songs, &loaded, [&, start](auto rows, auto failure) {
                 error = failure;
                 catalog.replaceCachedRows(rows);
@@ -213,6 +433,8 @@ Window {
             QVERIFY2(initialInstances > 0 && initialInstances < 70,
                      "Initial song view constructed the full source");
         const auto loadMax = *std::max_element(gaps.cbegin(), gaps.cend());
+        auto *uiStructure = uiRegistry->findChild<EchoUiStructure *>();
+        const auto initialDiscoveryPasses = uiStructure ? uiStructure->discoveryPassCount() : 0;
         gaps.clear();
         previous = 0;
         QList<double> frames;
@@ -225,6 +447,7 @@ Window {
             previousFrame = now;
         });
         const bool dragScrollbar = qEnvironmentVariable("ECHO_SCROLL_INPUT") == "drag";
+        const bool trackpad = qEnvironmentVariable("ECHO_SCROLL_INPUT") == "trackpad";
         QList<double> inputDurations;
         QPropertyAnimation scroll(view, "contentY");
         scroll.setDuration(4000);
@@ -236,7 +459,35 @@ Window {
         QTimer drag;
         drag.setTimerType(Qt::PreciseTimer);
         drag.setInterval(16);
-        if (dragScrollbar) {
+        if (trackpad) {
+            drag.setInterval(8);
+            const auto began = clock.nsecsElapsed();
+            auto sent = std::make_shared<int>(0);
+            auto timestamp = std::make_shared<ulong>(1000);
+            const auto send = [&, timestamp](int pixels, Qt::ScrollPhase phase) {
+                const QPointF position(200, 300);
+                QWheelEvent event(position, window->mapToGlobal(position.toPoint()),
+                                  QPoint(0, -pixels), QPoint(0, -pixels * 2), Qt::NoButton,
+                                  Qt::NoModifier, phase, false, Qt::MouseEventSynthesizedBySystem);
+                event.setTimestamp(*timestamp += 8);
+                const auto before = clock.nsecsElapsed();
+                QCoreApplication::sendEvent(window, &event);
+                inputDurations.append(double(clock.nsecsElapsed() - before) / 1e6);
+            };
+            send(0, Qt::ScrollBegin);
+            connect(&drag, &QTimer::timeout, &scrolling, [&, began, sent, send] {
+                const auto progress = qMin(1., double(clock.nsecsElapsed() - began) / 4e9);
+                const int desired = qRound(12000 * progress);
+                send(desired - *sent, Qt::ScrollUpdate);
+                *sent = desired;
+                if (progress >= 1) {
+                    send(0, Qt::ScrollEnd);
+                    drag.stop();
+                    scrolling.quit();
+                }
+            });
+            drag.start();
+        } else if (dragScrollbar) {
             auto *bar = qobject_cast<QQuickItem *>(root->property("scrollbar").value<QObject *>());
             QVERIFY(bar);
             auto *thumb =
@@ -268,7 +519,6 @@ Window {
         scrolling.exec();
         if (dragScrollbar) {
             QVERIFY(!inputDurations.isEmpty());
-            QVERIFY(view->property("contentY").toReal() > 150000);
         }
         heartbeat.stop();
         QVERIFY(!frames.isEmpty());
@@ -279,8 +529,18 @@ Window {
             << QJsonDocument(
                    QJsonObject{
                        {"platform", QGuiApplication::platformName()},
+                       {"source", residentControl ? "resident-control" : "disk"},
+                       {"delegate", minimalDelegate ? "minimal-control" : "production"},
+                       {"uiObserver", observeUi},
+                       {"uiAdditions", uiAdditions},
+                       {"uiDiscoveryPasses",
+                        qint64(uiStructure
+                                   ? uiStructure->discoveryPassCount() - initialDiscoveryPasses
+                                   : 0)},
                        {"rows", catalog.count()},
-                       {"input", dragScrollbar ? "scrollbar-drag" : "contentY-animation"},
+                       {"input", trackpad        ? "trackpad-pixel-phase"
+                                 : dragScrollbar ? "scrollbar-drag"
+                                                 : "contentY-animation"},
                        {"finalContentY", view->property("contentY").toReal()},
                        {"inputEventCount", inputDurations.size()},
                        {"inputEventMaxMs", inputDurations.isEmpty() ? 0 : inputDurations.last()},
@@ -300,6 +560,17 @@ Window {
                        {"scrollFrameP95Ms", frames[frames.size() * 95 / 100]},
                        {"scrollFrameMaxMs", frames.last()}})
                    .toJson(QJsonDocument::Compact);
+        if (dragScrollbar)
+            QVERIFY(view->property("contentY").toReal() > 150000);
+        if (trackpad)
+            QVERIFY(view->property("contentY").toReal() > 10000);
+        if (observeUi) {
+            for (auto part : observedUi)
+                if (part)
+                    part->releaseState();
+            observedUi.clear();
+            uiRegistry->releaseStructure(&uiObserver);
+        }
         catalog.setPresentationWindow(window, -1, -1);
         engine.setIncubationController(nullptr);
         root.reset();
@@ -309,6 +580,7 @@ Window {
             QVERIFY(loadingInstances->created() <= instances->created());
             QTRY_COMPARE(loadingInstances->live(), 0);
         }
+        QCOMPARE(warnings.count(), 0);
         database.shutdown();
     }
     void elidedSongTitleShowsFullToolTip_data()
@@ -739,6 +1011,7 @@ Window {
         };
         for (auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
             theme.setMode(mode);
+            QTRY_VERIFY(!theme.colorTransitionActive());
             for (qreal zoom : {1., 1.25}) {
                 root->setProperty("zoom", zoom);
                 const auto neutral = row->mapToScene({200, 30}).toPoint();
@@ -770,10 +1043,10 @@ Window {
                     QTRY_COMPARE(button->property("visualScale").toReal(), 1.);
                     if (QByteArray(name) == "songIndexPlay")
                         idlePlayColor = button->property("foreground").value<QColor>();
-                    QQuickItem *image = nullptr;
+                    QPointer<QQuickItem> image;
                     QTRY_VERIFY((image = find(button, "iconImage")) &&
                                 image->property("status").toInt() == 1);
-                    auto *surface = find(button, "iconAlignedSurface");
+                    const QPointer<QQuickItem> surface = find(button, "iconAlignedSurface");
                     QVERIFY(surface);
                     const auto raster = image->property("sourceSize");
                     const auto position = surface->position();
@@ -787,6 +1060,7 @@ Window {
                     elapsed.start();
                     while (elapsed.elapsed() < 220) {
                         Test::moveNativePointer(window, center(button));
+                        QVERIFY(surface && image);
                         const auto value = button->property("visualScale").toReal();
                         QVERIFY(value >= 1. && value <= 1.1);
                         QCOMPARE(button->scale(), 1.);
@@ -1314,6 +1588,14 @@ int main(int argc, char **argv)
 {
     QQuickStyle::setStyle("Basic");
     QGuiApplication app(argc, argv);
+    const int profilerPort = qEnvironmentVariableIntValue("ECHO_QML_PROFILE_PORT");
+    if (profilerPort > 0 && profilerPort <= 65535) {
+        QQmlDebuggingEnabler::enableDebugging(true);
+        QQmlDebuggingEnabler::setServices(QQmlDebuggingEnabler::profilerServices());
+        if (!QQmlDebuggingEnabler::startTcpDebugServer(
+                profilerPort, QQmlDebuggingEnabler::WaitForClient, QStringLiteral("127.0.0.1")))
+            return 1;
+    }
     configureUiTypography();
     SongPlaybackUiTest test;
     return QTest::qExec(&test, argc, argv);

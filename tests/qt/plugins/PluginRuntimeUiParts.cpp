@@ -6,6 +6,7 @@
 #include "EchoUiPartRegistration.h"
 #include "EchoUiPartMount.h"
 #include "EchoUiStructure.h"
+#include "EchoUiScope.h"
 #include <QElapsedTimer>
 #include <QRandomGenerator>
 #include <QStandardItemModel>
@@ -753,6 +754,110 @@ void PluginRuntimeTest::uiAutomaticGeometryObservationIsDemandOwned()
     registry->releaseStructure(&discovery);
     QTRY_COMPARE(registry->structureWatchCount(), 0);
     delete item;
+}
+
+void PluginRuntimeTest::uiPooledDelegatesRetainDiscoveryObjects()
+{
+    Host host;
+    QStandardItemModel model;
+    for (int row = 0; row < 200; ++row)
+        model.appendRow(new QStandardItem(QString("Label %1").arg(row)));
+    host.engine.rootContext()->setContextProperty("auditRows", &model);
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+Window {
+ width:400; height:240; visible:true
+ function jump() { rows.positionViewAtIndex(150,ListView.Beginning); rows.forceLayout(); }
+ ListView {
+  id:rows; width:300; height:108; model:auditRows; reuseItems:true; cacheBuffer:0; currentIndex:-1
+  delegate: Item {
+   required property int index
+   required property string display
+   readonly property string resourceId:"resource-"+index
+   width:300; height:36
+   Text { objectName:"pooledLabel"; text:parent.display }
+  }
+ }
+})",
+                      QUrl("qrc:/pooled-discovery-objects.qml"));
+    auto root = std::unique_ptr<QObject>(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QObject observer;
+    auto *registry = EchoUiPartRegistry::forEngine(host.engine);
+    registry->acquireStructure(&observer);
+    QTest::qWait(100);
+    struct Saved
+    {
+        QPointer<QQuickItem> target;
+        QPointer<EchoUiPartRegistration> part;
+        QString id;
+    };
+    QList<Saved> saved;
+    for (auto *part : registry->query({{"role", "item.text"}, {"key", "pooledLabel"}}))
+        saved.append({part->target(), part, part->identity()});
+    QVERIFY(!saved.isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "jump"));
+    QTest::qWait(100);
+    int pooled = 0;
+    for (const auto &item : saved)
+        if (item.target && !EchoUiScope::accepts(item.target)) {
+            ++pooled;
+            QVERIFY(!registry->find(item.id));
+            QVERIFY(item.part);
+            QVERIFY(item.part->identity().isEmpty());
+        }
+    QVERIFY2(pooled > 0, "The native view did not retain a pooled delegate");
+    registry->releaseStructure(&observer);
+    QTRY_COMPARE(registry->structureWatchCount(), 0);
+    for (const auto &item : saved)
+        QTRY_VERIFY(!item.part);
+}
+
+void PluginRuntimeTest::uiPresentationChangesDoNotRescanStableDelegates()
+{
+    Host host;
+    QStandardItemModel model;
+    for (int row = 0; row < 200; ++row)
+        model.appendRow(new QStandardItem(QString("Label %1").arg(row)));
+    host.engine.rootContext()->setContextProperty("auditRows", &model);
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import EchoMusic.Controls
+Window {
+ width:400; height:240; visible:true
+ ListView {
+  width:300; height:180; model:auditRows; reuseItems:true; cacheBuffer:0
+  delegate: Item {
+   id: rowItem
+   required property int index
+   required property string display
+   readonly property string resourceId: "resource-" + index
+   width:300; height:36
+   Text { text:parent.display }
+   EchoUiPart { target:rowItem; role:"test.presentation-row"; key:"row" }
+  }
+ }
+})",
+                      QUrl("qrc:/stable-presentation-observation.qml"));
+    auto root = std::unique_ptr<QObject>(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    QObject observer;
+    auto *registry = EchoUiPartRegistry::forEngine(host.engine);
+    registry->acquireStructure(&observer);
+    auto *structure = registry->findChild<EchoUiStructure *>();
+    QVERIFY(structure);
+    QTest::qWait(100);
+    const auto before = structure->discoveryPassCount();
+    QVERIFY(before > 0);
+    const auto rows = registry->query({{"role", "test.presentation-row"}});
+    QVERIFY(!rows.isEmpty());
+    const auto originalId = rows.first()->identity();
+    for (int row = 0; row < 5; ++row)
+        QVERIFY(model.setData(model.index(row, 0), QString("Updated %1").arg(row)));
+    QTest::qWait(50);
+    QCOMPARE(structure->discoveryPassCount(), before);
+    QVERIFY(registry->find(originalId));
+    registry->releaseStructure(&observer);
 }
 
 void PluginRuntimeTest::uiSemanticVirtualDelegatesRetireWithoutDiscovery()

@@ -444,8 +444,8 @@ EchoPluginRegistration *EchoPluginUiParts::observe(const QString &id, const QVar
     };
     auto attach = [this, state, lease, selector, enqueue](EchoUiPartRegistration *part,
                                                           bool announce) {
-        if (!part || part->surface() == "inspector" ||
-            !EchoUiPartRegistry::matches(*part, selector))
+        if (!part || !EchoUiPartRegistry::matches(*part, selector) ||
+            part->surface() == "inspector")
             return;
         const auto identity = part->identity();
         if (state->connections.contains(identity))

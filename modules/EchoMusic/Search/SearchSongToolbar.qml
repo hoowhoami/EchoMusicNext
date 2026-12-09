@@ -16,7 +16,7 @@ Rectangle {
     property bool showAlbum: true
     property bool showSongHeader: true
     readonly property bool songs: kind === SearchModel.Song || kind === SearchModel.Lyric
-    readonly property list<int> kinds: [SearchModel.Song, SearchModel.Playlist, SearchModel.Album, SearchModel.Artist, SearchModel.Lyric, SearchModel.Mv]
+    readonly property list<int> kinds: [SearchModel.Song, SearchModel.Playlist, SearchModel.Album, SearchModel.Artist, SearchModel.Mv]
     signal kindPicked(int kind)
     signal locateRequested
     implicitHeight: 56 + (showSongHeader && songs ? 44 : 0)
@@ -42,7 +42,7 @@ Rectangle {
                 Layout.preferredWidth: implicitWidth
                 Layout.minimumWidth: implicitWidth
                 Layout.preferredHeight: 56
-                labels: [qsTr("单曲"), qsTr("歌单"), qsTr("专辑"), qsTr("歌手"), qsTr("歌词"), qsTr("MV")]
+                labels: [qsTr("单曲"), qsTr("歌单"), qsTr("专辑"), qsTr("歌手"), qsTr("MV")]
                 counts: toolbar.service ? toolbar.kinds.map(kind => kind === toolbar.kind && (toolbar.service.count > 0 || toolbar.service.state === SearchModel.Ready) ? String(toolbar.service.count) : "") : []
                 currentIndex: toolbar.kinds.indexOf(toolbar.kind)
                 // Keep the full category set beside the actions at narrow desktop widths.

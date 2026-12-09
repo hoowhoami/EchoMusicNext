@@ -247,6 +247,7 @@ qt_add_executable(echo-song-playback-ui-test SongPlaybackUiTest.cpp)
 target_link_libraries(
     echo-song-playback-ui-test
     PRIVATE echo_search
+            echo_controls
             echo_searchplugin
             echo_music
             echo_musicplugin

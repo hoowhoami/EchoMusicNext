@@ -185,6 +185,7 @@ void EchoUiStructure::synchronize()
         m_building = false;
         return;
     }
+    ++m_discoveryPasses;
     if (!m_filterInstalled) {
         qGuiApp->installEventFilter(this);
         m_filterInstalled = true;
@@ -262,8 +263,32 @@ void EchoUiStructure::synchronize()
         }
         watchView(item);
         watchDelegate(item);
-        if (!EchoUiScope::accepts(item))
+        if (!EchoUiScope::accepts(item)) {
+            // Pooling retires identities synchronously, but the native view
+            // still owns these same objects for reuse. Keep their discovery
+            // records and watches until reuse, destruction or lease release.
+            const auto pooled = [this](QObject *object) {
+                auto *candidate = qobject_cast<QQuickItem *>(object);
+                const auto found = m_delegates.constFind(candidate);
+                return found != m_delegates.cend() && found->pooled;
+            };
+            bool retained = false;
+            for (auto *object = static_cast<QObject *>(item); object && !retained;
+                 object = object->parent())
+                retained = pooled(object);
+            for (auto *ancestor = item; ancestor && !retained; ancestor = ancestor->parentItem())
+                retained = pooled(ancestor);
+            if (retained) {
+                const auto retain = [&](auto &&self, QQuickItem *node) -> void {
+                    seen.insert(node);
+                    for (auto *child : m_children.value(node))
+                        if (!seen.contains(child))
+                            self(self, child);
+                };
+                retain(retain, item);
+            }
             return;
+        }
         const bool internal = item->property("_echoUiInternal").toBool() ||
                               (item->window() && item == item->window()->contentItem()) ||
                               item->inherits("QQuickOverlay") || item->inherits("QQuickPopupItem");
@@ -368,10 +393,21 @@ void EchoUiStructure::indexParent(QQuickItem *item)
 }
 void EchoUiStructure::watchDelegate(QQuickItem *item)
 {
-    if (m_delegates.contains(item) || !item->parentItem())
+    if (!item->parentItem())
         return;
     auto *view = item->parentItem()->parentItem();
     if (!view)
+        return;
+    // Native headers, footers and the selection highlight also have the
+    // view attached property, but do not represent replaceable model rows.
+    if (auto *items = qobject_cast<QQuickItemView *>(view);
+        items && (item == items->headerItem() || item == items->footerItem() ||
+                  item == items->highlightItem())) {
+        if (m_delegates.contains(item))
+            releaseDelegate(item);
+        return;
+    }
+    if (m_delegates.contains(item))
         return;
     QObject *attached = nullptr;
     if (auto *list = qobject_cast<QQuickListView *>(view);
@@ -395,8 +431,10 @@ void EchoUiStructure::watchDelegate(QQuickItem *item)
         if (!root || !m_delegates.contains(root))
             return;
         auto *scope = EchoUiScope::get(root, true);
-        if (reused)
+        if (reused) {
+            m_delegates[root].pooled = false;
             scope->setActive(true);
+        }
         scope->renew();
         const auto resource = root->property("resourceId").toString();
         if (m_delegates.value(root).managedResource)
@@ -406,6 +444,7 @@ void EchoUiStructure::watchDelegate(QQuickItem *item)
     const auto pooled = [this, root] {
         if (!root || !m_delegates.contains(root))
             return;
+        m_delegates[root].pooled = true;
         EchoUiScope::get(root, true)->setActive(false);
         schedule(root);
     };
@@ -617,7 +656,7 @@ void EchoUiStructure::renewView(QQuickItem *view, int first, int last, bool unkn
             scope->setActive(false);
         else
             scope->renew();
+        schedule(root);
     }
-    schedule(view);
 }
 } // namespace EchoMusic

@@ -249,16 +249,18 @@ void EchoUiPartRegistry::scopeChanged(QQuickItem *root)
         }
         return;
     }
-    addressTreeChanged(root);
     QList<QPointer<EchoUiPartRegistration>> declarations;
     for (auto *part : declarationsWithin(root, true))
         declarations.append(part);
     for (auto part : declarations) {
         if (!part)
             continue;
-        detach(part);
-        if (part && !m_scopePending.contains(part))
-            m_scopePending.append(part);
+        // Every logical/visual descendant is retired in this batch. Each
+        // detach forgets its own address; walking each nested subtree again
+        // would turn one delegate retirement into quadratic traversal.
+        detach(part, false);
+        if (part)
+            m_scopePending.insert(part, part);
     }
     if (m_structure)
         m_structure->schedule(root);
@@ -495,10 +497,15 @@ void EchoUiPartRegistry::attach(EchoUiPartRegistration *part)
 }
 void EchoUiPartRegistry::detach(EchoUiPartRegistration *part)
 {
-    addressTreeChanged(part->target());
+    detach(part, true);
+}
+void EchoUiPartRegistry::detach(EchoUiPartRegistration *part, bool invalidateDescendantAddresses)
+{
     const auto id = std::exchange(part->m_identity, {});
     if (id.isEmpty())
         return;
+    if (invalidateDescendantAddresses)
+        addressTreeChanged(part->target());
     if (m_focusOrders.contains(id))
         suspendFocusOrders();
     if (auto order = m_focusOrders.take(id)) {
@@ -534,7 +541,8 @@ void EchoUiPartRegistry::detach(EchoUiPartRegistration *part)
         if (it->isEmpty())
             m_targets.erase(it);
     }
-    addressTreeChanged(indexedTarget);
+    if (invalidateDescendantAddresses && indexedTarget != part->target())
+        addressTreeChanged(indexedTarget);
     emit part->identityChanged();
     part->setResolved({});
     part->setReplacement({});

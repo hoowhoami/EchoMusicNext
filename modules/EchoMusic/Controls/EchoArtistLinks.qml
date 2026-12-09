@@ -54,58 +54,67 @@ Item {
         overflowOwner.close()
     onResourceActiveChanged: if (componentReady && !resourceActive)
         overflowOwner.close()
+    // The first name survives count changes; additional names stay demand-created.
+    component ArtistName: Row {
+        id: entry
+        required property int artistIndex
+        visible: entry.artistIndex < links.visibleCount
+        readonly property var artist: links.artists[artistIndex] || ({
+                id: "",
+                name: ""
+            })
+        height: links.height
+        spacing: links.separatorSpacing
+        Loader {
+            active: entry.artistIndex > 0
+            visible: active
+            height: links.height
+            sourceComponent: EchoTextLine {
+                objectName: "artistSeparator"
+                text: "/"
+                font: links.font
+                color: links.color
+                lineHeight: links.lineHeight
+            }
+        }
+        AbstractButton {
+            id: button
+            objectName: "artistLink-" + entry.artistIndex
+            text: entry.artist.name
+            width: entry.artistIndex === 0 ? Math.max(0, Math.min(implicitWidth, links.width, links.fitted.firstWidth)) : implicitWidth
+            height: links.height
+            implicitWidth: label.implicitWidth
+            enabled: links.navigable(entry.artist) && (!links.requireCompleteName || width >= implicitWidth)
+            focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
+            hoverEnabled: true
+            padding: 0
+            background: null
+            contentItem: EchoTextLine {
+                id: label
+                textItem.objectName: entry.artistIndex === 0 ? links.textObjectName : ""
+                text: button.text
+                highlightRanges: links.highlightedArtists.length > entry.artistIndex && links.highlightedArtists[entry.artistIndex].text === button.text ? links.highlightedArtists[entry.artistIndex].highlights : []
+                font: links.font
+                color: button.hovered || button.visualFocus ? links.hoverColor : links.color
+                highlightColor: links.hoverColor
+                lineHeight: links.lineHeight
+            }
+            EchoActionCursor {}
+            onClicked: links.artistRequested(String(entry.artist.id))
+        }
+    }
     Row {
         id: names
         height: links.height
         spacing: links.separatorSpacing
+        ArtistName {
+            artistIndex: 0
+        }
         Repeater {
-            model: links.visibleCount
-            delegate: Row {
-                id: entry
+            model: Math.max(0, links.visibleCount - 1)
+            delegate: ArtistName {
                 required property int index
-                readonly property var artist: links.artists[index] || ({
-                        id: "",
-                        name: ""
-                    })
-                height: links.height
-                spacing: links.separatorSpacing
-                Loader {
-                    active: entry.index > 0
-                    visible: active
-                    height: links.height
-                    sourceComponent: EchoTextLine {
-                        objectName: "artistSeparator"
-                        text: "/"
-                        font: links.font
-                        color: links.color
-                        lineHeight: links.lineHeight
-                    }
-                }
-                AbstractButton {
-                    id: button
-                    objectName: "artistLink-" + entry.index
-                    text: entry.artist.name
-                    width: entry.index === 0 ? Math.max(0, Math.min(implicitWidth, links.width, links.fitted.firstWidth)) : implicitWidth
-                    height: links.height
-                    implicitWidth: label.implicitWidth
-                    enabled: links.navigable(entry.artist) && (!links.requireCompleteName || width >= implicitWidth)
-                    focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
-                    hoverEnabled: true
-                    padding: 0
-                    background: null
-                    contentItem: EchoTextLine {
-                        id: label
-                        textItem.objectName: entry.index === 0 ? links.textObjectName : ""
-                        text: button.text
-                        highlightRanges: links.highlightedArtists.length > entry.index && links.highlightedArtists[entry.index].text === button.text ? links.highlightedArtists[entry.index].highlights : []
-                        font: links.font
-                        color: button.hovered || button.visualFocus ? links.hoverColor : links.color
-                        highlightColor: links.hoverColor
-                        lineHeight: links.lineHeight
-                    }
-                    EchoActionCursor {}
-                    onClicked: links.artistRequested(String(entry.artist.id))
-                }
+                artistIndex: index + 1
             }
         }
         AbstractButton {

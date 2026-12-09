@@ -38,6 +38,10 @@ public:
     }
     bool needsDiscovery() const;
     bool owns(EchoUiPartRegistration *) const;
+    quint64 discoveryPassCount() const
+    {
+        return m_discoveryPasses;
+    }
 
 protected:
     bool eventFilter(QObject *, QEvent *) override;
@@ -60,6 +64,7 @@ private:
         QPointer<QQuickItem> view;
         QList<QMetaObject::Connection> connections;
         bool managedResource = false;
+        bool pooled = false;
     };
     QHash<QQuickItem *, Delegate> m_delegates;
     struct View
@@ -90,6 +95,7 @@ private:
     QHash<QQuickItem *, EchoUiIndexSet<QQuickItem *>> m_children;
     QSet<QQuickWindow *> m_windows;
     quint64 m_sequence = 0;
+    quint64 m_discoveryPasses = 0;
     bool m_full = true;
     bool m_declarationsDirty = true;
     bool m_building = false, m_filterInstalled = false;

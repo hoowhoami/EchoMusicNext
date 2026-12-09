@@ -254,11 +254,16 @@ Item {
                     id: coldPlaceholder
                     // Keep this lightweight tree with its bounded native row
                     // pool. Cold role updates must not rebuild it on every reuse.
-                    property bool retained: false
+                    readonly property bool needed: !row.presentationReady && row.resourceActive
                     anchors.fill: parent
-                    active: retained || (!row.presentationReady && row.resourceActive)
-                    visible: !row.presentationReady && row.resourceActive
-                    onLoaded: retained = true
+                    // Latch active from an independent demand signal. Updating
+                    // a dependency from onLoaded re-enters active's binding.
+                    active: false
+                    visible: needed
+                    onNeededChanged: if (needed)
+                        active = true
+                    Component.onCompleted: if (needed)
+                        active = true
                     sourceComponent: SongSkeletonRow {
                         geometry: songs.geometry
                         animate: coldPlaceholder.visible && !songs.moving && !songs.EchoWheelScroll.running && !songs.ScrollBar.vertical.pressed

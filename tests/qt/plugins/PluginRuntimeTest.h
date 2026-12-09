@@ -17,6 +17,8 @@ private slots:
     void uiSemanticDiscoveryAndAncestryStayLazy();
     void uiAutomaticGeometryObservationIsDemandOwned();
     void uiSemanticVirtualDelegatesRetireWithoutDiscovery();
+    void uiPresentationChangesDoNotRescanStableDelegates();
+    void uiPooledDelegatesRetainDiscoveryObjects();
     void uiIndexBucketsPreserveSetValues();
     void nativeUiModelSelectionAndLiveCells();
     void nativeUiModelRelativeOrderAndRejectedRevision();

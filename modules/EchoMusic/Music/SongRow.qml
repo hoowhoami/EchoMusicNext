@@ -7,6 +7,24 @@ import EchoMusic.Controls
 
 ItemDelegate {
     id: row
+    component RetainedTagLoader: Loader {
+        required property bool needed
+        active: false
+        visible: needed
+        onNeededChanged: if (needed)
+            active = true
+        Component.onCompleted: if (needed)
+            active = true
+    }
+    component PrivilegeTag: EchoTag {
+        required property int tagIndex
+        readonly property var badge: (row.privilegeTags || [])[tagIndex] || ({})
+        objectName: "songPrivilegeTag"
+        visible: tagIndex < (row.privilegeTags || []).length
+        text: badge.label || ""
+        tone: EchoTag.Custom
+        customTone: badge.color || "transparent"
+    }
     EchoMotionScope {
         id: motionScope
         target: row
@@ -250,27 +268,27 @@ ItemDelegate {
                             font: publicRow.styledFont(Theme.spacedFont(13, Theme.semiboldWeight, -0.2))
                             color: publicRow.value("foreground", row.active ? Theme.accentText : Theme.text)
                             spacing: 6
+                            PrivilegeTag {
+                                tagIndex: 0
+                            }
                             Repeater {
-                                model: row.privilegeTags
-                                delegate: EchoTag {
-                                    required property var modelData
-                                    text: modelData.label
-                                    tone: EchoTag.Custom
-                                    customTone: modelData.color
+                                model: Math.max(0, (row.privilegeTags || []).length - 1)
+                                delegate: PrivilegeTag {
+                                    required property int index
+                                    tagIndex: index + 1
                                 }
                             }
-                            Loader {
-                                active: row.qualityLabel.length > 0
-                                visible: active
+                            RetainedTagLoader {
+                                needed: row.qualityLabel.length > 0
                                 sourceComponent: EchoTag {
+                                    objectName: "songQualityTag"
                                     text: row.qualityLabel
                                     tone: EchoTag.Custom
                                     customTone: "#06B6D4"
                                 }
                             }
-                            Loader {
-                                active: row.showOriginal && row.original
-                                visible: active
+                            RetainedTagLoader {
+                                needed: row.showOriginal && row.original
                                 sourceComponent: EchoTag {
                                     objectName: "songOriginalTag"
                                     text: qsTr("原唱")

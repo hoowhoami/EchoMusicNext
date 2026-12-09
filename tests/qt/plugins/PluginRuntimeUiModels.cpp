@@ -343,9 +343,9 @@ void PluginRuntimeTest::nativeUiCompositeColumnsVirtualizationAndRecovery()
     QStandardItemModel source;
     QHash<int, QByteArray> roles;
     const QList<QByteArray> names{
-        "title",         "artistText",   "albumText",        "coverUrl", "durationText",
-        "extraText",     "resourceId",   "artistLinks",      "albumId",  "original",
-        "privilegeTags", "qualityLabel", "presentationReady"};
+        "title",         "artistText",   "albumText",         "coverUrl",          "durationText",
+        "extraText",     "resourceId",   "artistLinks",       "albumId",           "original",
+        "privilegeTags", "qualityLabel", "presentationReady", "searchPresentation"};
     for (int i = 0; i < names.size(); ++i)
         roles[Qt::UserRole + 1 + i] = names[i];
     source.setItemRoleNames(roles);
@@ -361,6 +361,8 @@ void PluginRuntimeTest::nativeUiCompositeColumnsVirtualizationAndRecovery()
                 value = QVariantList();
             else if (names[i] == "original")
                 value = false;
+            else if (names[i] == "searchPresentation")
+                value = QVariantMap();
             else if (names[i] == "presentationReady")
                 value = true;
             item->setData(value, Qt::UserRole + 1 + i);
