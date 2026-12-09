@@ -37,6 +37,7 @@ private slots:
     void nativeUiMenuModelActions();
     void nativeUiStateStylesAndCommands();
     void nativeUiControlContentFactories();
+    void nativeShareButtonReplacementTakesInput();
     void nativeUiFocusOrderAndCoordinateMapping();
     void modelProjectionNativeDataAndLifecycles_data();
     void modelProjectionNativeDataAndLifecycles();

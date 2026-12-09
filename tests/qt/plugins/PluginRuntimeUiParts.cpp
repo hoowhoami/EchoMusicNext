@@ -446,6 +446,161 @@ void PluginRuntimeTest::uiPartMountsReplaceAndRetire()
     QTRY_COMPARE(host.runtime.state(a), PluginRuntime::Disabled);
     QVERIFY(!visual(window->contentItem(), "publicPartMountedVisual"));
 }
+void PluginRuntimeTest::nativeShareButtonReplacementTakesInput()
+{
+    Host host;
+    host.theme.setMotionEnabled(false);
+    const auto installation = activatePartPlugin(host, "test.share-takeover", R"(
+ c.ui.setState({clicks:0});
+ c.registerCommand('share-entry', function() {
+  c.ui.setState({clicks:Number(c.ui.state.clicks)+1});
+ });
+)",
+                                                 R"(
+import QtQuick
+import EchoMusic.Controls
+import EchoMusic.PluginSdk
+Item {
+ id: root
+ required property EchoPluginContext plugin
+ required property EchoUiPartRef part
+ objectName: "shareReplacement-" + part.key
+ function transferFocus() {
+  if (visible && enabled && part.valid && part.state.activeFocus)
+   action.forceActiveFocus(Qt.OtherFocusReason);
+ }
+ Connections { target: root.part; function onChanged() { root.transferFocus(); } }
+ EchoSoftButton {
+  id: action
+  objectName: "shareReplacementAction-" + root.part.key
+  anchors.fill: parent
+  text: root.part.visuals.text || "分享"
+  glyph: "share"
+  enabled: root.part.valid && root.part.state.enabled
+  focusPolicy: Qt.StrongFocus
+  onClicked: root.plugin.executeCommand("share-entry", {partId:root.part.id})
+ }
+}
+)");
+    QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    auto *scope = host.runtime.context(installation);
+    QVERIFY(scope);
+    QQmlComponent component(&host.engine);
+    component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Controls
+import EchoMusic.Shell
+ApplicationWindow {
+ id: win
+ required property ShellActionModel actions
+ width: 440; height: 180; visible: true
+ property bool showEntries: true
+ property bool entriesEnabled: true
+ property int hostClicks: 0
+ Loader {
+  x:24; y:40; width:360; height:80; active:win.showEntries
+  sourceComponent: Item {
+   objectName: "songPageHeader"
+   ShellActionButton {
+    objectName: "playerbar-action-share"
+    actions:win.actions; actionKey:"host/share"; actionId:"share"
+    actionTitle:"分享"; actionIcon:"share"; actionEnabled:win.entriesEnabled
+    actionActive:false; actionBadge:""; actionBusy:false; actionHover:false
+    actionTooltip:"分享"; badgeTitle:""; badgeVisible:false; player:true
+    onAboutToActivate: win.hostClicks++
+   }
+   EchoSoftButton {
+    objectName:"detailShare"; x:100; text:"分享"; glyph:"share"
+    enabled:win.entriesEnabled
+    onClicked:win.hostClicks++
+   }
+  }
+ }
+})",
+                      QUrl("qrc:/share-replacement-input.qml"));
+    std::unique_ptr<QObject> root(component.createWithInitialProperties(
+        {{"actions", QVariant::fromValue(host.shell.playerbarActions())}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && Test::prepareNativeInput(window));
+    auto *parts = scope->ui()->parts();
+    const auto click = [window](QQuickItem *item) {
+        const auto point = item->mapToScene(item->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, point);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+    };
+    int hostClicks = 0, pluginClicks = 0;
+    for (const auto &key : {QString("playerbar-action-share"), QString("detailShare")}) {
+        auto *button = visual(window->contentItem(), key);
+        QVERIFY(button);
+        QVERIFY(Test::settleNativeItem(button));
+        click(button);
+        ++hostClicks;
+        QTRY_COMPARE(root->property("hostClicks").toInt(), hostClicks);
+        auto *part = parts->queryUnique({{"owner", "@host"}, {"key", key}});
+        QVERIFY(part && part->replaceable() && part->composable());
+        auto keep = host.engine.newQObject(part);
+        const auto parent = button->parentItem();
+        const auto bounds = button->mapRectToScene(button->boundingRect());
+        const auto siblings = parent->childItems().size();
+        auto *rule = parts->contribute("replace-" + key, {{"owner", "@host"}, {"key", key}},
+                                       {{"operation", "replace"}, {"component", "Mount.qml"}});
+        QVERIFY(rule);
+        auto replacement = [&] {
+            return visual(window->contentItem(), "shareReplacementAction-" + key);
+        };
+        QTRY_VERIFY(replacement());
+        QVERIFY(Test::settleNativeItem(replacement()));
+        QCOMPARE(button->parentItem(), parent);
+        QCOMPARE(parent->childItems().size(), siblings);
+        QCOMPARE(button->mapRectToScene(button->boundingRect()), bounds);
+        QVERIFY(button->isVisible());
+        click(button);
+        ++pluginClicks;
+        QTRY_COMPARE(scope->ui()->state().value("clicks").toInt(), pluginClicks);
+        QCOMPARE(root->property("hostClicks").toInt(), hostClicks);
+        // The installed ShareAction uses this same public state/focus bridge.
+        // Replacing content does not rewrite the host's command implementation.
+        button->forceActiveFocus(Qt::TabFocusReason);
+        QTRY_VERIFY(replacement()->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Space);
+        ++pluginClicks;
+        QTRY_COMPARE(scope->ui()->state().value("clicks").toInt(), pluginClicks);
+        QCOMPARE(root->property("hostClicks").toInt(), hostClicks);
+        QVERIFY(part->invoke("activate"));
+        ++hostClicks;
+        QTRY_COMPARE(root->property("hostClicks").toInt(), hostClicks);
+        root->setProperty("entriesEnabled", false);
+        QTRY_VERIFY(!replacement()->isEnabled());
+        click(button);
+        QCOMPARE(scope->ui()->state().value("clicks").toInt(), pluginClicks);
+        QCOMPARE(root->property("hostClicks").toInt(), hostClicks);
+        root->setProperty("entriesEnabled", true);
+        QTRY_VERIFY(replacement()->isEnabled());
+        const auto oldId = part->id();
+        root->setProperty("showEntries", false);
+        QTRY_VERIFY(!part->valid());
+        QTRY_VERIFY(!replacement());
+        root->setProperty("showEntries", true);
+        QTRY_VERIFY(replacement());
+        QVERIFY(Test::settleNativeItem(replacement()));
+        auto *next = parts->queryUnique({{"owner", "@host"}, {"key", key}});
+        QVERIFY(next && next->id() != oldId);
+        click(replacement());
+        ++pluginClicks;
+        QTRY_COMPARE(scope->ui()->state().value("clicks").toInt(), pluginClicks);
+        QCOMPARE(root->property("hostClicks").toInt(), hostClicks);
+        rule->dispose();
+        QTRY_VERIFY(!replacement());
+        button = visual(window->contentItem(), key);
+        QVERIFY(button && Test::settleNativeItem(button));
+        click(button);
+        ++hostClicks;
+        QTRY_COMPARE(root->property("hostClicks").toInt(), hostClicks);
+        QCOMPARE(scope->ui()->state().value("clicks").toInt(), pluginClicks);
+    }
+}
 void PluginRuntimeTest::uiPartsProductionPlaybackAndMini()
 {
     Host host;

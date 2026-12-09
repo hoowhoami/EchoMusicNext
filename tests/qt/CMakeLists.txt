@@ -2668,8 +2668,8 @@ add_test(
         nativeUiBoundedPublicValues modelProjectionValueForms nativeUiTabModelContentAndSelection
         nativeUiSettingsModelSections nativeUiInspectorPointerPick nativeUiMenuModelActions
         nativeUiStateStylesAndCommands nativeUiPresentationBoundary nativeUiControlContentFactories
-        nativeUiActionsCommitBusinessIntent nativeUiModelSelectionAndLiveCells
-        nativeUiModelRelativeOrderAndRejectedRevision
+        nativeShareButtonReplacementTakesInput nativeUiActionsCommitBusinessIntent
+        nativeUiModelSelectionAndLiveCells nativeUiModelRelativeOrderAndRejectedRevision
         nativeUiCompositeColumnsVirtualizationAndRecovery
         nativeUiModelContextProvidersAndStaleCommands nativeUiMixedModelBatchAndPreflight
         nativeUiFocusOrderAndCoordinateMapping modelProjectionNativeDataAndLifecycles
