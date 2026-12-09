@@ -699,12 +699,17 @@ Window {
                     QPointer<QObject> drawer = root->property("drawer").value<QObject *>();
                     QVERIFY(drawer);
                     QTRY_VERIFY(drawer->property("opened").toBool());
+                    QTRY_VERIFY(drawer->property("contentReady").toBool());
                     auto *surface = drawer->property("background").value<QQuickItem *>();
                     QVERIFY(surface);
                     QCOMPARE(QQmlProperty(surface, "border.width").read().toReal(), 0.);
                     QPointer<QQuickItem> roundedMask;
-                    QTRY_VERIFY(
-                        (roundedMask = drawer->findChild<QQuickItem *>("popupContentRoundedMask")));
+                    if (surface->property("shaderEffectsSupported").toBool()) {
+                        QTRY_VERIFY((roundedMask = drawer->findChild<QQuickItem *>(
+                                         "popupContentRoundedMask")));
+                    } else {
+                        QVERIFY(!drawer->findChild<QQuickItem *>("popupContentRoundedMask"));
+                    }
                     auto *list = find(window->contentItem(), "discoveryBatchSongs");
                     auto *selection = find(window->contentItem(), "batchSelectAll");
                     auto *footer = find(window->contentItem(), "batchFooter");

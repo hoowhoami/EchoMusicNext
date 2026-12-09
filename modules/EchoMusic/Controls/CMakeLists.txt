@@ -141,6 +141,7 @@ qt_add_qml_module(
     EchoListReorder.qml
     EchoReorderRow.qml
     EchoSpinner.qml
+    EchoAsyncContent.qml
     EchoLoadError.qml
     EchoScrollLoadMore.qml
     EchoControlSize.qml

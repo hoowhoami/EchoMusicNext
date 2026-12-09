@@ -47,6 +47,16 @@ Item {
     }
 })");
     write(path + "/Broken.qml", "invalid qml");
+    write(path + "/Loading.qml", R"(import QtQuick
+import EchoMusic.PluginSdk
+Rectangle {
+    required property EchoPluginContext plugin
+    required property EchoPluginDialog dialog
+    objectName: "customDialogLoading"
+    implicitHeight: 180
+    color: "#197944"
+    Text { anchors.centerIn: parent; text: parent.dialog.loadingText; color: "white" }
+})");
     write(path + "/PopupPanel.qml", R"(import QtQuick
 import EchoMusic.PluginSdk
 import EchoMusic.Controls
@@ -264,7 +274,7 @@ ApplicationWindow { width: 900; height: 700; visible: true })");
     for (int action = 0; action < 3; ++action) {
         EchoPluginOperation *pending = nullptr;
         QPointer<QObject> loadingPopup;
-        bool shellPainted = false, readyAtFirstPaint = true;
+        bool shellPainted = false, feedbackAtFirstPaint = false;
         qreal firstHeight = 0;
         const auto frameConnection =
             connect(mainWindow, &QQuickWindow::frameSwapped, mainWindow, [&] {
@@ -274,9 +284,10 @@ ApplicationWindow { width: 900; height: 700; visible: true })");
                 if (!loadingPopup || !loadingPopup->property("visible").toBool())
                     return;
                 shellPainted = true;
-                readyAtFirstPaint = loadingPopup->property("bodyReady").toBool();
+                auto *feedback = scope->findChild<QQuickItem *>("asyncContentFeedback");
+                feedbackAtFirstPaint = feedback && feedback->isVisible() && feedback->height() > 0;
                 firstHeight = loadingPopup->property("height").toReal();
-                if (action == 0)
+                if (action == 0 && !pending->finished())
                     pending->cancel();
                 else if (action == 1)
                     mainWindow->hide();
@@ -285,14 +296,15 @@ ApplicationWindow { width: 900; height: 700; visible: true })");
                         if (dialog->active())
                             dialog->close();
             });
-        pending =
-            scope->ui()->showDialog({{"component", "Slow.qml"}, {"width", 640}, {"height", 480}});
+        pending = scope->ui()->showDialog(
+            {{"component", "Slow.qml"}, {"width", 640}, {"height", 480}, {"loading", true}});
         QTRY_VERIFY(shellPainted);
         QObject::disconnect(frameConnection);
-        QVERIFY(!readyAtFirstPaint);
+        QVERIFY(feedbackAtFirstPaint);
         QCOMPARE(firstHeight, 480);
         QTRY_VERIFY(loadingPopup.isNull());
-        QCOMPARE(pending->state(), EchoPluginOperation::Canceled);
+        QVERIFY(pending->state() == EchoPluginOperation::Canceled ||
+                pending->state() == EchoPluginOperation::Succeeded);
         mainWindow->show();
         QTest::qWait(50);
         QVERIFY(!scope->findChild<QObject *>("pluginDialog"));
@@ -305,6 +317,112 @@ ApplicationWindow { width: 900; height: 700; visible: true })");
     QVERIFY(lastPopup);
     QVERIFY(host.runtime.setEnabled(host.runtime.installationForId("session-ui"), false));
     QTRY_VERIFY(lastPopup.isNull());
+}
+
+void PluginRuntimeTest::pluginDialogLoadingStates()
+{
+    Host host;
+    auto window = ecosystemWindow(host, R"(import QtQuick.Controls.Basic
+ApplicationWindow { width: 900; height: 700; visible: true })");
+    auto *mainWindow = qobject_cast<QQuickWindow *>(window.get());
+    QVERIFY(mainWindow);
+    host.mainWindow = mainWindow;
+    auto *scope = sessionPlugin(host);
+    QVERIFY(scope);
+    for (const QVariantMap &invalid :
+         {QVariantMap{{"loading", "true"}}, QVariantMap{{"loadingText", 1}},
+          QVariantMap{{"loadingText", QString(257, 'x')}}, QVariantMap{{"loadingComponent", 1}},
+          QVariantMap{{"loadingComponent", "../Loading.qml"}}}) {
+        auto options = invalid;
+        options.insert("component", "Panel.qml");
+        QCOMPARE(scope->ui()->showDialog(options)->errorCode(), "InvalidArgument");
+    }
+    const auto captureDir = qEnvironmentVariable("ECHO_PLUGIN_UI_CAPTURE_DIR");
+    for (const QString &custom : {QString(), QString("Loading.qml"), QString("Broken.qml")}) {
+        QVariantMap options{{"component", "Panel.qml"},
+                            {"height", 480},
+                            {"title", "加载状态"},
+                            {"loading", true},
+                            {"loadingText", "正在生成分享卡片…"}};
+        if (!custom.isEmpty())
+            options.insert("loadingComponent", custom);
+        auto *opening = scope->ui()->showDialog(options);
+        QTRY_VERIFY(opening->finished());
+        QCOMPARE(opening->state(), EchoPluginOperation::Succeeded);
+        auto *handle = opening->result().value<EchoPluginDialog *>();
+        QVERIFY(handle && handle->loading() && !handle->contentReady());
+        QPointer<QObject> popup = handle->findChild<QObject *>("pluginDialog");
+        QVERIFY(popup && popup->property("opened").toBool());
+        QSignalSpy openedAgain(popup, SIGNAL(opened()));
+        auto *boundary = handle->findChild<QQuickItem *>("dialogBody");
+        auto *panel = handle->findChild<QQuickItem *>("sessionUiPanel");
+        QVERIFY(boundary && panel);
+        QTRY_VERIFY(boundary->height() > 0);
+        if (custom == "Loading.qml") {
+            QTRY_VERIFY(handle->findChild<QQuickItem *>("customDialogLoading"));
+            auto *customItem = handle->findChild<QQuickItem *>("customDialogLoading");
+            QTRY_VERIFY(customItem->isVisible() && customItem->width() > 0);
+            const auto image = mainWindow->grabWindow();
+            QVERIFY(!image.isNull());
+            const auto point = customItem->mapToScene(QPointF(8, 8)) * image.devicePixelRatio();
+            QCOMPARE(image.pixelColor(point.toPoint()).rgb(), QColor("#197944").rgb());
+        } else {
+            QTRY_VERIFY(handle->findChild<QQuickItem *>("asyncContentMessage"));
+            auto *message = handle->findChild<QQuickItem *>("asyncContentMessage");
+            QCOMPARE(message->property("text").toString(), "正在生成分享卡片…");
+            QVERIFY(message->isVisible());
+            handle->setLoadingText("即将完成");
+            QCOMPARE(message->property("text").toString(), "即将完成");
+            auto *animation = handle->findChild<QObject *>("spinnerRotation");
+            QVERIFY(animation);
+            QTRY_VERIFY(animation->property("running").toBool());
+            host.theme.setMotionEnabled(false);
+            QTRY_VERIFY(!animation->property("running").toBool());
+            host.theme.setMotionEnabled(true);
+            handle->setLoadingText("");
+            QVERIFY(!message->isVisible());
+            handle->setLoadingText("正在加载…");
+        }
+        if (!captureDir.isEmpty()) {
+            QDir().mkpath(captureDir);
+            for (auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+                host.theme.setMode(mode);
+                for (int zoom : {100, 125}) {
+                    if (zoom == 125)
+                        for (int step = 0; step < 5; ++step)
+                            host.shellSettings.zoomIn();
+                    QTest::qWait(50);
+                    QVERIFY(mainWindow->grabWindow().save(
+                        captureDir + QString("/loading-%1-%2-%3.png")
+                                         .arg(custom.isEmpty() ? "default" : custom)
+                                         .arg(int(mode))
+                                         .arg(zoom)));
+                    host.shellSettings.resetZoom();
+                }
+            }
+        }
+        handle->setLoading(false);
+        QVERIFY(handle->contentReady() && !handle->loading());
+        QCOMPARE(panel->parentItem()->opacity(), 1);
+        handle->setErrorMessage("卡片生成失败，请关闭后重试");
+        QVERIFY(!handle->contentReady() && !handle->loading());
+        QTRY_VERIFY(handle->findChild<QQuickItem *>("asyncContentMessage"));
+        QTRY_COMPARE(
+            handle->findChild<QQuickItem *>("asyncContentMessage")->property("text").toString(),
+            "卡片生成失败，请关闭后重试");
+        handle->setErrorMessage("");
+        QVERIFY(handle->contentReady());
+        handle->setLoading(true);
+        QVERIFY(handle->loading());
+        handle->setLoading(false);
+        QCOMPARE(openedAgain.count(), 0);
+        QCOMPARE(popup->property("height").toReal(), 480);
+        handle->close();
+        QTRY_VERIFY(popup.isNull());
+        QVERIFY(!handle->active());
+        handle->setLoading(true);
+        QVERIFY(!handle->loading());
+    }
 }
 
 void PluginRuntimeTest::pluginSharedPopupTriggersUseHostControls()
@@ -462,6 +580,13 @@ ApplicationWindow {
     auto *bad = scope->ui()->showDialog({{"component", "Broken.qml"}});
     QTRY_VERIFY(bad->finished());
     QCOMPARE(bad->errorCode(), "ComponentError");
+    QPointer<QObject> failedPopup = scope->findChild<QObject *>("pluginDialog");
+    QVERIFY(failedPopup);
+    QTRY_VERIFY(failedPopup->property("opened").toBool());
+    auto *failedMessage = scope->findChild<QQuickItem *>("asyncContentMessage");
+    QVERIFY(failedMessage && !failedMessage->property("text").toString().isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(failedPopup, "close"));
+    QTRY_VERIFY(failedPopup.isNull());
     auto *again = scope->ui()->showDialog(
         {{"component", "Panel.qml"}, {"modal", false}, {"closeOnMask", false}});
     QTRY_VERIFY(again->finished());

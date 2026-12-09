@@ -238,6 +238,8 @@ Qt组件纹理可通过EchoGpuSurface.importTextureSource借用到RHI采样：�
 
 `ctx.ui.showDialog({ component: 'Panel.qml', width: 400, modal: true, closeOnMask: true })` 返回 operation，正文准备完成后得到 `EchoPluginDialog` 句柄；`close()` 关闭，`active`/`closed` 通知生命周期。可选 `title` 默认插件名，width 为160..2048逻辑px并受主窗口约束。QML 根必须是 Item，声明 `required property EchoPluginContext plugin` 和 `required property EchoPluginDialog dialog`，通过 `dialog.close()` 关闭。默认模态、Escape关闭及点击遮罩关闭，使用共享主题、应用缩放和浮层；不离开路由、不创建OS窗口。取消打开operation、账号变化、调用者退休或宿主隐藏会清理，最小化保留实例。最多同时8个弹窗，正文自行提供自然高度及必要滚动。
 
+弹窗立即整体入场，正文异步构造期间使用宿主默认转圈与文案，再原位替换正文，不重放入场。声明 `ui.dialogs.loading` 后可传 `loading`、`loadingText`（默认“正在加载…”，最多256字符）和 `loadingComponent`（包内QML Item，与正文同样必需plugin/dialog属性，自然高度）；自定义组件整体接管加载区域，按需读取 `dialog.loadingText`，不额外叠加文字，构造期间/失败回退默认。句柄的可写 `loading` 控制业务等待，读取包含正文构造；`loadingText` 可动态修改。`errorMessage` 非空显示错误反馈（最多2048字符），清空恢复当前状态；正文结构失败返回ComponentError并保留可关闭错误界面。只读 `contentReady` 表示实例完成且无加载/错误，不代表数据/图片/渲染帧已完成。operation交付不等待业务loading，正文和加载组件通过同一呈现scope回收。完整用法见[作者SDK](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sdk.md)。
+
 `ctx.clipboard.write(text)` / `ctx.clipboard.writeImage(bytes)` 返回可等待的operation，分别写系统文本剪贴板（上限1MiB UTF-8）与编码图片（PNG/JPEG 等，上限8MiB；工作线程解码，单边≤4096、总像素≤16M，GUI 只做剪贴板交付）；`writeImage` 的参数必须是编码字节的 ArrayBuffer（`Uint8Array` 会被按空字节处理，base64 字符串不会自动解码），空输入返回 `InvalidArgument`。写入不授予剪贴板读取权限，不需要焦点。账号变化/停用会取消尚未执行的写入。三项能力可分别通过 `kugou.authSnapshot`、`ui.dialogs`、`clipboard.write` feature 声明；`clipboard.write` 同时覆盖文本与图片写入。
 
 `ctx.clipboard.read()` 在独立 `clipboardRead` 授权后返回完整系统文本（上限1MiB UTF-8，超限报错）；先授权再 `onChanged(id, callback, immediate?)` 注册原生变化通知，回调中按需读取。通知合并且不轮询，返回租约可dispose，换账号/撤权/停用退休；分别声明 `clipboard.read` / `clipboard.changed`。
@@ -303,3 +305,7 @@ lease.dispose();
 ## 平台要求
 
 `requires.platforms` 可声明 `windows`、`macos`、`linux` 的非空组合，省略时支持全部平台；同时要求 `manifest.platforms` feature。宿主统一接入在线列表、本地安装、更新、启动和依赖检查，详见[插件包与依赖](plugin-packages.md#支持平台)。
+
+### 共享Dialog与Drawer加载
+
+宿主及插件QML共用EchoDialog/EchoDrawer的loading、loadingText、loadingComponent（QML Component）与errorMessage。默认只有宿主转圈与文案，不增加取消按钮；自定义整体替换，文案按需引用。Drawer通过headerContent/body/footerContent分区，标题和关闭始终保留；通过body提供正文，不覆盖整个contentItem。加载切换保留正文实例及草稿。已有业务骨架、分页/补资料反馈不重复套加载层。[共享QML示例](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md#弹窗和抽屉的加载界面)。

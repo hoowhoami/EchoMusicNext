@@ -44,6 +44,20 @@ Dialog {
     // Ordinary bodies receive that inset here.
     property bool flushBody: false
     property Component body
+    property bool loading: false
+    property string loadingText: qsTr("正在加载…")
+    property Component loadingComponent: null
+    property string errorMessage: ""
+    readonly property Item bodyItem: bodyLoader.item
+    readonly property bool bodyReady: bodyLoader.componentReady
+    readonly property bool contentReady: bodyLoader.contentReady
+    signal bodyLoaded
+    signal bodyFailed
+    // URL-based adapters share the same native reveal boundary as QML bodies.
+    function loadBody(source: url, properties: var, loadingSource: url): void {
+        bodyLoader.loadingSource = loadingSource;
+        bodyLoader.load(source, properties);
+    }
     property Component footerContent
     property Component headerActions
     // Entrances may name the control or refine its accessible label; layout,
@@ -184,14 +198,21 @@ Dialog {
             font: Theme.font(dialog.descriptionPixelSize, Theme.regularWeight)
             wrapMode: Text.Wrap
         }
-        Loader {
+        EchoAsyncContent {
             id: bodyLoader
             objectName: "dialogBody"
             Layout.fillWidth: true
             Layout.rightMargin: dialog.flushBody ? 0 : 24
             Layout.fillHeight: true
-            Layout.preferredHeight: (item as Item) ? Math.min((item as Item).implicitHeight, dialog.bodyHeightLimit) : 0
+            Layout.preferredHeight: Math.min(implicitHeight, dialog.bodyHeightLimit)
+            colors: Theme.floating
             sourceComponent: dialog.body
+            busy: dialog.loading
+            loadingText: dialog.loadingText
+            loadingComponent: dialog.loadingComponent
+            errorMessage: dialog.errorMessage
+            onLoaded: dialog.bodyLoaded()
+            onFailed: dialog.bodyFailed()
             clip: true
         }
         Loader {

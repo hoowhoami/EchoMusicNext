@@ -13,6 +13,10 @@ EchoPluginDialog::EchoPluginDialog(EchoPluginContext &scope, EchoPluginOperation
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
     connect(&scope, &EchoPluginContext::activeChanged, this, &EchoPluginDialog::close);
     connect(&scope, &EchoPluginContext::sessionInvalidated, this, &EchoPluginDialog::close);
+    connect(op, &EchoPluginOperation::completed, this, [this, op] {
+        if (op->state() != EchoPluginOperation::Succeeded && !m_componentError)
+            close();
+    });
 }
 EchoPluginDialog::~EchoPluginDialog()
 {
@@ -20,6 +24,10 @@ EchoPluginDialog::~EchoPluginDialog()
 }
 void EchoPluginDialog::open(const QVariantMap &options, EchoPluginOperation *op)
 {
+    if (m_finished || m_closing || op->finished())
+        return;
+    m_loading = options.value("loading", false).toBool();
+    m_loadingText = options.value("loadingText", tr("正在加载…")).toString();
     auto *window = m_scope.host().mainWindow ? m_scope.host().mainWindow() : nullptr;
     if (!window || !window->isVisible() || window->windowState() == Qt::WindowMinimized) {
         op->fail("Unavailable", "Main window is not visible");
@@ -66,13 +74,10 @@ void EchoPluginDialog::open(const QVariantMap &options, EchoPluginOperation *op)
         }
         owner->setProperty("plugin", QVariant::fromValue(presentation));
         connect(owner, SIGNAL(ready()), this, SLOT(ready()));
+        connect(owner, SIGNAL(bodyLoaded()), this, SLOT(bodyLoaded()));
         connect(owner, SIGNAL(closing()), this, SLOT(retirePresentation()));
         connect(owner, SIGNAL(finished()), this, SLOT(finished()));
         connect(owner, SIGNAL(failed()), this, SLOT(failed()));
-        connect(op, &EchoPluginOperation::completed, this, [this, op] {
-            if (op->state() != EchoPluginOperation::Succeeded)
-                close();
-        });
         emit changed();
         QMetaObject::invokeMethod(owner, "open");
     };
@@ -82,6 +87,8 @@ void EchoPluginDialog::open(const QVariantMap &options, EchoPluginOperation *op)
 
 void EchoPluginDialog::ready()
 {
+    if (m_closing || m_finished || m_componentError)
+        return;
     if (m_opening && !m_opening->finished()) {
         // Keep the QVariant result valid even when JS reads a completed operation
         // after the dialog closed. Discarding both handles permits collection.
@@ -91,33 +98,78 @@ void EchoPluginDialog::ready()
     }
     m_opening = nullptr;
 }
+void EchoPluginDialog::bodyLoaded()
+{
+    if (m_closing || m_finished)
+        return;
+    m_bodyReady = true;
+    emit changed();
+}
+void EchoPluginDialog::setLoading(bool value)
+{
+    if (m_closing || m_finished || m_componentError || m_loading == value)
+        return;
+    m_loading = value;
+    emit changed();
+}
+void EchoPluginDialog::setLoadingText(const QString &value)
+{
+    if (m_closing || m_finished || m_loadingText == value)
+        return;
+    m_loadingText = value.left(256);
+    emit changed();
+}
+void EchoPluginDialog::setErrorMessage(const QString &value)
+{
+    if (m_closing || m_finished || m_componentError || m_errorMessage == value)
+        return;
+    m_errorMessage = value.left(2048);
+    emit changed();
+}
 void EchoPluginDialog::failed()
 {
+    if (m_closing || m_finished)
+        return;
+    m_componentError = true;
+    m_errorMessage = tr("插件界面加载失败，请关闭后重试");
+    emit changed();
     if (m_opening && !m_opening->finished())
         m_opening->fail("ComponentError",
                         "Dialog component must be an Item with plugin/dialog properties");
-    finished();
+    m_opening = nullptr;
 }
 void EchoPluginDialog::close()
 {
+    if (m_finished || m_closing)
+        return;
+    m_closing = true;
     if (m_owner)
         QMetaObject::invokeMethod(m_owner, "close");
+    else
+        finished();
 }
 void EchoPluginDialog::retirePresentation()
 {
+    m_closing = true;
     if (m_owner)
         if (auto *scope = m_owner->property("plugin").value<EchoPluginContext *>())
             scope->beginRetire();
 }
 void EchoPluginDialog::finished()
 {
-    if (!m_owner)
+    if (m_finished)
         return;
+    m_finished = true;
     // Retire commands now; keep the visual tree until Qt's closed handler ends.
     auto *owner = m_owner.data();
     retirePresentation();
     m_owner = nullptr;
-    owner->deleteLater();
+    if (owner)
+        owner->deleteLater();
+    if (m_component) {
+        m_component->deleteLater();
+        m_component = nullptr;
+    }
     if (m_opening && !m_opening->finished())
         m_opening->cancel();
     m_opening = nullptr;

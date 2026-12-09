@@ -16,6 +16,7 @@ private slots:
     void pageWheelRegionsPreserveNativeEvents();
     void scaledPopupTextKeepsNativePixelResolution();
     void popupLoaderAcceptsOptionalProperties();
+    void dialogAndDrawerShareLoadingBoundary();
     void popupTriggersKeepPressToggleAndRetireAcrossInput();
     void badgeIconAndCountUseSameInkCenter();
     void scrollContentCannotPaintOverRoundedCornersOrBorder();

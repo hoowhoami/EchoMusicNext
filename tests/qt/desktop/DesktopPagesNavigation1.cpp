@@ -380,6 +380,7 @@ void DesktopPagesTest::playerMetadataLinksUseProductionRoutes()
             QPointer<QObject> drawer;
             QTRY_VERIFY((drawer = detailsOwner->property("item").value<QObject *>()) &&
                         drawer->property("opened").toBool());
+            QTRY_VERIFY(drawer->property("contentReady").toBool());
             QPointer<SongDetailContext> drawerDetail =
                 drawer->property("detailContext").value<SongDetailContext *>();
             QVERIFY(drawerDetail);

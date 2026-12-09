@@ -13,6 +13,103 @@
 #include <qt_windows.h>
 #endif
 
+void ControlsUiTest::dialogAndDrawerShareLoadingBoundary()
+{
+    ControlsSession session;
+    session.theme.attachToEngine(session.engine);
+    QQmlComponent component(&session.engine);
+    component.setData(R"(import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Controls
+ApplicationWindow {
+    id: host; width: 900; height: 700; visible: true
+    property bool drawer: false
+    property bool custom: false
+    property bool waitForData: true
+    property alias popup: owner.item
+    function showPanel() { owner.open() }
+    function dismiss() { owner.close() }
+    Component {
+        id: bodyRecipe
+        Item { objectName: "retainedBody"; implicitHeight: 180; property string draft: "kept" }
+    }
+    Component {
+        id: loadingRecipe
+        Rectangle { objectName: "customLoading"; implicitHeight: 180; color: "#197944" }
+    }
+    Component {
+        id: dialogRecipe
+        EchoDialog {
+            heading: "Dialog"; body: bodyRecipe
+            loading: host.waitForData; loadingText: "准备中"
+            loadingComponent: host.custom ? loadingRecipe : null
+        }
+    }
+    Component {
+        id: drawerRecipe
+        EchoDrawer {
+            headerContent: EchoDrawerHeader { heading: "Drawer"; onCloseRequested: owner.close() }
+            body: bodyRecipe
+            loading: host.waitForData; loadingText: "准备中"
+            loadingComponent: host.custom ? loadingRecipe : null
+        }
+    }
+    EchoPopupLoader {
+        id: owner; hostItem: host.contentItem
+        sourceComponent: host.drawer ? drawerRecipe : dialogRecipe
+    }
+})",
+                      QUrl());
+    session.root.reset(component.create());
+    QVERIFY2(session.root, qPrintable(component.errorString()));
+    session.window = qobject_cast<QQuickWindow *>(session.root.data());
+    QVERIFY(session.window);
+    for (bool drawer : {false, true})
+        for (bool custom : {false, true}) {
+            session.root->setProperty("drawer", drawer);
+            session.root->setProperty("custom", custom);
+            session.root->setProperty("waitForData", true);
+            QVERIFY(QMetaObject::invokeMethod(session.root.data(), "showPanel"));
+            QPointer<QObject> popup = session.root->property("popup").value<QObject *>();
+            QVERIFY(popup);
+            QTRY_VERIFY(popup->property("opened").toBool());
+            QVERIFY(!popup->property("contentReady").toBool());
+            auto *body = popup->findChild<QQuickItem *>("retainedBody");
+            QVERIFY(body && body->width() > 0 && body->height() > 0);
+            auto *heading = popup->findChild<QQuickItem *>(drawer ? "drawerHeadingTitle"
+                                                                  : "dialogHeadingTitle");
+            QVERIFY(heading && heading->isVisible());
+            QPointer<QQuickItem> customItem = popup->findChild<QQuickItem *>("customLoading");
+            if (custom) {
+                QVERIFY(customItem && customItem->isVisible());
+            } else {
+                auto *message = popup->findChild<QQuickItem *>("asyncContentMessage");
+                QVERIFY(message && message->isVisible());
+                QCOMPARE(message->property("text").toString(), "准备中");
+            }
+            QSignalSpy reopened(popup, SIGNAL(opened()));
+            session.root->setProperty("waitForData", false);
+            QTRY_VERIFY(popup->property("contentReady").toBool());
+            QCOMPARE(popup->property("bodyItem").value<QQuickItem *>(), body);
+            QCOMPARE(body->property("draft").toString(), "kept");
+            QCOMPARE(body->parentItem()->opacity(), 1);
+            if (custom)
+                QTRY_VERIFY(customItem.isNull());
+            popup->setProperty("errorMessage", "读取失败");
+            QTRY_VERIFY(!popup->property("contentReady").toBool());
+            QTRY_VERIFY(popup->findChild<QQuickItem *>("asyncContentMessage"));
+            QTRY_COMPARE(
+                popup->findChild<QQuickItem *>("asyncContentMessage")->property("text").toString(),
+                "读取失败");
+            popup->setProperty("errorMessage", "");
+            QTRY_VERIFY(popup->property("contentReady").toBool());
+            QCOMPARE(reopened.count(), 0);
+            QPointer<QQuickItem> retiredBody(body);
+            QVERIFY(QMetaObject::invokeMethod(session.root.data(), "dismiss"));
+            QTRY_VERIFY(popup.isNull() && retiredBody.isNull());
+        }
+}
+
 void ControlsUiTest::popupLoaderAcceptsOptionalProperties()
 {
     ControlsSession session;

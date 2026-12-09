@@ -15,34 +15,36 @@ EchoDrawer {
     preferredWidth: 460
     onAboutToShow: detailContext.setPresented(true)
     onAboutToHide: detailContext.setPresented(false)
-    contentItem: ColumnLayout {
-        spacing: 0
-        EchoDrawerHeader {
-            Layout.fillWidth: true
-            heading: qsTr("歌曲详情")
-            description: drawer.detailContext.detail.title || qsTr("未知歌曲")
-            closeLabel: qsTr("关闭歌曲详情")
-            onCloseRequested: drawer.close()
-            leadingContent: Component {
-                EchoCover {
-                    implicitWidth: 44
-                    implicitHeight: 44
-                    source: drawer.detailContext.detail.cover_url || ""
-                    resourceActive: drawer.visible
-                    cornerRadius: Theme.mediaRadius
+    headerContent: Component {
+        ColumnLayout {
+            spacing: 0
+            EchoDrawerHeader {
+                Layout.fillWidth: true
+                heading: qsTr("歌曲详情")
+                description: drawer.detailContext.detail.title || qsTr("未知歌曲")
+                closeLabel: qsTr("关闭歌曲详情")
+                onCloseRequested: drawer.close()
+                leadingContent: Component {
+                    EchoCover {
+                        implicitWidth: 44
+                        implicitHeight: 44
+                        source: drawer.detailContext.detail.cover_url || ""
+                        resourceActive: drawer.visible
+                        cornerRadius: Theme.mediaRadius
+                    }
                 }
             }
+            EchoDivider {
+                objectName: "songDetailHeaderDivider"
+                Layout.fillWidth: true
+                lineColor: Theme.floating.surfaceOutline
+            }
         }
-        EchoDivider {
-            objectName: "songDetailHeaderDivider"
-            Layout.fillWidth: true
-            lineColor: Theme.floating.surfaceOutline
-        }
+    }
+    body: Component {
         Flickable {
             id: scroll
             objectName: "playbackSongDetailScroll"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
             clip: true
             boundsBehavior: Flickable.StopAtBounds
             contentHeight: content.implicitHeight + 32

@@ -79,6 +79,7 @@ private slots:
     void pluginMainWindowDialogsLifecycle();
     void pluginSharedPopupTriggersUseHostControls();
     void pluginDialogReservedHeightLifecycle();
+    void pluginDialogLoadingStates();
     void pluginTitlebarActionRapidActivationDialogRace();
     void playbackClockNativeSamplesAndPluginLifetime();
     void playbackClimaxReadModelAndEvents();

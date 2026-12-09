@@ -15,13 +15,16 @@ QtObject {
     signal closing
     signal finished
     signal failed
+    signal bodyLoaded
     function open(): void {
         popupOwner.open();
-        if (!popupOwner.item)
+        if (!popupOwner.item) {
             failed();
+            finished();
+        }
     }
     function close(): void {
-        if (popupOwner.item)
+        if (popupOwner.item && popupOwner.item.visible)
             popupOwner.close();
         else
             finished();
@@ -41,7 +44,6 @@ QtObject {
                 uiScale: owner.uiScale
                 windowHeightMargin: 32
                 y: parent ? Math.max(0, (parent.height - height * uiScale) / 2) : 0
-                property bool bodyReady: false
                 readonly property real reservedHeight: owner.options.height || 0
                 Binding {
                     target: surface
@@ -53,52 +55,24 @@ QtObject {
                     owner.ready()
                 onAboutToHide: owner.closing()
                 onClosed: owner.finished()
-                body: Component {
-                    Loader {
-                        id: contentLoader
-                        EchoUiScope.owner: owner.plugin ? owner.plugin.id : ""
-                        EchoUiScope.surface: "dialog"
-                        EchoUiScope.key: "dialog:" + owner.options.component.toString().split("/").pop()
-                        width: parent ? parent.width : 0
-                        asynchronous: true
-                        property bool loadStarted: false
-                        function loadBody(): void {
-                            if (loadStarted || !owner.plugin || !owner.plugin.active || (surface.reservedHeight > 0 && !surface.visible))
-                                return;
-                            loadStarted = true;
-                            setSource(owner.options.component, {
-                                plugin: owner.plugin,
-                                dialog: owner.handle
-                            });
-                        }
-                        EchoSpinner {
-                            anchors.centerIn: parent
-                            width: 28
-                            height: 28
-                            visible: surface.reservedHeight > 0 && !surface.bodyReady
-                            resourceActive: visible && surface.visible
-                        }
-                        // Reserved surfaces paint their shell before starting the
-                        // asynchronous body. Natural-height callers keep their order.
-                        Component.onCompleted: if (surface.reservedHeight <= 0)
-                            loadBody()
-                        Connections {
-                            target: owner.hostItem ? owner.hostItem.Window.window : null
-                            enabled: surface.reservedHeight > 0 && surface.visible && !contentLoader.loadStarted
-                            function onFrameSwapped(): void {
-                                Qt.callLater(contentLoader.loadBody);
-                            }
-                        }
-                        onStatusChanged: {
-                            if (status === Loader.Error || (status === Loader.Ready && !(item instanceof Item)))
-                                owner.failed();
-                            else if (status === Loader.Ready) {
-                                surface.bodyReady = true;
-                                if (surface.opened)
-                                    owner.ready();
-                            }
-                        }
-                    }
+                loading: owner.handle.loading
+                loadingText: owner.handle.loadingText
+                errorMessage: owner.handle.errorMessage
+                Component.onCompleted: {
+                    contentItem.EchoUiScope.owner = owner.plugin ? owner.plugin.id : "";
+                    contentItem.EchoUiScope.surface = "dialog";
+                    contentItem.EchoUiScope.key = "dialog:" + owner.options.component.toString().split("/").pop();
+                    if (owner.plugin && owner.plugin.active)
+                        loadBody(owner.options.component, {
+                            plugin: owner.plugin,
+                            dialog: owner.handle
+                        }, owner.options.loadingComponent || "");
+                }
+                onBodyFailed: owner.failed()
+                onBodyLoaded: {
+                    owner.bodyLoaded();
+                    if (opened)
+                        owner.ready();
                 }
             }
         }

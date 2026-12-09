@@ -13,7 +13,7 @@ EchoDrawer {
     readonly property CommentsController controller: service.comments
     preferredWidth: 460
     onAboutToHide: service.closeComments()
-    contentItem: Item {
+    headerContent: Component {
         ColumnLayout {
             id: header
             width: parent.width
@@ -59,12 +59,11 @@ EchoDrawer {
                 Layout.fillWidth: true
             }
         }
+    }
+    body: Component {
         Item {
             id: body
             clip: true
-            anchors.top: header.bottom
-            anchors.bottom: parent.bottom
-            width: parent.width
             CommentsView {
                 anchors.fill: parent
                 controller: drawer.controller

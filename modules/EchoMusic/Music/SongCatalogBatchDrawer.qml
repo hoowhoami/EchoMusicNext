@@ -26,6 +26,7 @@ EchoDrawer {
     signal removeConfirmed(var ids)
     onAboutToShow: collection.clearSelection()
     function updatePresentationWindow(): void {
+        const songs = bodyItem ? bodyItem.view : null;
         if (!collection || !songs)
             return;
         if (!visible || songs.height <= 0 || collection.totalCount <= 0) {
@@ -37,6 +38,7 @@ EchoDrawer {
         collection.setPresentationWindow(drawer, first, last, true);
     }
     onVisibleChanged: updatePresentationWindow()
+    onBodyLoaded: presentationUpdate.restart()
     Component.onDestruction: collection.clearPresentationWindow(drawer)
     Connections {
         target: drawer.collection
@@ -49,174 +51,184 @@ EchoDrawer {
         interval: 0
         onTriggered: drawer.updatePresentationWindow()
     }
-    contentItem: ColumnLayout {
-        spacing: 0
-        EchoDrawerHeader {
-            Layout.fillWidth: true
-            heading: qsTr("批量操作")
-            headingFont: Theme.font(18, Theme.semiboldWeight)
-            closeDisabled: drawer.removeBusy
-            onCloseRequested: drawer.close()
-            leadingContent: Component {
-                Rectangle {
-                    implicitWidth: 42
-                    implicitHeight: 42
-                    radius: Theme.cardRadius
-                    color: Theme.withAlpha(Theme.accent, .1)
-                    EchoIcon {
-                        anchors.centerIn: parent
-                        width: 22
-                        height: 22
-                        name: "list"
-                        color: Theme.floating.accentText
+    headerContent: Component {
+        ColumnLayout {
+            spacing: 0
+            EchoDrawerHeader {
+                Layout.fillWidth: true
+                heading: qsTr("批量操作")
+                headingFont: Theme.font(18, Theme.semiboldWeight)
+                closeDisabled: drawer.removeBusy
+                onCloseRequested: drawer.close()
+                leadingContent: Component {
+                    Rectangle {
+                        implicitWidth: 42
+                        implicitHeight: 42
+                        radius: Theme.cardRadius
+                        color: Theme.withAlpha(Theme.accent, .1)
+                        EchoIcon {
+                            anchors.centerIn: parent
+                            width: 22
+                            height: 22
+                            name: "list"
+                            color: Theme.floating.accentText
+                        }
+                    }
+                }
+            }
+            Control {
+                objectName: "batchSelection"
+                Layout.fillWidth: true
+                Layout.leftMargin: 20
+                Layout.rightMargin: 20
+                Layout.bottomMargin: 10
+                padding: 8
+                topPadding: 10
+                bottomPadding: 12
+                background: Item {
+                    EchoDivider {
+                        anchors.bottom: parent.bottom
+                        width: parent.width
+                        lineColor: Theme.floating.surfaceOutline
+                    }
+                }
+                contentItem: RowLayout {
+                    spacing: 12
+                    EchoCheckBox {
+                        objectName: "batchSelectAll"
+                        colors: Theme.floating
+                        enabled: drawer.collection.totalCount > 0 && !drawer.removeBusy
+                        Accessible.name: qsTr("全选歌曲")
+                        checkState: drawer.collection.selectedCount === 0 ? Qt.Unchecked : drawer.collection.selectedCount === drawer.collection.totalCount ? Qt.Checked : Qt.PartiallyChecked
+                        onToggled: drawer.collection.selectAll(checkState !== Qt.Unchecked)
+                    }
+                    Text {
+                        objectName: "batchSelectionCount"
+                        text: drawer.collection.selectedCount + "/" + drawer.collection.totalCount
+                        color: Theme.floatingSecondaryText
+                        font: Theme.font(12, Theme.semiboldWeight)
+                    }
+                    Item {
+                        Layout.fillWidth: true
                     }
                 }
             }
         }
-        Control {
-            objectName: "batchSelection"
-            Layout.fillWidth: true
-            Layout.leftMargin: 20
-            Layout.rightMargin: 20
-            Layout.bottomMargin: 10
-            padding: 8
-            topPadding: 10
-            bottomPadding: 12
-            background: Item {
-                EchoDivider {
-                    anchors.bottom: parent.bottom
-                    width: parent.width
-                    lineColor: Theme.floating.surfaceOutline
+    }
+    body: Component {
+        ColumnLayout {
+            property alias view: songs
+            spacing: 0
+            ListView {
+                id: songs
+                objectName: "discoveryBatchSongs"
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                Layout.bottomMargin: 8
+                clip: true
+                reuseItems: true
+                EchoViewPoolGuard {
+                    targetView: songs
                 }
-            }
-            contentItem: RowLayout {
-                spacing: 12
-                EchoCheckBox {
-                    objectName: "batchSelectAll"
-                    colors: Theme.floating
-                    enabled: drawer.collection.totalCount > 0 && !drawer.removeBusy
-                    Accessible.name: qsTr("全选歌曲")
-                    checkState: drawer.collection.selectedCount === 0 ? Qt.Unchecked : drawer.collection.selectedCount === drawer.collection.totalCount ? Qt.Checked : Qt.PartiallyChecked
-                    onToggled: drawer.collection.selectAll(checkState !== Qt.Unchecked)
+                onContentYChanged: presentationUpdate.restart()
+                onHeightChanged: presentationUpdate.restart()
+                cacheBuffer: 140
+                model: drawer.collection.totalCount
+                EchoListInsertMotion {
+                    view: songs
+                    active: drawer.visible
+                    rowHeight: 64
                 }
-                Text {
-                    objectName: "batchSelectionCount"
-                    text: drawer.collection.selectedCount + "/" + drawer.collection.totalCount
+                boundsBehavior: Flickable.StopAtBounds
+                ScrollBar.vertical: EchoPopupScrollBar {
+                    surface: drawer
+                    view: songs
+                    resourceActive: drawer.visible
+                }
+                delegate: Item {
+                    id: rowSlot
+                    required property int index
+                    readonly property var entry: {
+                        return drawer.collection.count >= 0 && drawer.collection.selectedCount >= 0 ? drawer.collection.sourceItem(index) : ({});
+                    }
+                    property bool pooled: false
+                    width: songs.width
+                    height: 64
+                    ListView.onPooled: pooled = true
+                    ListView.onReused: pooled = false
+                    ItemDelegate {
+                        id: row
+                        objectName: "batchSongRow"
+                        readonly property var entry: rowSlot.entry
+                        anchors.fill: parent
+                        anchors.leftMargin: 20
+                        anchors.rightMargin: 20
+                        leftPadding: 8
+                        rightPadding: 8
+                        enabled: !drawer.removeBusy
+                        hoverEnabled: true
+                        Accessible.name: qsTr("选择歌曲：%1").arg(entry.title || "")
+                        onClicked: drawer.collection.toggleSelected(entry.resourceId)
+                        background: Rectangle {
+                            radius: Theme.itemRadius
+                            color: row.entry.selected ? Theme.floating.selected : row.hovered ? Theme.floating.hover : "transparent"
+                        }
+                        contentItem: RowLayout {
+                            spacing: 8
+                            EchoCheckBox {
+                                objectName: "batchSongCheck"
+                                checked: row.entry.selected === true
+                                colors: Theme.floating
+                                Accessible.name: row.Accessible.name
+                                onToggled: drawer.collection.toggleSelected(row.entry.resourceId)
+                            }
+                            EchoCover {
+                                objectName: "batchSongCover"
+                                Layout.preferredWidth: 42
+                                Layout.preferredHeight: 42
+                                source: row.entry.coverUrl || ""
+                                colors: Theme.floating
+                                resourceActive: drawer.visible && !rowSlot.pooled
+                            }
+                            ColumnLayout {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                spacing: 2
+                                EchoTextTagRow {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: row.entry.title || ""
+                                    font: Theme.font(13, Theme.semiboldWeight)
+                                    color: Theme.floatingText
+                                }
+                                EchoTextTagRow {
+                                    Layout.fillWidth: true
+                                    Layout.minimumWidth: 0
+                                    text: row.entry.artistText || ""
+                                    font: Theme.font(12, Theme.regularWeight)
+                                    color: Theme.floatingSecondaryText
+                                }
+                            }
+                        }
+                    }
+                }
+                EchoTextTagRow {
+                    anchors.top: parent.top
+                    anchors.topMargin: 64
+                    anchors.left: parent.left
+                    anchors.right: parent.right
+                    anchors.margins: 20
+                    visible: drawer.collection.totalCount === 0
+                    text: qsTr("暂无歌曲")
+                    font: Theme.font(13, Theme.semiboldWeight)
                     color: Theme.floatingSecondaryText
-                    font: Theme.font(12, Theme.semiboldWeight)
-                }
-                Item {
-                    Layout.fillWidth: true
+                    fillTextWidth: true
+                    horizontalAlignment: Text.AlignHCenter
                 }
             }
         }
-        ListView {
-            id: songs
-            objectName: "discoveryBatchSongs"
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            Layout.bottomMargin: 8
-            clip: true
-            reuseItems: true
-            EchoViewPoolGuard {
-                targetView: songs
-            }
-            onContentYChanged: presentationUpdate.restart()
-            onHeightChanged: presentationUpdate.restart()
-            cacheBuffer: 140
-            model: drawer.collection.totalCount
-            EchoListInsertMotion {
-                view: songs
-                active: drawer.visible
-                rowHeight: 64
-            }
-            boundsBehavior: Flickable.StopAtBounds
-            ScrollBar.vertical: EchoPopupScrollBar {
-                surface: drawer
-                view: songs
-                resourceActive: drawer.visible
-            }
-            delegate: Item {
-                id: rowSlot
-                required property int index
-                readonly property var entry: {
-                    return drawer.collection.count >= 0 && drawer.collection.selectedCount >= 0 ? drawer.collection.sourceItem(index) : ({});
-                }
-                property bool pooled: false
-                width: songs.width
-                height: 64
-                ListView.onPooled: pooled = true
-                ListView.onReused: pooled = false
-                ItemDelegate {
-                    id: row
-                    objectName: "batchSongRow"
-                    readonly property var entry: rowSlot.entry
-                    anchors.fill: parent
-                    anchors.leftMargin: 20
-                    anchors.rightMargin: 20
-                    leftPadding: 8
-                    rightPadding: 8
-                    enabled: !drawer.removeBusy
-                    hoverEnabled: true
-                    Accessible.name: qsTr("选择歌曲：%1").arg(entry.title || "")
-                    onClicked: drawer.collection.toggleSelected(entry.resourceId)
-                    background: Rectangle {
-                        radius: Theme.itemRadius
-                        color: row.entry.selected ? Theme.floating.selected : row.hovered ? Theme.floating.hover : "transparent"
-                    }
-                    contentItem: RowLayout {
-                        spacing: 8
-                        EchoCheckBox {
-                            objectName: "batchSongCheck"
-                            checked: row.entry.selected === true
-                            colors: Theme.floating
-                            Accessible.name: row.Accessible.name
-                            onToggled: drawer.collection.toggleSelected(row.entry.resourceId)
-                        }
-                        EchoCover {
-                            objectName: "batchSongCover"
-                            Layout.preferredWidth: 42
-                            Layout.preferredHeight: 42
-                            source: row.entry.coverUrl || ""
-                            colors: Theme.floating
-                            resourceActive: drawer.visible && !rowSlot.pooled
-                        }
-                        ColumnLayout {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            spacing: 2
-                            EchoTextTagRow {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: row.entry.title || ""
-                                font: Theme.font(13, Theme.semiboldWeight)
-                                color: Theme.floatingText
-                            }
-                            EchoTextTagRow {
-                                Layout.fillWidth: true
-                                Layout.minimumWidth: 0
-                                text: row.entry.artistText || ""
-                                font: Theme.font(12, Theme.regularWeight)
-                                color: Theme.floatingSecondaryText
-                            }
-                        }
-                    }
-                }
-            }
-            EchoTextTagRow {
-                anchors.top: parent.top
-                anchors.topMargin: 64
-                anchors.left: parent.left
-                anchors.right: parent.right
-                anchors.margins: 20
-                visible: drawer.collection.totalCount === 0
-                text: qsTr("暂无歌曲")
-                font: Theme.font(13, Theme.semiboldWeight)
-                color: Theme.floatingSecondaryText
-                fillTextWidth: true
-                horizontalAlignment: Text.AlignHCenter
-            }
-        }
+    }
+    footerContent: Component {
         Control {
             objectName: "batchFooter"
             Layout.fillWidth: true

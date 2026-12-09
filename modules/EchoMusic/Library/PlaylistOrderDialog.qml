@@ -23,7 +23,7 @@ EchoDialog {
     // controller for cancellation and button gating, never a second order model.
     property EchoListReorder reorderController: null
     readonly property bool reordering: reorderController !== null && reorderController.busy
-    readonly property bool loading: editor.busy && !editor.saving && editor.count === 0
+    readonly property bool listLoading: editor.busy && !editor.saving && editor.count === 0
     preferredWidth: 540
     height: Math.min(480, parent ? Math.max(120, parent.height / uiScale - 96) : 480)
     maximumHeight: 480
@@ -101,12 +101,12 @@ EchoDialog {
         EchoSkeleton {
             Layout.fillWidth: true
             implicitHeight: 44
-            visible: dialog.loading
-            animate: dialog.opened && dialog.loading
+            visible: dialog.listLoading
+            animate: dialog.opened && dialog.listLoading
             color: Theme.floating.mutedSurface
         }
         Rectangle {
-            visible: !dialog.loading
+            visible: !dialog.listLoading
             Layout.fillWidth: true
             implicitHeight: tools.implicitHeight + 12
             color: Theme.floating.mutedSurface
@@ -234,7 +234,7 @@ EchoDialog {
                 id: list
                 objectName: "playlistOrderList"
                 anchors.fill: parent
-                visible: !dialog.loading
+                visible: !dialog.listLoading
                 model: dialog.editor
                 reuseItems: true
                 EchoViewPoolGuard {
@@ -258,7 +258,7 @@ EchoDialog {
                     sourceModel: dialog.editor
                     rowHeight: 52
                     blocked: dialog.editor.busy
-                    resourceActive: dialog.visible && !dialog.loading
+                    resourceActive: dialog.visible && !dialog.listLoading
                     snapshotForRow: row => ({
                                 title: row.title,
                                 subtitle: row.subtitle
@@ -298,7 +298,7 @@ EchoDialog {
             }
             Column {
                 anchors.fill: parent
-                visible: dialog.loading
+                visible: dialog.listLoading
                 Repeater {
                     model: 5
                     delegate: RowLayout {
@@ -311,7 +311,7 @@ EchoDialog {
                             Layout.leftMargin: 14
                             implicitWidth: 24
                             implicitHeight: 12
-                            animate: dialog.opened && dialog.loading
+                            animate: dialog.opened && dialog.listLoading
                             color: Theme.floating.mutedSurface
                         }
                         Column {
@@ -320,13 +320,13 @@ EchoDialog {
                             EchoSkeleton {
                                 width: parent.width * (loadingRow.index % 2 ? 0.76 : 0.58)
                                 height: 12
-                                animate: dialog.opened && dialog.loading
+                                animate: dialog.opened && dialog.listLoading
                                 color: Theme.floating.mutedSurface
                             }
                             EchoSkeleton {
                                 width: parent.width * 0.32
                                 height: 9
-                                animate: dialog.opened && dialog.loading
+                                animate: dialog.opened && dialog.listLoading
                                 color: Theme.floating.mutedSurface
                             }
                         }
@@ -335,7 +335,7 @@ EchoDialog {
             }
             Label {
                 anchors.centerIn: parent
-                visible: dialog.editor.count === 0 && !dialog.loading
+                visible: dialog.editor.count === 0 && !dialog.listLoading
                 text: dialog.editor.busy ? qsTr("正在加载并排序…") : qsTr("没有可调整顺序的条目")
                 color: Theme.floatingSecondaryText
                 font: Theme.font(12, Theme.regularWeight)

@@ -35,8 +35,9 @@ EchoPluginOperation *EchoPluginUi::showDialog(const QVariantMap &options)
     if (op->finished())
         return op;
     for (auto it = options.begin(); it != options.end(); ++it)
-        if (!QStringList{"component", "width", "height", "title", "modal", "closeOnMask"}.contains(
-                it.key())) {
+        if (!QStringList{"component", "width", "height", "title", "modal", "closeOnMask", "loading",
+                         "loadingText", "loadingComponent"}
+                 .contains(it.key())) {
             op->fail("InvalidArgument", "Unknown dialog option");
             return op;
         }
@@ -44,21 +45,34 @@ EchoPluginOperation *EchoPluginUi::showDialog(const QVariantMap &options)
         (options.contains("title") &&
          options.value("title").metaType().id() != QMetaType::QString) ||
         (options.contains("modal") && options.value("modal").metaType().id() != QMetaType::Bool) ||
+        (options.contains("loading") &&
+         options.value("loading").metaType().id() != QMetaType::Bool) ||
+        (options.contains("loadingText") &&
+         options.value("loadingText").metaType().id() != QMetaType::QString) ||
+        (options.contains("loadingComponent") &&
+         options.value("loadingComponent").metaType().id() != QMetaType::QString) ||
         (options.contains("closeOnMask") &&
          options.value("closeOnMask").metaType().id() != QMetaType::Bool)) {
         op->fail("InvalidArgument", "Invalid dialog option type");
         return op;
     }
     const auto path = m_scope.package().resolve(options.value("component").toString());
+    const auto loadingPath =
+        options.contains("loadingComponent")
+            ? m_scope.package().resolve(options.value("loadingComponent").toString())
+            : QString();
     bool widthValid = false;
     const double width = options.value("width", 400).toDouble(&widthValid);
     bool heightValid = false;
     const double height = options.value("height").toDouble(&heightValid);
-    if (path.isEmpty() || !path.endsWith(".qml") || !widthValid || !std::isfinite(width) ||
-        width < 160 || width > 2048 ||
+    if (path.isEmpty() || !path.endsWith(".qml") ||
+        (options.contains("loadingComponent") &&
+         (loadingPath.isEmpty() || !loadingPath.endsWith(".qml"))) ||
+        !widthValid || !std::isfinite(width) || width < 160 || width > 2048 ||
         (options.contains("height") &&
          (!heightValid || !std::isfinite(height) || height < 160 || height > 2048)) ||
-        options.value("title").toString().size() > 256) {
+        options.value("title").toString().size() > 256 ||
+        options.value("loadingText").toString().size() > 256) {
         op->fail("InvalidArgument", "Invalid package component or dialog dimensions");
         return op;
     }
@@ -74,9 +88,13 @@ EchoPluginOperation *EchoPluginUi::showDialog(const QVariantMap &options)
                            {"width", width},
                            {"title", options.value("title", m_scope.package().name)},
                            {"modal", options.value("modal", true)},
+                           {"loading", options.value("loading", false)},
+                           {"loadingText", options.value("loadingText", tr("正在加载…"))},
                            {"closeOnMask", options.value("closeOnMask", true)}};
     if (options.contains("height"))
         definition.insert("height", height);
+    if (!loadingPath.isEmpty())
+        definition.insert("loadingComponent", QUrl::fromLocalFile(loadingPath));
     auto *dialog = new EchoPluginDialog(m_scope, op);
     op->start();
     // Defer creation so activation, cancellation and signal connections settle first.

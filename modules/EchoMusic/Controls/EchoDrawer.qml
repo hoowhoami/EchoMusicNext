@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import EchoMusic.Theme
 
 Popup {
@@ -8,6 +9,18 @@ Popup {
     EchoPopupLifecycle {
         surface: drawer
     }
+    property Component headerContent: null
+    property Component body: null
+    property Component footerContent: null
+    property bool loading: false
+    property string loadingText: qsTr("正在加载…")
+    property Component loadingComponent: null
+    property string errorMessage: ""
+    readonly property Item bodyItem: bodyLoader.item
+    readonly property bool bodyReady: bodyLoader.componentReady
+    readonly property bool contentReady: bodyLoader.contentReady
+    signal bodyLoaded
+    signal bodyFailed
     property real uiScale: 1
     property real preferredWidth: 460
     property real playerBottomInset: 96
@@ -30,6 +43,36 @@ Popup {
         radius: Theme.popoverRadius
         border.width: 0
         dialogShadow: true
+    }
+    contentItem: ColumnLayout {
+        spacing: 0
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            visible: drawer.headerContent !== null
+            sourceComponent: drawer.headerContent
+        }
+        EchoAsyncContent {
+            id: bodyLoader
+            objectName: "drawerBody"
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            colors: Theme.floating
+            sourceComponent: drawer.body
+            busy: drawer.loading
+            loadingText: drawer.loadingText
+            loadingComponent: drawer.loadingComponent
+            errorMessage: drawer.errorMessage
+            onLoaded: drawer.bodyLoaded()
+            onFailed: drawer.bodyFailed()
+        }
+        Loader {
+            Layout.fillWidth: true
+            Layout.fillHeight: false
+            visible: drawer.footerContent !== null
+            sourceComponent: drawer.footerContent
+        }
     }
     enter: Transition {
         ParallelAnimation {

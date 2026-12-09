@@ -561,6 +561,7 @@ void DesktopPagesTest::lyricSkinSwitchKeepsCatalogAndPageStable()
     QPointer<QObject> drawer;
     QTRY_VERIFY((drawer = owner->property("item").value<QObject *>()) &&
                 drawer->property("opened").toBool());
+    QTRY_VERIFY(drawer->property("contentReady").toBool());
     auto *catalog = visual(session.window->contentItem(), "lyricSkinCatalog");
     QVERIFY(catalog);
     QVERIFY(session.settleScene());

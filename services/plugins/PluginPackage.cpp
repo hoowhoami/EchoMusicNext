@@ -224,6 +224,7 @@ QStringList PluginPackage::supportedFeatures()
                          "kugou.authSnapshot",
                          "ui.dialogs",
                          "ui.dialogs.height",
+                         "ui.dialogs.loading",
                          "clipboard.write",
                          "clipboard.read",
                          "clipboard.changed",
