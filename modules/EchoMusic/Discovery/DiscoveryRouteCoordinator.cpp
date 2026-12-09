@@ -52,7 +52,12 @@ DiscoveryRouteCoordinator::DiscoveryRouteCoordinator(DiscoveryService &service,
                                                 {"spinnerContent", true},
                                                 {"loadingText", tr("正在获取推荐")}};
         }
-        if (!definition.loadingComponent.isEmpty())
+        if (name == "home") {
+            definition.loadingComponent =
+                QUrl("qrc:/qt/qml/EchoMusic/Discovery/RecommendationRouteLoading.qml");
+            definition.loadingProperties = {
+                {"subtitle", service.greeting() + tr("，发现下一首心动好歌")}};
+        } else if (!definition.loadingComponent.isEmpty())
             definition.loadingProperties.insert("pageName", name);
         router.registerPage(std::move(definition));
     }

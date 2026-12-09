@@ -10,6 +10,13 @@
 #include <QTemporaryDir>
 #include <QTextStream>
 #include <cstdio>
+#include <QElapsedTimer>
+#ifdef Q_OS_MACOS
+#include <mach/mach.h>
+#include <malloc/malloc.h>
+#include <libproc.h>
+#include <unistd.h>
+#endif
 using namespace EchoMusic;
 namespace EchoMusic
 {
@@ -18,10 +25,9 @@ class SongCatalogStorageTestAccess
 public:
     static bool idle(const SongCatalogModel &model)
     {
-        return !model.m_store ||
-               (!model.m_writing && !model.m_presentationWriting && !model.m_loadingViews &&
-                model.m_viewDemand.size() == 0 && model.m_dirtyPresentations.isEmpty() &&
-                model.m_writeCursor == model.m_entries.size());
+        return !model.m_store || (!model.m_writing && !model.m_presentationWriting &&
+                                  model.m_dirtyPresentations.isEmpty() &&
+                                  model.m_writeCursor == model.m_entries.size());
     }
     static int residentPayloads(const SongCatalogModel &model)
     {
@@ -32,23 +38,43 @@ public:
     }
     static int residentPresentations(const SongCatalogModel &model)
     {
-        QSet<int> sources;
-        for (const auto source : model.m_hotViews.keys())
-            sources.insert(source);
-        for (int source = 0; source < model.m_entries.size(); ++source)
-            if (model.m_entries[source].view)
-                sources.insert(source);
-        return sources.size();
+        int count = 0;
+        for (int i = 0; i < model.totalCount(); ++i)
+            count += bool(model.viewFor(i));
+        return count;
     }
 };
 } // namespace EchoMusic
 /// Controlled, paged replay of a local domain corpus. No API, images, audio or
 /// QObject inspection is injected into the user's running application.
+namespace
+{
+QJsonObject memorySnapshot()
+{
+    QJsonObject result;
+#ifdef Q_OS_MACOS
+    task_vm_info_data_t vm{};
+    mach_msg_type_number_t count = TASK_VM_INFO_COUNT;
+    if (task_info(mach_task_self(), TASK_VM_INFO, reinterpret_cast<task_info_t>(&vm), &count) ==
+        KERN_SUCCESS) {
+        result["footprint_bytes"] = qint64(vm.phys_footprint);
+        result["rss_bytes"] = qint64(vm.resident_size);
+    }
+    malloc_statistics_t statistics{};
+    malloc_zone_statistics(nullptr, &statistics);
+    result["malloc_live_bytes"] = qint64(statistics.size_in_use);
+    rusage_info_v4 usage{};
+    if (proc_pid_rusage(getpid(), RUSAGE_INFO_V4, reinterpret_cast<rusage_info_t *>(&usage)) == 0)
+        result["peak_footprint_bytes"] = qint64(usage.ri_lifetime_max_phys_footprint);
+#endif
+    return result;
+}
+} // namespace
 int main(int argc, char **argv)
 {
     QGuiApplication app(argc, argv);
     const auto args = app.arguments();
-    if (args.size() < 3 || (args[1] != "dense" && args[1] != "sqlite"))
+    if (args.size() < 3 || (args[1] != "dense" && args[1] != "sqlite" && args[1] != "display"))
         return 2;
     QFile input(args[2]);
     if (!input.open(QIODevice::ReadOnly))
@@ -59,8 +85,11 @@ int main(int argc, char **argv)
     QTemporaryDir directory;
     SessionDatabase database(directory.path());
     SongCatalogModel model;
-    if (args[1] == "sqlite")
+    if (args[1] != "dense")
         model.enableSessionStorage(database);
+    const int maximumRows = args.size() >= 5 ? args[4].toInt() : 0;
+    QJsonObject baseline;
+    int parsedRows = 0;
     QTimer feed, settle;
     feed.setSingleShot(true);
     settle.setSingleShot(true);
@@ -85,6 +114,10 @@ int main(int argc, char **argv)
         }
         QJsonArray rows;
         while (rows.size() < 100) {
+            if (maximumRows > 0 && parsedRows >= maximumRows) {
+                finished = true;
+                break;
+            }
             const auto line = input.readLine();
             if (line.isEmpty() && input.atEnd()) {
                 if (++repetition == repeats) {
@@ -105,6 +138,7 @@ int main(int argc, char **argv)
             }
             sourceBytes += line.size();
             rows.append(value.object());
+            ++parsedRows;
         }
         if (!rows.isEmpty())
             model.appendSongs(rows);
@@ -122,12 +156,11 @@ int main(int argc, char **argv)
         }
         if (!windowRequested) {
             windowRequested = true;
-            for (int row = std::max(0, model.count() - 32); row < model.count(); ++row)
-                model.item(row);
+            model.setPresentationWindow(&app, std::max(0, model.count() - 32), model.count() - 1);
             feed.start();
             return;
         }
-        if (args[1] == "sqlite" &&
+        if (args[1] != "dense" &&
             (!SongCatalogStorageTestAccess::idle(model) || database.pendingJobs())) {
             feed.start();
             return;
@@ -143,7 +176,10 @@ int main(int argc, char **argv)
             {"source_utf8_bytes", sourceBytes},
             {"cache_file_bytes", cacheBytes},
             {"resident_payloads", SongCatalogStorageTestAccess::residentPayloads(model)},
-            {"resident_presentations", SongCatalogStorageTestAccess::residentPresentations(model)}};
+            {"resident_presentations", SongCatalogStorageTestAccess::residentPresentations(model)},
+            {"display_architecture", "source-resident"},
+            {"baseline_memory", baseline},
+            {"final_memory", memorySnapshot()}};
         QTextStream output(stdout);
         output << QJsonDocument(result).toJson(QJsonDocument::Compact) << Qt::endl;
     });
@@ -163,9 +199,10 @@ int main(int argc, char **argv)
                 return error.isEmpty() && query.exec("SELECT 1") && query.next();
             },
             [&](bool ok) {
-                if (ok)
+                if (ok) {
+                    baseline = memorySnapshot();
                     feed.start();
-                else
+                } else
                     fail();
             }))
         return 5;

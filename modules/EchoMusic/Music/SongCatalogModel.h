@@ -197,38 +197,17 @@ signals:
 private:
     bool m_cacheRecovering = false, m_cacheStale = false;
     QSet<QString> m_recoverySelection;
-    struct Presentation : QSharedData
-    {
-        // Dense sources retain the domain payload. A session-backed source
-        // replaces it with a display/identity projection after SQL commit;
-        // complete playback facts are read only for an actual command.
-        QJsonObject domainSong;
-        QString title, artist, album, cover, extra;
-        QString titleSort, artistSort, albumSort;
-        QVariantList badges;
-        QString quality;
-        QVariantList qualityTags;
-        quint64 albumId = 0, durationMs = 0;
-        bool original = false;
-        bool operator==(const Presentation &other) const
-        {
-            return std::tie(domainSong, title, artist, album, cover, extra, titleSort, artistSort,
-                            albumSort, badges, quality, qualityTags, albumId, durationMs,
-                            original) ==
-                   std::tie(other.domainSong, other.title, other.artist, other.album, other.cover,
-                            other.extra, other.titleSort, other.artistSort, other.albumSort,
-                            other.badges, other.quality, other.qualityTags, other.albumId,
-                            other.durationMs, other.original);
-        }
-    };
+    using Presentation = SongDisplayData;
     struct Entry
     {
         QString id, domainId, hash, path, completionId;
         quint64 songId = 0, presentationRevision = 0;
         qint64 record = 0;
         SongDatasetStore::Generation source;
+        std::shared_ptr<SongDisplayCell> display;
         bool playable = true, trackPlayable = false, incomplete = false;
         QExplicitlySharedDataPointer<Presentation> view;
+        QJsonObject presentationBase;
         bool operator==(const Entry &other) const
         {
             return id == other.id && completionId == other.completionId &&
@@ -243,7 +222,8 @@ private:
                         bool shared = false, bool preserveCommands = false);
     SongDatasetStore::Snapshot snapshot(const QList<Entry> &) const;
     void watchMetadata();
-    void notifyPresentations(const QSet<int> &changed, bool orderMayChange = true);
+    void notifyPresentations(const QSet<int> &changed, bool orderMayChange = true,
+                             bool persist = true);
     QPointer<SongMetadataService> m_metadata;
     QTimer m_metadataRefresh;
     QMetaObject::Connection m_metadataReset;
@@ -257,11 +237,14 @@ private:
     void queuePresentations(const QSet<int> &sources);
     void flushPresentations();
     void resetStorage(bool preserveCommands = false);
+    void bindDisplay(int source);
+    QHash<const SongDatasetStore::Lease *, QMetaObject::Connection> m_displayWatches;
+    QMultiHash<qint64, int> m_displayRows;
+    QSet<int> m_displayWriting;
     using ViewPtr = QExplicitlySharedDataPointer<Presentation>;
     ViewPtr viewFor(int source) const;
     static Entry storedEntry(const QJsonObject &, const Entry &);
     void retireViews(const QSet<int> &);
-    void flushViewReads();
     void flushMetadata();
     void loadViews(QList<int>, QObject *, std::function<void(QList<Entry>)>);
     void notifyViewRows(const QSet<int> &);
@@ -275,13 +258,10 @@ private:
     QSet<int> m_presentedSources;
     bool m_viewportManaged = false;
     void syncPresentationWindows();
-    bool presentationWanted(int source) const;
-    mutable ValueCache<int, ViewPtr> m_hotViews{256, 4 * 1024 * 1024};
-    mutable ValueCache<int, bool> m_viewDemand{256};
-    QTimer m_viewLoad, m_metadataLoad;
+    QTimer m_metadataLoad;
     QSet<int> m_pendingMetadata;
     QHash<int, QJsonArray> m_pendingOverlays;
-    bool m_loadingViews = false, m_metadataLoading = false, m_metadataWatching = false;
+    bool m_metadataLoading = false, m_metadataWatching = false;
     void flushQuery();
     void applyOrder(QList<int>);
     void requestQueryTracks(QObject *, std::function<void(PlaybackTracks)>);

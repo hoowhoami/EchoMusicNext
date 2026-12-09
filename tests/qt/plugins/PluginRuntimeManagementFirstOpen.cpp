@@ -90,7 +90,10 @@ void PluginRuntimeTest::managementFirstOpenAfterRestart()
                                  true,
                                  false,
                                  false,
-                                 {{"manager", QVariant::fromValue(&manager)}}}));
+                                 {{"manager", QVariant::fromValue(&manager)}},
+                                 false,
+                                 QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementLoading.qml"),
+                                 {{"directory", runtime.directory()}}}));
     QQmlComponent component(&engine);
     component.setData(R"(
 import QtQuick
@@ -154,6 +157,8 @@ ApplicationWindow {
         engine.setIncubationController(nullptr);
     });
     QVERIFY(router.navigate("plugin-management"));
+    QPointer<QQuickItem> routeSkeleton;
+    QTRY_VERIFY((routeSkeleton = visual(window->contentItem(), "routeLoadingSurface")));
     const bool firstShown = settle();
     if (!firstShown) {
         auto *pendingList = visual(window->contentItem(), "pluginCardList");

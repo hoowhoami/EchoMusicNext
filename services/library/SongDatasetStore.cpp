@@ -1,5 +1,7 @@
 #include "CacheCost.h"
 #include "SongDatasetStore.h"
+#include "SongPresentation.h"
+#include "PlaybackTrack.h"
 #include <QCollator>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -12,6 +14,14 @@
 
 namespace EchoMusic
 {
+class SongDisplaySource final : public QObject
+{
+    Q_OBJECT
+public:
+    QHash<qint64, std::weak_ptr<SongDisplayCell>> rows;
+signals:
+    void changed(const QList<qint64> &records);
+};
 struct SongDatasetStore::Lease
 {
     QString id = QUuid::createUuid().toString(QUuid::WithoutBraces);
@@ -19,6 +29,7 @@ struct SongDatasetStore::Lease
     quint64 epoch = 0;
     bool written = false;
     Loader loader;
+    std::shared_ptr<SongDisplaySource> display = std::make_shared<SongDisplaySource>();
     ~Lease()
     {
         // Every worker result carries this lease to its GUI completion, so its
@@ -127,10 +138,134 @@ SongDatasetStore::Generation SongDatasetStore::create(Loader loader)
     result->loader = std::move(loader);
     return result;
 }
+std::shared_ptr<SongDisplayCell> SongDatasetStore::display(const Generation &generation,
+                                                           qint64 record) const
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (!generation || generation->database != &m_database ||
+        generation->epoch != m_database.epoch())
+        return {};
+    return generation->display->rows.value(record).lock();
+}
+QMetaObject::Connection
+SongDatasetStore::watchDisplays(const Generation &generation, QObject *consumer,
+                                std::function<void(const QList<qint64> &)> done)
+{
+    if (!generation || !consumer || generation->database != &m_database)
+        return {};
+    return connect(generation->display.get(), &SongDisplaySource::changed, consumer,
+                   [done = std::move(done)](const QList<qint64> &rows) { done(rows); });
+}
+quint64 SongDatasetStore::displayCost(const Generation &generation) const
+{
+    quint64 cost = 0;
+    if (generation)
+        for (const auto &weak : generation->display->rows) {
+            const auto cell = weak.lock();
+            if (!cell || !cell->value)
+                continue;
+            const auto &v = cell->value;
+            cost += jsonValueCost(v->domainSong) + sizeof(SongDisplayData) +
+                    quint64(v->title.size() + v->artist.size() + v->album.size() + v->cover.size() +
+                            v->titleSort.size() + v->artistSort.size() + v->albumSort.size() +
+                            v->extra.size()) *
+                        2;
+        }
+    return cost;
+}
 quint64 SongDatasetStore::estimateCost(const QJsonValue &value)
 {
     return jsonValueCost(value);
 }
+namespace
+{
+// Apply only fields changed by this borrower. Unrelated concurrent completion
+// survives, while explicit removals (for example expired fallback covers) work.
+QJsonObject mergeDisplayChanges(QJsonObject current, const QJsonObject &base,
+                                const QJsonObject &next)
+{
+    QSet<QString> keys;
+    for (auto i = base.begin(); i != base.end(); ++i)
+        keys.insert(i.key());
+    for (auto i = next.begin(); i != next.end(); ++i)
+        keys.insert(i.key());
+    for (const auto &key : keys) {
+        const auto before = base.value(key), after = next.value(key);
+        if (before == after)
+            continue;
+        if (after.isUndefined())
+            current.remove(key);
+        else if (before.isObject() && after.isObject())
+            current.insert(key, mergeDisplayChanges(current.value(key).toObject(),
+                                                    before.toObject(), after.toObject()));
+        else
+            current.insert(key, after);
+    }
+    return current;
+}
+SongDatasetStore::Written writeRows(QSqlDatabase &db, const QString &error, quint64 epoch,
+                                    const SongDatasetStore::Generation &generation,
+                                    const QList<SongDatasetStore::Row> &rows)
+{
+    using Written = SongDatasetStore::Written;
+    Written result{generation, {}, error};
+    if (!result.error.isEmpty())
+        return result;
+    if (!generation || generation->epoch != epoch) {
+        result.error = QObject::tr("歌曲缓存已失效");
+        return result;
+    }
+    result.error = schema(db);
+    if (!result.error.isEmpty())
+        return result;
+    if (!db.transaction()) {
+        result.error = QObject::tr("无法开始歌曲缓存写入：%1").arg(db.lastError().text());
+        return result;
+    }
+    QSqlQuery query(db);
+    query.prepare("INSERT INTO "
+                  "song_dataset(generation,ordinal,view_id,title,artist,album,duration,"
+                  "extra,presentation)"
+                  " VALUES(?,?,?,?,?,?,?,?,?)");
+    QSqlQuery payload(db);
+    payload.prepare("INSERT INTO song_payload(record,payload) VALUES(?,?)");
+    for (const auto &row : rows) {
+        query.bindValue(0, generation->id);
+        query.bindValue(1, row.ordinal);
+        query.bindValue(2, row.id.isNull() ? QStringLiteral("") : row.id);
+        query.bindValue(3, row.title.isNull() ? QStringLiteral("") : row.title);
+        query.bindValue(4, row.artist.isNull() ? QStringLiteral("") : row.artist);
+        query.bindValue(5, row.album.isNull() ? QStringLiteral("") : row.album);
+        query.bindValue(6, QString::number(row.duration));
+        query.bindValue(7, row.extra.isNull() ? QStringLiteral("") : row.extra);
+        query.bindValue(8, QJsonDocument(row.presentation).toJson(QJsonDocument::Compact));
+        if (!query.exec()) {
+            result.error = QObject::tr("写入歌曲缓存失败：%1").arg(query.lastError().text());
+            break;
+        }
+        const auto record = query.lastInsertId().toLongLong();
+        payload.bindValue(0, record);
+        payload.bindValue(1, QJsonDocument(row.song).toJson(QJsonDocument::Compact));
+        if (!payload.exec()) {
+            result.error = QObject::tr("写入歌曲缓存失败：%1").arg(payload.lastError().text());
+            break;
+        }
+        auto cell = std::make_shared<SongDisplayCell>();
+        cell->value = SongPresentation::storedDisplay(
+            row.presentation.isEmpty() ? SongPresentation::value(row.song) : row.presentation);
+        result.rows.append({record, row.ordinal, row.id, {}, std::move(cell)});
+    }
+    if (result.error.isEmpty() && !db.commit())
+        result.error = QObject::tr("提交歌曲缓存失败：%1").arg(db.lastError().text());
+    if (!result.error.isEmpty()) {
+        db.rollback();
+        result.rows.clear();
+    }
+    if (result.error.isEmpty())
+        result.generation->written = true;
+    return result;
+}
+} // namespace
 bool SongDatasetStore::append(Generation generation, QList<Row> rows, QObject *consumer,
                               std::function<void(Written)> done)
 {
@@ -141,63 +276,75 @@ bool SongDatasetStore::append(Generation generation, QList<Row> rows, QObject *c
         consumer,
         [epoch = m_database.epoch(), generation = std::move(generation),
          rows = std::move(rows)](QSqlDatabase &db, const QString &error) {
-            Written result{generation, {}, error};
-            if (!result.error.isEmpty())
-                return result;
-            if (!generation || generation->epoch != epoch) {
-                result.error = QObject::tr("歌曲缓存已失效");
-                return result;
-            }
-            result.error = schema(db);
-            if (!result.error.isEmpty())
-                return result;
-            if (!db.transaction()) {
-                result.error = QObject::tr("无法开始歌曲缓存写入：%1").arg(db.lastError().text());
-                return result;
-            }
-            QSqlQuery query(db);
-            query.prepare("INSERT INTO "
-                          "song_dataset(generation,ordinal,view_id,title,artist,album,duration,"
-                          "extra,presentation)"
-                          " VALUES(?,?,?,?,?,?,?,?,?)");
-            QSqlQuery payload(db);
-            payload.prepare("INSERT INTO song_payload(record,payload) VALUES(?,?)");
-            for (const auto &row : rows) {
-                query.bindValue(0, generation->id);
-                query.bindValue(1, row.ordinal);
-                query.bindValue(2, row.id.isNull() ? QStringLiteral("") : row.id);
-                query.bindValue(3, row.title.isNull() ? QStringLiteral("") : row.title);
-                query.bindValue(4, row.artist.isNull() ? QStringLiteral("") : row.artist);
-                query.bindValue(5, row.album.isNull() ? QStringLiteral("") : row.album);
-                query.bindValue(6, QString::number(row.duration));
-                query.bindValue(7, row.extra.isNull() ? QStringLiteral("") : row.extra);
-                query.bindValue(8, QJsonDocument(row.presentation).toJson(QJsonDocument::Compact));
-                if (!query.exec()) {
-                    result.error =
-                        QObject::tr("写入歌曲缓存失败：%1").arg(query.lastError().text());
-                    break;
-                }
-                const auto record = query.lastInsertId().toLongLong();
-                payload.bindValue(0, record);
-                payload.bindValue(1, QJsonDocument(row.song).toJson(QJsonDocument::Compact));
-                if (!payload.exec()) {
-                    result.error =
-                        QObject::tr("写入歌曲缓存失败：%1").arg(payload.lastError().text());
-                    break;
-                }
-                result.rows.append({record, row.ordinal, row.id});
-            }
-            if (result.error.isEmpty() && !db.commit())
-                result.error = QObject::tr("提交歌曲缓存失败：%1").arg(db.lastError().text());
-            if (!result.error.isEmpty()) {
-                db.rollback();
-                result.rows.clear();
-            }
+            return writeRows(db, error, epoch, generation, rows);
+        },
+        [done = std::move(done)](Written result) {
             if (result.error.isEmpty())
-                result.generation->written = true;
+                for (const auto &row : result.rows)
+                    result.generation->display->rows.insert(row.record, row.display);
+            done(std::move(result));
+        },
+        cost);
+}
+bool SongDatasetStore::appendSongs(Generation generation, QJsonArray songs, qint64 firstOrdinal,
+                                   QList<QJsonObject> presentations, QObject *consumer,
+                                   std::function<void(CachedWritten)> done)
+{
+    // Account for the raw page and its derived projection without building or
+    // serializing the projection on the GUI thread. One admitted page owns both.
+    quint64 cost = 0;
+    for (const auto &song : songs)
+        cost += jsonValueCost(song) * 2 + 1024;
+    for (const auto &presentation : presentations)
+        cost += jsonValueCost(presentation);
+    return m_database.submit(
+        consumer,
+        [epoch = m_database.epoch(), generation = std::move(generation), songs = std::move(songs),
+         firstOrdinal,
+         presentations = std::move(presentations)](QSqlDatabase &db, const QString &error) {
+            CachedWritten result;
+            if (!error.isEmpty() || !generation || generation->epoch != epoch) {
+                result.error = error.isEmpty() ? QObject::tr("歌曲缓存已失效") : error;
+                return result;
+            }
+            if (!presentations.isEmpty() && presentations.size() != songs.size()) {
+                result.error = QObject::tr("歌曲展示缓存数量不匹配");
+                return result;
+            }
+            QList<Row> rows;
+            rows.reserve(songs.size());
+            for (qsizetype i = 0; i < songs.size(); ++i) {
+                auto row = SongPresentation::row(songs[i].toObject(), firstOrdinal + i);
+                if (!presentations.isEmpty())
+                    row.presentation = presentations[i];
+                row.extra = row.presentation.value("extra").toString();
+                rows.append(std::move(row));
+            }
+            auto written = writeRows(db, error, epoch, generation, rows);
+            result.error = std::move(written.error);
+            if (!result.error.isEmpty())
+                return result;
+            result.rows.reserve(written.rows.size());
+            for (qsizetype i = 0; i < written.rows.size(); ++i) {
+                auto cached =
+                    SongPresentation::reference(songs[i].toObject(), generation, written.rows[i]);
+                if (!presentations.isEmpty()) {
+                    cached.identity.playable = presentations[i].value("playable").toBool();
+                    cached.identity.trackPlayable =
+                        presentations[i].value("track_playable").toBool();
+                }
+                result.rows.append(std::move(cached));
+            }
             return result;
         },
-        std::move(done), cost);
+        [done = std::move(done)](CachedWritten result) {
+            if (result.error.isEmpty())
+                for (const auto &row : result.rows)
+                    row.generation->display->rows.insert(row.reference.record,
+                                                         row.reference.display);
+            done(std::move(result));
+        },
+        cost);
 }
 bool SongDatasetStore::read(Snapshot snapshot, qsizetype cursor, QObject *consumer,
                             std::function<void(Read)> done, bool includePresentations)
@@ -367,12 +514,17 @@ bool SongDatasetStore::readValues(Snapshot snapshot, qsizetype cursor, QObject *
 bool SongDatasetStore::updatePresentations(Generation generation, QList<Presentation> values,
                                            QObject *consumer, std::function<void(Updated)> done)
 {
+    if (!generation || !consumer)
+        return false;
+    // A committed write belongs to the shared source. Retiring its initiating
+    // model cancels its callback, not publication to remaining borrowers.
+    auto *owner = generation->display.get();
     quint64 cost = 0;
     for (const auto &value : values)
-        cost += jsonValueCost(value.value) +
+        cost += jsonValueCost(value.value) + jsonValueCost(value.baseSong) +
                 quint64(value.title.size() + value.artist.size() + value.album.size()) * 2;
     return m_database.submit(
-        consumer,
+        owner,
         [epoch = m_database.epoch(), generation = std::move(generation),
          values = std::move(values)](QSqlDatabase &db, const QString &error) {
             Updated result{generation, error};
@@ -393,7 +545,31 @@ bool SongDatasetStore::updatePresentations(Generation generation, QList<Presenta
             QSqlQuery query(db);
             query.prepare("UPDATE song_dataset SET title=?,artist=?,album=?,duration=?,"
                           "extra=?,presentation=? WHERE generation=? AND record=?");
-            for (const auto &value : values) {
+            QSqlQuery previous(db);
+            previous.prepare(
+                "SELECT presentation FROM song_dataset WHERE generation=? AND record=?");
+            for (const auto &incoming : values) {
+                auto value = incoming;
+                previous.bindValue(0, generation->id);
+                previous.bindValue(1, value.record);
+                if (!previous.exec() || !previous.next()) {
+                    result.error = QObject::tr("歌曲缓存展示记录已失效，请重试加载列表");
+                    break;
+                }
+                const auto old = QJsonDocument::fromJson(previous.value(0).toByteArray()).object();
+                previous.finish();
+                const auto before = old.value("song").toObject();
+                const auto next = value.value.value("song").toObject();
+                if (!value.baseSong.isEmpty() && !before.value("id").toString().isEmpty() &&
+                    before.value("id") == next.value("id")) {
+                    const auto merged = mergeDisplayChanges(before, value.baseSong, next);
+                    value.value["song"] = merged;
+                    const auto track = PlaybackTrack::fromDomain(merged);
+                    value.title = track.title;
+                    value.artist = track.artist;
+                    value.album = track.album;
+                    value.duration = track.durationMs;
+                }
                 query.bindValue(0, value.title.isNull() ? QStringLiteral("") : value.title);
                 query.bindValue(1, value.artist.isNull() ? QStringLiteral("") : value.artist);
                 query.bindValue(2, value.album.isNull() ? QStringLiteral("") : value.album);
@@ -407,6 +583,8 @@ bool SongDatasetStore::updatePresentations(Generation generation, QList<Presenta
                         QObject::tr("写入歌曲展示缓存失败：%1").arg(query.lastError().text());
                     break;
                 }
+                result.displays.append(
+                    {value.record, SongPresentation::storedDisplay(value.value)});
                 if (query.numRowsAffected() != 1) {
                     result.error = QObject::tr("歌曲缓存展示记录已失效，请重试加载列表");
                     break;
@@ -414,11 +592,28 @@ bool SongDatasetStore::updatePresentations(Generation generation, QList<Presenta
             }
             if (result.error.isEmpty() && !db.commit())
                 result.error = QObject::tr("提交歌曲展示缓存失败：%1").arg(db.lastError().text());
-            if (!result.error.isEmpty())
+            if (!result.error.isEmpty()) {
                 db.rollback();
+                result.displays.clear();
+            }
             return result;
         },
-        std::move(done), cost);
+        [guard = QPointer<QObject>(consumer), done = std::move(done)](Updated result) {
+            QList<qint64> changed;
+            if (result.error.isEmpty())
+                for (const auto &[record, value] : result.displays) {
+                    const auto cell = result.generation->display->rows.value(record).lock();
+                    if (cell && (!cell->value || *cell->value != *value)) {
+                        cell->value = value;
+                        changed.append(record);
+                    }
+                }
+            if (!changed.isEmpty())
+                emit result.generation->display->changed(changed);
+            if (guard)
+                done(std::move(result));
+        },
+        cost);
 }
 bool SongDatasetStore::query(Generation generation, QString text, int field, int direction,
                              QObject *consumer, std::function<void(View)> done, qint64 lastOrdinal,
@@ -551,3 +746,5 @@ bool SongDatasetStore::query(Snapshot snapshot, QString text, int field, int dir
         std::move(done), cost);
 }
 } // namespace EchoMusic
+
+#include "SongDatasetStore.moc"

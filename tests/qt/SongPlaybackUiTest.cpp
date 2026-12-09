@@ -1,4 +1,11 @@
 #include "SongCatalogActions.h"
+#include "SongSourceCache.h"
+#include <QElapsedTimer>
+#include <QEventLoop>
+#include <QPropertyAnimation>
+#include <QJsonDocument>
+#include <QTimer>
+#include <algorithm>
 #include "SongCommands.h"
 #include "SearchModel.h"
 #include "SearchResultModel.h"
@@ -91,6 +98,142 @@ class SongPlaybackUiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void sharedCatalogLoadAndScrollResponsiveness()
+    {
+        if (qEnvironmentVariable("ECHO_RUN_UI_PERF") != "1")
+            QSKIP("Opt-in Release shared catalog loading/scrolling measurement");
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ApiClient api;
+        PlaybackService playback(api, settings);
+        SessionDatabase database(directory.path());
+        SongSourceCache source(database);
+        SongCatalogModel catalog;
+        catalog.enableSessionStorage(database);
+        SongCatalogActions actions(catalog, playback);
+        ThemeStore theme(settings);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine);
+        component.setData(R"(import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Music
+import EchoMusic.Controls
+import EchoMusic.Theme
+Window {
+ id: window
+ required property SongCatalogModel catalog
+ required property SongCatalogActions actions
+ width: 1100; height: 800; visible: true; color: Theme.main
+ EchoPageScrollContainer {
+  id: viewport; anchors.fill: parent; scrollView: body.listView
+  CatalogSongList {
+   id: body; anchors.fill: parent
+   collection: window.catalog; actions: window.actions; pageContainer: viewport
+  }
+ }
+})",
+                          QUrl("qrc:/catalog-responsiveness.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"catalog", QVariant::fromValue(&catalog)},
+                                                   {"actions", QVariant::fromValue(&actions)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        engine.setIncubationController(window->incubationController());
+        QVERIFY(Test::prepareNativeInput(window));
+        auto *view = find(window->contentItem(), "discoverySongs");
+        QVERIFY(view);
+        QJsonArray songs;
+        for (int i = 0; i < 5000; ++i)
+            songs.append(QJsonObject{
+                {"id", QString::number(i + 1)},
+                {"hash", QString::number(i + 1, 16).rightJustified(32, '0')},
+                {"title", QString("歌曲 %1 中文 Long title").arg(i)},
+                {"artists", QJsonArray{QJsonObject{{"id", "50"}, {"name", "歌手 Artist"}}}},
+                {"album_title", "专辑 Album"},
+                {"album_id", "12345"},
+                {"duration_ms", 185000},
+                {"privilege", 10},
+                {"metadata",
+                 QJsonObject{{"opaque", QString(4000, 'x')},
+                             {"resources", QJsonArray{QJsonObject{{"quality", "flac"},
+                                                                  {"hash", QString(32, 'b')}}}}}}});
+        QElapsedTimer clock;
+        clock.start();
+        QList<double> gaps;
+        qint64 previous = 0;
+        QTimer heartbeat;
+        heartbeat.setTimerType(Qt::PreciseTimer);
+        heartbeat.setInterval(5);
+        connect(&heartbeat, &QTimer::timeout, &heartbeat, [&] {
+            const auto now = clock.nsecsElapsed();
+            if (previous)
+                gaps.append(double(now - previous) / 1e6);
+            previous = now;
+        });
+        heartbeat.start();
+        QEventLoop loaded;
+        QString error;
+        qint64 ingestNs = 0;
+        QTimer::singleShot(10, &loaded, [&] {
+            const auto start = clock.nsecsElapsed();
+            source.cache(songs, &loaded, [&, start](auto rows, auto failure) {
+                error = failure;
+                catalog.replaceCachedRows(rows);
+                ingestNs = clock.nsecsElapsed() - start;
+                loaded.quit();
+            });
+        });
+        QTimer watchdog;
+        watchdog.setSingleShot(true);
+        connect(&watchdog, &QTimer::timeout, &loaded, &QEventLoop::quit);
+        watchdog.start(30000);
+        loaded.exec();
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QCOMPARE(catalog.count(), 5000);
+        QTest::qWait(300);
+        const auto loadMax = *std::max_element(gaps.cbegin(), gaps.cend());
+        gaps.clear();
+        previous = 0;
+        QList<double> frames;
+        qint64 previousFrame = 0;
+        QObject receiver;
+        connect(window, &QQuickWindow::frameSwapped, &receiver, [&] {
+            const auto now = clock.nsecsElapsed();
+            if (previousFrame)
+                frames.append(double(now - previousFrame) / 1e6);
+            previousFrame = now;
+        });
+        QPropertyAnimation scroll(view, "contentY");
+        scroll.setDuration(4000);
+        scroll.setStartValue(0.);
+        scroll.setEndValue(12000.);
+        scroll.setEasingCurve(QEasingCurve::Linear);
+        QEventLoop scrolling;
+        connect(&scroll, &QAbstractAnimation::finished, &scrolling, &QEventLoop::quit);
+        scroll.start();
+        scrolling.exec();
+        heartbeat.stop();
+        QVERIFY(!frames.isEmpty());
+        std::sort(frames.begin(), frames.end());
+        qInfo().noquote() << "catalog-responsiveness"
+                          << QJsonDocument(
+                                 QJsonObject{{"platform", QGuiApplication::platformName()},
+                                             {"rows", catalog.count()},
+                                             {"loadMs", double(ingestNs) / 1e6},
+                                             {"loadingHeartbeatMaxMs", loadMax},
+                                             {"scrollHeartbeatMaxMs",
+                                              *std::max_element(gaps.cbegin(), gaps.cend())},
+                                             {"scrollFrameCount", frames.size()},
+                                             {"scrollFrameP95Ms", frames[frames.size() * 95 / 100]},
+                                             {"scrollFrameMaxMs", frames.last()}})
+                                 .toJson(QJsonDocument::Compact);
+        catalog.setPresentationWindow(window, -1, -1);
+        engine.setIncubationController(nullptr);
+        root.reset();
+        database.shutdown();
+    }
     void elidedSongTitleShowsFullToolTip_data()
     {
         compactSearchPresentation_data();

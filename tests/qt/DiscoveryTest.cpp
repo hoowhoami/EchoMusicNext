@@ -76,20 +76,26 @@ public:
     {
         return bool(model.m_store);
     }
-    static auto statistics(const SongCatalogModel &model)
+    static int residentViews(const SongCatalogModel &model)
     {
-        return model.m_hotViews.statistics();
+        int count = 0;
+        for (int i = 0; i < model.totalCount(); ++i)
+            count += bool(model.viewFor(i));
+        return count;
+    }
+    static bool metadataIdle(const SongCatalogModel &model)
+    {
+        return !model.m_metadataLoading && model.m_pendingMetadata.isEmpty();
     }
     static bool metadataActive(const SongCatalogModel &model)
     {
         return model.m_metadataActive;
     }
-    static void raceUnchangedMetadataWithViewRead(SongCatalogModel &model)
+    static void scanUnchangedMetadata(SongCatalogModel &model)
     {
         model.m_pendingMetadata.insert(0);
         model.flushMetadata();
         model.data(model.index(0), SongCatalogModel::Title);
-        model.flushViewReads();
     }
 };
 class ExploreServiceTestAccess
@@ -1648,7 +1654,7 @@ Window {
                      QString("来源乙的推荐语"));
         QVERIFY(!SongMetadataService::observationInput(song)["metadata"].toObject().contains(
             "recommendation"));
-        QVERIFY(SongCatalogStorageTestAccess::statistics(first).entries <= 256);
+        QCOMPARE(SongCatalogStorageTestAccess::residentViews(first), first.totalCount());
         QSignalSpy closed(&database, &SessionDatabase::closed);
         database.shutdown();
         QTRY_COMPARE(closed.size(), 1);
@@ -3181,13 +3187,25 @@ ApplicationWindow { id:host; required property RouteController router; required 
     void recommendationSectionsReserveLoadedExtentWhileLoading_data()
     {
         QTest::addColumn<QString>("key");
+        QTest::addColumn<int>("viewWidth");
+        QTest::addColumn<bool>("dark");
+        QTest::addColumn<double>("scale");
         for (const auto &key : {"daily", "style", "3001", "3004", "3005", "3006", "3014", "3101",
                                 "3102", "3103", "new", "3107"})
-            QTest::newRow(key) << QString(key);
+            QTest::newRow(key) << QString(key) << 1200 << false << 1.;
+        for (const auto &key : {"3001", "3004", "3006", "3102"})
+            for (const bool dark : {false, true})
+                for (const double scale : {1., 1.25})
+                    if (dark || scale > 1.)
+                        QTest::newRow(qPrintable(QString("%1-%2-%3").arg(key).arg(dark).arg(scale)))
+                            << QString(key) << 760 << dark << scale;
     }
     void recommendationSectionsReserveLoadedExtentWhileLoading()
     {
         QFETCH(QString, key);
+        QFETCH(int, viewWidth);
+        QFETCH(bool, dark);
+        QFETCH(double, scale);
         if (QGuiApplication::platformName() != "offscreen")
             QSKIP("Nonintrusive offscreen route regression");
         QTemporaryDir dir;
@@ -3200,6 +3218,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         metadata.enableSqlIndex(cache);
         playback.attachMetadata(metadata);
         ThemeStore theme(prefs);
+        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
         theme.setMotionEnabled(false);
         theme.setFloatingFrosted(false);
         ShellSettings settings(prefs);
@@ -3223,23 +3242,43 @@ ApplicationWindow { id:host; required property RouteController router; required 
             import QtQuick
             import QtQuick.Controls.Basic
             import EchoMusic.Shell
+            import EchoMusic.Theme
             ApplicationWindow {
                 id: host
                 required property RouteController router
                 required property ShellSettings settings
-                visible: true; width: 1200; height: 900
-                RouteHost { anchors.fill: parent; router: host.router; settings: host.settings }
+                property real uiScale: 1
+                visible: true; width: 1200; height: 900; color: Theme.main
+                Item {
+                    width: host.width / host.uiScale; height: host.height / host.uiScale
+                    scale: host.uiScale; transformOrigin: Item.TopLeft
+                    RouteHost { anchors.fill: parent; router: host.router; settings: host.settings }
+                }
             })",
                           QUrl("qrc:/recommendation-loading-extent.qml"));
         QScopedPointer<QObject> root(
             component.createWithInitialProperties({{"router", QVariant::fromValue(&router)},
-                                                   {"settings", QVariant::fromValue(&settings)}}));
+                                                   {"settings", QVariant::fromValue(&settings)},
+                                                   {"width", viewWidth},
+                                                   {"uiScale", scale}}));
         QVERIFY2(root, qPrintable(component.errorString()));
         auto *window = qobject_cast<QQuickWindow *>(root.data());
         QVERIFY(window);
+        QQmlIncubationController construction;
+        engine.setIncubationController(&construction);
         QVERIFY(router.navigate("home"));
+        QVERIFY(!router.current()->loadingComponent().isEmpty());
+        QPointer<QQuickItem> routeSkeleton;
+        QTRY_VERIFY((routeSkeleton = findVisual(window->contentItem(), "routeLoadingSurface")));
         QQuickItem *panel = nullptr;
-        QTRY_VERIFY((panel = findVisual(window->contentItem(), "recommendationPanel-" + key)));
+        QTRY_VERIFY(([&] {
+            construction.incubateFor(5);
+            panel = findVisual(window->contentItem(), "recommendationPanel-" + key);
+            return panel && construction.incubatingObjectCount() == 0;
+        })());
+        engine.setIncubationController(window->incubationController());
+        QTRY_VERIFY(routeSkeleton.isNull());
+        QVERIFY(Test::settleNativeItem(panel));
         auto *card = service.recommendationCards()->find(key);
         QVERIFY(card);
         QVERIFY(card->status() != int(DiscoveryService::Ready));
@@ -3272,6 +3311,19 @@ ApplicationWindow { id:host; required property RouteController router; required 
                          (panel->width() - 16)) < 1);
         }
         QVERIFY(Test::settleNativeItem(panel));
+        QPointer<QQuickItem> skeleton;
+        QTRY_VERIFY((skeleton = findVisual(panel, "recommendationSkeleton")));
+        QVERIFY(skeleton->width() > 0 && skeleton->height() > 0);
+        if (skeleton->property("presentationMode").toInt() == 0) {
+            auto *title = findVisual(skeleton, "recommendationSkeletonTitle");
+            QVERIFY(title);
+            QTRY_VERIFY(title->width() > 20 && title->height() > 0);
+        }
+        const auto captures = qEnvironmentVariable("ECHO_RECOMMENDATION_SKELETON_OUTPUT");
+        if (!captures.isEmpty()) {
+            QVERIFY(QDir().mkpath(captures));
+            QVERIFY(window->grabWindow().save(captures + "/" + QTest::currentDataTag() + ".png"));
+        }
         const auto loadingHeight = panel->height();
         QVERIFY(loadingHeight >= 252);
         QJsonArray songs;
@@ -3279,8 +3331,11 @@ ApplicationWindow { id:host; required property RouteController router; required 
             songs.append(domainSong(i));
         card->accept({{"songs", songs}});
         QTRY_COMPARE(card->status(), int(DiscoveryService::Ready));
+        QTRY_VERIFY(skeleton.isNull());
+        QTRY_VERIFY(!findVisual(panel, "recommendationSkeleton"));
         QTRY_COMPARE(panel->height(), loadingHeight);
         card->setState(DiscoveryService::Loading);
+        QVERIFY(!findVisual(panel, "recommendationSkeleton"));
         QTRY_COMPARE(panel->height(), loadingHeight);
         card->setState(DiscoveryService::Error, "refresh failed");
         QTRY_COMPARE(panel->height(), loadingHeight);
@@ -3308,6 +3363,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
             QTRY_VERIFY(panel->height() < loadingHeight);
         card->setState(DiscoveryService::Loading);
         QTRY_COMPARE(panel->height(), loadingHeight);
+        QTRY_VERIFY(findVisual(panel, "recommendationSkeleton"));
         if (key == "daily" || key == "style" || key == "3014") {
             auto *heading = findVisual(panel, "recommendationHeading-" + key);
             auto *detail = findVisual(panel, key == "style" ? QString("styleRecommendationFilters")
@@ -3327,6 +3383,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
                     panel->width() + 1);
         }
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+        engine.setIncubationController(nullptr);
         root.reset();
         service.shutdown();
         QSignalSpy drained(&playback, &PlaybackService::closed);
@@ -3500,7 +3557,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QTest::newRow("wide-light-100") << false << 0 << 1400;
     }
 
-    void unchangedMetadataReadNotifiesColdPresentationDemand()
+    void unchangedMetadataKeepsResidentPresentationWithoutNotifications()
     {
         QTemporaryDir dir;
         SessionDatabase cache(dir.filePath("session"));
@@ -3508,11 +3565,12 @@ ApplicationWindow { id:host; required property RouteController router; required 
         model.enableSessionStorage(cache);
         model.replaceSongs({domainSong(1)});
         QTRY_VERIFY(model.storageReady());
-        QCOMPARE(SongCatalogStorageTestAccess::statistics(model).entries, 0);
+        QCOMPARE(SongCatalogStorageTestAccess::residentViews(model), 1);
         QSignalSpy changed(&model, &QAbstractItemModel::dataChanged);
-        SongCatalogStorageTestAccess::raceUnchangedMetadataWithViewRead(model);
+        SongCatalogStorageTestAccess::scanUnchangedMetadata(model);
         QTRY_VERIFY(model.data(model.index(0), SongCatalogModel::PresentationReady).toBool());
-        QVERIFY(!changed.isEmpty());
+        QTRY_VERIFY(SongCatalogStorageTestAccess::metadataIdle(model));
+        QCOMPARE(changed.size(), 0);
         QSignalSpy drained(&cache, &SessionDatabase::closed);
         cache.shutdown();
         QTRY_COMPARE(drained.size(), 1);
@@ -3874,9 +3932,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         const auto savedPanelY = savedPanel->mapToScene(QPointF()).y();
         auto *source = card->collection();
         QVERIFY(SongCatalogStorageTestAccess::hasStore(*source));
-        const auto hot = SongCatalogStorageTestAccess::statistics(*source);
-        QVERIFY(hot.entries <= 256);
-        QVERIFY(hot.cost <= 4 * 1024 * 1024);
+        QCOMPARE(SongCatalogStorageTestAccess::residentViews(*source), source->totalCount());
         QVERIFY(router.navigate("recommendation-detail", {}, "3001"));
         QTRY_VERIFY(view.isNull());
         QCOMPARE(service.detailCard()->collection(), source);

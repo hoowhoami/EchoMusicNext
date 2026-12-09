@@ -15,9 +15,9 @@ Item {
     required property RouteContext context
     required property ShellSettings settings
     readonly property bool compactLayout: width <= 720
-    // loaded tracks the network pass, while catalogCount includes disk cache
-    // before filtering. A refresh must not insert placeholders above that cache.
-    readonly property bool initialLoading: marketplace && manager.catalogLoading && !manager.loaded && manager.catalogCount === 0
+    // Count unfiltered source records: refreshing retained content or filtering
+    // to zero matches must not replace useful cards with placeholders.
+    readonly property bool initialLoading: marketplace ? manager.catalogLoading && manager.catalogCount === 0 : manager.runtime.loading && manager.runtime.count === 0
     readonly property bool marketplace: context.query.view === "marketplace"
     readonly property bool filteredEmpty: marketplace && manager.catalogCount > 0 && (manager.search.trim().length > 0 || manager.sourceFilter.length > 0)
     property string uninstallId: ""
@@ -486,7 +486,7 @@ Item {
                             Layout.fillHeight: false
                             Layout.fillWidth: true
                             Layout.preferredHeight: 21
-                            visible: page.marketplace || page.manager.runtime.count > 0
+                            visible: page.marketplace || page.manager.runtime.count > 0 || page.initialLoading
                             spacing: 16
                             Label {
                                 text: page.marketplace ? qsTr("在线插件") : qsTr("已安装插件")
@@ -508,12 +508,13 @@ Item {
                         }
                         Loader {
                             Layout.fillWidth: true
-                            active: page.initialLoading && page.context.active
+                            active: page.initialLoading && page.presentationActive
                             visible: active
                             Layout.preferredHeight: active && item ? (item as Item).implicitHeight : 0
                             sourceComponent: PluginMarketplaceSkeleton {
                                 columns: rows.columns
-                                resourceActive: page.context.active
+                                marketplace: page.marketplace
+                                resourceActive: page.presentationActive
                             }
                         }
                     }

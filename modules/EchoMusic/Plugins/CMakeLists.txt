@@ -18,6 +18,7 @@ qt_add_qml_module(
     PluginCardRowModel.h
     QML_FILES
     PluginManagementPage.qml
+    PluginManagementLoading.qml
     PluginCard.qml
     PluginIconImage.qml
     PluginActionButton.qml

@@ -31,6 +31,8 @@ qt_add_qml_module(
     RecognitionMatchRow.qml
     HomePage.qml
     RecommendationPanel.qml
+    RecommendationSkeleton.qml
+    RecommendationRouteLoading.qml
     RecommendationSongRow.qml
     RecommendationFeatureSong.qml
     RecommendationVipSong.qml

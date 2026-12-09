@@ -56,7 +56,10 @@ void AppContext::registerRoutes()
                          true,
                          false,
                          false,
-                         {{"manager", QVariant::fromValue(&pluginManager)}}});
+                         {{"manager", QVariant::fromValue(&pluginManager)}},
+                         false,
+                         QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementLoading.qml"),
+                         {{"directory", pluginManager.runtime()->directory()}}});
     router.registerPage({"plugin-share-resolve",
                          "/main/settings/plugins/share",
                          QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginShareResolvePage.qml"),

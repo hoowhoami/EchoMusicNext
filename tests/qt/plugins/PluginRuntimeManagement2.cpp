@@ -126,6 +126,10 @@ ApplicationWindow {
             uiWarnings.append(error.toString());
     });
     QTRY_VERIFY(visual(uiWindow->contentItem(), "pluginMarketplaceSkeleton"));
+    // A prior empty/failed network pass is not usable catalog content.
+    manager.m_loaded = true;
+    emit manager.changed();
+    QVERIFY(visual(uiWindow->contentItem(), "pluginMarketplaceSkeleton"));
 
     if (!uiOutput.isEmpty()) {
         QDir().mkpath(uiOutput);

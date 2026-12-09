@@ -1,6 +1,8 @@
 #pragma once
 #include "SessionDatabase.h"
+#include "SongDisplayData.h"
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QPointer>
 #include <QStringList>
 #include <functional>
@@ -37,7 +39,12 @@ public:
         qint64 record = 0, ordinal = 0;
         QString id;
         Generation source = {};
-        bool operator==(const Reference &) const = default;
+        std::shared_ptr<SongDisplayCell> display = {};
+        bool operator==(const Reference &other) const
+        {
+            return record == other.record && ordinal == other.ordinal && id == other.id &&
+                   source == other.source;
+        }
     };
     struct Snapshot
     {
@@ -78,17 +85,24 @@ public:
         Reference reference;
         Identity identity;
     };
+    struct CachedWritten
+    {
+        QList<CachedRow> rows;
+        QString error;
+    };
     struct Presentation
     {
         qint64 record = 0;
         QString title, artist, album;
         quint64 duration = 0;
         QJsonObject value;
+        QJsonObject baseSong = {};
     };
     struct Updated
     {
         Generation generation;
         QString error;
+        QList<std::pair<qint64, SongDisplayPtr>> displays = {};
     };
     explicit SongDatasetStore(SessionDatabase &, QObject *parent = nullptr);
     static quint64 estimateCost(const QJsonValue &);
@@ -98,7 +112,18 @@ public:
     using Loader = std::function<void(QList<QJsonObject>, QObject *,
                                       std::function<void(QList<QJsonObject>, QString)>)>;
     Generation create(Loader = {});
+    /// Source-owned display values are shared across models and remain resident
+    /// until the last row reference retires. No SQL is needed for row data().
+    std::shared_ptr<SongDisplayCell> display(const Generation &, qint64 record) const;
+    QMetaObject::Connection watchDisplays(const Generation &, QObject *,
+                                          std::function<void(const QList<qint64> &)>);
+    quint64 displayCost(const Generation &) const;
     bool append(Generation, QList<Row>, QObject *, std::function<void(Written)>);
+    /// Canonical source-page preparation and identity extraction run on the SQL
+    /// worker with the write; the GUI receives only immutable row references.
+    bool appendSongs(Generation, QJsonArray songs, qint64 firstOrdinal,
+                     QList<QJsonObject> presentations, QObject *,
+                     std::function<void(CachedWritten)>);
     bool read(Snapshot, qsizetype cursor, QObject *, std::function<void(Read)>,
               bool includePresentations = false);
     /// A viewport can read presentation JSON without decoding source resources.

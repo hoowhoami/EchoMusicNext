@@ -1,8 +1,8 @@
 #include "SongSourceCache.h"
-#include "SongPresentation.h"
 #include <QJsonArray>
 #include <QTimer>
 #include <utility>
+#include <algorithm>
 namespace EchoMusic
 {
 SongSourceCache::SongSourceCache(SessionDatabase &database, QObject *parent)
@@ -57,50 +57,38 @@ void SongSourceCache::cache(QJsonArray songs, QObject *consumer, Completion done
             page->done(std::move(page->rows), {});
             return;
         }
-        QList<SongDatasetStore::Row> rows;
         const auto first = page->cursor;
-        for (auto i = first; i < page->songs.size() && i < first + 128; ++i) {
-            auto row = SongPresentation::row(page->songs[i].toObject(), i);
-            if (!page->presentations.isEmpty())
-                row.presentation = page->presentations[i];
-            row.extra = row.presentation.value("extra").toString();
-            rows.append(std::move(row));
-        }
+        const auto count = std::min<qsizetype>(128, page->songs.size() - first);
+        QJsonArray songs;
+        for (qsizetype i = first; i < first + count; ++i)
+            songs.append(page->songs[i]);
+        const auto presentations = page->presentations.isEmpty()
+                                       ? QList<QJsonObject>{}
+                                       : page->presentations.mid(first, count);
         page->waiting = true;
-        if (!m_store.append(
-                page->generation, std::move(rows), lifetime,
-                [page, lifetime, guard, step = weak.lock()](auto result) {
-                    if (!lifetime)
-                        return;
-                    if (!guard) {
-                        lifetime->deleteLater();
-                        return;
-                    }
-                    if (!result.error.isEmpty()) {
-                        lifetime->deleteLater();
-                        page->done({}, result.error);
-                        return;
-                    }
-                    for (const auto &row : result.rows) {
-                        const auto cursor = page->cursor++;
-                        auto cached = SongPresentation::reference(page->songs[cursor].toObject(),
-                                                                  result.generation, row);
-                        if (!page->presentations.isEmpty()) {
-                            cached.identity.playable =
-                                page->presentations[cursor].value("playable").toBool();
-                            cached.identity.trackPlayable =
-                                page->presentations[cursor].value("track_playable").toBool();
-                        }
-                        page->rows.append(std::move(cached));
-                    }
-                    page->waiting = false;
-                    if (page->firstWindow && page->cursor < page->songs.size()) {
-                        auto ready = std::exchange(page->firstWindow, {});
-                        ready(page->rows);
-                    }
-                    if (lifetime && guard)
-                        (*step)();
-                }))
+        if (!m_store.appendSongs(page->generation, std::move(songs), first, presentations, lifetime,
+                                 [page, lifetime, guard, step = weak.lock()](auto result) {
+                                     if (!lifetime)
+                                         return;
+                                     if (!guard) {
+                                         lifetime->deleteLater();
+                                         return;
+                                     }
+                                     if (!result.error.isEmpty()) {
+                                         lifetime->deleteLater();
+                                         page->done({}, result.error);
+                                         return;
+                                     }
+                                     page->cursor += result.rows.size();
+                                     page->rows.append(std::move(result.rows));
+                                     page->waiting = false;
+                                     if (page->firstWindow && page->cursor < page->songs.size()) {
+                                         auto ready = std::exchange(page->firstWindow, {});
+                                         ready(page->rows);
+                                     }
+                                     if (lifetime && guard)
+                                         (*step)();
+                                 }))
             page->waiting = false;
     };
     connect(&m_database, &SessionDatabase::capacityAvailable, request, [step] { (*step)(); });

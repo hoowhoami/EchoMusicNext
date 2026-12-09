@@ -106,6 +106,7 @@ private:
     QRectF outlineBounds_;
     qreal width_ = 0, lineHeight_ = 0, naturalWidth_ = 0, inkCenter_ = 0, firstLineInkCenter_ = 0;
     bool wrap_ = false, elide_ = false, hasInk_ = false;
+    bool naturalWidthDirty_ = true;
     int maximumLineCount_ = 0;
 };
 } // namespace EchoMusic

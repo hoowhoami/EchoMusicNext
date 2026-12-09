@@ -209,15 +209,30 @@ Item {
                 sourceComponent: moreAction
             }
         }
-        Loader {
+        Item {
             objectName: "recommendationBody"
             Layout.fillWidth: true
             Layout.preferredHeight: panel.bodyHeight
             Layout.minimumHeight: panel.bodyHeight
             Layout.maximumHeight: panel.bodyHeight
-            active: panel.resourceActive
-            asynchronous: true
-            sourceComponent: panel.card.groups.count > 0 ? groupContent : panel.card.key === "3004" || panel.card.key === "3006" ? featureContent : songContent
+            Loader {
+                id: body
+                anchors.fill: parent
+                active: panel.resourceActive && (panel.hasContent || !panel.loading)
+                asynchronous: true
+                sourceComponent: panel.card.groups.count > 0 ? groupContent : panel.card.key === "3004" || panel.card.key === "3006" ? featureContent : songContent
+            }
+            Loader {
+                anchors.fill: parent
+                active: panel.resourceActive && (!panel.hasContent && panel.loading || body.status === Loader.Loading)
+                sourceComponent: RecommendationSkeleton {
+                    presentationMode: panel.grouped ? 3 : panel.card.key === "3006" ? 1 : panel.card.key === "3004" ? 2 : 0
+                    songColumns: panel.songColumns
+                    sleeveWidth: panel.vipPreviewWidth
+                    sleeveHeight: panel.vipSleeveHeight
+                    resourceActive: panel.resourceActive
+                }
+            }
         }
     }
     component HeaderInformation: Item {
@@ -474,14 +489,9 @@ Item {
         id: emptyContent
         ColumnLayout {
             width: parent ? parent.width : 0
-            EchoSpinner {
-                Layout.alignment: Qt.AlignHCenter
-                visible: panel.loading
-                resourceActive: panel.resourceActive
-            }
             Label {
                 Layout.fillWidth: true
-                text: panel.loading ? qsTr("正在为你挑选好歌…") : panel.card.errorMessage || qsTr("暂时没有推荐内容")
+                text: panel.card.errorMessage || qsTr("暂时没有推荐内容")
                 color: Theme.secondaryText
                 font: Theme.font(12, Theme.regularWeight)
                 horizontalAlignment: Text.AlignHCenter

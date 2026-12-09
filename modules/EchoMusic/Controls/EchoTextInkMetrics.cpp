@@ -20,6 +20,7 @@ void EchoTextInkMetrics::setFont(const QFont &font)
     if (font_ == font)
         return;
     font_ = font;
+    naturalWidthDirty_ = true;
     outlineText_.clear();
     outlineBounds_ = {};
     measure();
@@ -30,6 +31,7 @@ void EchoTextInkMetrics::setText(const QString &text)
     if (text_ == text)
         return;
     text_ = text;
+    naturalWidthDirty_ = true;
     measure();
     emit textChanged();
 }
@@ -79,12 +81,17 @@ void EchoTextInkMetrics::setMaximumLineCount(int count)
 void EchoTextInkMetrics::measure()
 {
     const QFontMetricsF fm(font_);
-    qreal naturalWidth = 0;
-    for (const auto &line : text_.split(u'\n'))
-        naturalWidth = std::max(naturalWidth, fm.horizontalAdvance(line));
-    if (naturalWidth_ != naturalWidth) {
-        naturalWidth_ = naturalWidth;
-        emit naturalWidthChanged();
+    // Width/line-height changes do not change the unelided text advance. QML
+    // layouts can settle through several widths while a delegate is reused.
+    if (naturalWidthDirty_) {
+        naturalWidthDirty_ = false;
+        qreal naturalWidth = 0;
+        for (const auto &line : text_.split(u'\n'))
+            naturalWidth = std::max(naturalWidth, fm.horizontalAdvance(line));
+        if (naturalWidth_ != naturalWidth) {
+            naturalWidth_ = naturalWidth;
+            emit naturalWidthChanged();
+        }
     }
     displayText_ = elide_ && !wrap_ ? fm.elidedText(text_, Qt::ElideRight, width_) : text_;
     QTextOption option;
@@ -115,7 +122,8 @@ void EchoTextInkMetrics::measure()
         bounded.endLayout();
     }
     const auto lineBounds = [&](const QString &text) {
-        auto bounds = fm.tightBoundingRect(text, option);
+        if (outlineText_ == text && !outlineBounds_.isEmpty())
+            return outlineBounds_;
         // Native font metrics can include a descender pixel absent from the
         // visible outline, including fallback faces. Qt shapes the entire
         // line; no custom glyph walk or per-entry correction. Color/symbol text
@@ -140,9 +148,9 @@ void EchoTextInkMetrics::measure()
                 outlineBounds_ = outline.boundingRect();
             }
             if (!outlineBounds_.isEmpty())
-                bounds = outlineBounds_;
+                return outlineBounds_;
         }
-        return bounds;
+        return fm.tightBoundingRect(text, option);
     };
     if (!wrap_ && !displayText_.contains(u'\n')) {
         const auto bounds = lineBounds(displayText_);

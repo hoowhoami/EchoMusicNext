@@ -4,11 +4,12 @@ import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
 
-// The marketplace uses six bounded loading placeholders.
+// Both plugin catalogs use six bounded loading placeholders.
 Item {
     id: grid
     objectName: "pluginMarketplaceSkeleton"
     property int columns: 1
+    property bool marketplace: true
     property bool resourceActive: true
     implicitHeight: Math.ceil(6 / columns) * 287 + (Math.ceil(6 / columns) - 1) * 14
     Repeater {
@@ -174,24 +175,21 @@ Item {
                         y: 11
                         width: parent.width
                         spacing: 6
-                        EchoSkeleton {
-                            Layout.preferredWidth: 62
-                            Layout.preferredHeight: 32
-                            variant: EchoSkeleton.Text
-                            shimmer: true
-                            animate: grid.resourceActive
-                        }
-                        EchoSkeleton {
-                            Layout.preferredWidth: 62
-                            Layout.preferredHeight: 32
-                            variant: EchoSkeleton.Text
-                            shimmer: true
-                            animate: grid.resourceActive
+                        Repeater {
+                            model: grid.marketplace ? 2 : 4
+                            EchoSkeleton {
+                                Layout.preferredWidth: grid.marketplace ? 62 : 36
+                                Layout.preferredHeight: grid.marketplace ? 32 : 36
+                                variant: EchoSkeleton.Text
+                                shimmer: true
+                                animate: grid.resourceActive
+                            }
                         }
                         Item {
                             Layout.fillWidth: true
                         }
                         EchoSkeleton {
+                            visible: grid.marketplace
                             Layout.preferredWidth: 78
                             Layout.preferredHeight: 32
                             variant: EchoSkeleton.Text

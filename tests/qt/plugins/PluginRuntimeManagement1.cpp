@@ -1399,6 +1399,16 @@ void PluginRuntimeTest::managementHeaderAndLoadingContentStayAligned()
 {
     Host host;
     host.theme.setMotionEnabled(false);
+    QVERIFY(
+        host.router.registerPage({"plugin-management",
+                                  "/plugins",
+                                  QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"),
+                                  {"view"},
+                                  true,
+                                  false,
+                                  false,
+                                  {}}));
+    QVERIFY(host.router.navigate("plugin-management", {{"view", "installed"}}));
     PluginManager manager(host.runtime, host.settings);
     ShellSettings settings(host.settings);
     QStringList warnings;
@@ -1447,6 +1457,15 @@ ApplicationWindow {
     auto *refresh = visual(page, "pluginRefresh");
     auto *probe = visual(window->contentItem(), "loadingTextProbe");
     QVERIFY(page && refresh && probe);
+    QCOMPARE(host.runtime.rowCount(), 0);
+    host.runtime.refresh();
+    QVERIFY(host.runtime.loading());
+    QVERIFY(page->property("initialLoading").toBool());
+    QPointer<QQuickItem> installedSkeleton = visual(page, "pluginMarketplaceSkeleton");
+    QVERIFY(installedSkeleton);
+    QVERIFY(!installedSkeleton->property("marketplace").toBool());
+    QTRY_VERIFY(!host.runtime.loading());
+    QTRY_VERIFY(installedSkeleton.isNull());
     const auto output = qEnvironmentVariable("ECHO_PLUGIN_ALIGNMENT_OUTPUT");
     if (!output.isEmpty())
         QVERIFY(QDir().mkpath(output));

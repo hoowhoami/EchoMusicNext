@@ -3,8 +3,46 @@
 #include "SongMetadataService.h"
 #include "SongRowFacts.h"
 #include <QJsonArray>
+#include <QRegularExpression>
 namespace EchoMusic::SongPresentation
 {
+SongDisplayPtr display(const QJsonObject &song, const PlaybackTrack &track)
+{
+    SongDisplayPtr result(new SongDisplayData);
+    result->domainSong = song;
+    result->title = track.title;
+    result->artist = track.artist;
+    result->album = track.album;
+    result->cover = track.cover;
+    result->albumId = track.albumId;
+    result->durationMs = track.durationMs;
+    result->original = track.catalogMetadata.value("originality_code").toInt() > 0;
+    const auto sortText = [](const QString &text) {
+        static const QRegularExpression marks(QStringLiteral(R"(\p{M})"));
+        return text.normalized(QString::NormalizationForm_D).remove(marks);
+    };
+    result->titleSort = sortText(track.title.trimmed());
+    result->artistSort = sortText(track.artist);
+    result->albumSort = sortText(track.album);
+    result->badges = songPrivilegeTags(track);
+    result->quality = songQualityLabel(track);
+    result->qualityTags = songQualityTags(track);
+    const auto listens = track.catalogMetadata.value("listen_count");
+    if (listens.isDouble())
+        result->extra = QString::number(listens.toInteger()) + QObject::tr("次");
+    return result;
+}
+SongDisplayPtr storedDisplay(const QJsonObject &presentation)
+{
+    const auto song = presentation.value("song").toObject();
+    auto result = display(song, PlaybackTrack::fromDomain(song));
+    result->badges = presentation.value("badges").toArray().toVariantList();
+    result->quality = presentation.value("quality").toString();
+    result->qualityTags = presentation.value("quality_tags").toArray().toVariantList();
+    result->original = presentation.value("original").toBool();
+    result->extra = presentation.value("extra").toString();
+    return result;
+}
 QJsonObject projection(const QJsonObject &song)
 {
     auto result = SongMetadataService::observationInput(song);
