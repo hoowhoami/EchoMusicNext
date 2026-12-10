@@ -1140,6 +1140,17 @@ set_tests_properties(toast-service PROPERTIES TIMEOUT 15)
 qt_add_executable(echo-plugin-process-fixture plugins/PluginProcessFixture.cpp)
 target_link_libraries(echo-plugin-process-fixture PRIVATE Qt6::Core)
 qt_add_executable(echo-plugin-runtime-test PluginRuntimeTest.cpp)
+qt_add_executable(echo-plugin-management-presentation-test PluginManagementPresentationTest.cpp)
+target_link_libraries(
+    echo-plugin-management-presentation-test PRIVATE echo_plugins echo_pluginsplugin echo_theme
+                                                     echo_themeplugin Qt6::QuickControls2 Qt6::Test
+)
+echo_copy_rust_runtime(echo-plugin-management-presentation-test)
+add_test(NAME plugin-management-presentation COMMAND echo-plugin-management-presentation-test)
+set_tests_properties(
+    plugin-management-presentation
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 90
+)
 add_dependencies(echo-plugin-runtime-test echo-plugin-process-fixture)
 target_compile_definitions(
     echo-plugin-runtime-test

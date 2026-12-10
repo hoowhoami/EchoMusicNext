@@ -16,6 +16,7 @@ Item {
         model: 6
         delegate: Rectangle {
             id: skeletonCard
+            objectName: "pluginSkeletonCard-" + index
             required property int index
             width: (grid.width - (grid.columns - 1) * 14) / grid.columns
             height: 287

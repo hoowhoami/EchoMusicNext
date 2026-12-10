@@ -170,182 +170,35 @@ Item {
     ColumnLayout {
         anchors.fill: parent
         spacing: 0
-        Item {
+        PluginManagementHeader {
             Layout.fillWidth: true
-            implicitHeight: header.implicitHeight + 28
-            ColumnLayout {
-                id: header
-                x: Theme.pageHorizontalInset
-                y: 16
-                width: parent.width - Theme.pageHorizontalInset * 2
-                spacing: 16
-                // Fixed icon/actions columns around the expanding title/path column.
-                RowLayout {
-                    Layout.fillHeight: false
-                    Layout.fillWidth: true
-                    spacing: 12
-                    Rectangle {
-                        Layout.preferredWidth: 32
-                        Layout.preferredHeight: 32
-                        radius: Theme.controlRadius
-                        color: Theme.accent
-                        EchoIcon {
-                            anchors.centerIn: parent
-                            objectName: "pluginHeaderIcon"
-                            name: "puzzle"
-                            width: 20
-                            height: 20
-                            color: Theme.accentForeground
-                        }
-                    }
-                    ColumnLayout {
-                        Layout.fillHeight: false
-                        Layout.fillWidth: true
-                        Layout.minimumWidth: 0
-                        spacing: 2
-                        Label {
-                            text: qsTr("插件管理")
-                            font: Theme.font(18, Theme.boldWeight)
-                            Layout.preferredHeight: 27
-                            color: Theme.text
-                        }
-                        Label {
-                            Layout.fillWidth: true
-                            objectName: "pluginDirectory"
-                            text: page.manager.runtime.directory
-                            font: Theme.font(12, Theme.regularWeight)
-                            Layout.preferredHeight: 18
-                            color: Theme.secondaryText
-                            elide: Text.ElideRight
-                        }
-                    }
-                    RowLayout {
-                        objectName: "pluginHeaderActions"
-                        // Keep actions fixed-width; only the title and path column grows.
-                        Layout.fillWidth: false
-                        Layout.fillHeight: false
-                        spacing: 8
-                        PluginActionButton {
-                            objectName: "pluginUiInspectorAction"
-                            iconOnly: true
-                            text: qsTr("界面扩展检查器")
-                            tooltipText: text
-                            glyph: "search"
-                            onClicked: inspectorOwner.open()
-                        }
-                        PluginActionButton {
-                            objectName: "pluginInstallPackage"
-                            iconOnly: true
-                            text: qsTr("安装插件")
-                            tooltipText: text
-                            glyph: "plus"
-                            enabled: !page.manager.busy && !page.manager.runtime.loading
-                            onClicked: packageFileOwner.open()
-                        }
-                        PluginActionButton {
-                            objectName: "pluginDataManagement"
-                            iconOnly: true
-                            glyph: "database"
-                            text: qsTr("保留数据")
-                            tooltipText: text
-                            onClicked: dataOwner.open({
-                                installationId: ""
-                            })
-                        }
-                        PluginActionButton {
-                            iconOnly: true
-                            glyph: "lock-open"
-                            text: qsTr("插件授权")
-                            tooltipText: text
-                            implicitWidth: 36
-                            implicitHeight: 36
-                            onClicked: grantsOwner.open()
-                        }
-                        PluginActionButton {
-                            iconOnly: true
-                            glyph: "folder-open"
-                            text: qsTr("打开插件目录")
-                            implicitWidth: 36
-                            implicitHeight: 36
-                            onClicked: page.manager.openDirectory()
-                        }
-                        PluginActionButton {
-                            iconOnly: true
-                            objectName: "pluginRefresh"
-                            glyph: "refresh"
-                            loading: page.manager.catalogLoading || page.manager.runtime.loading
-                            text: qsTr("刷新插件列表")
-                            implicitWidth: 36
-                            implicitHeight: 36
-                            enabled: !page.manager.busy && !page.manager.catalogLoading && !page.manager.runtime.loading
-                            onClicked: {
-                                if (page.marketplace)
-                                    page.manager.refreshCatalog(true);
-                                else {
-                                    page.manager.refreshInstalled(true);
-                                    page.manager.runtime.refresh();
-                                }
-                            }
-                        }
-                    }
-                }
-                Item {
-                    Layout.fillWidth: true
-                    implicitHeight: page.compactLayout ? 44 + 16 + safeSurface.height : 44
-                    EchoTabBar {
-                        objectName: "pluginViewTabs"
-                        contentSpacing: 7
-                        labelLetterSpacing: 0
-                        width: page.compactLayout ? parent.width : Math.min(280, parent.width)
-                        glyphs: ["puzzle", "cloud"]
-                        counts: [String(page.manager.runtime.count), page.manager.loaded || page.manager.catalogCount > 0 ? String(page.manager.catalogCount) : "-"]
-                        labels: [qsTr("已安装"), qsTr("在线插件")]
-                        accessibleName: qsTr("插件视图")
-                        currentIndex: page.marketplace ? 1 : 0
-                        onPicked: index => page.router.replaceQuery({
-                                view: index === 1 ? "marketplace" : "installed"
-                            })
-                    }
-                    Rectangle {
-                        id: safeSurface
-                        x: parent.width - width
-                        y: page.compactLayout ? 60 : (44 - height) / 2
-                        width: safe.implicitWidth + 24
-                        height: safe.implicitHeight + 12
-                        radius: Theme.controlRadius
-                        color: Theme.mutedSurface
-                        border.color: Theme.colors.controlBorder
-                        RowLayout {
-                            id: safe
-                            anchors.centerIn: parent
-                            spacing: 8
-                            EchoIcon {
-                                name: "shield"
-                                Layout.preferredWidth: 14
-                                Layout.preferredHeight: 14
-                                color: Theme.accentText
-                            }
-                            Label {
-                                text: qsTr("安全模式")
-                                color: Theme.text
-                                font: Theme.font(12, Theme.mediumWeight)
-                            }
-                            EchoSwitch {
-                                objectName: "pluginSafeMode"
-                                checked: page.manager.runtime.safeMode
-                                enabled: !page.manager.runtime.loading && !page.manager.busy
-                                Accessible.name: qsTr("安全模式")
-                                onToggled: page.manager.runtime.setSafeMode(checked)
-                            }
-                        }
-                    }
+            directory: page.manager.runtime.directory
+            marketplace: page.marketplace
+            counts: [String(page.manager.runtime.count), page.manager.loaded || page.manager.catalogCount > 0 ? String(page.manager.catalogCount) : "-"]
+            busy: page.manager.busy
+            runtimeLoading: page.manager.runtime.loading
+            catalogLoading: page.manager.catalogLoading
+            safeMode: page.manager.runtime.safeMode
+            resourceActive: page.presentationActive
+            onInspectRequested: inspectorOwner.open()
+            onInstallRequested: packageFileOwner.open()
+            onDataRequested: dataOwner.open({
+                installationId: ""
+            })
+            onGrantsRequested: grantsOwner.open()
+            onDirectoryRequested: page.manager.openDirectory()
+            onRefreshRequested: {
+                if (page.marketplace)
+                    page.manager.refreshCatalog(true);
+                else {
+                    page.manager.refreshInstalled(true);
+                    page.manager.runtime.refresh();
                 }
             }
-            EchoDivider {
-                anchors.bottom: parent.bottom
-                width: parent.width
-                lineColor: Theme.subtleBorder
-            }
+            onViewPicked: index => page.router.replaceQuery({
+                    view: index === 1 ? "marketplace" : "installed"
+                })
+            onSafeModeEdited: checked => page.manager.runtime.setSafeMode(checked)
         }
         EchoPageScrollContainer {
             id: viewport
@@ -385,51 +238,22 @@ Item {
                         y: 20
                         width: list.width - Theme.pageHorizontalInset * 2
                         spacing: 14
-                        Flow {
-
+                        PluginManagementFilters {
                             Layout.fillWidth: true
                             visible: page.marketplace
-                            spacing: 10
-                            EchoTextField {
-                                objectName: "pluginMarketplaceSearch"
-                                width: page.compactLayout ? parent.width : Math.min(352, parent.width)
-                                clearable: true
-                                placeholderText: qsTr("搜索插件、作者或标签")
-                                text: page.manager.search
-                                onTextEdited: page.manager.search = text
-                            }
-                            RowLayout {
-                                width: page.compactLayout ? parent.width : Math.min(318, parent.width)
-                                spacing: 10
-                                EchoSelect {
-                                    Layout.preferredWidth: parent.width - 46
-                                    options: page.manager.sourceOptions
-                                    value: page.manager.sourceFilter
-                                    Accessible.name: qsTr("筛选插件源")
-                                    onValueEdited: nextValue => page.manager.sourceFilter = nextValue
-                                }
-                                PluginActionButton {
-                                    objectName: "pluginSourceManage"
-                                    iconOnly: true
-                                    glyph: "cloud"
-                                    text: qsTr("管理插件源")
-                                    tooltipText: text
-                                    onClicked: sourcesOwner.open()
-                                }
-                            }
-                            PluginActionButton {
-                                visible: page.manager.updateCount > 0 || page.manager.updatingAll
-                                accent: true
-                                implicitHeight: 36
-                                leftPadding: 16
-                                rightPadding: 16
-                                font: Theme.font(12, Theme.blackWeight)
-                                text: page.manager.updateAllLabel
-                                glyph: "arrow-bar-down"
-                                loading: page.manager.updatingAll
-                                enabled: !page.manager.busy && !page.manager.catalogLoading
-                                onClicked: page.manager.updateAll()
-                            }
+                            compactLayout: page.compactLayout
+                            searchText: page.manager.search
+                            sourceOptions: page.manager.sourceOptions
+                            sourceValue: page.manager.sourceFilter
+                            updateVisible: page.manager.updateCount > 0 || page.manager.updatingAll
+                            updating: page.manager.updatingAll
+                            busy: page.manager.busy
+                            catalogLoading: page.manager.catalogLoading
+                            updateLabel: page.manager.updateAllLabel
+                            onSearchEdited: text => page.manager.search = text
+                            onSourceEdited: value => page.manager.sourceFilter = value
+                            onSourcesRequested: sourcesOwner.open()
+                            onUpdateRequested: page.manager.updateAll()
                         }
                         ColumnLayout {
                             Layout.fillWidth: true

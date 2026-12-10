@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
 
-// The real page owns all models/actions. This construction surface is read-only.
+// Read-only construction chrome shares the production layout and owns no models.
 Item {
     id: loading
     property var routeQuery: ({})
@@ -13,70 +13,41 @@ Item {
     property bool resourceActive: visible
     readonly property bool marketplace: routeQuery.view === "marketplace"
     clip: true
+    PluginManagementHeader {
+        id: header
+        width: parent.width
+        directory: loading.directory
+        marketplace: loading.marketplace
+        interactive: false
+        resourceActive: loading.resourceActive
+    }
     ColumnLayout {
         x: Theme.pageHorizontalInset
-        y: 16
+        y: header.height + 20
         width: Math.max(0, loading.width - Theme.pageHorizontalInset * 2)
-        spacing: 16
+        spacing: 14
+        Loader {
+            Layout.fillWidth: true
+            Layout.preferredHeight: item ? (item as Item).implicitHeight : 0
+            active: loading.marketplace
+            visible: active
+            sourceComponent: PluginManagementFilters {
+                compactLayout: header.compactLayout
+                interactive: false
+            }
+        }
         RowLayout {
+            objectName: "pluginCatalogHeading"
             Layout.fillWidth: true
-            spacing: 12
-            Rectangle {
-                Layout.preferredWidth: 32
-                Layout.preferredHeight: 32
-                radius: Theme.controlRadius
-                color: Theme.accent
-                EchoIcon {
-                    anchors.centerIn: parent
-                    width: 20
-                    height: 20
-                    name: "puzzle"
-                    color: Theme.accentForeground
-                }
+            Layout.preferredHeight: 21
+            Label {
+                text: loading.marketplace ? qsTr("在线插件") : qsTr("已安装插件")
+                font: Theme.font(14, Theme.boldWeight)
+                color: Theme.text
             }
-            ColumnLayout {
+            Item {
                 Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                spacing: 2
-                Label {
-                    text: qsTr("插件管理")
-                    font: Theme.font(18, Theme.boldWeight)
-                    color: Theme.text
-                    Layout.preferredHeight: 27
-                }
-                Label {
-                    Layout.fillWidth: true
-                    Layout.preferredHeight: 18
-                    text: loading.directory
-                    font: Theme.font(12, Theme.regularWeight)
-                    color: Theme.secondaryText
-                    elide: Text.ElideRight
-                }
             }
-        }
-        EchoTabBar {
-            Layout.preferredWidth: Math.min(280, parent.width)
-            contentSpacing: 7
-            labelLetterSpacing: 0
-            glyphs: ["puzzle", "cloud"]
-            labels: [qsTr("已安装"), qsTr("在线插件")]
-            counts: ["-", "-"]
-            currentIndex: loading.marketplace ? 1 : 0
-            enabled: false
-        }
-        EchoDivider {
-            Layout.fillWidth: true
-            lineColor: Theme.subtleBorder
-        }
-        EchoSkeleton {
-            Layout.preferredWidth: Math.min(360, parent.width)
-            Layout.preferredHeight: 36
-            animate: loading.resourceActive
-        }
-        Label {
-            text: loading.marketplace ? qsTr("在线插件") : qsTr("已安装插件")
-            font: Theme.font(14, Theme.boldWeight)
-            color: Theme.text
         }
         PluginMarketplaceSkeleton {
             Layout.fillWidth: true

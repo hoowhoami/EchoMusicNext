@@ -19,6 +19,8 @@ qt_add_qml_module(
     QML_FILES
     PluginManagementPage.qml
     PluginManagementLoading.qml
+    PluginManagementHeader.qml
+    PluginManagementFilters.qml
     PluginCard.qml
     PluginIconImage.qml
     PluginActionButton.qml
