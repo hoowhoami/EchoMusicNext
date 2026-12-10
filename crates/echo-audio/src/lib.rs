@@ -699,6 +699,45 @@ fn set_runtime_core_state(
     );
 }
 
+fn dispatch_ao_core_state(shared: Arc<SharedAudio>, paused: bool, reason: &'static str) {
+    dispatch_core_command(
+        "ao-state",
+        Box::new(move |runtime| {
+            let Some(session) = runtime.session.as_ref() else {
+                return;
+            };
+            if !Arc::ptr_eq(&session.shared, &shared) {
+                return;
+            }
+            // AO telemetry refines active playback only. The same session can
+            // publish a late preroll/underrun after a decode error, pause or
+            // control operation; those states belong to their command paths.
+            if !matches!(
+                runtime.core_state,
+                PlaybackCoreState::Playing | PlaybackCoreState::Buffering
+            ) {
+                return;
+            }
+            if paused {
+                set_runtime_core_state(
+                    runtime,
+                    PlaybackCoreState::Buffering,
+                    if reason == "underrun" {
+                        "ao-underrun"
+                    } else {
+                        "ao-preroll"
+                    },
+                );
+            } else if runtime.state.playing && !runtime.state.paused {
+                set_runtime_core_state(runtime, PlaybackCoreState::Playing, "ao-resume");
+            }
+        }),
+    );
+}
+
+#[cfg(test)]
+mod ao_state_tests;
+
 pub(crate) fn on_core_loop_tick(runtime: &mut PlayerRuntime) {
     let Some(session) = runtime.session.as_ref() else {
         return;
@@ -987,35 +1026,7 @@ fn prepare_source_with_output(
                                     target_secs,
                                 ),
                             );
-                            let ao_shared = signal_shared.clone();
-                            dispatch_core_command(
-                                "ao-state",
-                                Box::new(move |runtime| {
-                                    let Some(session) = runtime.session.as_ref() else {
-                                        return;
-                                    };
-                                    if !Arc::ptr_eq(&session.shared, &ao_shared) {
-                                        return;
-                                    }
-                                    if paused {
-                                        set_runtime_core_state(
-                                            runtime,
-                                            PlaybackCoreState::Buffering,
-                                            if reason == "underrun" {
-                                                "ao-underrun"
-                                            } else {
-                                                "ao-preroll"
-                                            },
-                                        );
-                                    } else if runtime.state.playing && !runtime.state.paused {
-                                        set_runtime_core_state(
-                                            runtime,
-                                            PlaybackCoreState::Playing,
-                                            "ao-resume",
-                                        );
-                                    }
-                                }),
-                            );
+                            dispatch_ao_core_state(signal_shared.clone(), paused, reason);
                         }
                         PlaybackSignal::PacketCacheStats(stats) => {
                             emit_shared_event(

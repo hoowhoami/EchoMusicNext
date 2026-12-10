@@ -1,6 +1,7 @@
 #include "MenuContextRead.h"
 #include "CatalogRead.h"
 #include "SongSourceCache.h"
+#include "SongPresentation.h"
 #include "SongCatalogActions.h"
 #include "SongCatalogModel.h"
 #include "SongMetadataService.h"
@@ -111,6 +112,66 @@ class SongCatalogStorageTest : public QObject
         QTRY_COMPARE(closed.size(), 1);
     }
 private slots:
+    void sourcePreparationPreservesBatchesOverridesAndCompletePayloads()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        {
+            SongSourceCache source(database);
+            QJsonArray songs;
+            QList<QJsonObject> presentations;
+            for (int i = 0; i < 300; ++i) {
+                auto value = song(i + 1);
+                value.insert("unknown", QJsonValue::Null);
+                songs.append(value);
+                auto view = SongPresentation::value(value);
+                view.insert("playable", i % 5 != 0);
+                view.insert("track_playable", i % 7 != 0);
+                view.insert("extra", QString("%1次").arg(i));
+                presentations.append(view);
+            }
+            std::optional<QList<SongDatasetStore::CachedRow>> complete;
+            QString error;
+            int firstWindows = 0;
+            const auto ownerThread = QThread::currentThreadId();
+            source.cache(
+                songs, this,
+                [&](auto rows, auto failure) {
+                    QCOMPARE(QThread::currentThreadId(), ownerThread);
+                    complete = std::move(rows);
+                    error = failure;
+                },
+                {}, presentations,
+                [&](const auto &rows) {
+                    QCOMPARE(QThread::currentThreadId(), ownerThread);
+                    ++firstWindows;
+                    QCOMPARE(rows.size(), 128);
+                });
+            QTRY_VERIFY(complete.has_value());
+            QVERIFY2(error.isEmpty(), qPrintable(error));
+            QCOMPARE(firstWindows, 1);
+            QCOMPARE(complete->size(), songs.size());
+            for (int i = 0; i < complete->size(); ++i) {
+                const auto &row = (*complete)[i];
+                QCOMPARE(row.reference.ordinal, i);
+                QCOMPARE(row.identity.id, QString::number(i + 1));
+                QCOMPARE(row.identity.playable, i % 5 != 0);
+                QCOMPARE(row.identity.trackPlayable, i % 7 != 0);
+            }
+            for (int i : {0, 127, 128, 299}) {
+                const auto &row = (*complete)[i];
+                std::optional<SongDatasetStore::Read> read;
+                QVERIFY(source.store().read(
+                    {row.generation, {row.reference}}, 0, this,
+                    [&](auto result) { read = std::move(result); }, true));
+                QTRY_VERIFY(read.has_value());
+                QVERIFY(read->error.isEmpty());
+                QCOMPARE(read->values, QList<QJsonObject>{songs[i].toObject()});
+                QCOMPARE(read->presentations, QList<QJsonObject>{presentations[i]});
+            }
+        }
+        close(database);
+    }
     void displayWindowNotifiesRangesWithoutIdentityOrSelectionChanges()
     {
         QTemporaryDir directory;

@@ -24,6 +24,8 @@ qt_add_qml_module(
     EchoActionCursor.cpp
     EchoItemTranslation.h
     EchoItemTranslation.cpp
+    EchoPopupContentRegion.h
+    EchoPopupContentRegion.cpp
     QuickAnimationDriver.h
     QuickAnimationDriver.cpp
     EchoPageState.h

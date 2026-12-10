@@ -23,6 +23,10 @@ Item {
         value: root.collection.cacheRecovering || (root.collection.querying && root.recoveryPending)
     }
     property bool recoveryPending: false
+    // Prioritize the first visible body in the native incubator before starting
+    // the rest. This preserves prompt content without synchronous GUI creation.
+    property bool firstContentReady: false
+    readonly property int firstVisibleRow: Math.max(0, Math.floor((songs.contentY - songs.originY + root.pageContainer.occlusionHeight) / songs.geometry.rowHeight))
     Connections {
         target: root.collection
         function onCacheRecoveryChanged(): void {
@@ -30,6 +34,8 @@ Item {
                 root.recoveryPending = true;
         }
         function onChanged(): void {
+            if (root.collection.count === 0)
+                root.firstContentReady = false;
             if (!root.collection.cacheRecovering && !root.collection.querying)
                 root.recoveryPending = false;
         }
@@ -136,7 +142,7 @@ Item {
             return;
         }
         const rowHeight = songs.geometry.rowHeight;
-        const first = Math.max(0, Math.floor((songs.contentY - songs.originY + pageContainer.occlusionHeight) / rowHeight));
+        const first = root.firstVisibleRow;
         const last = Math.max(first, Math.floor((songs.contentY - songs.originY + songs.height - 1) / rowHeight));
         const prefetch = Math.ceil(songs.cacheBuffer / rowHeight);
         collection.setPresentationWindow(root, Math.max(0, first - prefetch), Math.min(collection.count - 1, last + prefetch));
@@ -229,7 +235,11 @@ Item {
                 required qualityLabel
                 required catalogPlayable
                 required original
-                required property bool presentationReady
+                required presentationReady
+                deferContentUntilReady: true
+                contentRequested: root.collection.count > 0 && (root.firstContentReady || row.index === root.firstVisibleRow)
+                onContentReadyChanged: if (contentReady && row.presentationReady && row.resourceActive && root.collection.count > 0)
+                    root.firstContentReady = true
                 property bool pooled: false
                 width: songs.width
                 trailingText: root.listenCountColumn ? row.extraText : row.durationText
@@ -248,13 +258,13 @@ Item {
                 Binding {
                     target: row.contentItem
                     property: "visible"
-                    value: row.presentationReady
+                    value: row.presentationReady && row.contentReady
                 }
                 Loader {
                     id: coldPlaceholder
                     // Keep this lightweight tree with its bounded native row
                     // pool. Cold role updates must not rebuild it on every reuse.
-                    readonly property bool needed: !row.presentationReady && row.resourceActive
+                    readonly property bool needed: (!row.presentationReady || !row.contentReady) && row.resourceActive
                     anchors.fill: parent
                     // Latch active from an independent demand signal. Updating
                     // a dependency from onLoaded re-enters active's binding.

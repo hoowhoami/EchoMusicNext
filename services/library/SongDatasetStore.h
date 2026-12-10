@@ -98,7 +98,10 @@ public:
     using Loader = std::function<void(QList<QJsonObject>, QObject *,
                                       std::function<void(QList<QJsonObject>, QString)>)>;
     Generation create(Loader = {});
-    bool append(Generation, QList<Row>, QObject *, std::function<void(Written)>);
+    /// Optional pure-value preparation runs on the database worker, before
+    /// writing. Preserve row count/order; never capture GUI-owned objects.
+    using PrepareRows = std::function<void(QList<Row> &)>;
+    bool append(Generation, QList<Row>, QObject *, std::function<void(Written)>, PrepareRows = {});
     bool read(Snapshot, qsizetype cursor, QObject *, std::function<void(Read)>,
               bool includePresentations = false);
     /// A viewport can read presentation JSON without decoding source resources.

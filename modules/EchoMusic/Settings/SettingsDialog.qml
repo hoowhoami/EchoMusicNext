@@ -21,6 +21,9 @@ Popup {
     exit: appearance.exit
     EchoPopupLifecycle {
         surface: dialog
+        // Header controls are inset horizontally; the rectangular body viewport
+        // starts below the top corners and ends above the bottom corners.
+        contentPaintRegions: dialog.visible ? [Qt.rect(headerRow.x, headerRow.y, headerRow.width, headerRow.height), Qt.rect(bodyRow.x, bodyRow.y, bodyRow.width, bodyRow.height)] : []
     }
     objectName: "settingsDialog"
     required property ShellSettings settings
@@ -105,6 +108,7 @@ Popup {
         property QtObject _echoUiModelAdapter: null
         spacing: 0
         RowLayout {
+            id: headerRow
             Layout.fillWidth: true
             Layout.preferredHeight: 54
             Layout.leftMargin: 20
@@ -206,6 +210,7 @@ Popup {
             }
         }
         RowLayout {
+            id: bodyRow
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: dialog.width <= 640 ? 8 : 16

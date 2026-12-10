@@ -494,18 +494,32 @@ private slots:
                         QTRY_VERIFY2((owner = findOwner(findOwner, session.window->contentItem())),
                                      name);
                         QVERIFY(!owner->property("item").value<QObject *>());
+                        // The production owner rejects opens while its route
+                        // host is still being presented; wait before invoking.
+                        QTRY_VERIFY(owner->property("available").toBool());
                         QVERIFY(QMetaObject::invokeMethod(owner, "open",
                                                           Q_ARG(QVariant, QVariantMap{})));
-                        QPointer<QObject> popup = owner->property("item").value<QObject *>();
-                        QVERIFY(popup);
+                        QPointer<QObject> popup;
+                        QTRY_VERIFY((popup = owner->property("item").value<QObject *>()));
                         QTRY_VERIFY(popup->property("opened").toBool());
                         QPointer<QQuickItem> mask;
-                        QTRY_VERIFY(
-                            (mask = popup->findChild<QQuickItem *>("popupContentRoundedMask")));
+                        if (QByteArray(name) == "settingsDialogOwner") {
+                            QVERIFY(!visual(
+                                popup->property("contentItem").value<QQuickItem *>()->parentItem(),
+                                "popupContentRoundedMask"));
+                            QVERIFY(!visual(
+                                popup->property("contentItem").value<QQuickItem *>()->parentItem(),
+                                "popupContentCapture"));
+                        } else {
+                            QTRY_VERIFY((mask = visual(popup->property("contentItem")
+                                                           .value<QQuickItem *>()
+                                                           ->parentItem(),
+                                                       "popupContentRoundedMask")));
+                        }
                         auto *surface = popup->property("background").value<QQuickItem *>();
                         auto *content = popup->property("contentItem").value<QQuickItem *>();
                         QVERIFY(surface && content);
-                        QCOMPARE(QQmlProperty(surface, "border.width").read().toReal(), 1.);
+                        QCOMPARE(QQmlProperty(surface, "border.width").read().toReal(), 0.);
                         QCOMPARE(surface->property("frosted").toBool(), frost);
                         if (frost)
                             QTRY_VERIFY(surface->findChild<QQuickItem *>("floatingBackdropBlur"));

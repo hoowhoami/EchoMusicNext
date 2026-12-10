@@ -334,6 +334,7 @@ ApplicationWindow {
  EchoPopupLoader { id: owner; hostItem: host.contentItem
   sourceComponent: EchoDrawer { uiScale: host.zoom; playerBottomInset: 12
    contentItem: Item {
+    clip: true
     Text { x: 24; y: 48; text: "播放队列 弹出层文字 清晰度\nEchoMusicNext 0123456789"; font: Theme.font(13,600); color: "#111111" }
     Item {
      id: pattern; objectName: "resolutionPattern"; x: 24; y: 120
@@ -354,7 +355,7 @@ ApplicationWindow {
     QVERIFY(session.window && Test::prepareNativeInput(session.window));
     if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
         QSKIP("Text pixels require native RHI");
-    for (qreal scale : {1., 1.25, 1.5, 2.}) {
+    for (qreal scale : {1., 1.25, 1.5, 1.76, 2.}) {
         session.root->setProperty("zoom", scale);
         QVERIFY(QMetaObject::invokeMethod(session.root.data(), "showPanel"));
         QPointer<QObject> panel = session.root->property("panel").value<QObject *>();
@@ -368,21 +369,33 @@ ApplicationWindow {
         const auto texture = capture->property("textureSize").toSize();
         const auto dpr = session.window->devicePixelRatio();
         const auto span = content->mapRectToScene(content->boundingRect());
-        QCOMPARE(
-            texture,
-            QSize(qCeil(span.right() * dpr - 0.000001) - qFloor(span.left() * dpr + 0.000001),
-                  qCeil(span.bottom() * dpr - 0.000001) - qFloor(span.top() * dpr + 0.000001)));
-        const auto actualTexture = renderedTextureSize(session.window, capture);
-        QCOMPARE(actualTexture, texture);
-        qInfo() << "popup dpr" << dpr << "actual content texture" << actualTexture;
-        auto *effect = findVisual(session.window->contentItem(), "popupContentMaskEffect");
-        QVERIFY(effect);
-        qInfo() << "effect size" << effect->size() << "hasProxySource"
-                << effect->property("hasProxySource");
+        const auto cornerCaptures =
+            findVisuals(session.window->contentItem(), "popupContentCapture");
+        QVERIFY(cornerCaptures.size() >= 4 && cornerCaptures.size() <= 8);
+        qint64 cornerPixels = 0;
+        for (auto *corner : cornerCaptures) {
+            const auto requested = corner->property("textureSize").toSize();
+            QCOMPARE(renderedTextureSize(session.window, corner), requested);
+            const int cornerLimit = qCeil(12 * scale * dpr) + 3;
+            QVERIFY((requested.width() <= cornerLimit && requested.height() <= cornerLimit) ||
+                    requested.width() == 1 || requested.height() == 1);
+            cornerPixels += requested.width() * requested.height();
+        }
+        const auto masks = findVisuals(session.window->contentItem(), "popupContentRoundedMask");
+        QCOMPARE(masks.size(), cornerCaptures.size());
+        for (auto *mask : masks) {
+            const auto requested = QQmlProperty(mask, "layer.textureSize").read().toSize();
+            QCOMPARE(renderedTextureSize(session.window, mask), requested);
+        }
+        for (auto *effect : findVisuals(session.window->contentItem(), "popupContentMaskEffect"))
+            QVERIFY(!effect->property("hasProxySource").toBool());
+        const qreal fullPixels = span.width() * span.height() * dpr * dpr;
+        QVERIFY(cornerPixels < fullPixels / 20);
+        QVERIFY(!QQmlProperty(content, "layer.enabled").read().toBool());
         auto *clip = panel->findChild<QObject *>("popupContentClip");
-        qInfo() << "capture metrics" << span << clip->property("dpr")
-                << capture->property("sourceRect") << effect->mapRectToScene(effect->boundingRect())
-                << session.window->size() << session.window->grabWindow().size();
+        QVERIFY(clip);
+        qInfo() << "popup dpr" << dpr << "corner pixels" << cornerPixels << "full content pixels"
+                << fullPixels;
         const auto point = content->mapToScene(QPointF(22, 46)) * dpr;
         const QRect crop(qRound(point.x()), qRound(point.y()), qRound(340 * scale * dpr),
                          qRound(45 * scale * dpr));
@@ -395,8 +408,9 @@ ApplicationWindow {
         const auto maskedFrame = session.window->grabWindow();
         const auto masked = maskedFrame.copy(crop).convertToFormat(QImage::Format_RGB32);
         const auto maskedPattern = maskedFrame.copy(patternCrop);
-        QVERIFY(capture->setProperty("sourceItem", QVariant::fromValue<QQuickItem *>(nullptr)));
-        effect->setVisible(false);
+        QVERIFY(clip->setProperty("enabled", false));
+        QTRY_VERIFY(findVisuals(session.window->contentItem(), "popupContentCapture").isEmpty());
+        QVERIFY(content->clip());
         QTest::qWait(100);
         const auto directFrame = session.window->grabWindow();
         const auto direct = directFrame.copy(crop).convertToFormat(QImage::Format_RGB32);
@@ -417,28 +431,7 @@ ApplicationWindow {
         // exact edge tie. Either stripe phase must retain full contrast
         // with no repeated pixels; interpolation or low-res copies cannot.
         patternDifference = qMin(patternDifference, inversePatternDifference);
-        // An RGBA offscreen target uses grayscale text AA; the direct
-        // target can use colored LCD AA. Compare neutral text samples,
-        // and independently reject resampling with one-device-pixel stripes.
-        double difference = 0, neutralDifference = 0;
-        int neutralSamples = 0;
-        for (int y = 0; y < masked.height(); ++y)
-            for (int x = 0; x < masked.width(); ++x) {
-                const auto pixel = direct.pixel(x, y);
-                const auto delta = qAbs(qGray(masked.pixel(x, y)) - qGray(pixel));
-                difference += delta;
-                if (qMax(qRed(pixel), qMax(qGreen(pixel), qBlue(pixel))) -
-                        qMin(qRed(pixel), qMin(qGreen(pixel), qBlue(pixel))) <=
-                    2) {
-                    neutralDifference += delta;
-                    ++neutralSamples;
-                }
-            }
-        difference /= masked.width() * masked.height();
-        QVERIFY(neutralSamples > 0);
-        neutralDifference /= neutralSamples;
-        qInfo() << "popup scale" << scale << "texture" << texture << "mean pixel difference"
-                << difference << "neutral text difference" << neutralDifference
+        qInfo() << "popup scale" << scale << "texture" << texture
                 << "stripe phase-independent difference" << patternDifference
                 << "stripe minimum contrast" << patternContrast;
         const auto captures = qEnvironmentVariable("ECHO_TEXT_CLARITY_CAPTURES");
@@ -449,12 +442,24 @@ ApplicationWindow {
             QVERIFY(maskedPattern.save(captures + QString("/stripes-masked-%1.png").arg(scale)));
             QVERIFY(directPattern.save(captures + QString("/stripes-direct-%1.png").arg(scale)));
         }
-        QVERIFY2(neutralDifference < 2., qPrintable(QString::number(neutralDifference)));
+        // The central text is rendered directly in both frames, including
+        // colored LCD edge pixels; do not exclude those samples as before.
+        QCOMPARE(masked, direct);
         QVERIFY2(patternDifference <= 2, qPrintable(QString::number(patternDifference)));
         QVERIFY2(patternContrast >= 253, qPrintable(QString::number(patternContrast)));
         QVERIFY(QMetaObject::invokeMethod(panel, "close"));
         QTRY_VERIFY(panel.isNull());
     }
+    // Window teardown must also retire a still-open popup and all texture
+    // sources, without relying on another event-loop turn to close it first.
+    QVERIFY(QMetaObject::invokeMethod(session.root.data(), "showPanel"));
+    QPointer<QObject> openPanel = session.root->property("panel").value<QObject *>();
+    QVERIFY(openPanel);
+    QTRY_VERIFY(openPanel->property("opened").toBool());
+    session.window->close();
+    session.window = nullptr;
+    session.root.reset();
+    QVERIFY(openPanel.isNull());
 }
 
 void ControlsUiTest::anchoredPopupsPassOutsideInputAndKeepNestedSurfaces()

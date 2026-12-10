@@ -2,15 +2,18 @@
 #include <QFont>
 #include <QObject>
 #include <QRectF>
+#include <QQmlParserStatus>
+#include <optional>
 #include <QtQml/qqmlregistration.h>
 
 namespace EchoMusic
 {
 /// Thin adapter for native tight/outline bounds and QTextLayout line wrapping.
 /// No custom glyph engine; ascent/line-box centers are not ink centers.
-class EchoTextInkMetrics : public QObject
+class EchoTextInkMetrics : public QObject, public QQmlParserStatus
 {
     Q_OBJECT
+    Q_INTERFACES(QQmlParserStatus)
     QML_ELEMENT
     Q_PROPERTY(QFont font READ font WRITE setFont NOTIFY fontChanged FINAL)
     Q_PROPERTY(QString text READ text WRITE setText NOTIFY textChanged FINAL)
@@ -31,6 +34,11 @@ class EchoTextInkMetrics : public QObject
     Q_PROPERTY(bool hasInk READ hasInk NOTIFY metricsChanged FINAL)
 public:
     explicit EchoTextInkMetrics(QObject *parent = nullptr) : QObject(parent) {}
+    void classBegin() override
+    {
+        initializing_ = true;
+    }
+    void componentComplete() override;
     QFont font() const
     {
         return font_;
@@ -107,6 +115,8 @@ private:
     qreal width_ = 0, lineHeight_ = 0, naturalWidth_ = 0, inkCenter_ = 0, firstLineInkCenter_ = 0;
     bool wrap_ = false, elide_ = false, hasInk_ = false;
     bool naturalWidthDirty_ = true;
+    bool initializing_ = false;
+    mutable std::optional<qreal> capCenter_;
     int maximumLineCount_ = 0;
 };
 } // namespace EchoMusic

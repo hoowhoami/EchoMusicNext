@@ -8,18 +8,27 @@ namespace EchoMusic
 {
 qreal EchoTextInkMetrics::fontCapCenterFromBaseline() const
 {
+    if (capCenter_)
+        return *capCenter_;
     // A stable font reference keeps capitals in names level when punctuation
     // or descenders change the outline bounds of the particular string.
     QPainterPath reference;
     reference.addText(QPointF(0, 0), font_, QStringLiteral("H"));
     const auto bounds = reference.boundingRect();
-    return bounds.isEmpty() ? -QFontMetricsF(font_).capHeight() / 2 : bounds.center().y();
+    capCenter_ = bounds.isEmpty() ? -QFontMetricsF(font_).capHeight() / 2 : bounds.center().y();
+    return *capCenter_;
+}
+void EchoTextInkMetrics::componentComplete()
+{
+    initializing_ = false;
+    measure();
 }
 void EchoTextInkMetrics::setFont(const QFont &font)
 {
     if (font_ == font)
         return;
     font_ = font;
+    capCenter_.reset();
     naturalWidthDirty_ = true;
     outlineText_.clear();
     outlineBounds_ = {};
@@ -80,6 +89,10 @@ void EchoTextInkMetrics::setMaximumLineCount(int count)
 }
 void EchoTextInkMetrics::measure()
 {
+    // QML assigns font/text/width/wrap separately during construction. Shape
+    // their final values once instead of publishing every intermediate layout.
+    if (initializing_)
+        return;
     const QFontMetricsF fm(font_);
     // Width/line-height changes do not change the unelided text advance. QML
     // layouts can settle through several widths while a delegate is reused.

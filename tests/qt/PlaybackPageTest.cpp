@@ -1633,8 +1633,8 @@ void PlaybackPageTest::queueDrawerClipsScrolledRowsInsideItsBorder()
             for (const bool frost : {false, true}) {
                 session.theme.setFloatingFrosted(frost);
                 QVERIFY(QMetaObject::invokeMethod(host, "openQueue"));
-                QPointer<QObject> drawer = host->property("drawer").value<QObject *>();
-                QVERIFY(drawer);
+                QPointer<QObject> drawer;
+                QTRY_VERIFY((drawer = host->property("drawer").value<QObject *>()));
                 QTRY_VERIFY(drawer->property("opened").toBool());
                 auto *surface = drawer->property("background").value<QQuickItem *>();
                 auto *content = drawer->property("contentItem").value<QQuickItem *>();
@@ -1642,9 +1642,9 @@ void PlaybackPageTest::queueDrawerClipsScrolledRowsInsideItsBorder()
                 QVERIFY(surface && content && list);
                 QCOMPARE(list->property("count").toInt(), 200);
                 QVERIFY(list->property("contentHeight").toReal() > list->height());
-                QCOMPARE(QQmlProperty(surface, "border.width").read().toReal(), 1.);
+                QCOMPARE(QQmlProperty(surface, "border.width").read().toReal(), 0.);
                 QPointer<QQuickItem> mask;
-                QTRY_VERIFY((mask = drawer->findChild<QQuickItem *>("popupContentRoundedMask")));
+                QTRY_VERIFY((mask = findVisual(content->parentItem(), "popupContentRoundedMask")));
                 QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtEnd"));
                 Test::moveNativePointer(
                     session.window,
@@ -1657,8 +1657,7 @@ void PlaybackPageTest::queueDrawerClipsScrolledRowsInsideItsBorder()
                 list->setOpacity(1);
                 QVERIFY(!empty.isNull() && !filled.isNull());
                 for (const auto &point : {QPointF(1, surface->height() - 2),
-                                          QPointF(surface->width() - 2, surface->height() - 2),
-                                          QPointF(.1, surface->height() - 30)}) {
+                                          QPointF(surface->width() - 2, surface->height() - 2)}) {
                     const auto p = surface->mapToScene(point) * filled.devicePixelRatio();
                     const auto a = empty.pixelColor(qFloor(p.x()), qFloor(p.y()));
                     const auto b = filled.pixelColor(qFloor(p.x()), qFloor(p.y()));

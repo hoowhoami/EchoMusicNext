@@ -91,8 +91,11 @@ void ControlsUiTest::scrollContentCannotPaintOverRoundedCornersOrBorder()
                     auto *content = popup->property("contentItem").value<QQuickItem *>();
                     QVERIFY(surface && content);
                     QPointer<QQuickItem> mask;
-                    QTRY_VERIFY(popup && surface &&
-                                (mask = popup->findChild<QQuickItem *>("popupContentRoundedMask")));
+                    QTRY_VERIFY(
+                        popup && surface &&
+                        (mask = findVisual(
+                             popup->property("contentItem").value<QQuickItem *>()->parentItem(),
+                             "popupContentRoundedMask")));
                     auto *view = content->property("item").value<QQuickItem *>();
                     QVERIFY(view);
                     QVERIFY(!QQmlProperty(content, "layer.enabled").read().toBool());
@@ -151,9 +154,144 @@ void ControlsUiTest::scrollContentCannotPaintOverRoundedCornersOrBorder()
     QPointer<QObject> popup = host->property("dialog").value<QObject *>();
     QVERIFY(popup);
     QTRY_VERIFY(popup->property("opened").toBool());
-    QVERIFY(!popup->findChild<QQuickItem *>("popupContentRoundedMask"));
+    QVERIFY(!findVisual(popup->property("contentItem").value<QQuickItem *>()->parentItem(),
+                        "popupContentRoundedMask"));
     QVERIFY(QMetaObject::invokeMethod(popup, "close"));
     QTRY_VERIFY(popup.isNull());
+}
+
+void ControlsUiTest::popupCornerTilesPreserveCoverageAndHaveNoSeams()
+{
+    ControlsSession session;
+    session.theme.attachToEngine(session.engine);
+    session.theme.setMotionEnabled(false);
+    QQmlComponent component(&session.engine);
+    component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import QtQuick.Effects
+import EchoMusic.Controls
+ApplicationWindow {
+ id: host; width:1100; height:800; visible:true; color:"white"
+ property real zoom:1
+ property real offset:30.3
+ property color ink:"black"
+ property alias panel:owner.item
+ property alias reference:reference
+ function showPanel() { owner.open() }
+ // Independent full-surface Qt mask reference preserves the existing
+ // MultiEffect coverage profile; it is deliberately confined to this fixture.
+ Item {
+  id:reference; visible:false; x:host.offset; y:host.offset; width:300; height:240
+  scale:host.zoom; transformOrigin:Item.TopLeft
+  readonly property real dpr:Screen.devicePixelRatio
+  readonly property real px:Math.floor(x*dpr)
+  readonly property real py:Math.floor(y*dpr)
+  readonly property size pixels:Qt.size(Math.ceil((x+width*host.zoom)*dpr)-px,Math.ceil((y+height*host.zoom)*dpr)-py)
+  readonly property rect area:Qt.rect((px/dpr-x)/host.zoom,(py/dpr-y)/host.zoom,pixels.width/(host.zoom*dpr),pixels.height/(host.zoom*dpr))
+  Item { id:fill; width:300; height:240; visible:false
+   Rectangle { x:-4; y:-4; width:308; height:248; color:host.ink }
+  }
+  ShaderEffectSource { id:source; sourceItem:fill; sourceRect:reference.area; textureSize:reference.pixels; visible:false; smooth:false }
+  Item { id:mask; width:reference.area.width; height:reference.area.height; visible:false; layer.enabled:true; layer.textureSize:reference.pixels; layer.smooth:true
+   Rectangle { x:-reference.area.x; y:-reference.area.y; width:1200; height:960; scale:0.25; transformOrigin:Item.TopLeft; radius:40; color:"white"; antialiasing:true }
+  }
+  MultiEffect { x:reference.area.x; y:reference.area.y; width:reference.area.width; height:reference.area.height; source:source; maskEnabled:true; maskSource:mask; maskThresholdMin:0.5; maskSpreadAtMin:1; autoPaddingEnabled:false }
+ }
+ EchoPopupLoader { id:owner; hostItem:host.contentItem
+  sourceComponent:Popup {
+   id:panel; x:host.offset; y:host.offset; width:300; height:240; padding:0
+   scale:host.zoom; transformOrigin:Popup.TopLeft
+   EchoPopupLifecycle { surface:panel }
+   background:EchoFloatingSurface { color:"transparent"; border.width:0; radius:10; dialogShadow:true; shadowEnabled:false; frostedEnabled:false }
+   contentItem:Item {
+    // Fill the whole reference capture, including its outward pixel fringe.
+    Rectangle { x:-4; y:-4; width:parent.width+8; height:parent.height+8; color:host.ink }
+   }
+  }
+ }
+})",
+                      QUrl());
+    session.root.reset(component.create());
+    QVERIFY2(session.root, qPrintable(component.errorString()));
+    session.window = qobject_cast<QQuickWindow *>(session.root.data());
+    QVERIFY(session.window && Test::prepareNativeInput(session.window));
+    if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+        QSKIP("Corner tile coverage requires native RHI");
+    auto *reference = session.root->property("reference").value<QQuickItem *>();
+    QVERIFY(reference);
+    for (qreal scale : {1., 1.25, 1.76, 2.}) {
+        session.root->setProperty("zoom", scale);
+        for (const QColor ink : {QColor(Qt::black), QColor(0, 0, 0, 128)}) {
+            session.root->setProperty("ink", ink);
+            session.root->setProperty("offset", 30.3);
+            QVERIFY(QMetaObject::invokeMethod(session.root.data(), "showPanel"));
+            QPointer<QObject> panel = session.root->property("panel").value<QObject *>();
+            QVERIFY(panel);
+            QTRY_VERIFY(panel->property("opened").toBool());
+            auto *content = panel->property("contentItem").value<QQuickItem *>();
+            QVERIFY(content);
+            QTRY_VERIFY(findVisuals(session.window->contentItem(), "popupContentCapture").size() >=
+                        4);
+            // Move an already-open surface across the device-pixel grid.
+            session.root->setProperty("offset", 30.67);
+            QTest::qWait(80);
+            const QImage clipped = session.window->grabWindow();
+            content->setOpacity(0);
+            reference->setVisible(true);
+            QTest::qWait(80);
+            const QImage expected = session.window->grabWindow();
+            QVERIFY(!clipped.isNull() && clipped.size() == expected.size());
+            const auto dpr = session.window->devicePixelRatio();
+            const QRect bounds(qFloor(29 * dpr), qFloor(29 * dpr), qCeil((300 * scale + 3) * dpr),
+                               qCeil((240 * scale + 3) * dpr));
+            int aaPixels = 0, maxInteriorDifference = 0;
+            double error = 0;
+            for (int y = bounds.top(); y < bounds.bottom(); ++y) {
+                for (int x = bounds.left(); x < bounds.right(); ++x) {
+                    const int actual = qRed(clipped.pixel(x, y));
+                    const int value = qRed(expected.pixel(x, y));
+                    const int delta = qAbs(actual - value);
+                    error += delta;
+                    if (ink.alpha() == 255 && actual > 0 && actual < 255)
+                        ++aaPixels;
+                    // Any missing/overlapping corner join is visible inside
+                    // the flat fill, including with a translucent source.
+                    if (value == 255 - ink.alpha())
+                        maxInteriorDifference = qMax(maxInteriorDifference, delta);
+                }
+            }
+            error /= bounds.width() * bounds.height();
+            qInfo() << "corner coverage" << scale << dpr << ink << aaPixels << "mean difference"
+                    << error << "interior max" << maxInteriorDifference;
+            const auto directory = qEnvironmentVariable("ECHO_PANEL_CAPTURES");
+            if (!directory.isEmpty()) {
+                QDir().mkpath(directory);
+                QVERIFY(clipped.save(
+                    directory + QString("/corner-tiles-%1-%2.png").arg(scale).arg(ink.alpha())));
+                QVERIFY(expected.save(
+                    directory +
+                    QString("/corner-reference-%1-%2.png").arg(scale).arg(ink.alpha())));
+            }
+            if (ink.alpha() == 255)
+                QVERIFY(aaPixels > 8);
+            QVERIFY2(error < 0.2, qPrintable(QString::number(error)));
+            QVERIFY2(maxInteriorDifference <= 2,
+                     qPrintable(QString::number(maxInteriorDifference)));
+            reference->setVisible(false);
+            content->setOpacity(1);
+            auto *clip = panel->findChild<QObject *>("popupContentClip");
+            QVERIFY(clip);
+            // A queued restoration from a same-turn disable must not overwrite
+            // the live region when this exact content instance is re-enabled.
+            QVERIFY(clip->setProperty("enabled", false));
+            QVERIFY(clip->setProperty("enabled", true));
+            QTest::qWait(80);
+            QCOMPARE(session.window->grabWindow(), clipped);
+            QVERIFY(QMetaObject::invokeMethod(panel, "close"));
+            QTRY_VERIFY(panel.isNull());
+        }
+    }
 }
 
 void ControlsUiTest::frostedCornersRetainAntialiasCoverage()

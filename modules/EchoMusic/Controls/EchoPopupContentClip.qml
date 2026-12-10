@@ -3,13 +3,15 @@ import QtQuick
 import QtQuick.Effects
 import QtQuick.Templates as T
 
-// A background radius does not clip a Control's contentItem. Capture on the
-// device-pixel grid and mask only content reaching the rounded frame/border.
-// Padded Dialog/Menu/Select content already inside the frame needs no capture.
+// Keep the original content directly rendered between the rounded corners.
+// Corner tiles and one-device-pixel outer strips retain fractional edge AA.
+// Recipes may declare bounded painted regions to avoid even those small tiles.
 QtObject {
     id: clipping
     objectName: "popupContentClip"
     required property T.Popup surface
+    property bool enabled: true
+    property list<rect> paintRegions: []
     // Popup's background/contentItem are deferred. Reading them while the
     // derived recipe is still constructing can instantiate the style default
     // before its replacement. Wait for show, after the full recipe is ready.
@@ -27,8 +29,18 @@ QtObject {
         const cy = Math.max(r.y + radius, Math.min(y, r.y + r.height - radius));
         return (x - cx) * (x - cx) + (y - cy) * (y - cy) <= radius * radius;
     }
-    readonly property bool needed: frame !== null && content !== null && paintedRect.width > 0 && paintedRect.height > 0 && (!contains(paintedRect.x, paintedRect.y) || !contains(paintedRect.x + paintedRect.width, paintedRect.y) || !contains(paintedRect.x, paintedRect.y + paintedRect.height) || !contains(paintedRect.x + paintedRect.width, paintedRect.y + paintedRect.height))
-    readonly property bool active: needed && frame.resourceActive && frame.shaderEffectsSupported
+    function needsClip(): bool {
+        if (!frame || !content || paintedRect.width <= 0 || paintedRect.height <= 0)
+            return false;
+        const regions = paintRegions.length ? paintRegions : [paintedRect];
+        for (const r of regions) {
+            if (r.width > 0 && r.height > 0 && (!contains(r.x, r.y) || !contains(r.x + r.width, r.y) || !contains(r.x, r.y + r.height) || !contains(r.x + r.width, r.y + r.height)))
+                return true;
+        }
+        return false;
+    }
+    readonly property bool needed: needsClip()
+    readonly property bool active: enabled && needed && frame.resourceActive && frame.shaderEffectsSupported
     property EchoPopupAnchor geometry: EchoPopupAnchor {
         item: clipping.active ? clipping.content : null
         coordinateItem: clipping.active && clipping.content && clipping.content.Window.window ? clipping.content.Window.window.contentItem : null
@@ -36,18 +48,49 @@ QtObject {
     readonly property real dpr: content ? content.Screen.devicePixelRatio : 1
     readonly property real scaleX: geometry.available && geometry.rect.width > 0 && paintedRect.width > 0 ? geometry.rect.width / paintedRect.width : 1
     readonly property real scaleY: geometry.available && geometry.rect.height > 0 && paintedRect.height > 0 ? geometry.rect.height / paintedRect.height : 1
-    // Align BOTH ends of the capture with the window's device-pixel grid.
-    // Merely rounding textureSize still stretches a fractional extent and
-    // loses the direct-rendered text's subpixel origin during compositing.
-    readonly property real pixelLeft: Math.floor(geometry.rect.x * dpr + 0.000001)
-    readonly property real pixelTop: Math.floor(geometry.rect.y * dpr + 0.000001)
-    readonly property size textureSize: Qt.size(Math.max(1, Math.ceil((geometry.rect.x + geometry.rect.width) * dpr - 0.000001) - pixelLeft), Math.max(1, Math.ceil((geometry.rect.y + geometry.rect.height) * dpr - 0.000001) - pixelTop))
-    readonly property rect captureRect: Qt.rect((pixelLeft / dpr - geometry.rect.x) / scaleX, (pixelTop / dpr - geometry.rect.y) / scaleY, textureSize.width / (scaleX * dpr), textureSize.height / (scaleY * dpr))
+    // Shared tile/clip boundaries land on the same device pixels. The
+    // extra pixel contains the rounded mask's complete AA fringe.
+    function pixelX(x: real): real {
+        return (geometry.rect.x + x * scaleX) * dpr;
+    }
+    function pixelY(y: real): real {
+        return (geometry.rect.y + y * scaleY) * dpr;
+    }
+    function localX(x: real): real {
+        return (x / dpr - geometry.rect.x) / scaleX;
+    }
+    function localY(y: real): real {
+        return (y / dpr - geometry.rect.y) / scaleY;
+    }
+    readonly property real left: localX(Math.floor(pixelX(frameRect.x)))
+    readonly property real top: localY(Math.floor(pixelY(frameRect.y)))
+    readonly property real right: localX(Math.ceil(pixelX(frameRect.x + frameRect.width)))
+    readonly property real bottom: localY(Math.ceil(pixelY(frameRect.y + frameRect.height)))
+    readonly property real innerLeft: Math.min((left + right) / 2, localX(Math.ceil(pixelX(frameRect.x + radius)) + 1))
+    readonly property real innerRight: Math.max(innerLeft, localX(Math.floor(pixelX(frameRect.x + frameRect.width - radius)) - 1))
+    readonly property real innerTop: Math.min((top + bottom) / 2, localY(Math.ceil(pixelY(frameRect.y + radius)) + 1))
+    readonly property real innerBottom: Math.max(innerTop, localY(Math.floor(pixelY(frameRect.y + frameRect.height - radius)) - 1))
+    readonly property rect interior: Qt.rect(innerLeft, innerTop, innerRight - innerLeft, innerBottom - innerTop)
+    readonly property rect directFrame: Qt.rect(localX(Math.ceil(pixelX(frameRect.x))), localY(Math.ceil(pixelY(frameRect.y))), Math.max(0, localX(Math.floor(pixelX(frameRect.x + frameRect.width))) - localX(Math.ceil(pixelX(frameRect.x)))), Math.max(0, localY(Math.floor(pixelY(frameRect.y + frameRect.height))) - localY(Math.ceil(pixelY(frameRect.y)))))
+    readonly property list<rect> patches: [Qt.rect(left, top, innerLeft - left, innerTop - top), Qt.rect(innerRight, top, right - innerRight, innerTop - top), Qt.rect(left, innerBottom, innerLeft - left, bottom - innerBottom), Qt.rect(innerRight, innerBottom, right - innerRight, bottom - innerBottom), Qt.rect(innerLeft, top, innerRight - innerLeft, Math.max(0, directFrame.y - top)), Qt.rect(innerLeft, directFrame.y + directFrame.height, innerRight - innerLeft, Math.max(0, bottom - directFrame.y - directFrame.height)), Qt.rect(left, innerTop, Math.max(0, directFrame.x - left), innerBottom - innerTop), Qt.rect(directFrame.x + directFrame.width, innerTop, Math.max(0, right - directFrame.x - directFrame.width), innerBottom - innerTop)]
+    readonly property bool ready: active && geometry.available && geometry.rect.width > 0 && geometry.rect.height > 0
+    property Binding directClip: Binding {
+        target: clipping.content
+        property: "clip"
+        value: true
+        when: clipping.ready
+        restoreMode: Binding.RestoreBindingOrValue
+    }
+    property EchoPopupContentRegion directRegion: EchoPopupContentRegion {
+        target: clipping.ready ? clipping.content : null
+        enabled: clipping.ready
+        frame: clipping.directFrame
+        interior: clipping.interior
+    }
     property Loader renderOwner: Loader {
-        // Keep the replacement a sibling, never a Menu/Flickable content child.
-        // hideSource retains native input/focus on the original contentItem.
-        parent: clipping.active ? clipping.content.parent : null
-        active: clipping.active && clipping.geometry.available && clipping.geometry.rect.width > 0 && clipping.geometry.rect.height > 0
+        // A sibling never enters Menu rows or Flickable's scroll extent.
+        parent: clipping.content ? clipping.content.parent : null
+        active: clipping.ready
         width: clipping.content ? clipping.content.width : 0
         height: clipping.content ? clipping.content.height : 0
         x: clipping.content ? clipping.content.x : 0
@@ -58,63 +101,76 @@ QtObject {
         transformOrigin: clipping.content ? clipping.content.transformOrigin : Item.Center
         opacity: clipping.content ? clipping.content.opacity : 1
         sourceComponent: Item {
-            ShaderEffectSource {
-                id: capture
-                objectName: "popupContentCapture"
-                sourceItem: clipping.content
-                sourceRect: clipping.captureRect
-                textureSize: clipping.textureSize
-                hideSource: true
-                visible: false
-                // This capture is already at final device resolution. Do not
-                // blend neighbouring content texels; the separate AA mask
-                // remains smoothly sampled at the rounded boundary.
-                smooth: false
-                live: true
-                recursive: false
-            }
-            Item {
-                id: mask
-                objectName: "popupContentRoundedMask"
-                visible: false
-                width: clipping.captureRect.width
-                height: clipping.captureRect.height
-                layer.enabled: true
-                layer.smooth: true
-                layer.textureSize: clipping.textureSize
-                Rectangle {
-                    x: clipping.frameRect.x - clipping.captureRect.x
-                    y: clipping.frameRect.y - clipping.captureRect.y
-                    width: clipping.frameRect.width
-                    height: clipping.frameRect.height
-                    radius: clipping.radius
-                    visible: !clipping.frame || !clipping.frame.smoothCorners
-                    antialiasing: true
-                    color: "white"
-                }
-                Loader {
-                    x: clipping.frameRect.x - clipping.captureRect.x
-                    y: clipping.frameRect.y - clipping.captureRect.y
-                    width: clipping.frameRect.width
-                    height: clipping.frameRect.height
-                    active: clipping.active && clipping.frame.smoothCorners
-                    sourceComponent: EchoRoundedRect {
-                        radius: clipping.radius
+            Repeater {
+                model: 8
+                delegate: Loader {
+                    id: patch
+                    required property int index
+                    readonly property rect region: clipping.patches[index]
+                    x: region.x
+                    y: region.y
+                    width: region.width
+                    height: region.height
+                    active: width > 0.000001 && height > 0.000001
+                    sourceComponent: Item {
+                        id: tile
+                        readonly property size pixels: Qt.size(Math.max(1, Math.round(width * clipping.scaleX * clipping.dpr)), Math.max(1, Math.round(height * clipping.scaleY * clipping.dpr)))
+                        ShaderEffectSource {
+                            id: capture
+                            objectName: "popupContentCapture"
+                            sourceItem: clipping.ready ? clipping.content : null
+                            sourceRect: patch.region
+                            textureSize: tile.pixels
+                            // Qt's effect root lies below the source item's own
+                            // clip. Capture corners without hiding direct content.
+                            hideSource: false
+                            visible: false
+                            smooth: false
+                            live: true
+                            recursive: false
+                        }
+                        Item {
+                            id: mask
+                            objectName: "popupContentRoundedMask"
+                            visible: false
+                            width: tile.width
+                            height: tile.height
+                            layer.enabled: true
+                            layer.smooth: true
+                            layer.textureSize: tile.pixels
+                            Rectangle {
+                                x: clipping.frameRect.x - patch.x
+                                y: clipping.frameRect.y - patch.y
+                                width: clipping.frameRect.width
+                                height: clipping.frameRect.height
+                                radius: clipping.radius
+                                visible: !clipping.frame.smoothCorners
+                                antialiasing: true
+                                color: "white"
+                            }
+                            Loader {
+                                x: clipping.frameRect.x - patch.x
+                                y: clipping.frameRect.y - patch.y
+                                width: clipping.frameRect.width
+                                height: clipping.frameRect.height
+                                active: clipping.active && clipping.frame.smoothCorners
+                                sourceComponent: EchoRoundedRect {
+                                    radius: clipping.radius
+                                }
+                            }
+                        }
+                        MultiEffect {
+                            objectName: "popupContentMaskEffect"
+                            anchors.fill: parent
+                            source: capture
+                            maskEnabled: true
+                            maskSource: mask
+                            maskThresholdMin: 0.5
+                            maskSpreadAtMin: 1
+                            autoPaddingEnabled: false
+                        }
                     }
                 }
-            }
-            MultiEffect {
-                objectName: "popupContentMaskEffect"
-                x: clipping.captureRect.x
-                y: clipping.captureRect.y
-                width: clipping.captureRect.width
-                height: clipping.captureRect.height
-                source: capture
-                maskEnabled: true
-                maskSource: mask
-                maskThresholdMin: 0.5
-                maskSpreadAtMin: 1
-                autoPaddingEnabled: false
             }
         }
     }

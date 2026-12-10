@@ -132,15 +132,18 @@ quint64 SongDatasetStore::estimateCost(const QJsonValue &value)
     return jsonValueCost(value);
 }
 bool SongDatasetStore::append(Generation generation, QList<Row> rows, QObject *consumer,
-                              std::function<void(Written)> done)
+                              std::function<void(Written)> done, PrepareRows prepare)
 {
     quint64 cost = 0;
     for (const auto &row : rows)
-        cost += jsonValueCost(row.song) + jsonValueCost(row.presentation);
+        // A source projection retains at most the input facts plus derived
+        // labels. Reserve its value copy and bounded label overhead as well.
+        cost += jsonValueCost(row.song) * (prepare ? 2 : 1) + jsonValueCost(row.presentation) +
+                (prepare ? 1024 : 0);
     return m_database.submit(
         consumer,
-        [epoch = m_database.epoch(), generation = std::move(generation),
-         rows = std::move(rows)](QSqlDatabase &db, const QString &error) {
+        [epoch = m_database.epoch(), generation = std::move(generation), rows = std::move(rows),
+         prepare = std::move(prepare)](QSqlDatabase &db, const QString &error) mutable {
             Written result{generation, {}, error};
             if (!result.error.isEmpty())
                 return result;
@@ -148,6 +151,8 @@ bool SongDatasetStore::append(Generation generation, QList<Row> rows, QObject *c
                 result.error = QObject::tr("歌曲缓存已失效");
                 return result;
             }
+            if (prepare)
+                prepare(rows);
             result.error = schema(db);
             if (!result.error.isEmpty())
                 return result;

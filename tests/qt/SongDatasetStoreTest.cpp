@@ -36,6 +36,48 @@ class SongDatasetStoreTest : public QObject
         QTRY_COMPARE(closed.size(), 1);
     }
 private slots:
+    void preparationRunsOnWorkerAndDeliveryReturnsToOwner()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        SongDatasetStore store(database);
+        const auto ownerThread = QThread::currentThreadId();
+        bool preparedOnWorker = false;
+        int prepared = 0;
+        auto generation = store.create();
+        const QJsonObject source{{"id", "prepared"}, {"unknown", QJsonValue::Null}};
+        const auto written = wait<SongDatasetStore::Written>([&](auto done) {
+            return store.append(
+                generation, {{"prepared", {}, {}, {}, 1, 0, source, {}}}, this,
+                [done = std::move(done), ownerThread](auto result) {
+                    QCOMPARE(QThread::currentThreadId(), ownerThread);
+                    done(std::move(result));
+                },
+                [&, ownerThread](auto &rows) {
+                    preparedOnWorker = QThread::currentThreadId() != ownerThread;
+                    for (auto &row : rows) {
+                        ++prepared;
+                        row.title = "Prepared title";
+                        row.presentation = {{"song", row.song}, {"extra", "7"}};
+                        row.extra = "7";
+                    }
+                });
+        });
+        QVERIFY2(written.error.isEmpty(), qPrintable(written.error));
+        QVERIFY(preparedOnWorker);
+        QCOMPARE(prepared, 1);
+        const auto read = wait<SongDatasetStore::Read>([&](auto done) {
+            return store.read({generation, written.rows}, 0, this, std::move(done), true);
+        });
+        QVERIFY(read.error.isEmpty());
+        QCOMPARE(read.values, QList<QJsonObject>{source});
+        QCOMPARE(read.presentations.first().value("extra").toString(), "7");
+        const auto matches = wait<SongDatasetStore::View>([&](auto done) {
+            return store.query(generation, "Prepared title", 0, 0, this, std::move(done));
+        });
+        QCOMPARE(matches.rows.size(), 1);
+        close(database);
+    }
     void totalLossRejectsOldLeasesEvenWhenRecordNumbersAreReused()
     {
         QTemporaryDir directory;

@@ -51,6 +51,64 @@ impl Drop for Audio {
     }
 }
 
+#[test]
+fn http_open_failure_reaches_the_host_as_one_error_event() {
+    use std::io::{Read, Write};
+    use std::net::TcpListener;
+
+    let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+    let source = format!("http://{}/audio", listener.local_addr().unwrap());
+    listener.set_nonblocking(true).unwrap();
+    let server = thread::spawn(move || {
+        let deadline = std::time::Instant::now() + Duration::from_secs(10);
+        let mut stream = loop {
+            match listener.accept() {
+                Ok((stream, _)) => break stream,
+                Err(error) if error.kind() == std::io::ErrorKind::WouldBlock => {
+                    assert!(std::time::Instant::now() < deadline, "no audio request");
+                    thread::sleep(Duration::from_millis(10));
+                }
+                Err(error) => panic!("accept audio request: {error}"),
+            }
+        };
+        stream
+            .set_read_timeout(Some(Duration::from_secs(5)))
+            .unwrap();
+        let mut request = [0; 4096];
+        assert!(stream.read(&mut request).unwrap() > 0);
+        stream.write_all(b"HTTP/1.1 502 Bad Gateway\r\nContent-Type: text/html\r\nContent-Length: 18\r\nConnection: close\r\n\r\n<html>error</html>").unwrap();
+    });
+    let (events, received) = mpsc::channel::<Value>();
+    let options = b"{}";
+    let audio = Audio(unsafe {
+        echo_audio_create(
+            collect,
+            &events as *const _ as *mut c_void,
+            options.as_ptr(),
+            options.len(),
+        )
+    });
+    assert!(!audio.0.is_null());
+    loop {
+        let event = received.recv_timeout(Duration::from_secs(10)).unwrap();
+        if event["event"] == "ready" {
+            break;
+        }
+        assert_ne!(event["event"], "error", "{event}");
+    }
+    assert!(unsafe { echo_audio_load(audio.0, source.as_ptr(), source.len(), 73) });
+    drain_host(&audio);
+    server.join().unwrap();
+    drop(audio);
+    let failures: Vec<_> = received
+        .try_iter()
+        .filter(|event| event["event"] == "error")
+        .collect();
+    assert_eq!(failures.len(), 1, "{failures:?}");
+    assert_eq!(failures[0]["track_seq"], 73);
+    assert!(failures[0]["message"].as_str().unwrap().contains("502"));
+}
+
 // Hold only the host transport worker, leaving the core dispatcher free.
 // Release uses a bounded wait even when an assertion fails on the test thread.
 fn hold_host(audio: &Audio) -> mpsc::Sender<()> {

@@ -11,6 +11,7 @@
 #include <QJsonDocument>
 #include <QTimer>
 #include <algorithm>
+#include <cmath>
 #include <memory>
 #include "SongCommands.h"
 #include "SearchModel.h"
@@ -26,6 +27,7 @@
 #include <QJsonArray>
 #include <QJsonObject>
 #include <QQmlComponent>
+#include <QQmlIncubationController>
 #include <QQmlEngine>
 #include <QQmlDebuggingEnabler>
 #include <QQmlProperty>
@@ -82,6 +84,15 @@ QQuickItem *find(QQuickItem *root, const QString &name, const QString &track = {
             return item;
     return nullptr;
 }
+QQuickItem *findVisualResource(QQuickItem *root, const QString &name)
+{
+    if (root->objectName() == name)
+        return root;
+    for (auto *child : root->childItems())
+        if (auto *item = findVisualResource(child, name))
+            return item;
+    return nullptr;
+}
 bool containsGlyphColor(const QImage &frame, QQuickItem *item, const QColor &color)
 {
     const auto scene = item->mapRectToScene(QRectF(0, 0, item->width(), item->height()));
@@ -105,6 +116,113 @@ class SongPlaybackUiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void deferredRowBodyPreservesInputIdentityAndCancellation()
+    {
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        theme.setMotionEnabled(false);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlIncubationController paused;
+        engine.setIncubationController(&paused);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(import QtQuick
+import EchoMusic.Controls
+import EchoMusic.Music
+Window {
+ visible:true; width:1100; height:220
+ property int navigations:0
+ EchoNavigationButton { objectName:"navigationProbe"; x:10;y:30;width:150;text:"推荐歌曲";glyph:"music";onClicked:navigations++ }
+ SongRow {
+  objectName:"pendingRow"; x:180;y:30;width:900
+  geometry:SongListGeometry {rowCount:1}
+  index:0;title:"First";artistText:"Artist";albumText:"Album"
+  coverUrl:"";durationText:"3:05";extraText:"";resourceId:"1";albumId:""
+  artistLinks:[{name:"Artist",id:"11"}]
+  presentationReady:false;deferContentUntilReady:true;actionsAvailable:true
+ }
+})",
+                          QUrl("qrc:/deferred-song-body.qml"));
+        QScopedPointer<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && Test::prepareNativeInput(window));
+        QPointer<QQuickItem> row = find(window->contentItem(), "pendingRow");
+        QVERIFY(row && !find(row, "songTitleText"));
+        row->setProperty("presentationReady", true);
+        QVERIFY(paused.incubatingObjectCount() > 0);
+        QVERIFY(!row->property("contentReady").toBool());
+        auto *navigation = find(window->contentItem(), "navigationProbe");
+        QVERIFY(navigation && Test::settleNativeItem(navigation));
+        const auto point = navigation->mapToScene(navigation->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, point);
+        QTest::mouseMove(window, point);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+        QCOMPARE(root->property("navigations").toInt(), 1);
+        QVERIFY(!row->property("contentReady").toBool());
+        row->setProperty("resourceActive", false);
+        QCOMPARE(paused.incubatingObjectCount(), 0);
+        row->setProperty("resourceId", "2");
+        row->setProperty("title", "Second");
+        row->setProperty("resourceActive", true);
+        QVERIFY(QTest::qWaitFor([&] {
+            paused.incubateFor(2);
+            return row->property("contentReady").toBool();
+        }));
+        QPointer<QQuickItem> title = find(row, "songTitleText");
+        QVERIFY(title);
+        QTRY_COMPARE(title->property("text").toString(), "Second");
+        QVERIFY(!find(row, "songSearchSuffix"));
+        QVERIFY(!find(row, "songSearchContextText"));
+        row->setProperty("searchPresentation",
+                         QVariantMap{{"suffix", QVariantMap{{"text", "（Live）"}}},
+                                     {"auxiliary", QVariantMap{{"text", "《作品》片尾曲"}}}});
+        QPointer<QQuickItem> suffix = find(row, "songSearchSuffix");
+        QPointer<QQuickItem> context = find(row, "songSearchContextText");
+        QVERIFY(suffix && context);
+        row->setProperty("searchPresentation", QVariantMap{});
+        QVERIFY(suffix && context && !suffix->isVisible() && !context->isVisible());
+        row->setProperty("searchPresentation",
+                         QVariantMap{{"suffix", QVariantMap{{"text", "（新版）"}}},
+                                     {"auxiliary", QVariantMap{{"text", "新的说明"}}}});
+        QCOMPARE(find(row, "songSearchSuffix"), suffix.data());
+        QCOMPARE(find(row, "songSearchContextText"), context.data());
+        QTRY_COMPARE(suffix->property("text").toString(), "（新版）");
+        QTRY_COMPARE(context->property("text").toString(), "新的说明");
+        row->setProperty("presentationReady", false);
+        QVERIFY(title && !title->isVisible());
+        row->setProperty("resourceId", "3");
+        row->setProperty("presentationReady", true);
+        QCOMPARE(find(row, "songTitleText"), title.data());
+        QSignalSpy comments(row, SIGNAL(commentsRequested(QString)));
+        QVERIFY(comments.isValid());
+        const auto hover = row->mapToScene(row->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, hover);
+        QTest::mouseMove(window, hover);
+        auto *action = find(row, "songDetailsAction");
+        QVERIFY(action && Test::settleNativeItem(action));
+        const auto click = action->mapToScene(action->boundingRect().center()).toPoint();
+        Test::moveNativePointer(window, click);
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, click);
+        QCOMPARE(comments.count(), 1);
+        QCOMPARE(comments.first().first().toString(), "3");
+        root.reset();
+        QVERIFY(!row && !title);
+        root.reset(component.create());
+        QVERIFY(root);
+        window = qobject_cast<QQuickWindow *>(root.data());
+        row = find(window->contentItem(), "pendingRow");
+        QVERIFY(row);
+        row->setProperty("presentationReady", true);
+        QVERIFY(paused.incubatingObjectCount() > 0);
+        root.reset();
+        QVERIFY(!row);
+        QCOMPARE(paused.incubatingObjectCount(), 0);
+        engine.setIncubationController(nullptr);
+        QCOMPARE(warnings.count(), 0);
+    }
     void warmRowsCanCreateColdPlaceholdersWithoutBindingLoops()
     {
         QTemporaryDir directory;
@@ -166,7 +284,19 @@ Window {
         QTRY_VERIFY(rows.created() > 0);
         auto *view = find(window->contentItem(), "discoverySongs");
         QVERIFY(view);
-        QCOMPARE(placeholders.created(), 0);
+        // A warm source may still be incubating its first visible controls.
+        // The placeholder covers that construction and hides at handoff.
+        QTRY_VERIFY(find(window->contentItem(), "songTitleText"));
+        QVERIFY(QTest::qWaitFor([&] {
+            for (auto *item : window->contentItem()->findChildren<QQuickItem *>()) {
+                if (item->objectName() == "songDelegate" && item->isVisible() &&
+                    item->y() < view->height() && !item->property("contentReady").toBool())
+                    return false;
+                if (item->objectName() == "songSkeletonRow" && item->isVisible())
+                    return false;
+            }
+            return true;
+        }));
         catalog.clearPresentationWindow(&warmWindow);
         for (const auto position : {12000., 0., 24000., 6000., 0.}) {
             view->setProperty("contentY", position);
@@ -268,6 +398,7 @@ Window {
         const bool residentControl = qEnvironmentVariable("ECHO_PERF_SOURCE") == "resident";
         const bool minimalDelegate = qEnvironmentVariable("ECHO_PERF_DELEGATE") == "minimal";
         const bool observeUi = qEnvironmentVariable("ECHO_PERF_UI_OBSERVER") == "1";
+        const bool withNavigation = qEnvironmentVariable("ECHO_PERF_NAVIGATION") == "1";
         QTemporaryDir directory;
         SettingsStore settings(directory.filePath("settings.ini"));
         ApiClient api;
@@ -301,9 +432,16 @@ Window {
  required property SongCatalogModel catalog
  required property SongCatalogActions actions
  readonly property var scrollbar: body.listView.ScrollBar.vertical
- width: 1100; height: 800; visible: true; color: Theme.main
+ property bool navigationProbe: false
+ property int navigationClicks: 0
+ width: navigationProbe ? 1280 : 1100; height: 800; visible: true; color: Theme.main
+ EchoNavigationButton {
+  objectName:"loadingNavigation"; visible:window.navigationProbe
+  x:12; y:40; width:156; text:"推荐歌曲"; glyph:"music"
+  onClicked:window.navigationClicks++
+ }
  EchoPageScrollContainer {
-  id: viewport; anchors.fill: parent; scrollView: body.listView
+  id: viewport; x:window.navigationProbe ? 180 : 0; width:1100; height:parent.height; scrollView: body.listView
   CatalogSongList {
    id: body; anchors.fill: parent
    collection: window.catalog; actions: window.actions; pageContainer: viewport
@@ -312,7 +450,8 @@ Window {
 })",
                           QUrl("qrc:/catalog-responsiveness.qml"));
         QScopedPointer<QObject> root(
-            component.createWithInitialProperties({{"catalog", QVariant::fromValue(&catalog)},
+            component.createWithInitialProperties({{"navigationProbe", withNavigation},
+                                                   {"catalog", QVariant::fromValue(&catalog)},
                                                    {"actions", QVariant::fromValue(&actions)}}));
         QVERIFY2(root, qPrintable(component.errorString()));
         auto *window = qobject_cast<QQuickWindow *>(root.data());
@@ -387,6 +526,9 @@ Item {
                  QJsonObject{{"opaque", QString(4000, 'x')},
                              {"resources", QJsonArray{QJsonObject{{"quality", "flac"},
                                                                   {"hash", QString(32, 'b')}}}}}}});
+        // Give an external sampler time to attach before the initial model
+        // publication. The wait is outside all measured loading intervals.
+        QTest::qWait(qBound(0, qEnvironmentVariableIntValue("ECHO_PERF_LOAD_DELAY_MS"), 5000));
         QElapsedTimer clock;
         clock.start();
         QList<double> gaps;
@@ -400,6 +542,26 @@ Item {
                 gaps.append(double(now - previous) / 1e6);
             previous = now;
         });
+        QTimer navigationInput;
+        int loadingClicks = 0;
+        bool navigationHovered = false;
+        if (withNavigation) {
+            auto *navigation = find(window->contentItem(), "loadingNavigation");
+            QVERIFY(navigation);
+            navigationInput.setInterval(32);
+            connect(&navigationInput, &QTimer::timeout, &navigationInput, [&, navigation] {
+                const auto point =
+                    navigation->mapToScene(navigation->boundingRect().center()).toPoint();
+                Test::moveNativePointer(window, point);
+                QTest::mouseMove(window, point);
+                navigationHovered |= navigation->property("hovered").toBool();
+                const int before = root->property("navigationClicks").toInt();
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+                if (root->property("navigationClicks").toInt() == before + 1)
+                    ++loadingClicks;
+            });
+            navigationInput.start();
+        }
         heartbeat.start();
         QEventLoop loaded;
         QString error;
@@ -427,143 +589,215 @@ Item {
         loaded.exec();
         QVERIFY2(error.isEmpty(), qPrintable(error));
         QCOMPARE(catalog.count(), 5000);
-        QTest::qWait(300);
+        double firstRowReadyMs = 0;
+        if (!minimalDelegate) {
+            const int visibleRows = int(std::ceil(view->height() / 60.));
+            const auto viewportReady = [&] {
+                for (int row = 0; row < visibleRows; ++row) {
+                    QQuickItem *delegate = nullptr;
+                    if (!QMetaObject::invokeMethod(view, "itemAtIndex",
+                                                   Q_RETURN_ARG(QQuickItem *, delegate),
+                                                   Q_ARG(int, row)))
+                        return false;
+                    auto *title = delegate ? find(delegate, "songTitleText") : nullptr;
+                    if (!title || title->width() <= 0 || title->height() <= 0 ||
+                        title->property("text").toString().isEmpty())
+                        return false;
+                    if (row == 0 && firstRowReadyMs == 0)
+                        firstRowReadyMs = double(clock.nsecsElapsed()) / 1e6;
+                }
+                return true;
+            };
+            // Poll readiness from the native event loop. qWaitFor sleeps the
+            // GUI thread between processEvents calls and distorts both input
+            // heartbeat gaps and native incubation progress in a timing test.
+            QEventLoop preparing;
+            QTimer readyProbe, readyTimeout;
+            readyProbe.setInterval(5);
+            readyTimeout.setSingleShot(true);
+            connect(&readyProbe, &QTimer::timeout, &preparing, [&] {
+                if (viewportReady())
+                    preparing.quit();
+            });
+            connect(&readyTimeout, &QTimer::timeout, &preparing, &QEventLoop::quit);
+            readyProbe.start();
+            readyTimeout.start(30000);
+            if (!viewportReady())
+                preparing.exec();
+            QVERIFY(viewportReady());
+            Test::FrameSpy readyFrame(window);
+            window->update();
+            QVERIFY(!readyFrame.isEmpty() || readyFrame.wait());
+        }
+        const auto firstViewportReadyMs = double(clock.nsecsElapsed()) / 1e6;
+        navigationInput.stop();
+        if (withNavigation) {
+            QVERIFY(loadingClicks > 0);
+            QVERIFY(navigationHovered);
+        }
+        QEventLoop settled;
+        QTimer::singleShot(300, &settled, &QEventLoop::quit);
+        settled.exec();
         const int initialInstances = instances ? instances->created() : 0;
         if (instances)
             QVERIFY2(initialInstances > 0 && initialInstances < 70,
                      "Initial song view constructed the full source");
         const auto loadMax = *std::max_element(gaps.cbegin(), gaps.cend());
-        auto *uiStructure = uiRegistry->findChild<EchoUiStructure *>();
-        const auto initialDiscoveryPasses = uiStructure ? uiStructure->discoveryPassCount() : 0;
-        gaps.clear();
-        previous = 0;
-        QList<double> frames;
-        qint64 previousFrame = 0;
-        QObject receiver;
-        connect(window, &QQuickWindow::frameSwapped, &receiver, [&] {
-            const auto now = clock.nsecsElapsed();
-            if (previousFrame)
-                frames.append(double(now - previousFrame) / 1e6);
-            previousFrame = now;
-        });
-        const bool dragScrollbar = qEnvironmentVariable("ECHO_SCROLL_INPUT") == "drag";
-        const bool trackpad = qEnvironmentVariable("ECHO_SCROLL_INPUT") == "trackpad";
-        QList<double> inputDurations;
-        QPropertyAnimation scroll(view, "contentY");
-        scroll.setDuration(4000);
-        scroll.setStartValue(0.);
-        scroll.setEndValue(12000.);
-        scroll.setEasingCurve(QEasingCurve::Linear);
-        QEventLoop scrolling;
-        connect(&scroll, &QAbstractAnimation::finished, &scrolling, &QEventLoop::quit);
-        QTimer drag;
-        drag.setTimerType(Qt::PreciseTimer);
-        drag.setInterval(16);
-        if (trackpad) {
-            drag.setInterval(8);
-            const auto began = clock.nsecsElapsed();
-            auto sent = std::make_shared<int>(0);
-            auto timestamp = std::make_shared<ulong>(1000);
-            const auto send = [&, timestamp](int pixels, Qt::ScrollPhase phase) {
-                const QPointF position(200, 300);
-                QWheelEvent event(position, window->mapToGlobal(position.toPoint()),
-                                  QPoint(0, -pixels), QPoint(0, -pixels * 2), Qt::NoButton,
-                                  Qt::NoModifier, phase, false, Qt::MouseEventSynthesizedBySystem);
-                event.setTimestamp(*timestamp += 8);
-                const auto before = clock.nsecsElapsed();
-                QCoreApplication::sendEvent(window, &event);
-                inputDurations.append(double(clock.nsecsElapsed() - before) / 1e6);
-            };
-            send(0, Qt::ScrollBegin);
-            connect(&drag, &QTimer::timeout, &scrolling, [&, began, sent, send] {
-                const auto progress = qMin(1., double(clock.nsecsElapsed() - began) / 4e9);
-                const int desired = qRound(12000 * progress);
-                send(desired - *sent, Qt::ScrollUpdate);
-                *sent = desired;
-                if (progress >= 1) {
-                    send(0, Qt::ScrollEnd);
-                    drag.stop();
-                    scrolling.quit();
-                }
-            });
-            drag.start();
-        } else if (dragScrollbar) {
-            auto *bar = qobject_cast<QQuickItem *>(root->property("scrollbar").value<QObject *>());
-            QVERIFY(bar);
-            auto *thumb =
-                qobject_cast<QQuickItem *>(bar->property("contentItem").value<QObject *>());
-            QVERIFY(thumb && thumb->height() > 0);
-            const auto start =
-                thumb->mapToScene(QPointF(thumb->width() / 2, thumb->height() / 2)).toPoint();
-            const auto travel = (bar->property("availableHeight").toReal() - thumb->height()) * .6;
-            QVERIFY(travel > 0);
-            QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
-            QVERIFY(bar->property("pressed").toBool());
-            const auto began = clock.nsecsElapsed();
-            connect(&drag, &QTimer::timeout, &scrolling, [&, start, travel, began] {
-                const auto progress = qMin(1., double(clock.nsecsElapsed() - began) / 4e9);
-                const auto before = clock.nsecsElapsed();
-                const auto position = start + QPoint(0, qRound(travel * progress));
-                QTest::mouseMove(window, position, 0);
-                inputDurations.append(double(clock.nsecsElapsed() - before) / 1e6);
-                if (progress >= 1) {
-                    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, position);
-                    drag.stop();
-                    scrolling.quit();
-                }
-            });
-            drag.start();
+        if (qEnvironmentVariable("ECHO_PERF_LOAD_ONLY") == "1") {
+            qInfo().noquote()
+                << "catalog-load-responsiveness"
+                << QJsonDocument(
+                       QJsonObject{{"platform", QGuiApplication::platformName()},
+                                   {"rows", catalog.count()},
+                                   {"source", residentControl ? "resident-control" : "disk"},
+                                   {"delegate", minimalDelegate ? "minimal-control" : "production"},
+                                   {"uiObserver", observeUi},
+                                   {"navigationProbe", withNavigation},
+                                   {"loadingNavigationClicks", loadingClicks},
+                                   {"loadMs", double(ingestNs) / 1e6},
+                                   {"firstRowReadyMs", firstRowReadyMs},
+                                   {"firstViewportReadyMs", firstViewportReadyMs},
+                                   {"loadingHeartbeatMaxMs", loadMax}})
+                       .toJson(QJsonDocument::Compact);
+            heartbeat.stop();
         } else {
-            scroll.start();
+            auto *uiStructure = uiRegistry->findChild<EchoUiStructure *>();
+            const auto initialDiscoveryPasses = uiStructure ? uiStructure->discoveryPassCount() : 0;
+            gaps.clear();
+            previous = 0;
+            QList<double> frames;
+            qint64 previousFrame = 0;
+            QObject receiver;
+            connect(window, &QQuickWindow::frameSwapped, &receiver, [&] {
+                const auto now = clock.nsecsElapsed();
+                if (previousFrame)
+                    frames.append(double(now - previousFrame) / 1e6);
+                previousFrame = now;
+            });
+            const bool dragScrollbar = qEnvironmentVariable("ECHO_SCROLL_INPUT") == "drag";
+            const bool trackpad = qEnvironmentVariable("ECHO_SCROLL_INPUT") == "trackpad";
+            QList<double> inputDurations;
+            QPropertyAnimation scroll(view, "contentY");
+            scroll.setDuration(4000);
+            scroll.setStartValue(0.);
+            scroll.setEndValue(12000.);
+            scroll.setEasingCurve(QEasingCurve::Linear);
+            QEventLoop scrolling;
+            connect(&scroll, &QAbstractAnimation::finished, &scrolling, &QEventLoop::quit);
+            QTimer drag;
+            drag.setTimerType(Qt::PreciseTimer);
+            drag.setInterval(16);
+            if (trackpad) {
+                drag.setInterval(8);
+                const auto began = clock.nsecsElapsed();
+                auto sent = std::make_shared<int>(0);
+                auto timestamp = std::make_shared<ulong>(1000);
+                const auto send = [&, timestamp](int pixels, Qt::ScrollPhase phase) {
+                    const QPointF position = view->mapToScene(QPointF(200, 300));
+                    QWheelEvent event(position, window->mapToGlobal(position.toPoint()),
+                                      QPoint(0, -pixels), QPoint(0, -pixels * 2), Qt::NoButton,
+                                      Qt::NoModifier, phase, false,
+                                      Qt::MouseEventSynthesizedBySystem);
+                    event.setTimestamp(*timestamp += 8);
+                    const auto before = clock.nsecsElapsed();
+                    QCoreApplication::sendEvent(window, &event);
+                    inputDurations.append(double(clock.nsecsElapsed() - before) / 1e6);
+                };
+                send(0, Qt::ScrollBegin);
+                connect(&drag, &QTimer::timeout, &scrolling, [&, began, sent, send] {
+                    const auto progress = qMin(1., double(clock.nsecsElapsed() - began) / 4e9);
+                    const int desired = qRound(12000 * progress);
+                    send(desired - *sent, Qt::ScrollUpdate);
+                    *sent = desired;
+                    if (progress >= 1) {
+                        send(0, Qt::ScrollEnd);
+                        drag.stop();
+                        scrolling.quit();
+                    }
+                });
+                drag.start();
+            } else if (dragScrollbar) {
+                auto *bar =
+                    qobject_cast<QQuickItem *>(root->property("scrollbar").value<QObject *>());
+                QVERIFY(bar);
+                auto *thumb =
+                    qobject_cast<QQuickItem *>(bar->property("contentItem").value<QObject *>());
+                QVERIFY(thumb && thumb->height() > 0);
+                const auto start =
+                    thumb->mapToScene(QPointF(thumb->width() / 2, thumb->height() / 2)).toPoint();
+                const auto travel =
+                    (bar->property("availableHeight").toReal() - thumb->height()) * .6;
+                QVERIFY(travel > 0);
+                QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, start);
+                QVERIFY(bar->property("pressed").toBool());
+                const auto began = clock.nsecsElapsed();
+                connect(&drag, &QTimer::timeout, &scrolling, [&, start, travel, began] {
+                    const auto progress = qMin(1., double(clock.nsecsElapsed() - began) / 4e9);
+                    const auto before = clock.nsecsElapsed();
+                    const auto position = start + QPoint(0, qRound(travel * progress));
+                    QTest::mouseMove(window, position, 0);
+                    inputDurations.append(double(clock.nsecsElapsed() - before) / 1e6);
+                    if (progress >= 1) {
+                        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, position);
+                        drag.stop();
+                        scrolling.quit();
+                    }
+                });
+                drag.start();
+            } else {
+                scroll.start();
+            }
+            scrolling.exec();
+            if (dragScrollbar) {
+                QVERIFY(!inputDurations.isEmpty());
+            }
+            heartbeat.stop();
+            QVERIFY(!frames.isEmpty());
+            std::sort(frames.begin(), frames.end());
+            std::sort(inputDurations.begin(), inputDurations.end());
+            qInfo().noquote()
+                << "catalog-responsiveness"
+                << QJsonDocument(
+                       QJsonObject{
+                           {"platform", QGuiApplication::platformName()},
+                           {"source", residentControl ? "resident-control" : "disk"},
+                           {"delegate", minimalDelegate ? "minimal-control" : "production"},
+                           {"uiObserver", observeUi},
+                           {"uiAdditions", uiAdditions},
+                           {"uiDiscoveryPasses",
+                            qint64(uiStructure
+                                       ? uiStructure->discoveryPassCount() - initialDiscoveryPasses
+                                       : 0)},
+                           {"rows", catalog.count()},
+                           {"input", trackpad        ? "trackpad-pixel-phase"
+                                     : dragScrollbar ? "scrollbar-drag"
+                                                     : "contentY-animation"},
+                           {"finalContentY", view->property("contentY").toReal()},
+                           {"inputEventCount", inputDurations.size()},
+                           {"inputEventMaxMs",
+                            inputDurations.isEmpty() ? 0 : inputDurations.last()},
+                           {"countingDelegates", bool(instances)},
+                           {"initialDelegateInstances", initialInstances},
+                           {"peakDelegateInstancesIncludingPool",
+                            instances ? instances->peakLive() : 0},
+                           {"totalDelegateInstancesCreated", instances ? instances->created() : 0},
+                           {"loadingRowInstancesCreated",
+                            loadingInstances ? loadingInstances->created() : 0},
+                           {"peakLoadingRowInstances",
+                            loadingInstances ? loadingInstances->peakLive() : 0},
+                           {"loadMs", double(ingestNs) / 1e6},
+                           {"firstViewportReadyMs", firstViewportReadyMs},
+                           {"loadingHeartbeatMaxMs", loadMax},
+                           {"scrollHeartbeatMaxMs", *std::max_element(gaps.cbegin(), gaps.cend())},
+                           {"scrollFrameCount", frames.size()},
+                           {"scrollFrameP95Ms", frames[frames.size() * 95 / 100]},
+                           {"scrollFrameMaxMs", frames.last()}})
+                       .toJson(QJsonDocument::Compact);
+            if (dragScrollbar)
+                QVERIFY(view->property("contentY").toReal() > 150000);
+            if (trackpad)
+                QVERIFY(view->property("contentY").toReal() > 10000);
         }
-        scrolling.exec();
-        if (dragScrollbar) {
-            QVERIFY(!inputDurations.isEmpty());
-        }
-        heartbeat.stop();
-        QVERIFY(!frames.isEmpty());
-        std::sort(frames.begin(), frames.end());
-        std::sort(inputDurations.begin(), inputDurations.end());
-        qInfo().noquote()
-            << "catalog-responsiveness"
-            << QJsonDocument(
-                   QJsonObject{
-                       {"platform", QGuiApplication::platformName()},
-                       {"source", residentControl ? "resident-control" : "disk"},
-                       {"delegate", minimalDelegate ? "minimal-control" : "production"},
-                       {"uiObserver", observeUi},
-                       {"uiAdditions", uiAdditions},
-                       {"uiDiscoveryPasses",
-                        qint64(uiStructure
-                                   ? uiStructure->discoveryPassCount() - initialDiscoveryPasses
-                                   : 0)},
-                       {"rows", catalog.count()},
-                       {"input", trackpad        ? "trackpad-pixel-phase"
-                                 : dragScrollbar ? "scrollbar-drag"
-                                                 : "contentY-animation"},
-                       {"finalContentY", view->property("contentY").toReal()},
-                       {"inputEventCount", inputDurations.size()},
-                       {"inputEventMaxMs", inputDurations.isEmpty() ? 0 : inputDurations.last()},
-                       {"countingDelegates", bool(instances)},
-                       {"initialDelegateInstances", initialInstances},
-                       {"peakDelegateInstancesIncludingPool",
-                        instances ? instances->peakLive() : 0},
-                       {"totalDelegateInstancesCreated", instances ? instances->created() : 0},
-                       {"loadingRowInstancesCreated",
-                        loadingInstances ? loadingInstances->created() : 0},
-                       {"peakLoadingRowInstances",
-                        loadingInstances ? loadingInstances->peakLive() : 0},
-                       {"loadMs", double(ingestNs) / 1e6},
-                       {"loadingHeartbeatMaxMs", loadMax},
-                       {"scrollHeartbeatMaxMs", *std::max_element(gaps.cbegin(), gaps.cend())},
-                       {"scrollFrameCount", frames.size()},
-                       {"scrollFrameP95Ms", frames[frames.size() * 95 / 100]},
-                       {"scrollFrameMaxMs", frames.last()}})
-                   .toJson(QJsonDocument::Compact);
-        if (dragScrollbar)
-            QVERIFY(view->property("contentY").toReal() > 150000);
-        if (trackpad)
-            QVERIFY(view->property("contentY").toReal() > 10000);
         if (observeUi) {
             for (auto part : observedUi)
                 if (part)
@@ -1199,10 +1433,14 @@ Window {
                     QCOMPARE(QQmlProperty(surface, "border.width").read().toReal(), 0.);
                     QPointer<QQuickItem> roundedMask;
                     if (surface->property("shaderEffectsSupported").toBool()) {
-                        QTRY_VERIFY((roundedMask = drawer->findChild<QQuickItem *>(
-                                         "popupContentRoundedMask")));
+                        QTRY_VERIFY((
+                            roundedMask = findVisualResource(
+                                drawer->property("contentItem").value<QQuickItem *>()->parentItem(),
+                                "popupContentRoundedMask")));
                     } else {
-                        QVERIFY(!drawer->findChild<QQuickItem *>("popupContentRoundedMask"));
+                        QVERIFY(!findVisualResource(
+                            drawer->property("contentItem").value<QQuickItem *>()->parentItem(),
+                            "popupContentRoundedMask"));
                     }
                     auto *list = find(window->contentItem(), "discoveryBatchSongs");
                     auto *selection = find(window->contentItem(), "batchSelectAll");

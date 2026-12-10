@@ -114,6 +114,16 @@ ItemDelegate {
     property bool active: false
     property bool playing: false
     property bool playbackLoading: false
+    // Cached catalogs can wait for their first presentation before building
+    // the content. Once created it remains owned by the native delegate pool.
+    property bool presentationReady: true
+    // Catalogs publish fixed shells before cold fields arrive. The native
+    // window incubates the first real body; completed bodies stay in its pool.
+    property bool deferContentUntilReady: false
+    property bool contentRequested: true
+    readonly property bool contentReady: rowContent.status === Loader.Ready
+    property bool componentReady: false
+    Component.onCompleted: componentReady = true
     readonly property bool pendingPlay: active && playbackLoading
     property bool catalogPlayable: true
     // The context target keeps a distinct background until its menu closes.
@@ -168,297 +178,315 @@ ItemDelegate {
             }
         }
     }
-    contentItem: RowLayout {
-        EchoUiColumnGroup.controller: row.geometry
-        EchoUiColumnGroup.keys: row.geometry.uiColumnKeys
-        EchoUiColumnGroup.rowIndex: row.index
-        EchoUiColumnGroup.active: row.resourceActive
-        EchoUiColumnGroup.row: ({
-                resourceId: row.resourceId,
-                title: row.title,
-                artistText: row.artistText,
-                albumText: row.albumText,
-                albumId: row.albumId,
-                durationText: row.durationText,
-                coverUrl: row.coverUrl
-            })
-        spacing: 0
-        Item {
-            objectName: "songIndexColumn"
-            Layout.preferredWidth: row.geometry.indexWidth
-            Layout.minimumWidth: row.geometry.indexWidth
-            Layout.maximumWidth: row.geometry.indexWidth
-            Layout.fillHeight: true
-            Text {
-                objectName: "songIndexText"
-                // Center ordinary ordinals on the reference's 16px play slot;
-                // long ordinals grow rightwards without crossing the row edge.
-                x: Math.max(0, 16 - implicitWidth / 2)
-                anchors.verticalCenter: parent.verticalCenter
-                text: row.index + 1
-                textFormat: Text.PlainText
-                color: publicRow.value("secondaryForeground", Theme.secondaryText)
-                font: publicRow.styledFont(row.geometry.numberFont)
-                visible: !row.hovered && !row.visualFocus && !row.active
-            }
-            EchoPlaybackButton {
-                objectName: "songIndexPlay"
-                visualContentActive: row.resourceActive && visible
-                scaleFeedback: true
-                hoverBackground: false
-                x: 1
-                anchors.verticalCenter: parent.verticalCenter
-                width: 30
-                height: 30
-                padding: 8
-                playing: row.active && row.playing
-                loading: row.pendingPlay
-                foreground: row.active || hoverHighlighted || visualFocus ? Theme.accentText : Theme.iconMain
-                visible: row.hovered || row.visualFocus || row.active || row.pendingPlay
-                enabled: row.playbackAvailable && (row.active || row.catalogPlayable) && !loading
-                onClicked: row.playRequested(row.resourceId)
-            }
+    contentItem: Loader {
+        id: rowContent
+        objectName: "songContentLoader"
+        readonly property bool needed: row.componentReady && (!row.deferContentUntilReady || row.presentationReady && row.resourceActive && row.contentRequested)
+        active: false
+        asynchronous: row.deferContentUntilReady
+        visible: status === Loader.Ready && (!row.deferContentUntilReady || row.presentationReady)
+        onNeededChanged: {
+            if (needed)
+                active = true;
+            else if (row.deferContentUntilReady && status === Loader.Loading)
+                active = false;
         }
-        RowLayout {
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            spacing: 12
-            EchoCover {
-                coverScope: "song"
-                objectName: "songCover"
-                Layout.preferredWidth: 46
-                Layout.preferredHeight: 46
-                source: row.coverUrl
-                resourceActive: row.resourceActive
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 0
-                spacing: 2
-                Item {
-                    id: titleFrame
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    readonly property real suffixWidth: Math.max(0, width - titleLabel.implicitWidth - 6)
-                    implicitWidth: titleLabel.implicitWidth + (suffixLabel.text.length > 0 ? suffixLabel.implicitWidth + 6 : 0)
-                    implicitHeight: titleLabel.lineHeight
-                    HoverHandler {
-                        id: titleHover
-                        parent: titleLabel.textItem
-                    }
-                    EchoToolTip {
-                        objectName: "songTitleToolTip"
-                        parent: titleLabel.textItem
-                        requestedVisible: row.resourceActive && titleHover.hovered && titleLabel.truncated
-                        text: titleLabel.text
-                    }
-                    RowLayout {
-                        anchors.fill: parent
-                        spacing: 0
-                        EchoTextTagRow {
-                            id: titleLabel
-                            wrapTags: false
-                            objectName: "songTitleRow"
-                            textItem.objectName: "songTitleText"
-                            Layout.maximumWidth: implicitWidth
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            text: row.searchTitle.text || row.title
-                            highlightRanges: row.searchTitle.highlights || []
-                            font: publicRow.styledFont(Theme.spacedFont(13, Theme.semiboldWeight, -0.2))
-                            color: publicRow.value("foreground", row.active ? Theme.accentText : Theme.text)
-                            spacing: 6
-                            PrivilegeTag {
-                                tagIndex: 0
-                            }
-                            Repeater {
-                                model: Math.max(0, (row.privilegeTags || []).length - 1)
-                                delegate: PrivilegeTag {
-                                    required property int index
-                                    tagIndex: index + 1
-                                }
-                            }
-                            RetainedTagLoader {
-                                needed: row.qualityLabel.length > 0
-                                sourceComponent: EchoTag {
-                                    objectName: "songQualityTag"
-                                    text: row.qualityLabel
-                                    tone: EchoTag.Custom
-                                    customTone: "#06B6D4"
-                                }
-                            }
-                            RetainedTagLoader {
-                                needed: row.showOriginal && row.original
-                                sourceComponent: EchoTag {
-                                    objectName: "songOriginalTag"
-                                    text: qsTr("原唱")
-                                    tone: EchoTag.Custom
-                                    customTone: "#F59E0B"
-                                }
-                            }
-                        }
-                        EchoTextLine {
-                            id: suffixLabel
-                            objectName: "songSearchSuffix"
-                            Layout.leftMargin: 6
-                            visible: text.length > 0 && titleFrame.suffixWidth > 0
-                            Layout.preferredWidth: Math.min(Math.ceil(implicitWidth), titleFrame.suffixWidth)
-                            Layout.minimumWidth: 0
-                            text: row.searchSuffix.text || ""
-                            highlightRanges: row.searchSuffix.highlights || []
-                            font: publicRow.styledFont(Theme.font(12, Theme.regularWeight))
-                            color: row.active ? Theme.accentText : Theme.secondaryText
-                            EchoToolTip {
-                                parent: suffixLabel
-                                requestedVisible: suffixHover.hovered && suffixLabel.isTruncated()
-                                text: suffixLabel.text
-                            }
-                            HoverHandler {
-                                id: suffixHover
-                            }
-                        }
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                        }
-                    }
+        Component.onCompleted: if (needed)
+            active = true
+        sourceComponent: RowLayout {
+            EchoUiColumnGroup.controller: row.geometry
+            EchoUiColumnGroup.keys: row.geometry.uiColumnKeys
+            EchoUiColumnGroup.rowIndex: row.index
+            EchoUiColumnGroup.active: row.resourceActive
+            EchoUiColumnGroup.row: ({
+                    resourceId: row.resourceId,
+                    title: row.title,
+                    artistText: row.artistText,
+                    albumText: row.albumText,
+                    albumId: row.albumId,
+                    durationText: row.durationText,
+                    coverUrl: row.coverUrl
+                })
+            spacing: 0
+            Item {
+                objectName: "songIndexColumn"
+                Layout.preferredWidth: row.geometry.indexWidth
+                Layout.minimumWidth: row.geometry.indexWidth
+                Layout.maximumWidth: row.geometry.indexWidth
+                Layout.fillHeight: true
+                Text {
+                    objectName: "songIndexText"
+                    // Center ordinary ordinals on the reference's 16px play slot;
+                    // long ordinals grow rightwards without crossing the row edge.
+                    x: Math.max(0, 16 - implicitWidth / 2)
+                    anchors.verticalCenter: parent.verticalCenter
+                    text: row.index + 1
+                    textFormat: Text.PlainText
+                    color: publicRow.value("secondaryForeground", Theme.secondaryText)
+                    font: publicRow.styledFont(row.geometry.numberFont)
+                    visible: !row.hovered && !row.visualFocus && !row.active
                 }
-                Item {
-                    id: secondaryFrame
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    implicitWidth: artistNames.implicitWidth + (contextLabel.visible ? contextLabel.implicitWidth + 8 : 0)
-                    implicitHeight: artistNames.implicitHeight
-                    RowLayout {
-                        id: secondaryRow
-                        anchors.fill: parent
-                        spacing: 0
-                        EchoArtistLinks {
-                            id: artistNames
-                            objectName: "songArtistRow"
-                            // Removed/rebound native delegates can briefly lose
-                            // their var role before the next row is assigned.
-                            visible: (row.artistLinks || []).length > 0
-                            availableWidth: contextLabel.visible ? secondaryFrame.width * 0.4 : secondaryFrame.width
-                            Layout.preferredWidth: Math.ceil(contentWidth)
-                            Layout.maximumWidth: Math.ceil(contentWidth)
-                            Layout.minimumWidth: 0
-                            textObjectName: "songArtistText"
-                            artists: row.artistLinks || []
-                            highlightedArtists: row.searchPresentation.artists || []
-                            resourceActive: row.resourceActive
-                            onArtistRequested: id => row.artistRequested(id)
-                            color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
-                            font: publicRow.styledFont(Theme.font(12, Theme.mediumWeight))
-                        }
-                        Item {
-                            id: contextLabel
-                            objectName: "songSearchContext"
-                            Layout.leftMargin: artistNames.visible ? 8 : 0
-                            visible: contextText.text.length > 0
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                            implicitHeight: artistNames.implicitHeight
-                            implicitWidth: contextText.implicitWidth
-                            Layout.maximumWidth: implicitWidth
-                            SongSearchContext {
-                                id: contextText
-                                objectName: "songSearchContextText"
-                                anchors.fill: parent
-                                presentation: row.searchAuxiliary
-                                fallbackText: row.searchPresentation.tag_content || ""
-                                font: publicRow.styledFont(Theme.font(11, Theme.regularWeight))
-                                color: row.active ? Theme.accentText : Theme.secondaryText
-                                lineHeight: artistNames.lineHeight
-                            }
-                        }
-                        Item {
-                            Layout.fillWidth: true
-                            Layout.minimumWidth: 0
-                        }
-                    }
+                EchoPlaybackButton {
+                    objectName: "songIndexPlay"
+                    visualContentActive: row.resourceActive && visible
+                    scaleFeedback: true
+                    hoverBackground: false
+                    x: 1
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: 30
+                    height: 30
+                    padding: 8
+                    playing: row.active && row.playing
+                    loading: row.pendingPlay
+                    foreground: row.active || hoverHighlighted || visualFocus ? Theme.accentText : Theme.iconMain
+                    visible: row.hovered || row.visualFocus || row.active || row.pendingPlay
+                    enabled: row.playbackAvailable && (row.active || row.catalogPlayable) && !loading
+                    onClicked: row.playRequested(row.resourceId)
                 }
             }
             RowLayout {
-                id: rowActions
-                readonly property bool focusWithin: mvAction.activeFocus || detailsAction.activeFocus || favoriteAction.activeFocus
-                Layout.rightMargin: 10
-                spacing: 6
-                RowAction {
-                    id: mvAction
-                    objectName: "songMvAction"
-                    glyph: "brand-youtube"
-                    text: qsTr("播放 MV")
-                    tooltipText: text
-                    Layout.preferredWidth: 28
-                    Layout.preferredHeight: 28
-                    padding: 6
-                    hoverBackground: false
-                    visible: Number(row.resourceId) > 0
-                    opacity: row.hovered || row.visualFocus || rowActions.focusWithin ? 1 : 0
-                    onClicked: row.mvRequested(row.resourceId)
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                spacing: 12
+                EchoCover {
+                    coverScope: "song"
+                    objectName: "songCover"
+                    Layout.preferredWidth: 46
+                    Layout.preferredHeight: 46
+                    source: row.coverUrl
+                    resourceActive: row.resourceActive
                 }
-                RowAction {
-                    id: detailsAction
-                    objectName: "songDetailsAction"
-                    glyph: "message-circle"
-                    text: qsTr("评论")
-                    tooltipText: text
-                    Layout.preferredWidth: 28
-                    Layout.preferredHeight: 28
-                    padding: 6
-                    hoverBackground: false
-                    enabled: row.resourceId.length > 0
-                    opacity: row.hovered || row.visualFocus || rowActions.focusWithin ? 1 : 0
-                    onClicked: row.commentsRequested(row.resourceId)
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 0
+                    spacing: 2
+                    Item {
+                        id: titleFrame
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        readonly property real suffixWidth: Math.max(0, width - titleLabel.implicitWidth - 6)
+                        implicitWidth: titleLabel.implicitWidth + (suffixSlot.text.length > 0 ? suffixSlot.implicitWidth + 6 : 0)
+                        implicitHeight: titleLabel.lineHeight
+                        HoverHandler {
+                            id: titleHover
+                            parent: titleLabel.textItem
+                        }
+                        EchoToolTip {
+                            objectName: "songTitleToolTip"
+                            parent: titleLabel.textItem
+                            requestedVisible: row.resourceActive && titleHover.hovered && titleLabel.truncated
+                            text: titleLabel.text
+                        }
+                        RowLayout {
+                            anchors.fill: parent
+                            spacing: 0
+                            EchoTextTagRow {
+                                id: titleLabel
+                                wrapTags: false
+                                objectName: "songTitleRow"
+                                textItem.objectName: "songTitleText"
+                                Layout.maximumWidth: implicitWidth
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                text: row.searchTitle.text || row.title
+                                highlightRanges: row.searchTitle.highlights || []
+                                font: publicRow.styledFont(Theme.spacedFont(13, Theme.semiboldWeight, -0.2))
+                                color: publicRow.value("foreground", row.active ? Theme.accentText : Theme.text)
+                                spacing: 6
+                                PrivilegeTag {
+                                    tagIndex: 0
+                                }
+                                Repeater {
+                                    model: Math.max(0, (row.privilegeTags || []).length - 1)
+                                    delegate: PrivilegeTag {
+                                        required property int index
+                                        tagIndex: index + 1
+                                    }
+                                }
+                                RetainedTagLoader {
+                                    needed: row.qualityLabel.length > 0
+                                    sourceComponent: EchoTag {
+                                        objectName: "songQualityTag"
+                                        text: row.qualityLabel
+                                        tone: EchoTag.Custom
+                                        customTone: "#06B6D4"
+                                    }
+                                }
+                                RetainedTagLoader {
+                                    needed: row.showOriginal && row.original
+                                    sourceComponent: EchoTag {
+                                        objectName: "songOriginalTag"
+                                        text: qsTr("原唱")
+                                        tone: EchoTag.Custom
+                                        customTone: "#F59E0B"
+                                    }
+                                }
+                            }
+                            RetainedTagLoader {
+                                id: suffixSlot
+                                readonly property string text: row.searchSuffix.text || ""
+                                needed: text.length > 0 && titleFrame.suffixWidth > 0
+                                Layout.leftMargin: 6
+                                Layout.preferredWidth: Math.min(Math.ceil(implicitWidth), titleFrame.suffixWidth)
+                                Layout.minimumWidth: 0
+                                sourceComponent: EchoTextLine {
+                                    id: suffixLabel
+                                    objectName: "songSearchSuffix"
+                                    text: row.searchSuffix.text || ""
+                                    highlightRanges: row.searchSuffix.highlights || []
+                                    font: publicRow.styledFont(Theme.font(12, Theme.regularWeight))
+                                    color: row.active ? Theme.accentText : Theme.secondaryText
+                                    EchoToolTip {
+                                        parent: suffixLabel
+                                        requestedVisible: suffixHover.hovered && suffixLabel.isTruncated()
+                                        text: suffixLabel.text
+                                    }
+                                    HoverHandler {
+                                        id: suffixHover
+                                    }
+                                }
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                            }
+                        }
+                    }
+                    Item {
+                        id: secondaryFrame
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        implicitWidth: artistNames.implicitWidth + (contextLabel.visible ? contextLabel.implicitWidth + 8 : 0)
+                        implicitHeight: artistNames.implicitHeight
+                        RowLayout {
+                            id: secondaryRow
+                            anchors.fill: parent
+                            spacing: 0
+                            EchoArtistLinks {
+                                id: artistNames
+                                objectName: "songArtistRow"
+                                // Removed/rebound native delegates can briefly lose
+                                // their var role before the next row is assigned.
+                                visible: (row.artistLinks || []).length > 0
+                                availableWidth: contextLabel.visible ? secondaryFrame.width * 0.4 : secondaryFrame.width
+                                Layout.preferredWidth: Math.ceil(contentWidth)
+                                Layout.maximumWidth: Math.ceil(contentWidth)
+                                Layout.minimumWidth: 0
+                                textObjectName: "songArtistText"
+                                artists: row.artistLinks || []
+                                highlightedArtists: row.searchPresentation.artists || []
+                                resourceActive: row.resourceActive
+                                onArtistRequested: id => row.artistRequested(id)
+                                color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
+                                font: publicRow.styledFont(Theme.font(12, Theme.mediumWeight))
+                            }
+                            RetainedTagLoader {
+                                id: contextLabel
+                                objectName: "songSearchContext"
+                                Layout.leftMargin: artistNames.visible ? 8 : 0
+                                needed: (row.searchAuxiliary.text || row.searchPresentation.tag_content || "").length > 0
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                                Layout.preferredHeight: artistNames.implicitHeight
+                                Layout.maximumWidth: implicitWidth
+                                sourceComponent: SongSearchContext {
+                                    id: contextText
+                                    objectName: "songSearchContextText"
+                                    presentation: row.searchAuxiliary
+                                    fallbackText: row.searchPresentation.tag_content || ""
+                                    font: publicRow.styledFont(Theme.font(11, Theme.regularWeight))
+                                    color: row.active ? Theme.accentText : Theme.secondaryText
+                                    lineHeight: artistNames.lineHeight
+                                }
+                            }
+                            Item {
+                                Layout.fillWidth: true
+                                Layout.minimumWidth: 0
+                            }
+                        }
+                    }
                 }
-                RowAction {
-                    id: favoriteAction
-                    objectName: "songFavoriteAction"
-                    glyph: row.favorite ? "heart-filled" : "heart"
-                    text: row.favorite ? qsTr("取消收藏") : qsTr("收藏")
-                    Layout.preferredWidth: 28
-                    Layout.preferredHeight: 28
-                    padding: 6
-                    enabled: row.actionsAvailable
-                    // The favorite heart stays red in both states, with a transparent hover surface.
-                    foreground: hovered ? "#dc2626" : "#ef4444"
-                    hoverBackground: false
-                    onClicked: row.favoriteRequested(row.resourceId)
+                RowLayout {
+                    id: rowActions
+                    readonly property bool focusWithin: mvAction.activeFocus || detailsAction.activeFocus || favoriteAction.activeFocus
+                    Layout.rightMargin: 10
+                    spacing: 6
+                    RowAction {
+                        id: mvAction
+                        objectName: "songMvAction"
+                        glyph: "brand-youtube"
+                        text: qsTr("播放 MV")
+                        tooltipText: text
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        padding: 6
+                        hoverBackground: false
+                        visible: Number(row.resourceId) > 0
+                        opacity: row.hovered || row.visualFocus || rowActions.focusWithin ? 1 : 0
+                        onClicked: row.mvRequested(row.resourceId)
+                    }
+                    RowAction {
+                        id: detailsAction
+                        objectName: "songDetailsAction"
+                        glyph: "message-circle"
+                        text: qsTr("评论")
+                        tooltipText: text
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        padding: 6
+                        hoverBackground: false
+                        enabled: row.resourceId.length > 0
+                        opacity: row.hovered || row.visualFocus || rowActions.focusWithin ? 1 : 0
+                        onClicked: row.commentsRequested(row.resourceId)
+                    }
+                    RowAction {
+                        id: favoriteAction
+                        objectName: "songFavoriteAction"
+                        glyph: row.favorite ? "heart-filled" : "heart"
+                        text: row.favorite ? qsTr("取消收藏") : qsTr("收藏")
+                        Layout.preferredWidth: 28
+                        Layout.preferredHeight: 28
+                        padding: 6
+                        enabled: row.actionsAvailable
+                        // The favorite heart stays red in both states, with a transparent hover surface.
+                        foreground: hovered ? "#dc2626" : "#ef4444"
+                        hoverBackground: false
+                        onClicked: row.favoriteRequested(row.resourceId)
+                    }
                 }
             }
-        }
-        AbstractButton {
-            id: albumLink
-            objectName: "songAlbumLink"
-            visible: row.showAlbum
-            Layout.preferredWidth: row.lyricColumn ? row.geometry.lyricWidth : row.geometry.albumWidth
-            Layout.preferredHeight: albumLabel.implicitHeight
-            text: row.lyricColumn ? row.extraText : row.albumText.trim().length ? row.albumText : "-"
-            padding: 0
-            rightPadding: 12
-            enabled: !row.lyricColumn && row.albumId.length > 0 && row.albumText.trim().length > 0
-            focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
-            hoverEnabled: true
-            background: null
-            contentItem: EchoTextLine {
-                id: albumLabel
-                textItem.objectName: "songAlbumText"
-                text: albumLink.text
-                highlightRanges: !row.lyricColumn && row.searchPresentation.album && row.searchPresentation.album.text === text ? row.searchPresentation.album.highlights : []
-                color: publicRow.value("secondaryForeground", row.active || albumLink.hovered || albumLink.visualFocus ? Theme.accentText : Theme.secondaryText)
-                font: publicRow.styledFont(Theme.font(13, Theme.regularWeight))
+            AbstractButton {
+                id: albumLink
+                objectName: "songAlbumLink"
+                visible: row.showAlbum
+                Layout.preferredWidth: row.lyricColumn ? row.geometry.lyricWidth : row.geometry.albumWidth
+                Layout.preferredHeight: albumLabel.implicitHeight
+                text: row.lyricColumn ? row.extraText : row.albumText.trim().length ? row.albumText : "-"
+                padding: 0
+                rightPadding: 12
+                enabled: !row.lyricColumn && row.albumId.length > 0 && row.albumText.trim().length > 0
+                focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
+                hoverEnabled: true
+                background: null
+                contentItem: EchoTextLine {
+                    id: albumLabel
+                    textItem.objectName: "songAlbumText"
+                    text: albumLink.text
+                    highlightRanges: !row.lyricColumn && row.searchPresentation.album && row.searchPresentation.album.text === text ? row.searchPresentation.album.highlights : []
+                    color: publicRow.value("secondaryForeground", row.active || albumLink.hovered || albumLink.visualFocus ? Theme.accentText : Theme.secondaryText)
+                    font: publicRow.styledFont(Theme.font(13, Theme.regularWeight))
+                }
+                EchoActionCursor {}
+                onClicked: row.albumRequested(row.albumId)
             }
-            EchoActionCursor {}
-            onClicked: row.albumRequested(row.albumId)
-        }
-        Text {
-            objectName: "songDurationText"
-            Layout.preferredWidth: row.geometry.durationWidth
-            leftPadding: 8
-            text: row.trailingText
-            color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
-            font: publicRow.styledFont(Theme.font(12, Theme.regularWeight))
+            Text {
+                objectName: "songDurationText"
+                Layout.preferredWidth: row.geometry.durationWidth
+                leftPadding: 8
+                text: row.trailingText
+                color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
+                font: publicRow.styledFont(Theme.font(12, Theme.regularWeight))
+            }
         }
     }
 }

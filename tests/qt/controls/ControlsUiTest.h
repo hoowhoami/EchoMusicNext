@@ -15,6 +15,7 @@ private slots:
     void wheelCancellationAndMotionPreferences();
     void pageWheelRegionsPreserveNativeEvents();
     void scaledPopupTextKeepsNativePixelResolution();
+    void popupCornerTilesPreserveCoverageAndHaveNoSeams();
     void popupLoaderAcceptsOptionalProperties();
     void dialogAndDrawerShareLoadingBoundary();
     void popupTriggersKeepPressToggleAndRetireAcrossInput();

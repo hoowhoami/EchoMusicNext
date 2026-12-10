@@ -51,6 +51,17 @@ namespace
             return found;
     return nullptr;
 }
+[[maybe_unused]] QList<QQuickItem *> findVisuals(QQuickItem *root, const QString &name)
+{
+    QList<QQuickItem *> result;
+    if (!root)
+        return result;
+    if (root->objectName() == name)
+        result.append(root);
+    for (auto *child : root->childItems())
+        result.append(findVisuals(child, name));
+    return result;
+}
 struct WheelRecord
 {
     QPoint pixel, angle;

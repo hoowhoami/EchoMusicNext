@@ -244,6 +244,11 @@ target_link_libraries(echo-sidebar-navigation-test PRIVATE echo_shell echo_libra
 add_test(NAME sidebar-navigation COMMAND echo-sidebar-navigation-test)
 echo_copy_rust_runtime(echo-sidebar-navigation-test)
 qt_add_executable(echo-song-playback-ui-test SongPlaybackUiTest.cpp)
+qt_add_executable(echo-text-ink-metrics-test TextInkMetricsTest.cpp)
+target_include_directories(echo-text-ink-metrics-test PRIVATE ../../modules/EchoMusic/Controls)
+target_link_libraries(echo-text-ink-metrics-test PRIVATE echo_controls Qt6::Quick Qt6::Test)
+add_test(NAME text-ink-metrics COMMAND echo-text-ink-metrics-test)
+set_tests_properties(text-ink-metrics PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 30)
 target_link_libraries(
     echo-song-playback-ui-test
     PRIVATE echo_search
@@ -444,13 +449,14 @@ add_test(
     NAME controls-ui-effects
     COMMAND
         echo-controls-ui-test scrollContentCannotPaintOverRoundedCornersOrBorder
-        frostedCornersRetainAntialiasCoverage modalCornersTrackAnalyticCoverage
-        modalShadowsPreserveCornerCoverage modalFrostedCornersKeepDeviceResolution
-        floatingFrostedLayerKeepsDeviceResolution colorPresetsKeepVisibleEdgesInBothThemes
-        backdropSourceIsWindowLocalAndReleasedWhenHidden backdropSamplerTracksBothItemTrees
-        floatingSurfaceMatchesRendererCapabilities floatingFrostSamplesTheSceneAndStopsOnHide
-        floatingEffectsAreOwnedByVisibleSurfaces floatingBorderCompositesOverItsOwnFill
-        themeCustomColorHoverAndRenderedPixels sourceActionSurfacesAndSelectStates
+        popupCornerTilesPreserveCoverageAndHaveNoSeams frostedCornersRetainAntialiasCoverage
+        modalCornersTrackAnalyticCoverage modalShadowsPreserveCornerCoverage
+        modalFrostedCornersKeepDeviceResolution floatingFrostedLayerKeepsDeviceResolution
+        colorPresetsKeepVisibleEdgesInBothThemes backdropSourceIsWindowLocalAndReleasedWhenHidden
+        backdropSamplerTracksBothItemTrees floatingSurfaceMatchesRendererCapabilities
+        floatingFrostSamplesTheSceneAndStopsOnHide floatingEffectsAreOwnedByVisibleSurfaces
+        floatingBorderCompositesOverItsOwnFill themeCustomColorHoverAndRenderedPixels
+        sourceActionSurfacesAndSelectStates
 )
 add_test(
     NAME controls-ui-behavior

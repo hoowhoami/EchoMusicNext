@@ -637,7 +637,12 @@ Item {
     root->setProperty("edge", 48);
     QTRY_COMPARE(cover->property("status").toInt(), 1);
     QCOMPARE(provider->unbounded.load(), 0);
-    QCOMPARE(provider->largest.load(), 64);
+    // This fixture has no window: the attached Screen uses the application
+    // DPR. Bound the settled 48-DIP request without assuming a 1x display or
+    // duplicating the image decoder's resolution-bucket algorithm.
+    const qreal density = qApp->devicePixelRatio();
+    QVERIFY(provider->largest.load() >= qCeil(48 * density));
+    QVERIFY(provider->largest.load() <= qCeil(96 * density));
     QCOMPARE(provider->calls.load(), 1);
     root->setProperty("edge", 1400);
     root->setProperty("edge", 48);
