@@ -3,6 +3,7 @@ import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { verifyStage } from './verify-stage.mjs';
 import { nsisPluginDirectory } from './nsis-plugins.mjs';
+import { debDependencies } from './deb-dependencies.mjs';
 import { collectLicenses } from './licenses.mjs';
 import { verifyQtDeployment } from './qt-licenses.mjs';
 import { thinMacosBinaries } from './macos-architecture.mjs';
@@ -286,22 +287,7 @@ if (platform === 'macOS') {
     const iteration = kind === 'rpm' && prerelease ? '0.' + prerelease.replaceAll('-', '.') : '1';
     const dependencies =
       kind === 'deb'
-        ? [
-            'libc6 (>= 2.35)',
-            'libglib2.0-0',
-            'libproxy1v5',
-            'libproxy1-plugin-gsettings',
-            'libproxy1-plugin-webkit',
-            'libcurl4',
-            'libgl1',
-            'libfontconfig1',
-            'libxkbcommon0',
-            'libxcb1',
-            'libssl3',
-            'libasound2',
-            'libpulse0',
-            'policykit-1',
-          ]
+        ? debDependencies
         : kind === 'rpm'
           ? [
               'glibc >= 2.35',

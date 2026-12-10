@@ -180,8 +180,43 @@ jobs:
           path: build/packages/*
           if-no-files-found: error
           retention-days: 7
+  deb-install:
+    name: DEB install (Ubuntu ${{ matrix.ubuntu }}, ${{ matrix.arch }})
+    needs: build
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { ubuntu: '22.04', arch: x64, runner: ubuntu-24.04 }
+          - { ubuntu: '24.04', arch: x64, runner: ubuntu-24.04 }
+          - { ubuntu: '26.04', arch: x64, runner: ubuntu-24.04 }
+          - { ubuntu: '24.04', arch: arm64, runner: ubuntu-24.04-arm }
+          - { ubuntu: '26.04', arch: arm64, runner: ubuntu-24.04-arm }
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    steps:
+      - uses: actions/download-artifact@v4
+        with:
+          name: desktop-Linux-${{ matrix.arch }}
+          path: build/deb-install
+      - name: Validate package dependencies and installation
+        run: |
+          docker run --rm --volume "$PWD/build/deb-install:/packages:ro" ubuntu:${{ matrix.ubuntu }} sh -euxc '
+            set -- /packages/*.deb
+            test "$#" -eq 1
+            test -f "$1"
+            test "$(dpkg-deb --field "$1" Package)" = echomusicnext
+            test "$(dpkg-deb --field "$1" Architecture)" = "$(dpkg --print-architecture)"
+            apt-get update
+            apt-get --simulate --no-install-recommends install "$1"
+            DEBIAN_FRONTEND=noninteractive apt-get --yes --no-install-recommends install "$1"
+            test "$(dpkg-query --show --showformat="\${Status}" echomusicnext)" = "install ok installed"
+            test -x /usr/bin/EchoMusicNext
+            test -x /usr/bin/pkexec
+            apt-get check
+          '
   release:
-    needs: [prepare, build]
+    needs: [prepare, build, deb-install]
     if: (github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')) || (github.event_name == 'workflow_dispatch' && inputs.publish)
     runs-on: ubuntu-22.04
     permissions:

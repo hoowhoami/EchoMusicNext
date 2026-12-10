@@ -112,6 +112,8 @@ HTTP 代理认证使用 libcurl：macOS 链接系统库，Linux 需要 `libcurl4
 
 Linux 还需要 `libproxy-dev` 和 `libglib2.0-dev`。系统代理与 PAC 功能依赖桌面环境提供的 libproxy 配置和 JavaScript 插件，CI 的安装列表包含所需软件包。源码 Qt Multimedia SDK 需要 FFmpeg 及相应音频开发库。
 
+DEB 运行时依赖兼容 libproxy 0.4 的独立 GSettings/PAC 插件与 libproxy 0.5 的集成功能，ALSA 优先选择 `libasound2t64` 并兼容旧版 `libasound2`，更新提权依赖 `pkexec`。发布流水线在 Ubuntu 22.04/24.04/26.04 x64 与 Ubuntu 24.04/26.04 ARM64 容器中检查生成的 DEB 依赖并实际安装，通过后才允许发布；此检查不启动桌面应用。
+
 Wayland 背景模糊适配还需要 Wayland 客户端开发库和 `wayland-scanner`，对应依赖已包含在 CI 共享清单中。运行时按合成器的 `ext-background-effect-v1` 与 BLUR 能力启用；Hyprland 保留 `hyprctl` 回退，其他不支持该协议的环境继续使用原有透明效果。
 
 Rust 音频后端同时编译 ALSA、PipeWire/SPA 和 PulseAudio。Ubuntu 需要 `pkg-config`、`libasound2-dev`、`libpipewire-0.3-dev`、`libspa-0.2-dev`、`libpulse-dev`，绑定生成还需要 `clang` 和 `libclang-dev`；这些依赖已包含在共享清单中，须在 Rust 检查前安装。可用 `pkg-config --modversion libpipewire-0.3 libspa-0.2 alsa libpulse` 确认当前构建环境可以发现开发库。
