@@ -164,11 +164,17 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
          quint64(event.value("seq").toDouble()) == m_playback.m_audioSequence))
         m_playback.requestEmbeddedMetadata();
     if (kind == "source-switched") {
+        m_playback.logStartup("source_switched");
         m_playback.m_failure->sourceAdopted();
         m_playback.m_progress.reset();
         m_playback.m_audioControls.setTrackLoudness(m_playback.m_pendingLoudness);
         m_playback.m_loading = false;
         m_playback.m_loaded = true;
+        if (!m_playback.m_autoplay || m_playback.m_playing) {
+            m_playback.logStartup(m_playback.m_autoplay ? "startup_ready" : "prepared_paused");
+            m_playback.m_startupTimer.invalidate();
+            m_playback.m_urlTimer.invalidate();
+        }
         if (m_playback.m_playing)
             m_playback.beginHistory();
         m_playback.m_appliedEffect = m_playback.m_sourceEffect;
@@ -190,11 +196,17 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
     } else if (kind == "file-loaded") {
         if (quint64(event.value("seq").toDouble()) != m_playback.m_audioSequence)
             return;
+        m_playback.logStartup("file_loaded");
         m_playback.m_failure->sourceAdopted();
         m_playback.m_audioControls.setTrackLoudness(m_playback.m_pendingLoudness);
         m_playback.m_loading = false;
         m_playback.m_loaded = true;
         m_playback.m_startPending = m_playback.m_autoplay && !m_playback.m_playing;
+        if (!m_playback.m_autoplay || m_playback.m_playing) {
+            m_playback.logStartup(m_playback.m_autoplay ? "startup_ready" : "prepared_paused");
+            m_playback.m_startupTimer.invalidate();
+            m_playback.m_urlTimer.invalidate();
+        }
         if (!m_playback.m_autoplay || m_playback.m_playing)
             m_playback.beginHistory();
         m_playback.m_appliedEffect = m_playback.m_sourceEffect;
@@ -277,8 +289,17 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         const bool wasPlaying = m_playback.m_playing;
         m_playback.m_playing = s.value("playing").toBool() && !s.value("paused").toBool();
         if (m_playback.m_playing) {
+            if (!m_playback.m_startupOutputLogged) {
+                m_playback.logStartup("output_confirmed");
+                m_playback.m_startupOutputLogged = true;
+            }
             m_playback.m_startPending = false;
             m_playback.m_failure->succeeded();
+            if (m_playback.m_loaded) {
+                m_playback.logStartup("startup_ready");
+                m_playback.m_startupTimer.invalidate();
+                m_playback.m_urlTimer.invalidate();
+            }
             if (m_playback.m_loaded && !m_playback.m_loading)
                 m_playback.beginHistory();
         }
@@ -334,7 +355,10 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         m_playback.m_error = event.value("message").toString();
         if (!m_playback.m_seamless)
             m_playback.m_playing = false;
+        m_playback.logStartup("input_or_output_failed");
         if (event.value("error_code").toString().startsWith("output-")) {
+            m_playback.m_startupTimer.invalidate();
+            m_playback.m_urlTimer.invalidate();
             // Output errors belong to the device, not the song. Keep the loaded
             // reader/cache and selection so a later play can reopen only the AO.
             m_playback.m_loading = false;
@@ -354,10 +378,14 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_loading = true;
             m_playback.m_resumePosition =
                 m_playback.loadingSourceKind() == "mv" ? -1 : m_playback.m_position;
+            m_playback.logStartup("backup_url_selected");
             m_playback.loadNextUrl();
         } else if (mediaFailure && m_playback.recoverSource(m_playback.m_error)) {
             emit m_playback.changed();
         } else {
+            m_playback.logStartup("startup_failed");
+            m_playback.m_startupTimer.invalidate();
+            m_playback.m_urlTimer.invalidate();
             // Recoverable URL/source fallbacks keep the wall-clock segment
             // open. Only a terminal failure actually ends this listen.
             if (!m_playback.m_seamless)

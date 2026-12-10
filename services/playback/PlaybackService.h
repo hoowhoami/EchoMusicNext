@@ -589,6 +589,8 @@ private:
     PlaybackTrack mergeResolvedTrack(const PlaybackTrack &track) const;
     void resolve();
     void loadNextUrl();
+    void beginStartupTiming(const char *stage = "source_started");
+    void logStartup(const char *stage) const;
     void adoptResolvedSource();
     QString loadingSourceKind() const;
     void refreshCurrentSource();
@@ -662,6 +664,8 @@ private:
     QTimer m_positionSaveTimer;
     QTimer m_checkpointTimer;
     QElapsedTimer m_listenTick;
+    QElapsedTimer m_startupTimer, m_urlTimer;
+    bool m_startupOutputLogged = false;
     qint64 m_listenedMs = 0;
     bool m_historyRecorded = false;
     quint64 m_account = 0, m_restoreSequence = 0;

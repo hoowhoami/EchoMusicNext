@@ -15,9 +15,11 @@
 #include <QFileDialog>
 #include <QFileInfo>
 #include <QUrl>
+#include <QLoggingCategory>
 #include <cmath>
 namespace EchoMusic
 {
+Q_LOGGING_CATEGORY(playbackStartupLog, "echo.playback.startup")
 namespace
 {
 QJsonObject engineStartupOptions(const PlayerEnginePreferences &engine,
@@ -333,10 +335,13 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                     }
                 if (!m_loaded)
                     m_duration = qint64(source.value("duration_ms").toDouble());
+                logStartup("source_ready");
                 loadNextUrl();
                 emit changed();
             });
     connect(&m_source, &PlaybackSourceRequest::failed, this, [this](const QString &message) {
+        logStartup("source_failed");
+        m_startupTimer.invalidate();
         if (m_closing)
             return;
         if (tryMvFallback(message))
@@ -524,13 +529,17 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
             if (!m_trackProbe || id != m_trackProbe || revision != m_sequence || m_closing)
                 return;
             m_trackProbe = 0;
+            logStartup("audio_track_probe_ready");
             m_audioTrack = effectAudioTrack(
                 success ? QJsonDocument::fromJson(bytes).array() : QJsonArray{}, m_sourceEffect);
             if (m_seamless)
                 m_engine.switchSource(m_probedSource, m_audioSequence, m_audioTrack,
                                       m_sourceRevision);
-            else
-                m_engine.load(m_probedSource, (m_audioSequence = ++m_audioSerial), m_audioTrack);
+            else {
+                m_audioSequence = ++m_audioSerial;
+                logStartup("decoder_started");
+                m_engine.load(m_probedSource, m_audioSequence, m_audioTrack);
+            }
             m_probedSource.clear();
         });
     m_mediaTimer.setInterval(1000);
@@ -868,6 +877,9 @@ void PlaybackService::publishProgressStatus()
 }
 void PlaybackService::invalidate(bool preserveLyrics, bool preserveMetadata)
 {
+    logStartup("retired");
+    m_startupTimer.invalidate();
+    m_urlTimer.invalidate();
     cancelPauseFade();
     ++m_queueReadIntent;
     delete m_queueRead.data();
@@ -1108,6 +1120,7 @@ void PlaybackService::resolve()
     if (!m_track.localPath.isEmpty() || m_track.songId == 0 ||
         !m_track.catalogMetadata.value("cloud_source").toObject().isEmpty())
         requestLyrics();
+    beginStartupTiming();
     m_source.resolve(m_track, apiQuality(), apiEffect(), {}, m_preferences.compatibilityMode(),
                      m_preferences.viperQualityEnabled(),
                      m_listenTogether->roomSourceAllowed(m_track) ? m_listenTogether->roomId()
@@ -1135,6 +1148,8 @@ void PlaybackService::adoptResolvedSource()
 }
 void PlaybackService::loadNextUrl()
 {
+    if (!m_startupTimer.isValid())
+        beginStartupTiming("url_recovery_started");
     if (m_urlIndex >= m_urls.size()) {
         if (recoverSource(m_error.isEmpty() ? tr("无法加载歌曲音频") : m_error))
             return;
@@ -1150,6 +1165,8 @@ void PlaybackService::loadNextUrl()
     }
     m_audioTrack = m_urlAudioTracks.value(m_urlIndex);
     const auto source = m_urls[m_urlIndex++];
+    m_urlTimer.start();
+    logStartup("url_started");
     m_cast->prepareTransportCommand();
     if (m_cast->remoteMedia()) {
         m_progress.reset();
@@ -1160,6 +1177,7 @@ void PlaybackService::loadNextUrl()
     if (!m_audioTrack && !m_effectFallback &&
         (m_sourceEffect == "vocal" || m_sourceEffect == "accompaniment") &&
         QUrl(source).path().endsWith(".mkv", Qt::CaseInsensitive)) {
+        logStartup("audio_track_probe_started");
         m_probedSource = source;
         m_trackProbe = m_native.submit(NativeBridge::AudioTracks, source, m_sequence);
         if (m_trackProbe)
@@ -1170,8 +1188,11 @@ void PlaybackService::loadNextUrl()
     publishProgressStatus();
     if (m_seamless && !live())
         m_engine.switchSource(source, m_audioSequence, m_audioTrack, ++m_sourceRevision);
-    else
-        m_engine.load(source, (m_audioSequence = ++m_audioSerial), m_audioTrack);
+    else {
+        m_audioSequence = ++m_audioSerial;
+        logStartup("decoder_started");
+        m_engine.load(source, m_audioSequence, m_audioTrack);
+    }
 }
 void PlaybackService::revokePluginMedia(const QUrl &url)
 {
@@ -1626,6 +1647,7 @@ void PlaybackService::refreshCurrentSource()
         m_resumePosition = live() ? -1 : m_position;
         m_autoplay = m_playing || m_autoplay;
     }
+    beginStartupTiming();
     m_source.resolve(m_track, apiQuality(), apiEffect(), m_privileges,
                      m_preferences.compatibilityMode(), m_preferences.viperQualityEnabled(),
                      m_listenTogether->roomSourceAllowed(m_track) ? m_listenTogether->roomId()
@@ -1895,6 +1917,7 @@ bool EchoMusic::PlaybackService::recoverSource(const QString &reason)
         m_seamless = false;
         m_resumePosition = live() ? -1 : m_position;
         if (!m_source.hasContext(m_track)) {
+            beginStartupTiming();
             m_source.resolve(m_track, apiQuality(), apiEffect(), m_privileges,
                              m_preferences.compatibilityMode(), m_preferences.viperQualityEnabled(),
                              {}, m_sourcePreference, m_audioControls.volumeNormalization());
@@ -1922,4 +1945,27 @@ void EchoMusic::PlaybackService::ensureQualities()
         if (m_privileges.isEmpty())
             m_source.ensureCatalogRights(m_track);
     }
+}
+
+void EchoMusic::PlaybackService::beginStartupTiming(const char *stage)
+{
+    m_startupTimer.start();
+    m_urlTimer.invalidate();
+    m_startupOutputLogged = false;
+    logStartup(stage);
+}
+void EchoMusic::PlaybackService::logStartup(const char *stage) const
+{
+    if (!m_startupTimer.isValid() || !playbackStartupLog().isInfoEnabled())
+        return;
+    QJsonObject facts{{"stage", QString::fromLatin1(stage)},
+                      {"generation", qint64(m_sequence)},
+                      {"source_generation", qint64(m_source.timingGeneration())},
+                      {"sequence", qint64(m_audioSequence)},
+                      {"elapsed_ms", m_startupTimer.elapsed()},
+                      {"url_index", m_urlIndex},
+                      {"url_count", m_urls.size()}};
+    if (m_urlTimer.isValid())
+        facts.insert("url_elapsed_ms", m_urlTimer.elapsed());
+    qCInfo(playbackStartupLog).noquote() << QJsonDocument(facts).toJson(QJsonDocument::Compact);
 }

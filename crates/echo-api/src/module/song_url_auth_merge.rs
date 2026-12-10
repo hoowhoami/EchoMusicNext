@@ -4,7 +4,10 @@
 use crate::{
     error::ApiError,
     module::{song_auth, song_url_auth, user_verify},
-    util::request::{self, ApiClient, Identity},
+    util::{
+        playback_timing,
+        request::{self, ApiClient, Identity},
+    },
 };
 use serde::Deserialize;
 #[derive(Clone, Copy, Deserialize)]
@@ -61,11 +64,24 @@ pub async fn execute(
     let user = match &query.authorization {
         Some(value) if !value.is_empty() => value.clone(),
         _ => {
-            user_verify::authorization(client, identity)
-                .await?
-                .authorization
+            playback_timing::stage(
+                "user_authorization",
+                user_verify::authorization(client, identity),
+            )
+            .await?
+            .authorization
         }
     };
-    let auth = song_auth::authorize(client, identity, &query.hash, query.song_id, &user).await?;
-    request::encode(&song_url_auth::resolve(client, identity, &query, auth).await?)
+    let auth = playback_timing::stage(
+        "song_authorization",
+        song_auth::authorize(client, identity, &query.hash, query.song_id, &user),
+    )
+    .await?;
+    request::encode(
+        &playback_timing::stage(
+            "tracker",
+            song_url_auth::resolve(client, identity, &query, auth),
+        )
+        .await?,
+    )
 }

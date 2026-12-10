@@ -450,6 +450,8 @@ impl PlayerConfig {
             )),
             http_proxies: self.http_proxies.clone(),
             user_agent: self.http_user_agent.clone(),
+            startup_budget: None,
+            trace_sequence: None,
         }
     }
 }

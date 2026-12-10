@@ -78,6 +78,7 @@ impl Server {
         HttpAudioSource::new_with_options_and_cancel_flag(
             &self.url,
             HttpAudioSourceOptions {
+                startup_budget: None,
                 connect_timeout: Duration::from_secs(1),
                 recv_timeout: Duration::from_secs(2),
                 proxy_url: None,

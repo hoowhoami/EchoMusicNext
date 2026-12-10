@@ -6,6 +6,7 @@
 #include <QObject>
 #include <QPointer>
 #include <QTimer>
+#include <QElapsedTimer>
 #include "PlaybackSourceExtensions.h"
 
 namespace EchoMusic
@@ -35,6 +36,10 @@ public:
     bool fallbackFromRoom();
     void ensureCatalogRights(const PlaybackTrack &track);
     bool continueAfterFailure();
+    quint64 timingGeneration() const
+    {
+        return m_generation;
+    }
     bool tryMv(const PlaybackTrack &track);
     bool mvAttempted() const
     {
@@ -75,6 +80,8 @@ private:
     void failCatalogRefresh(const QString &message);
     void logCatalogRefresh(const char *stage, quint64 request, const QJsonObject &facts = {},
                            bool warning = false) const;
+    void logTiming(const char *stage, quint64 request = 0, qint64 phaseMs = -1,
+                   int urlCount = -1) const;
     void succeed(quint64 id, const QByteArray &bytes);
     void fail(quint64 id, const QByteArray &bytes);
     PlaybackSourceExtensions *m_extensions = nullptr;
@@ -114,6 +121,7 @@ private:
     int m_candidateIndex = -1;
     QString m_lastError, m_mvError;
     bool m_compatibility = true, m_viperEnabled = true;
+    QElapsedTimer m_resolutionTimer, m_membershipTimer, m_privilegeTimer, m_candidateTimer;
     quint64 m_generation = 0;
 };
 } // namespace EchoMusic

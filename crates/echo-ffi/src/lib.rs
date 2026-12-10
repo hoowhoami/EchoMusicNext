@@ -205,15 +205,19 @@ async fn run_job(job: Job, state: Arc<Mutex<State>>, api: Arc<echo_api::util::re
         format!("request={} revision={} started", job.id, job.revision),
     );
     // Run protocol code in a task so a panic becomes an Internal terminal event.
-    let mut operation = tokio::spawn(async move {
-        if let Some(hook) = job.hook {
-            echo_api::util::interception::HOST_HOOK
-                .scope(hook, echo_api::execute(job.request, &api))
-                .await
-        } else {
-            echo_api::execute(job.request, &api).await
-        }
-    });
+    let mut operation = tokio::spawn(echo_api::util::playback_timing::scope(
+        job.id,
+        job.revision,
+        async move {
+            if let Some(hook) = job.hook {
+                echo_api::util::interception::HOST_HOOK
+                    .scope(hook, echo_api::execute(job.request, &api))
+                    .await
+            } else {
+                echo_api::execute(job.request, &api).await
+            }
+        },
+    ));
     let (status, payload) = tokio::select! {
         biased;
         _ = job.cancel.cancelled() => {

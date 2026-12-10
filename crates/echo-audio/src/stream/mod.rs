@@ -15,6 +15,8 @@ impl<T> ReadSeek for T where T: Read + Seek + Send {}
 #[derive(Clone, Debug)]
 pub struct StreamOptions {
     pub network_timeout: Duration,
+    pub startup_budget: Option<Arc<ffmpeg_audio::core::http_startup::HttpStartupBudget>>,
+    pub trace_sequence: Option<u64>,
     pub http_proxies: Vec<Option<String>>,
     pub user_agent: String,
 }
@@ -23,6 +25,8 @@ impl Default for StreamOptions {
     fn default() -> Self {
         Self {
             network_timeout: Duration::from_secs(60),
+            startup_budget: None,
+            trace_sequence: None,
             http_proxies: vec![None],
             user_agent: String::new(),
         }
@@ -73,5 +77,12 @@ pub fn open_decoder_input(
             options: options.clone(),
             live: false,
         })
+    }
+}
+
+impl StreamOptions {
+    pub fn for_sequence(mut self, sequence: u64) -> Self {
+        self.trace_sequence = Some(sequence);
+        self
     }
 }

@@ -12,3 +12,6 @@ pub mod http_resource;
 
 #[cfg(feature = "http")]
 mod icy;
+
+#[cfg(feature = "http")]
+pub mod http_startup;

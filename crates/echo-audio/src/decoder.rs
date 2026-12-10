@@ -88,6 +88,7 @@ impl std::fmt::Display for ChunkReadError {
 }
 
 pub struct DecoderData {
+    input_timing: Option<crate::input_timing::InputTiming>,
     reader: AudioReader,
     chunk_end: Option<f64>,
     lookahead: Option<Result<Option<DecodedAudioChunk>, ChunkReadError>>,
@@ -103,6 +104,39 @@ pub struct DecoderData {
 
 impl DecoderData {
     pub fn open(
+        url: String,
+        audio_stream_ordinal: Option<usize>,
+        interrupt: Arc<AtomicBool>,
+        packet_cache: PacketCacheOptions,
+        stream_options: &StreamOptions,
+    ) -> Result<Self, String> {
+        let mut options = stream_options.clone();
+        let timing = crate::stream::is_network_url(&url).then(|| {
+            crate::input_timing::InputTiming::new(
+                options.trace_sequence,
+                options.network_timeout.min(Duration::from_secs(8)),
+            )
+        });
+        options.startup_budget = timing.as_ref().map(|timing| timing.budget.clone());
+        let result = Self::open_input(url, audio_stream_ordinal, interrupt, packet_cache, &options);
+        match result {
+            Ok(mut decoder) => {
+                if let Some(timing) = &timing {
+                    timing.stage("decoder_ready");
+                }
+                decoder.input_timing = timing;
+                Ok(decoder)
+            }
+            Err(error) => {
+                if let Some(timing) = &timing {
+                    timing.stage("decoder_failed");
+                }
+                Err(error)
+            }
+        }
+    }
+
+    fn open_input(
         url: String,
         audio_stream_ordinal: Option<usize>,
         interrupt: Arc<AtomicBool>,
@@ -126,6 +160,7 @@ impl DecoderData {
         let (hls, source) = crate::stream::sniff::sniff(source).map_err(|e| e.to_string())?;
         if hls {
             let options = ffmpeg_audio::HttpAudioSourceOptions {
+                startup_budget: stream_options.startup_budget.clone(),
                 connect_timeout: stream_options.network_timeout.min(Duration::from_secs(10)),
                 recv_timeout: stream_options.network_timeout,
                 proxy_url: stream_options.http_proxies.first().cloned().flatten(),
@@ -184,6 +219,7 @@ impl DecoderData {
         let source_sample_format = source_sample_format(source_info);
         let source_channels = source_channels(source_info);
         Ok(Self {
+            input_timing: None,
             reader,
             chunk_end: None,
             lookahead: None,
@@ -196,6 +232,13 @@ impl DecoderData {
             source_sample_format,
             discard_before_secs: None,
         })
+    }
+
+    #[cfg(test)]
+    pub(crate) fn startup_budget_active_for_test(&self) -> bool {
+        self.input_timing
+            .as_ref()
+            .is_some_and(|timing| timing.budget.active())
     }
 
     pub(crate) fn embedded_metadata(&self) -> Arc<crate::embedded_metadata::EmbeddedMetadata> {
@@ -322,11 +365,18 @@ impl DecoderData {
     }
 
     fn read_chunk(&mut self) -> Result<Option<DecodedAudioChunk>, ChunkReadError> {
-        self.reader
+        let chunk = self
+            .reader
             .receive_frame()
             .map_err(ChunkReadError::Read)?
             .map(|frame| decoded_chunk_from_frame(&frame).map_err(ChunkReadError::Materialize))
-            .transpose()
+            .transpose()?;
+        if chunk.as_ref().is_some_and(|chunk| chunk.frames > 0) {
+            if let Some(timing) = &self.input_timing {
+                timing.first_pcm();
+            }
+        }
+        Ok(chunk)
     }
 
     fn receive_chunk(&mut self) -> Result<Option<DecodedAudioChunk>, ChunkReadError> {

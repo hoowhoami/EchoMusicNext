@@ -16,6 +16,8 @@
 #include <QGuiApplication>
 #include <QDataStream>
 #include <QFile>
+#include <QMutex>
+#include <QMutexLocker>
 #include <iostream>
 #include <iterator>
 #include <QtTest>
@@ -159,6 +161,28 @@ public:
         p.m_resolvedQuality = "standard";
         p.m_sourceKind = p.m_sourcePreference = "catalog";
     }
+    static void stalledUrls(PlaybackService &p)
+    {
+        p.m_engine.blockSignals(true);
+        p.m_ready = true;
+        p.m_loaded = p.m_playing = p.m_seamless = false;
+        p.m_loading = p.m_autoplay = true;
+        p.m_track.id = "network-startup-fixture";
+        p.m_track.hash = QString(32, 'a');
+        p.m_audioSequence = p.m_audioSerial = 17;
+        p.m_sourceKind = "catalog";
+        p.m_urls = {"http://127.0.0.1:1/stalled", "http://127.0.0.1:1/backup"};
+        p.m_urlIndex = 1;
+        p.beginStartupTiming();
+    }
+    static int urlIndex(const PlaybackService &p)
+    {
+        return p.m_urlIndex;
+    }
+    static bool startupTimingActive(const PlaybackService &p)
+    {
+        return p.m_startupTimer.isValid();
+    }
     static void nativeNotifications(PlaybackService &p)
     {
         p.m_engine.blockSignals(false);
@@ -231,6 +255,17 @@ public:
 } // namespace EchoMusic
 namespace
 {
+QMutex timingLogMutex;
+QStringList timingLogRecords;
+QtMessageHandler previousTimingHandler = nullptr;
+void captureTiming(QtMsgType type, const QMessageLogContext &context, const QString &message)
+{
+    if (QString::fromLatin1(context.category) == "echo.playback.source") {
+        QMutexLocker lock(&timingLogMutex);
+        timingLogRecords.append(message);
+    } else if (previousTimingHandler)
+        previousTimingHandler(type, context, message);
+}
 const QString hashA(32, 'a'), hashB(32, 'b'), hashC(32, 'c');
 QJsonObject file(quint64 song, const QString &hash, quint64 id, const QString &standard = {})
 {
@@ -919,6 +954,85 @@ private slots:
         QCOMPARE(failed.size(), 1);
         QVERIFY(!ApiClientTestAccess::pending(f.api, "song_url_auth_merge"));
     }
+    void startupNetworkFailureAdvancesBackupWithoutReportingFinalFailure()
+    {
+        Fixture f;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        PlaybackService playback(f.api, settings, nullptr, dir.filePath("playback.sqlite"));
+        QTRY_VERIFY(PlaybackServiceTestAccess::engineReady(playback));
+        PlaybackServiceTestAccess::stalledUrls(playback);
+        QSignalSpy failures(&playback, &PlaybackService::failureNotice);
+        PlaybackServiceTestAccess::event(
+            playback, {{"event", "error"},
+                       {"track_seq", 17},
+                       {"error_code", "network"},
+                       {"message", "HTTP startup input failed before first PCM; try next source"}});
+        QCOMPARE(PlaybackServiceTestAccess::urlIndex(playback), 2);
+        QVERIFY(playback.loading());
+        QVERIFY(PlaybackServiceTestAccess::startupTimingActive(playback));
+        QVERIFY(failures.isEmpty());
+    }
+    void outputFailureEndsStartupTimingWithoutSwitchingUrl()
+    {
+        Fixture f;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        PlaybackService playback(f.api, settings, nullptr, dir.filePath("playback.sqlite"));
+        QTRY_VERIFY(PlaybackServiceTestAccess::engineReady(playback));
+        PlaybackServiceTestAccess::stalledUrls(playback);
+        PlaybackServiceTestAccess::event(playback, {{"event", "error"},
+                                                    {"track_seq", 17},
+                                                    {"error_code", "output-start"},
+                                                    {"message", "output fixture failed"}});
+        QCOMPARE(PlaybackServiceTestAccess::urlIndex(playback), 1);
+        QVERIFY(!playback.loading());
+        QVERIFY(!PlaybackServiceTestAccess::startupTimingActive(playback));
+    }
+    void sourceTimingCorrelatesStagesWithoutLeakingIdentityOrUrl()
+    {
+        Fixture f;
+        {
+            QMutexLocker lock(&timingLogMutex);
+            timingLogRecords.clear();
+        }
+        previousTimingHandler = qInstallMessageHandler(captureTiming);
+        const auto restore = qScopeGuard([] { qInstallMessageHandler(previousTimingHandler); });
+        PlaybackTrack track;
+        track.id = "sensitive-track-id";
+        track.hash = hashA;
+        track.albumId = 456;
+        track.songId = 123;
+        QSignalSpy ready(&f.request, &PlaybackSourceRequest::resolved);
+        f.request.resolve(track, ApiClient::PlaybackQuality::Standard,
+                          ApiClient::SoundEffect::None);
+        auto rights = ApiClientTestAccess::pending(f.api, "privilege_lite");
+        QVERIFY(rights);
+        ApiClientTestAccess::finish(
+            f.api, rights,
+            QJsonArray{QJsonObject{
+                {"hash", hashA},
+                {"variants", QJsonArray{QJsonObject{{"quality", "128"}, {"hash", hashA}}}}}});
+        quint64 request = 0;
+        QTRY_VERIFY((request = ApiClientTestAccess::pending(f.api, "song_url_auth_merge")));
+        ApiClientTestAccess::finish(f.api, request,
+                                    source("https://example.invalid/private?token=do-not-log"));
+        QTRY_COMPARE(ready.size(), 1);
+        QStringList stages;
+        QMutexLocker lock(&timingLogMutex);
+        for (const auto &line : std::as_const(timingLogRecords)) {
+            QVERIFY(!line.contains(hashA));
+            QVERIFY(!line.contains("do-not-log"));
+            QVERIFY(!line.contains("sensitive-track-id"));
+            const auto value = QJsonDocument::fromJson(line.toUtf8()).object();
+            QVERIFY(value.value("elapsed_ms").isDouble());
+            QVERIFY(value.value("generation").isDouble());
+            stages.append(value.value("stage").toString());
+        }
+        for (const auto &stage : {"resolve_started", "membership_ready", "privileges_ready",
+                                  "candidate_started", "candidate_ready", "source_ready"})
+            QVERIFY2(stages.contains(stage), stage);
+    }
     void qualityIdentityWaitsForNativeAdoption_data()
     {
         QTest::addColumn<bool>("accepted");
@@ -968,6 +1082,7 @@ private slots:
                                                         {"time", 1.},
                                                         {"duration", 60.}});
             QCOMPARE(playback.resolvedQuality(), QString("higher"));
+            QVERIFY(!PlaybackServiceTestAccess::startupTimingActive(playback));
             QVERIFY(failure.isEmpty());
         } else {
             PlaybackServiceTestAccess::event(

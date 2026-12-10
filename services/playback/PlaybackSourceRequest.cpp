@@ -55,7 +55,13 @@ PlaybackSourceRequest::PlaybackSourceRequest(ApiClient &api, MembershipService &
             if (m_waitingCloud)
                 startCloud();
         });
-    connect(&membership, &MembershipService::settled, this, &PlaybackSourceRequest::tryStart);
+    connect(&membership, &MembershipService::settled, this, [this] {
+        if (m_active && m_membershipTimer.isValid()) {
+            logTiming("membership_ready", 0, m_membershipTimer.elapsed());
+            m_membershipTimer.invalidate();
+        }
+        tryStart();
+    });
     connect(&api, &ApiClient::succeeded, this, &PlaybackSourceRequest::succeed);
     connect(&api, &ApiClient::failed, this,
             [this](quint64 id, int, const QByteArray &bytes) { fail(id, bytes); });
@@ -63,6 +69,12 @@ PlaybackSourceRequest::PlaybackSourceRequest(ApiClient &api, MembershipService &
 }
 void PlaybackSourceRequest::cancel()
 {
+    if (m_active)
+        logTiming("resolve_cancelled");
+    m_resolutionTimer.invalidate();
+    m_membershipTimer.invalidate();
+    m_privilegeTimer.invalidate();
+    m_candidateTimer.invalidate();
     ++m_generation;
     cancelMvProbe();
     m_mvCandidates = {};
@@ -112,6 +124,8 @@ void PlaybackSourceRequest::resolve(const PlaybackTrack &track, ApiClient::Playb
     m_normalize = normalization;
     m_forceReload = forceReload;
     m_preloading = preloading;
+    m_resolutionTimer.start();
+    logTiming("resolve_started");
     const auto cloud = track.catalogMetadata.value("cloud_source").toObject();
     m_catalogHash = track.catalogMetadata.value("source_kind").toString() == "cloud"
                         ? cloud.value("hash_std").toString()
@@ -177,11 +191,15 @@ void PlaybackSourceRequest::startCatalog()
     }
     m_waitingPrivileges = m_privileges.isEmpty();
     const auto generation = m_generation;
+    m_membershipTimer.start();
+    logTiming("membership_started");
     m_membership.ensure();
     if (generation != m_generation)
         return;
     if (m_waitingPrivileges) {
+        m_privilegeTimer.start();
         m_privilegeRequest = m_api.songPrivileges({{m_catalogHash, m_track.albumId}});
+        logTiming("privileges_started", m_privilegeRequest);
         if (!m_privilegeRequest)
             m_waitingPrivileges = false;
     }
@@ -194,6 +212,7 @@ void PlaybackSourceRequest::tryStart()
         return;
     if (refreshMissingCatalogResource())
         return;
+    logTiming("rights_ready");
     m_hasPlan = true;
     preparePlan();
     requestSource();
@@ -261,9 +280,11 @@ void PlaybackSourceRequest::requestSource()
             publish(std::exchange(m_recoveredCatalogSource, {}), "catalog", "standard");
             return;
         }
+        m_candidateTimer.start();
         m_sourceRequest =
             m_api.playbackSource(candidate.hash, m_track.albumId, m_track.songId, candidate.quality,
                                  {}, {}, candidate.effect, candidate.originPage);
+        logTiming("candidate_started", m_sourceRequest);
         if (m_sourceRequest)
             return;
         m_lastError = tr("无法发起播放地址请求");
@@ -278,6 +299,14 @@ void PlaybackSourceRequest::succeed(quint64 id, const QByteArray &bytes)
 {
     if (m_revision != m_api.sessionRevision())
         return;
+    if (id && id == m_privilegeRequest && m_privilegeTimer.isValid()) {
+        logTiming("privileges_ready", id, m_privilegeTimer.elapsed());
+        m_privilegeTimer.invalidate();
+    }
+    if (id && id == m_sourceRequest && m_candidateTimer.isValid()) {
+        logTiming("candidate_ready", id, m_candidateTimer.elapsed());
+        m_candidateTimer.invalidate();
+    }
     if (id && id == m_catalogRefreshRequest) {
         m_catalogRefreshRequest = 0;
         const auto source = QJsonDocument::fromJson(bytes).object();
@@ -313,7 +342,9 @@ void PlaybackSourceRequest::succeed(quint64 id, const QByteArray &bytes)
         logCatalogRefresh("locator-replaced", id);
         m_privileges = {};
         m_waitingPrivileges = true;
+        m_privilegeTimer.start();
         m_privilegeRequest = m_api.songPrivileges({{m_catalogHash, m_track.albumId}});
+        logTiming("privileges_started", m_privilegeRequest);
         logCatalogRefresh("rights-start", m_privilegeRequest);
         if (!m_privilegeRequest) {
             logCatalogRefresh("rights-not-started", 0, {}, true);
@@ -448,6 +479,14 @@ void PlaybackSourceRequest::fail(quint64 id, const QByteArray &bytes)
 {
     if (m_revision != m_api.sessionRevision())
         return;
+    if (id && id == m_privilegeRequest && m_privilegeTimer.isValid()) {
+        logTiming("privileges_failed", id, m_privilegeTimer.elapsed());
+        m_privilegeTimer.invalidate();
+    }
+    if (id && id == m_sourceRequest && m_candidateTimer.isValid()) {
+        logTiming("candidate_failed", id, m_candidateTimer.elapsed());
+        m_candidateTimer.invalidate();
+    }
     if (id &&
         (id == m_catalogRefreshRequest || (m_catalogRefreshTried && id == m_privilegeRequest))) {
         QJsonObject facts;
@@ -543,6 +582,7 @@ void EchoMusic::PlaybackSourceRequest::publish(QJsonObject source, const QString
                 finishFailure();
             return;
         }
+        logTiming("source_ready", 0, -1, usableUrls(candidate).size());
         m_active = false;
         m_kind = kind;
         const auto fallback = candidate.value("effect").toString("none") !=
@@ -601,6 +641,7 @@ void EchoMusic::PlaybackSourceRequest::finishFailure()
         runExtension("final-fallback", [this] { finishFailure(); });
         return;
     }
+    logTiming("source_failed");
     m_active = false;
     m_exhausted = true;
     m_waitingCloud = false;
@@ -866,4 +907,21 @@ void EchoMusic::PlaybackSourceRequest::afterCatalog()
         runExtension("after-catalog", [this] { startCloud(); });
     } else
         startCloud();
+}
+
+void EchoMusic::PlaybackSourceRequest::logTiming(const char *stage, quint64 request, qint64 phaseMs,
+                                                 int urlCount) const
+{
+    if (!m_resolutionTimer.isValid() || !playbackSourceLog().isInfoEnabled())
+        return;
+    QJsonObject facts{
+        {"stage", QString::fromLatin1(stage)}, {"generation", qint64(m_generation)},
+        {"session", qint64(m_revision)},       {"request", qint64(request)},
+        {"preloading", m_preloading},          {"elapsed_ms", m_resolutionTimer.elapsed()},
+        {"candidate", m_candidateIndex}};
+    if (phaseMs >= 0)
+        facts.insert("phase_ms", phaseMs);
+    if (urlCount >= 0)
+        facts.insert("url_count", urlCount);
+    qCInfo(playbackSourceLog).noquote() << QJsonDocument(facts).toJson(QJsonDocument::Compact);
 }

@@ -11,6 +11,7 @@ mod dispatcher;
 mod dsp;
 pub mod embedded_metadata;
 pub mod events;
+mod input_timing;
 pub mod media_probe;
 // Windows owns exclusive mode directly in the WASAPI backend.
 #[cfg(not(target_os = "windows"))]
@@ -865,7 +866,7 @@ fn prepare_source_with_output(
             audio_stream_ordinal,
             interrupt.clone(),
             config.packet_cache_options_for_url(&url),
-            &config.stream_options(),
+            &config.stream_options().for_sequence(seq),
         )?,
     };
     if interrupt.load(Ordering::Acquire) {
@@ -1812,7 +1813,7 @@ impl Command for SwitchSourceTask {
                 audio_stream,
                 interrupt.clone(),
                 config.packet_cache_options_for_url(&url),
-                &config.stream_options(),
+                &config.stream_options().for_sequence(seq),
             )
             .map_err(source_error)?;
             timings.open_ms = open_started.elapsed().as_millis();
@@ -2076,7 +2077,7 @@ impl Command for LoadFileTask {
                     audio_stream,
                     interrupt.clone(),
                     plan.config.packet_cache_options_for_url(&url),
-                    &plan.config.stream_options(),
+                    &plan.config.stream_options().for_sequence(seq),
                 );
                 match new_decoder {
                     Ok(decoder) => {
@@ -3496,3 +3497,6 @@ pub fn get_embedded_metadata(
 mod hls_tests;
 #[cfg(test)]
 mod icecast_tests;
+
+#[cfg(test)]
+mod startup_input_tests;

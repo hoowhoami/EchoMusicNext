@@ -17,6 +17,7 @@ use tokio::{
 };
 use tokio_util::{io::StreamReader, sync::CancellationToken};
 
+use super::http_startup::{HttpStartupBudget, network_wait};
 use super::icy::{IcyInfo, IcyReader};
 use crate::{Result, error::HttpError};
 
@@ -68,6 +69,8 @@ fn next_reconnect_delay(current: Duration) -> io::Result<Duration> {
 
 #[derive(Clone, Debug)]
 pub struct HttpAudioSourceOptions {
+    /// Shared only until the first decoded PCM, then disabled for steady playback.
+    pub startup_budget: Option<Arc<HttpStartupBudget>>,
     pub connect_timeout: Duration,
     pub recv_timeout: Duration,
     pub proxy_url: Option<String>,
@@ -79,6 +82,7 @@ pub struct HttpAudioSourceOptions {
 impl Default for HttpAudioSourceOptions {
     fn default() -> Self {
         Self {
+            startup_budget: None,
             connect_timeout: CONNECT_TIMEOUT,
             recv_timeout: RECV_TIMEOUT,
             proxy_url: None,
@@ -138,6 +142,7 @@ impl From<&Self> for HttpCancelHandle {
 /// An HTTP audio source that supports remote range requests and is compatible with `std::io::Read +
 /// Seek`.
 pub struct HttpAudioSource {
+    startup_budget: Option<Arc<HttpStartupBudget>>,
     /// The URL of the target audio stream.
     url: String,
 
@@ -307,18 +312,32 @@ impl HttpAudioSource {
             .map_err(|e| HttpError::Transport(e.to_string()))?;
 
         let active_token = handle.token();
-        let (content_length, range_supported, stream_end, body_reader, live) =
-            rt.block_on(async {
+        let probe = rt.block_on(async {
                 tokio::select! {
-                    res = Self::probe_stream(&client, url, options.recv_timeout) => res,
+                    res = network_wait(options.startup_budget.as_deref(), options.recv_timeout, Self::probe_stream(&client, url, options.recv_timeout)) => res?,
 
                     () = active_token.cancelled() => {
                         Err(HttpError::Cancelled.into())
                     }
                 }
-            })?;
+            });
+        let (content_length, range_supported, stream_end, body_reader, live) = match probe {
+            Ok(value) => value,
+            Err(error) => {
+                // An abandoned system DNS worker must not defeat the input budget.
+                rt.shutdown_timeout(RUNTIME_SHUTDOWN_TIMEOUT);
+                return Err(error);
+            }
+        };
 
+        if let Some(budget) = &options.startup_budget {
+            budget.notify("response_headers");
+            if live {
+                budget.complete();
+            }
+        }
         Ok(Self {
+            startup_budget: options.startup_budget,
             url: url.to_string(),
             client,
             content_length,
@@ -652,6 +671,12 @@ impl HttpAudioSource {
     }
 
     async fn wait_for_reconnect(&mut self) -> io::Result<()> {
+        if self.startup_budget.as_ref().is_some_and(|b| b.active()) {
+            return Err(Error::new(
+                ErrorKind::TimedOut,
+                "HTTP startup input failed before first PCM; try next source",
+            ));
+        }
         loop {
             let next_delay = next_reconnect_delay(self.reconnect_delay)?;
 
@@ -708,6 +733,20 @@ impl HttpAudioSource {
     }
 
     async fn hard_seek_with_retry(&mut self, target_pos: u64) -> Result<()> {
+        let budget = self.startup_budget.clone();
+        if budget.as_ref().is_some_and(|b| b.active()) {
+            network_wait(
+                budget.as_deref(),
+                self.recv_timeout,
+                self.hard_seek_attempts(target_pos),
+            )
+            .await?
+        } else {
+            self.hard_seek_attempts(target_pos).await
+        }
+    }
+
+    async fn hard_seek_attempts(&mut self, target_pos: u64) -> Result<()> {
         self.body_reader = None;
 
         if self
@@ -739,6 +778,13 @@ impl HttpAudioSource {
                     return Err(err.into());
                 }
                 FetchAction::Retry(custom_delay) => {
+                    if self
+                        .startup_budget
+                        .as_ref()
+                        .is_some_and(|budget| budget.active())
+                    {
+                        return Err(HttpError::Timeout.into());
+                    }
                     retry_policy.wait_next(custom_delay).await?;
                 }
             }
@@ -843,7 +889,7 @@ impl Read for HttpAudioSource {
 
             let read_result = rt_handle.block_on(async {
                 tokio::select! {
-                    res = tokio::time::timeout(recv_timeout, reader.read(&mut buf[..read_buf_len])) => {
+                    res = network_wait(self.startup_budget.as_deref(), recv_timeout, reader.read(&mut buf[..read_buf_len])) => {
                         res.unwrap_or_else(|_| Err(Error::new(ErrorKind::TimedOut, "Stream read timeout")))
                     }
                     () = cancel_token.cancelled() => {
@@ -880,6 +926,9 @@ impl Read for HttpAudioSource {
                     rt_handle.block_on(self.wait_for_reconnect())?;
                 }
                 Ok(n) => {
+                    if let Some(budget) = &self.startup_budget {
+                        budget.notify("first_byte");
+                    }
                     self.current_pos += n as u64;
                     self.reconnect_delay = Duration::ZERO;
                     self.reconnect_total_delay = Duration::ZERO;
@@ -1095,12 +1144,67 @@ mod tests {
     use super::*;
     use crate::{AudioError, error::HttpError::Cancelled};
 
+    #[test]
+    fn startup_header_stall_releases_source_for_backup() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/source", listener.local_addr().unwrap());
+        let (stop, wait) = std::sync::mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0; 2048];
+            let _ = socket.read(&mut request);
+            let _ = wait.recv_timeout(Duration::from_secs(2));
+        });
+        let mut options = local_options(Duration::from_secs(1));
+        options.startup_budget = Some(HttpStartupBudget::new(Duration::from_millis(60), None));
+        let started = Instant::now();
+        assert!(HttpAudioSource::new_with_options(&url, options).is_err());
+        assert!(started.elapsed() < Duration::from_secs(1));
+        let _ = stop.send(());
+        server.join().unwrap();
+    }
+    #[test]
+    fn startup_body_stall_does_not_enter_same_url_backoff() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/source", listener.local_addr().unwrap());
+        let (stop, wait) = std::sync::mpsc::channel();
+        let server = thread::spawn(move || {
+            let (mut socket, _) = listener.accept().unwrap();
+            let mut request = [0; 2048];
+            let _ = socket.read(&mut request);
+            socket.write_all(b"HTTP/1.1 206 Partial Content\r\nContent-Length: 1024\r\nContent-Range: bytes 0-1023/1024\r\nConnection: close\r\n\r\n").unwrap();
+            let _ = wait.recv_timeout(Duration::from_secs(2));
+        });
+        let mut options = local_options(Duration::from_secs(1));
+        options.startup_budget = Some(HttpStartupBudget::new(Duration::from_millis(60), None));
+        let handle = HttpCancelHandle::new();
+        let mut source =
+            HttpAudioSource::new_with_options_and_cancel_handle(&url, options, handle.clone())
+                .unwrap();
+        let (done, result) = std::sync::mpsc::channel();
+        let reader = thread::spawn(move || {
+            let value = source.read(&mut [0; 1]);
+            let _ = done.send(value);
+        });
+        let outcome = result.recv_timeout(Duration::from_millis(700));
+        handle.cancel();
+        let _ = stop.send(());
+        reader.join().unwrap();
+        server.join().unwrap();
+        assert!(
+            outcome
+                .expect("startup read must return before reconnect backoff")
+                .is_err()
+        );
+    }
+
     const TEST_URL: &str = "http://localhost:8000/test.mp3";
     const CHAOS_URL: &str = "http://localhost:8000/chaos.mp3";
     const BLOCKHOLE_URL: &str = "http://192.0.2.1/test.mp3";
 
     fn local_options(recv_timeout: Duration) -> HttpAudioSourceOptions {
         HttpAudioSourceOptions {
+            startup_budget: None,
             connect_timeout: Duration::from_secs(1),
             recv_timeout,
             proxy_url: None,
@@ -1116,6 +1220,7 @@ mod tests {
     ) -> HttpAudioSource {
         let cancel_handle = HttpCancelHandle::new();
         HttpAudioSource {
+            startup_budget: None,
             url: "http://localhost/dummy.mp3".to_string(),
             client: Client::builder().no_proxy().build().unwrap(),
             content_length,
@@ -1359,6 +1464,7 @@ mod tests {
     fn test_read_zero_buffer() {
         let cancel_handle = HttpCancelHandle::new();
         let mut source = HttpAudioSource {
+            startup_budget: None,
             url: "http://localhost/dummy.mp3".to_string(),
             client: Client::new(),
             content_length: Some(1024),
@@ -1658,6 +1764,7 @@ mod tests {
         let cancel_handle = HttpCancelHandle::new();
         cancel_handle.cancel();
         let mut source = HttpAudioSource {
+            startup_budget: None,
             url: "http://localhost/dummy.mp3".to_string(),
             client: Client::new(),
             content_length: Some(1024),
