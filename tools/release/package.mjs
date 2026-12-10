@@ -2,6 +2,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
 import { verifyStage } from './verify-stage.mjs';
+import { nsisPluginDirectory } from './nsis-plugins.mjs';
 import { collectLicenses } from './licenses.mjs';
 import { verifyQtDeployment } from './qt-licenses.mjs';
 import { thinMacosBinaries } from './macos-architecture.mjs';
@@ -186,6 +187,7 @@ if (platform === 'macOS') {
     define('REDIST', redist),
     define('REDIST_VERSION', redistVersion),
     define('UNINSTALL_FILES', uninstall),
+    define('NSIS_PLUGINS', nsisPluginDirectory(path.join(root, 'build/release-tools'))),
     define('ICON', path.join(root, 'app/assets/icon.ico')),
     define('LICENSE', path.join(root, 'LICENSE')),
     path.join(root, 'tools/release/installer.nsi'),

@@ -5,6 +5,7 @@ import { spawnSync } from 'node:child_process';
 import { root } from './contract.mjs';
 import { prepareQtLicenseTexts } from './qt-licenses.mjs';
 import { verifyMicrosoftRuntime } from './windows-redist.mjs';
+import { prepareNsisPlugins } from './nsis-plugins.mjs';
 const directory = path.join(root, 'build/release-tools');
 fs.mkdirSync(directory, { recursive: true });
 async function download(url, file, expected) {
@@ -31,6 +32,7 @@ if (process.platform === 'linux') {
   }
 }
 if (process.platform === 'win32') {
+  await prepareNsisPlugins(directory);
   const arch = process.arch === 'arm64' ? 'arm64' : 'x64';
   const file = path.join(directory, `vc_redist.${arch}.exe`);
   await download(`https://aka.ms/vc14/vc_redist.${arch}.exe`, file);

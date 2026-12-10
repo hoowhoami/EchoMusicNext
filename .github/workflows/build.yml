@@ -166,6 +166,11 @@ jobs:
         run: cmake --build --preset release
       - name: Prepare deployment materials
         run: node tools/release/prepare.mjs
+      - name: Validate Windows installer scopes
+        if: runner.os == 'Windows'
+        env:
+          ECHO_NSIS_INSTALL_TESTS: '1'
+        run: node --test tools/release/installer.test.mjs
       - name: Package
         shell: bash
         run: node tools/release/package.mjs --arch=${{ matrix.arch }} "--qt=$QT_PREFIX" --linuxdeploy=build/release-tools/linuxdeploy-${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}.AppImage

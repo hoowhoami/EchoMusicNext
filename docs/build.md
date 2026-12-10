@@ -172,7 +172,7 @@ macOS/Linux 的部署工具使用独立的插件目录视图，只包含 SQLite 
 输出位于 `build/packages/`。使用其它构建目录时可传 `--build=build/your-build`；输出目录可用 `--out=build/your-packages` 指定。目录均需位于项目 `build/` 下。Node.js 仅用于开发、打包与检查，不随应用运行。
 
 - macOS：部署前从所选 Qt SDK 仅保留 SQLite SQL 驱动，避免引入无用数据库客户端。`macdeployqt -no-codesign` 完成 Qt 及辅助程序依赖部署后，按 `--arch=arm64` 或 `--arch=x64` 用 Apple `lipo` 仅保留目标架构，再统一签名并验证，生成单架构 DMG 和 ZIP。裁剪只修改部署副本，不修改 Qt SDK；检查覆盖主程序、辅助程序、Qt Framework、FFmpeg、原生/QML 插件等所有 Mach-O，缺目标架构、裁剪失败或仍含其它架构均停止打包。Qt 6.12 的 `macdeployqt` 没有架构筛选参数，构建架构设置不会裁剪预编译依赖。当前没有 Developer ID 签名和公证。
-- Windows：需要 NSIS 3.11，默认读取 `Program Files (x86)/NSIS/makensis.exe`，也可传 `--nsis=...`；通过 `windeployqt` 部署后生成当前用户安装程序，包含协议与 `.echomod` 关联；缺少运行库时安装已验证 Microsoft 签名的官方 VC14 Redistributable，可能请求系统授权。
+- Windows：需要 NSIS 3.11，默认读取 `Program Files (x86)/NSIS/makensis.exe`，也可传 `--nsis=...`；通过 `windeployqt` 部署后生成支持“仅当前用户 / 所有用户”的安装程序；当前用户默认安装到 `%LOCALAPPDATA%\Programs\EchoMusicNext`，所有用户默认安装到 Program Files，并按需请求管理员授权。快捷方式、卸载项、协议与 `.echomod` 关联跟随安装范围；播放器保持普通用户权限。缺少运行库时单独请求授权安装已验证 Microsoft 签名的官方 VC14 Redistributable。准备阶段下载并校验安装器使用的 StdUtils Unicode 插件，构建机需提供支持 7z 解包的系统 `tar`。
 - Linux：x64 在 Ubuntu 22.04、ARM64 在 Ubuntu 24.04 构建。需要 Ruby/FPM 1.17.0、rpm、zstd、libarchive-tools、libfuse2；准备步骤下载并校验锁定的 linuxdeploy / Qt 插件。部署 Qt 6.12 的 `libqwayland.so`、offscreen 平台插件及 Wayland 客户端配套插件，保留 X11 支持。打包前会从所选 SDK 的 SQL 驱动目录移除非 SQLite 驱动；Qt Multimedia 后端保留，系统依赖清单包含 GStreamer Base、Play/Photography 和 GL 库。传 `--linuxdeploy=build/release-tools/linuxdeploy-x86_64.AppImage`（ARM64 使用 `aarch64`）生成 AppImage、DEB、RPM、Arch 包和 tar.gz。tar.gz 解压后运行 `echomusicnext/AppRun`。
 
 Linux 辅助程序与 `package-type` 标记通过 `services/platform/ExecutablePath.h` 从解析符号链接后的真实可执行文件目录定位。[Qt 6.12 的 Linux 实现](https://github.com/qt/qtbase/blob/v6.12.1/src/corelib/kernel/qcoreapplication.cpp#L2262-L2275)优先读取绝对路径形式的 `AT_EXECFN`，可能保留 `AppRun.wrapped` 这样的符号链接路径；未取得该路径时再读取 `/proc/self/exe`，操作系统查询失败后才回退到 `argv[0]`。因此不能直接把 `applicationDirPath()` 当作 AppDir 内的 `usr/bin`。
@@ -229,7 +229,7 @@ Release 发布成功后，工作流可向 Telegram 和 QQ 群发送当前版本�
 
 应用从本仓库 GitHub Release 检查版本，使用完整 SemVer 比较并遵守预发布开关。每个目标的 `update-{platform}-{arch}.json` 与安装包一起发布；下载按设置使用 GitHub 加速，网络失败回源。下载写入临时文件，大小与 SHA-512 校验通过后才能安装。关闭更新窗口仍可从设置或任务中心恢复进度；取消和失败不会安装残缺文件。
 
-Windows 使用 NSIS 更新，静默选项控制安装向导；AppImage 在应用退出后替换并重新启动，无法创建新进程时恢复原文件；DEB/RPM/Arch 包经系统授权交给相应包管理器。独立安装助手等待原进程正常退出，不强制终止播放与存储服务。系统拒绝授权或安装失败时保留原安装并提示重新检查更新。macOS 的临时签名发行版与 tar.gz 使用手动下载替换。
+Windows 使用 NSIS 更新，静默选项控制安装向导；`/S /D=安装目录` 自动保留该目录记录的安装范围，首次命令行安装可显式传 `/currentuser` 或 `/allusers`，`/D=` 必须是最后一个参数且不加引号。所有用户安装的升级和卸载按需请求管理员授权；AppImage 在应用退出后替换并重新启动，无法创建新进程时恢复原文件；DEB/RPM/Arch 包经系统授权交给相应包管理器。独立安装助手等待原进程正常退出，不强制终止播放与存储服务。系统拒绝授权或安装失败时保留原安装并提示重新检查更新。macOS 的临时签名发行版与 tar.gz 使用手动下载替换。
 
 本机检查不代表 Windows、Linux、最低系统或全部架构已验收；发行验证应使用对应平台的真实安装、更新与卸载流程。
 

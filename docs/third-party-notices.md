@@ -41,3 +41,13 @@ macOS 菜单栏歌词的原生状态栏布局与悬停交互参考 [echo-menu-ly
 发行安装包的 Qt 详细材料见随包 `licenses/deployment/Qt/NOTICE.txt`、模块 SPDX、源码版权通知和完整标准许可文本（各平台许可证目录根略有差异）；`modules.json` 保留 SPDX 中的构建 revision、上游源码链接及官方同版本源码包地址。部分 SDK 构建 revision 可能未公开，发行源码包单独标明版本，不声称与该构建 revision 相同。实际部署库和原生插件须通过模块许可材料覆盖检查，包含 Qt WebSockets。Qt 自定义许可证正文保留在对应 SPDX 文档的 extracted licensing info 中，原组件版权与许可不因本项目采用 GPL-3.0-only 而被替换。
 
 QtQml 使用 Qt 6.12.1 官方模块；独立 GC 回归改编自上游 `7d5e24963a82dd6dc7419fc2f943042db2598bde` 与 `9eca4322acef46f67405e891d9a61661a4fc26ee` 的 `tst_qv4mm.cpp`，保留 basysKom GmbH. 与 The Qt Company Ltd. 的版权及原 SPDX 许可表达式。回归运行方式见[构建指南](build.md)。
+
+## StdUtils for the Windows installer
+
+The Windows installer and uninstaller use the unmodified Unicode StdUtils NSIS plug-in (file version 1.1.4.0), copyright (C) 2004–2018 LoRd_MuldeR, under LGPL-2.1-or-later. The plug-in is build-time downloaded from the pinned electron-builder `nsis-resources-3.4.1` bundle; it is not a player dependency.
+
+- [Upstream source and build instructions](https://github.com/lordmulder/stdutils)
+- [Distributed binary bundle](https://github.com/electron-userland/electron-builder-binaries/releases/tag/nsis-resources-3.4.1)
+- [LGPL license](licenses/StdUtils-LGPL-2.1.txt) and [upstream clarification](licenses/StdUtils-LGPL-clarification.txt)
+
+The installer source is available in `tools/release/installer.nsi` and `installer-mode.nsh`. To use a modified plug-in, rebuild the installer with NSIS and point the `NSIS_PLUGINS` define at its Unicode plug-in directory. Release builds verify the original bundle and plug-in checksums.
