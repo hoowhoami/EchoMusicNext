@@ -66,6 +66,7 @@ Item {
         }
         EchoDivider {
             Layout.fillWidth: true
+            lineColor: Theme.subtleBorder
         }
         EchoSkeleton {
             Layout.preferredWidth: Math.min(360, parent.width)

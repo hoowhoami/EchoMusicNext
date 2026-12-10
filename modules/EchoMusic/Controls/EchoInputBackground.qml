@@ -16,7 +16,7 @@ Rectangle {
     radius: Theme.controlRadius
     color: Theme.mix(baseColor, colors.tone, focused ? 0.07 : 0.05)
     Behavior on color {
-        enabled: motion.allowed
+        enabled: motion.allowed && Theme.colorFeedbackDuration > 0
         ColorAnimation {
             id: fill
             duration: Theme.colorFeedbackDuration
@@ -25,7 +25,7 @@ Rectangle {
         }
     }
     Behavior on border.color {
-        enabled: motion.allowed
+        enabled: motion.allowed && Theme.colorFeedbackDuration > 0
         ColorAnimation {
             id: ring
             duration: Theme.colorFeedbackDuration

@@ -177,6 +177,95 @@ Window {
     QCOMPARE(warnings.count(), 0);
 }
 
+void ControlsUiTest::colorFeedbackDoesNotReenterThemeTransition()
+{
+    ControlsSession session;
+    session.theme.attachToEngine(session.engine);
+    session.theme.setMode(ThemeStore::Light);
+    session.theme.setMotionEnabled(true);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QQmlComponent component(&session.engine);
+    component.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+import EchoMusic.Theme
+Window {
+ id: host; visible: true; width: 400; height: 220; color: Theme.main
+ property bool feedback: false
+ EchoInputBackground {
+  objectName: "inputSurface"; width: 150; height: 40; x: 20; y: 20
+  focused: host.feedback
+  property color expectedColor: Theme.mix(baseColor, colors.tone, focused ? .07 : .05)
+ }
+ EchoActionBackground {
+  objectName: "actionSurface"; width: 150; height: 40; x: 20; y: 80
+  highlighted: host.feedback
+  property color expectedColor: highlighted ? colors.hover : colors.mutedSurface
+ }
+})",
+                      QUrl());
+    session.root.reset(component.create());
+    QVERIFY2(session.root, qPrintable(component.errorString()));
+    session.window = qobject_cast<QQuickWindow *>(session.root.data());
+    QVERIFY(session.window && Test::prepareNativeInput(session.window));
+    auto *input = session.item("inputSurface");
+    auto *action = session.item("actionSurface");
+    QVERIFY(input && action);
+    auto *feedback = action->findChild<QObject *>("actionColorFeedback");
+    QVERIFY(feedback);
+    QSignalSpy localRuns(feedback, SIGNAL(runningChanged(bool)));
+    QVERIFY(localRuns.isValid());
+    for (int i = 0; i < 8; ++i) {
+        session.theme.setMode(i % 2 ? ThemeStore::Light : ThemeStore::Dark);
+        QVERIFY2(session.theme.colorTransitionActive(),
+                 qPrintable(QString("round=%1 mode=%2 dark=%3 motion=%4 visible=%5")
+                                .arg(i)
+                                .arg(session.theme.mode())
+                                .arg(session.theme.dark())
+                                .arg(session.theme.motionEnabled())
+                                .arg(session.window->isVisible())));
+        QTest::qWait(40);
+        // Leave a theme tick due without dispatching it. Starting a local
+        // Behavior here must not flush that tick inside its color binding.
+        QTest::qSleep(25);
+        session.root->setProperty("feedback", i % 2 == 0);
+        QCOMPARE(input->property("color"), input->property("expectedColor"));
+        QCOMPARE(action->property("color"), action->property("expectedColor"));
+        QCOMPARE(localRuns.count(), 0);
+        QTRY_VERIFY(!session.theme.colorTransitionActive());
+        QCOMPARE(localRuns.count(), 0);
+    }
+    QTRY_VERIFY(!session.theme.colorTransitionActive());
+    session.root->setProperty("feedback", false);
+    QTRY_COMPARE(action->property("color"), action->property("expectedColor"));
+    session.root->setProperty("feedback", true);
+    // Ordinary feedback must still interpolate, rather than snap globally.
+    QVERIFY(action->property("color") != action->property("expectedColor"));
+    QTest::qWait(40);
+    const auto middle = action->property("color").value<QColor>();
+    QVERIFY(middle.alphaF() > .05 && middle.alphaF() < .10);
+    const auto frame = session.window->grabWindow();
+    QVERIFY(!frame.isNull());
+    const auto pixel =
+        frame.pixelColor(qRound(95 * frame.width() / 400.), qRound(100 * frame.height() / 220.));
+    const auto background = qGray(session.window->color().rgb());
+    QVERIFY(qGray(pixel.rgb()) > qRound(background * .90));
+    QVERIFY(qGray(pixel.rgb()) < qRound(background * .95));
+    const auto capture = qEnvironmentVariable("ECHO_COLOR_FEEDBACK_CAPTURE");
+    if (!capture.isEmpty()) {
+        QVERIFY(frame.save(capture));
+    }
+    session.window->hide();
+    QTRY_COMPARE(action->property("color"), action->property("expectedColor"));
+    session.window->show();
+    session.root->setProperty("feedback", false);
+    session.theme.setMotionEnabled(false);
+    QTRY_COMPARE(action->property("color"), action->property("expectedColor"));
+    session.root->setProperty("feedback", true);
+    QCOMPARE(action->property("color"), action->property("expectedColor"));
+    QCOMPARE(warnings.count(), 0);
+}
+
 void ControlsUiTest::continuousAngleWheelPreservesDistanceAndPixelInput()
 {
     ControlsSession session;
@@ -1024,6 +1113,9 @@ Window {
     const auto captures = qEnvironmentVariable("ECHO_INPUT_CAPTURES");
     for (const auto &mode : {QStringLiteral("light"), QStringLiteral("dark")}) {
         session.theme.setMode(mode == "dark" ? ThemeStore::Dark : ThemeStore::Light);
+        // This checks focus against a stable palette. The concurrent theme /
+        // feedback path has its own regression; do not snapshot an interim tone.
+        QTRY_VERIFY(!session.theme.colorTransitionActive());
         for (const auto zoom : {1., 1.25}) {
             session.root->setProperty("zoom", zoom);
             QTRY_COMPARE(first->mapToScene(QPointF(first->width(), 0)).x() -

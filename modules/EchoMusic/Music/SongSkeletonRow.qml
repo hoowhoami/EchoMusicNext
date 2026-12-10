@@ -14,7 +14,7 @@ Item {
     // A Layout owns and recalculates its implicit height from its children.
     // Keep the 60px delegate extent on this Item so standalone ListViews and
     // parent layouts receive the same row height.
-    implicitHeight: 60
+    implicitHeight: row.geometry.rowHeight
     RowLayout {
         anchors.fill: parent
         spacing: 0
@@ -26,7 +26,8 @@ Item {
             Layout.fillHeight: true
             EchoSkeleton {
                 variant: EchoSkeleton.Text
-                anchors.centerIn: parent
+                x: Math.max(0, row.geometry.indexCenter - width / 2)
+                anchors.verticalCenter: parent.verticalCenter
                 width: 18
                 height: 12
                 opacity: 0.76
@@ -36,11 +37,10 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            Layout.fillHeight: false
-            spacing: 12
+            spacing: row.geometry.coverSpacing
             Item {
-                Layout.preferredWidth: 40
-                Layout.preferredHeight: 40
+                Layout.preferredWidth: row.geometry.coverSize
+                Layout.preferredHeight: row.geometry.coverSize
                 EchoSurfaceShadow {
                     anchors.fill: parent
                     surface: cover
@@ -52,30 +52,37 @@ Item {
                 }
                 EchoSkeleton {
                     id: cover
+                    objectName: "songSkeletonCover"
                     anchors.fill: parent
                     radius: 8
                     animate: row.animate
                 }
             }
-            Item {
+            ColumnLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                Layout.preferredHeight: 32
-                Column {
-                    anchors.left: parent.left
-                    anchors.right: parent.right
-                    anchors.verticalCenter: parent.verticalCenter
-                    spacing: 8
+                spacing: row.geometry.textSpacing
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: row.geometry.titleFont.pixelSize * 1.5
                     EchoSkeleton {
+                        objectName: "songSkeletonTitle"
                         variant: EchoSkeleton.Text
                         width: parent.width * 0.64
                         height: 13
+                        anchors.verticalCenter: parent.verticalCenter
                         animate: row.animate
                     }
+                }
+                Item {
+                    Layout.fillWidth: true
+                    implicitHeight: row.geometry.artistFont.pixelSize * 1.5
                     EchoSkeleton {
+                        objectName: "songSkeletonArtist"
                         variant: EchoSkeleton.Text
                         width: parent.width * 0.38
                         height: 11
+                        anchors.verticalCenter: parent.verticalCenter
                         animate: row.animate
                     }
                 }
@@ -98,6 +105,7 @@ Item {
             Layout.fillHeight: true
             EchoSkeleton {
                 variant: EchoSkeleton.Text
+                objectName: "songSkeletonDuration"
                 x: 8
                 anchors.verticalCenter: parent.verticalCenter
                 width: 34

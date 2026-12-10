@@ -1,12 +1,14 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import EchoMusic.Music
+import EchoMusic.Theme
 
 Window {
     id: window
     width: 1000
     height: 360
     visible: true
+    color: Theme.main
     property int ordinal: 1
     property int maximumOrdinal: ordinal
     property real uiScale: 1

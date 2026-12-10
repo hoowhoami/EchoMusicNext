@@ -54,7 +54,7 @@ ItemDelegate {
             visible: option.visualFocus || option.navigationFocus
         }
         Behavior on color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: fill
                 duration: Theme.colorFeedbackDuration

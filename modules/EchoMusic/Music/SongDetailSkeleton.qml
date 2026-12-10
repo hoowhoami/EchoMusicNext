@@ -37,6 +37,8 @@ Item {
     property bool showPlaybackActions: !cards && !textContent && !spinnerContent
     property bool showSearch: !cards && !textContent && !spinnerContent
     property bool showLocate: showSearch && !cards
+    property bool showAlbum: true
+    readonly property bool uniformMetadataRows: ["PLAYLIST", "ALBUM", "ARTIST"].indexOf(typeLabel) >= 0
     property bool showColumnHeader: !cards && !textContent && !spinnerContent
     property bool rankPeriod: false
     property string secondaryActionText: ""
@@ -90,7 +92,10 @@ Item {
                     additionalActions: skeleton.secondaryActionText.length ? extraAction : null
                     coverComponent: skeleton.artworkComponent ? skeleton.artworkComponent : skeleton.coverIconPath.length ? fixedArtwork : unknownArtwork
                     detailsComponent: skeleton.subtitle.length ? null : unknownDetails
-                    secondaryDetailsComponent: unknownCount
+                    uniformMetadataRows: skeleton.uniformMetadataRows
+                    compactExpandedActions: skeleton.typeLabel === "PLAYLIST" && width < 680
+                    secondaryDetailsComponent: skeleton.uniformMetadataRows ? null : unknownCount
+                    descriptionLeadingComponent: skeleton.uniformMetadataRows ? unknownCount : null
                 }
                 ColumnLayout {
                     visible: !skeleton.showCover
@@ -122,7 +127,7 @@ Item {
                         Layout.fillHeight: true
                     }
                 }
-                RowLayout {
+                Item {
                     objectName: "loadingCatalogToolbar"
                     visible: skeleton.hasToolbar
                     Layout.fillWidth: true
@@ -131,42 +136,44 @@ Item {
                     Layout.maximumHeight: 56
                     Layout.leftMargin: skeleton.inset
                     Layout.rightMargin: skeleton.inset
-                    spacing: 8
-                    EchoDetailTabs {
-                        objectName: "loadingCatalogTabs"
-                        objectNamePrefix: "loading-"
-                        Layout.preferredHeight: 56
-                        labels: skeleton.tabLabels
-                        currentIndex: skeleton.currentTab
+                    RowLayout {
+                        anchors.fill: parent
+                        spacing: 8
+                        EchoDetailTabs {
+                            objectName: "loadingCatalogTabs"
+                            objectNamePrefix: "loading-"
+                            Layout.preferredHeight: 56
+                            labels: skeleton.tabLabels
+                            currentIndex: skeleton.currentTab
+                        }
+                        Item {
+                            Layout.fillWidth: true
+                        }
+                        EchoSelect {
+                            visible: skeleton.rankPeriod
+                            Layout.preferredWidth: 108
+                            model: [qsTr("最近7天"), qsTr("全部时间")]
+                            currentIndex: skeleton.routeQuery.period === "all" ? 1 : 0
+                        }
+                        EchoTextField {
+                            objectName: "loadingCatalogFilter"
+                            visible: skeleton.showSearch
+                            Layout.preferredWidth: 160
+                            Layout.minimumWidth: 80
+                            placeholderText: skeleton.searchPlaceholder
+                            clearable: true
+                        }
+                        SongLocateButton {
+                            objectName: "loadingCatalogLocate"
+                            visible: skeleton.showLocate
+                        }
                     }
-                    Item {
-                        Layout.fillWidth: true
+                    EchoDivider {
+                        anchors.left: parent.left
+                        anchors.right: parent.right
+                        anchors.bottom: parent.bottom
+                        lineColor: Theme.subtleBorder
                     }
-                    EchoSelect {
-                        visible: skeleton.rankPeriod
-                        Layout.preferredWidth: 108
-                        model: [qsTr("最近7天"), qsTr("全部时间")]
-                        currentIndex: skeleton.routeQuery.period === "all" ? 1 : 0
-                    }
-                    EchoTextField {
-                        objectName: "loadingCatalogFilter"
-                        visible: skeleton.showSearch
-                        Layout.preferredWidth: 160
-                        Layout.minimumWidth: 80
-                        placeholderText: skeleton.searchPlaceholder
-                        clearable: true
-                    }
-                    SongLocateButton {
-                        objectName: "loadingCatalogLocate"
-                        visible: skeleton.showLocate
-                    }
-                }
-                EchoDivider {
-                    visible: skeleton.hasToolbar
-                    Layout.fillWidth: true
-                    Layout.leftMargin: skeleton.inset
-                    Layout.rightMargin: skeleton.inset
-                    lineColor: Theme.subtleBorder
                 }
                 SongListHeader {
                     visible: skeleton.showColumnHeader
@@ -176,7 +183,7 @@ Item {
                     Layout.leftMargin: skeleton.inset
                     Layout.rightMargin: skeleton.inset
                     geometry: skeletonGeometry
-                    showAlbum: skeleton.width >= 768
+                    showAlbum: skeleton.showAlbum
                     trailingLabel: skeleton.trailingLabel
                     trailingSortable: skeleton.trailingSortable
                 }
@@ -269,15 +276,14 @@ Item {
                     Layout.fillWidth: true
                     Layout.leftMargin: skeleton.inset
                     Layout.rightMargin: skeleton.inset
-                    Layout.topMargin: 4
                     spacing: 0
                     Repeater {
                         model: skeleton.cards || skeleton.textContent || skeleton.spinnerContent || skeleton.bodyComponent !== null ? 0 : 8
                         SongSkeletonRow {
                             Layout.fillWidth: true
-                            Layout.preferredHeight: 60
+                            Layout.preferredHeight: skeletonGeometry.rowHeight
                             geometry: skeletonGeometry
-                            showAlbum: skeleton.width >= 768
+                            showAlbum: skeleton.showAlbum
                             animate: skeleton.resourceActive
                         }
                     }
@@ -327,7 +333,8 @@ Item {
     Component {
         id: unknownCount
         Item {
-            implicitHeight: 16.5
+            implicitWidth: 84
+            implicitHeight: skeleton.uniformMetadataRows ? 20 : 16.5
             EchoSkeleton {
                 objectName: "loadingSongCount"
                 width: 84

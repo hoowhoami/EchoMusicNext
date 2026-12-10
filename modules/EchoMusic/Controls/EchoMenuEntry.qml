@@ -65,7 +65,7 @@ MenuItem {
         radius: Theme.controlRadius * entry.uiScale
         color: !entry.enabled ? "transparent" : entry.danger || entry.actionDanger ? (entry.down ? Theme.withAlpha(Theme.floating.danger, 0.16) : entry.highlighted ? Theme.withAlpha(Theme.floating.danger, 0.12) : "transparent") : entry.down ? Theme.floating.neutralPressed : entry.highlighted ? Theme.floating.hover : "transparent"
         Behavior on color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: fill
                 duration: Theme.colorFeedbackDuration

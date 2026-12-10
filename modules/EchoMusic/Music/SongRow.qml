@@ -169,7 +169,7 @@ ItemDelegate {
         border.color: publicRow.value("borderColor", "transparent")
         border.width: publicRow.value("borderWidth", 0)
         Behavior on color {
-            enabled: motionScope.allowed
+            enabled: motionScope.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: rowFill
                 duration: Theme.colorFeedbackDuration
@@ -218,7 +218,7 @@ ItemDelegate {
                     objectName: "songIndexText"
                     // Center ordinary ordinals on the reference's 16px play slot;
                     // long ordinals grow rightwards without crossing the row edge.
-                    x: Math.max(0, 16 - implicitWidth / 2)
+                    x: Math.max(0, row.geometry.indexCenter - implicitWidth / 2)
                     anchors.verticalCenter: parent.verticalCenter
                     text: row.index + 1
                     textFormat: Text.PlainText
@@ -231,7 +231,7 @@ ItemDelegate {
                     visualContentActive: row.resourceActive && visible
                     scaleFeedback: true
                     hoverBackground: false
-                    x: 1
+                    x: row.geometry.indexCenter - width / 2
                     anchors.verticalCenter: parent.verticalCenter
                     width: 30
                     height: 30
@@ -247,19 +247,19 @@ ItemDelegate {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                spacing: 12
+                spacing: row.geometry.coverSpacing
                 EchoCover {
                     coverScope: "song"
                     objectName: "songCover"
-                    Layout.preferredWidth: 46
-                    Layout.preferredHeight: 46
+                    Layout.preferredWidth: row.geometry.coverSize
+                    Layout.preferredHeight: row.geometry.coverSize
                     source: row.coverUrl
                     resourceActive: row.resourceActive
                 }
                 ColumnLayout {
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
-                    spacing: 2
+                    spacing: row.geometry.textSpacing
                     Item {
                         id: titleFrame
                         Layout.fillWidth: true
@@ -290,7 +290,7 @@ ItemDelegate {
                                 Layout.minimumWidth: 0
                                 text: row.searchTitle.text || row.title
                                 highlightRanges: row.searchTitle.highlights || []
-                                font: publicRow.styledFont(Theme.spacedFont(13, Theme.semiboldWeight, -0.2))
+                                font: publicRow.styledFont(row.geometry.titleFont)
                                 color: publicRow.value("foreground", row.active ? Theme.accentText : Theme.text)
                                 spacing: 6
                                 PrivilegeTag {
@@ -378,7 +378,7 @@ ItemDelegate {
                                 resourceActive: row.resourceActive
                                 onArtistRequested: id => row.artistRequested(id)
                                 color: publicRow.value("secondaryForeground", row.active ? Theme.accentText : Theme.secondaryText)
-                                font: publicRow.styledFont(Theme.font(12, Theme.mediumWeight))
+                                font: publicRow.styledFont(row.geometry.artistFont)
                             }
                             RetainedTagLoader {
                                 id: contextLabel

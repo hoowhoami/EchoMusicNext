@@ -61,7 +61,7 @@ Item {
         radius: labelPart.value("radius", labelSurface.pill ? height / 2 : labelSurface.radius)
         color: labelPart.value("background", labelSurface.fillColor)
         Behavior on color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: fill
                 duration: Theme.colorFeedbackDuration
@@ -78,7 +78,7 @@ Item {
         border.width: labelPart.value("borderWidth", labelSurface.pill ? 0 : 1)
         border.color: labelPart.value("borderColor", labelSurface.ringColor)
         Behavior on border.color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: ring
                 duration: Theme.colorFeedbackDuration

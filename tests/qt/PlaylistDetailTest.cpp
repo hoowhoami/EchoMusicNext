@@ -1927,6 +1927,47 @@ Window {
             playlistVisual(window->contentItem(), "songDetailInitialCoverSkeleton");
         QVERIFY(skeletonCover);
         QTRY_COMPARE(skeletonCover->size(), QSizeF(150, 150));
+        QPointer<QQuickItem> retiredSkeleton =
+            playlistVisual(window->contentItem(), "songDetailSkeleton");
+        QHash<QString, QList<QRectF>> loadingHeaderGeometry;
+        QHash<QString, qreal> loadingFirstRow;
+        if ((count == 3 || count == 77) && height == 800) {
+            auto *loadingPage = playlistVisual(window->contentItem(), "songDetailSkeleton");
+            const QStringList names{"songDetailCoverSlot", "songDetailTitleRow",
+                                    "songDetailPrimaryDetails", "songDetailDescription",
+                                    "songDetailActions"};
+            const auto capture = qEnvironmentVariable("ECHO_DETAIL_GEOMETRY_ARTIFACTS");
+            if (!capture.isEmpty())
+                QVERIFY(QDir().mkpath(capture));
+            for (bool dark : {false, true})
+                for (double scale : {1., 1.25}) {
+                    theme.setMotionEnabled(false);
+                    theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+                    shell.resetZoom();
+                    if (scale > 1.)
+                        for (int i = 0; i < 5; ++i)
+                            shell.zoomIn();
+                    auto *loadingHeader = playlistVisual(loadingPage, "loading-songDetailHeader");
+                    QVERIFY(loadingHeader);
+                    QTRY_COMPARE(loadingHeader->height(), 176.);
+                    const auto frame = window->grabWindow();
+                    QVERIFY(!frame.isNull());
+                    QList<QRectF> geometry;
+                    for (const auto &name : names) {
+                        auto *item = playlistVisual(loadingHeader, "loading-" + name);
+                        QVERIFY2(item, qPrintable(name));
+                        geometry.append(item->mapRectToItem(loadingHeader, item->boundingRect()));
+                    }
+                    const auto key = QString("%1-%2").arg(dark).arg(scale);
+                    loadingHeaderGeometry.insert(key, geometry);
+                    auto *row = playlistVisual(loadingPage, "songSkeletonRow");
+                    QVERIFY(row);
+                    loadingFirstRow.insert(key, row->mapToItem(loadingPage, QPointF()).y());
+                    if (!capture.isEmpty())
+                        QVERIFY(frame.save(capture + "/loading-" + key + ".png"));
+                }
+            shell.resetZoom();
+        }
         PlaylistDetailContextTestAccess::seed(*context, "Short playlist");
         QTest::qWait(100);
         QJsonArray songs;
@@ -1936,6 +1977,7 @@ Window {
         PlaylistDetailContextTestAccess::finishPending(*context, 910001);
         PlaylistDetailContextTestAccess::markClosed(*context);
         QTRY_VERIFY(playlistVisual(window->contentItem(), "songCatalogView"));
+        QTRY_VERIFY(retiredSkeleton.isNull());
         auto *view = playlistVisual(window->contentItem(), "songCatalogView");
         auto *list = playlistVisual(view, "discoverySongs");
         auto *header = playlistVisual(view, "songDetailHeader");
@@ -1986,10 +2028,17 @@ Window {
                             QVERIFY2(item, qPrintable(name));
                             actual.append(item->mapRectToItem(header, item->boundingRect()));
                         }
-                        if (variant == 0)
+                        if (variant == 0) {
                             baseline = actual;
-                        else
+                            const auto key = QString("%1-%2").arg(dark).arg(scale);
+                            QCOMPARE(actual, loadingHeaderGeometry.value(key));
+                            auto *row = playlistVisual(view, "songDelegate");
+                            QTRY_VERIFY((row = playlistVisual(view, "songDelegate")));
+                            QCOMPARE(row->mapToItem(view, QPointF()).y(),
+                                     loadingFirstRow.value(key));
+                        } else {
                             QCOMPARE(actual, baseline);
+                        }
                         auto *creator = playlistVisual(header, "playlistCreatorRow");
                         auto *intro = playlistVisual(header, "songDetailDescription");
                         auto *title = playlistVisual(header, "songDetailTitleRow");

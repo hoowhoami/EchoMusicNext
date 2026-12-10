@@ -40,7 +40,7 @@ CheckBox {
         border.width: formPart.value("borderWidth", 1)
         border.color: formPart.value("borderColor", active ? Theme.mix(control.colors.strongBorder, formPart.value("accent", control.colors.accent), 0.35) : control.hovered ? Theme.withAlpha(control.colors.tone, 0.24) : control.colors.strongBorder)
         Behavior on color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: fillColor
                 duration: Theme.colorFeedbackDuration
@@ -49,7 +49,7 @@ CheckBox {
             }
         }
         Behavior on border.color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: ringColor
                 duration: Theme.colorFeedbackDuration

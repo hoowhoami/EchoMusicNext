@@ -74,6 +74,7 @@ private slots:
     void numberInputCommitsAndClampsAcrossAllInputPaths();
     void textEditorsShareFocusCaretAndSurfaces();
     void textEditingMenusShareStyleActionsAndLifetime();
+    void colorFeedbackDoesNotReenterThemeTransition();
     void caretsStayOnTheWindowDevicePixelGrid();
     void dialogHeaderBodyAndFooterShareInsets();
     void drawerFixedActionsSurviveLongTitlesAndVisibilityChanges();

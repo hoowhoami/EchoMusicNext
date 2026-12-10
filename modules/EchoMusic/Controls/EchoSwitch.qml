@@ -35,7 +35,7 @@ Switch {
         border.color: formPart.value("borderColor", control.checked ? formPart.value("accent", control.colors.accent) : Theme.mix(control.colors.controlBorder, control.colors.text, control.enabled && control.hovered ? .36 : .26))
         opacity: control.enabled ? 1 : 0.6
         Behavior on color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: trackColor
                 duration: Theme.colorFeedbackDuration
@@ -44,7 +44,7 @@ Switch {
             }
         }
         Behavior on border.color {
-            enabled: motion.allowed
+            enabled: motion.allowed && Theme.colorFeedbackDuration > 0
             ColorAnimation {
                 id: trackBorder
                 duration: Theme.colorFeedbackDuration

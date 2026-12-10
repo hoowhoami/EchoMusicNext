@@ -196,7 +196,7 @@ Item {
                         spacing: 4
                         wrapTags: false
                         Behavior on color {
-                            enabled: Theme.fastDuration > 0
+                            enabled: Theme.colorFeedbackDuration > 0
                             ColorAnimation {
                                 duration: Theme.colorFeedbackDuration
                                 easing.type: Easing.BezierSpline

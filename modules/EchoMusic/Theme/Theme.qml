@@ -39,6 +39,8 @@ QtObject {
     readonly property ThemeStore store: ThemeStore
     // A host palette frame is already eased. Local hover colors must not chase it
     // with another animation on every frame; normal feedback resumes afterwards.
+    // Behaviors must also gate enabled on this duration: a zero-duration job
+    // still starts Qt's clock and can reenter the binding via a host palette tick.
     readonly property int colorFeedbackDuration: store.colorTransitionActive ? 0 : fastDuration
     readonly property int colorTransitionDuration: store.motionEnabled ? store.colorTransitionDuration : 0
     readonly property bool dark: store.dark

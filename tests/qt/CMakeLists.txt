@@ -419,7 +419,8 @@ add_test(
         selectProjectionKeepsTypedValuesAndTracksModelChanges selectPublishesPopupAfterConstruction
         filterTriggersShareSelectStyle selectSearchMultiKeyboardPlacementAndVirtualization
         numberInputCommitsAndClampsAcrossAllInputPaths textEditorsShareFocusCaretAndSurfaces
-        textEditingMenusShareStyleActionsAndLifetime caretsStayOnTheWindowDevicePixelGrid
+        textEditingMenusShareStyleActionsAndLifetime colorFeedbackDoesNotReenterThemeTransition
+        caretsStayOnTheWindowDevicePixelGrid
 )
 add_test(
     NAME controls-ui-popups

@@ -8,6 +8,12 @@ QtObject {
     readonly property list<string> uiColumnKeys: ["index", "title", "album", "duration"]
     property int rowCount: 0
     readonly property real rowHeight: 60
+    readonly property real indexCenter: 16
+    readonly property real coverSize: 46
+    readonly property real coverSpacing: 12
+    readonly property real textSpacing: 2
+    readonly property font titleFont: Theme.spacedFont(13, Theme.semiboldWeight, -0.2)
+    readonly property font artistFont: Theme.font(12, Theme.mediumWeight)
     readonly property real albumWidth: 142
     readonly property real lyricWidth: 260
     readonly property real durationWidth: 68

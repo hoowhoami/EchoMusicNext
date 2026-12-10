@@ -192,12 +192,14 @@ EchoDialog {
                         radius: Theme.cardRadius
                         thickness: dynamicAction.visualFocus ? 2 : 1
                         Behavior on strokeColor {
+                            enabled: Theme.colorFeedbackDuration > 0
                             ColorAnimation {
                                 duration: Theme.colorFeedbackDuration
                             }
                         }
                     }
                     Behavior on color {
+                        enabled: Theme.colorFeedbackDuration > 0
                         ColorAnimation {
                             duration: Theme.colorFeedbackDuration
                         }

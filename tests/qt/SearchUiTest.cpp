@@ -986,7 +986,15 @@ Window {
         auto *skeletonColumn = findVisual(window->contentItem(), "songSkeletonIndexColumn");
         auto *cover = findVisual(row, "songCover");
         auto *geometry = qvariant_cast<QObject *>(row->property("geometry"));
+        auto *skeleton = findVisual(window->contentItem(), "songSkeletonRow");
+        auto *skeletonCover = findVisual(skeleton, "songSkeletonCover");
+        auto *skeletonTitle = findVisual(skeleton, "songSkeletonTitle");
+        auto *skeletonArtist = findVisual(skeleton, "songSkeletonArtist");
+        auto *title = findVisual(row, "songTitleRow");
+        auto *artist = findVisual(row, "songArtistRow");
         QVERIFY(number && play && column && headerColumn && skeletonColumn && cover);
+        QVERIFY(skeletonCover && skeletonTitle && skeletonArtist && title && artist);
+        QTRY_COMPARE(skeletonCover->size(), cover->size());
         // Reflow the same scene through all boundaries. Recreating fourteen
         // native windows tests Cocoa activation churn, not ordinal rendering.
         for (int ordinal : {1, 9, 10, 99, 100, 999, 1000, 9999, 10000, 99999, 100000, 999999,
@@ -1005,6 +1013,28 @@ Window {
                 QVERIFY(number->x() + number->width() <= column->width() - 8);
                 QTRY_COMPARE(cover->mapToItem(row, QPointF()).x(), column->width());
                 QCOMPARE(play->mapToItem(row, QPointF(play->width() / 2, 0)).x(), qreal(16));
+                QCOMPARE(skeletonCover->mapRectToItem(skeleton, skeletonCover->boundingRect()),
+                         cover->mapRectToItem(row, cover->boundingRect()));
+                QCOMPARE(skeletonTitle->mapToItem(skeleton, QPointF()).x(),
+                         title->mapToItem(row, QPointF()).x());
+                const auto titleCenter =
+                    title->mapToItem(row, {0, title->property("firstLineInkCenter").toReal()}).y();
+                const auto skeletonTitleCenter =
+                    skeletonTitle->mapToItem(skeleton, {0, skeletonTitle->height() / 2}).y();
+                const auto density = scale * window->devicePixelRatio();
+                QVERIFY2(qAbs(titleCenter - skeletonTitleCenter) * density <= 1.,
+                         qPrintable(QString("title centers %1 / %2 at scale %3")
+                                        .arg(titleCenter)
+                                        .arg(skeletonTitleCenter)
+                                        .arg(scale)));
+                const auto artistCenter = artist->mapToItem(row, {0, artist->height() / 2}).y();
+                const auto skeletonArtistCenter =
+                    skeletonArtist->mapToItem(skeleton, {0, skeletonArtist->height() / 2}).y();
+                QVERIFY2(qAbs(artistCenter - skeletonArtistCenter) * density <= 1.,
+                         qPrintable(QString("artist centers %1 / %2 at scale %3")
+                                        .arg(artistCenter)
+                                        .arg(skeletonArtistCenter)
+                                        .arg(scale)));
                 if (ordinal < 10000) {
                     QCOMPARE(column->width(), qreal(40));
                     QVERIFY(qAbs(number->x() + number->width() / 2 - 16) < 0.01);
@@ -1033,6 +1063,25 @@ Window {
             Test::moveNativePointer(window, outsideRow + QPoint(2, 0));
             Test::moveNativePointer(window, outsideRow);
             QTRY_VERIFY(number->isVisible());
+        }
+        const auto captures = qEnvironmentVariable("ECHO_SONG_GEOMETRY_ARTIFACTS");
+        if (!captures.isEmpty()) {
+            QVERIFY(QDir().mkpath(captures));
+            root->setProperty("ordinal", 1);
+            for (const bool dark : {false, true})
+                for (const int width : {1000, 650})
+                    for (const qreal scale : {1., 1.25}) {
+                        session.theme.setMotionEnabled(false);
+                        session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+                        window->resize(width, 360);
+                        root->setProperty("uiScale", scale);
+                        QTRY_COMPARE(column->width(), 40.);
+                        const auto frame = window->grabWindow();
+                        QVERIFY(!frame.isNull());
+                        QVERIFY(frame.save(
+                            captures +
+                            QString("/row-%1-%2-%3.png").arg(dark).arg(width).arg(scale)));
+                    }
         }
         QCOMPARE(warnings.count(), 0);
     }

@@ -25,7 +25,7 @@ Rectangle {
     border.width: visual("borderWidth", 0)
     border.color: visual("borderColor", "transparent")
     Behavior on color {
-        enabled: colorMotion.allowed
+        enabled: colorMotion.allowed && Theme.colorFeedbackDuration > 0
         ColorAnimation {
             id: fill
             objectName: "actionColorFeedback"
