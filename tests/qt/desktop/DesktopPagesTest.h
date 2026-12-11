@@ -18,6 +18,7 @@ private slots:
     void mainWindowUnloadRestoresProductionUi_data();
     void mainWindowUnloadRestoresProductionUi();
     void mainWindowBackgroundKeepsPluginPlaybackAndFloating();
+    void mainWindowBackgroundAutoTrackCanChangeQuality();
     void mainWindowPausedPlaybackResumesAfterOutputRelease();
     void mainWindowRecoveryRejectsStaleRetirementAndRetriesFailure();
     void initTestCase();

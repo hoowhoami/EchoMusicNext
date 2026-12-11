@@ -1274,6 +1274,9 @@ fn decode_worker_loop(
                     crate::GaplessDecodeResult::Activated(activation) => {
                         if let Some(activation) = activation {
                             data = activation.decoder;
+                            // The output boundary adopts this track later; the
+                            // worker must already target its incoming decoder.
+                            state.live_seq = activation.seq;
                             state.decoded_position_secs = activation.decoded_position_secs;
                             produced_frames = activation.produced_frames;
                             data.publish_packet_cache_stats(&shared);
@@ -1333,6 +1336,7 @@ fn decode_worker_loop(
                         crate::GaplessDecodeResult::Activated(activation) => {
                             if let Some(activation) = activation {
                                 data = activation.decoder;
+                                state.live_seq = activation.seq;
                                 state.decoded_position_secs = activation.decoded_position_secs;
                                 produced_frames = activation.produced_frames;
                                 continue;

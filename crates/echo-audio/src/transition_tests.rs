@@ -206,6 +206,82 @@ fn rms(samples: &[f32]) -> f32 {
 }
 
 #[test]
+fn plain_eof_handoff_accepts_source_switch_for_the_adopted_track() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    initialize(None).unwrap();
+    set_mode(TransitionMode::None, 0.0);
+    let a = TestWav::new(30.0, 440.0, 120.0, 0.0, 0.0);
+    let b = TestWav::new(30.0, 880.0, 120.0, 0.0, 0.0);
+    let rig = Rig::start(&a.url());
+    let shared = rig.shared.clone();
+    let installed = shared.clone();
+    let commands = rig.commands.clone();
+    let url = a.url();
+    call_core_command("test-eof-handoff-session", move |runtime| {
+        runtime.session = Some(PlaybackSession {
+            gapless_format: installed.mix_format,
+            shared: installed.clone(),
+            output_thread: None,
+            filter_thread: None,
+            decode_thread: None,
+            decode_commands: Some(commands),
+            position_thread: None,
+        });
+        runtime.current_url = Some(url);
+        runtime.current_seq = 1;
+        runtime.state.playing = true;
+        runtime.state.paused = false;
+        set_current_shared(Some(installed));
+        Ok(())
+    })
+    .unwrap();
+    let request = begin_next_source_preparation().unwrap() as u64;
+    let prepared = prepare_next_source_task_for_test(b.url(), 2, request, 0.0)
+        .compute()
+        .unwrap();
+    assert!(prepared);
+    let deadline = Instant::now() + Duration::from_secs(5);
+    let mut adopted = false;
+    while Instant::now() < deadline {
+        shared.pop_into(&mut [0.0; 1024]);
+        while rig.control_rx.try_recv().is_ok() {}
+        if let Some(PlaybackSignal::TrackSwitch(info)) = shared.take_pending_control_signal() {
+            assert_eq!(info.seq, 2);
+            apply_track_switch(info, shared.clone());
+            adopted = true;
+            break;
+        }
+        thread::sleep(Duration::from_micros(50));
+    }
+    let current =
+        call_core_command("test-read-adopted-track", |runtime| Ok(runtime.current_seq)).unwrap();
+    let generation = shared.current_decode_generation();
+    let incoming = prepare_source_switch_worker(
+        &shared,
+        &rig.commands,
+        generation,
+        2,
+        Arc::new(AtomicBool::new(false)),
+    );
+    let outgoing = prepare_source_switch_worker(
+        &shared,
+        &rig.commands,
+        generation,
+        1,
+        Arc::new(AtomicBool::new(false)),
+    );
+    rig.stop();
+    destroy().unwrap();
+    assert!(
+        adopted,
+        "real PCM output must cross the prepared EOF boundary"
+    );
+    assert_eq!(current, 2);
+    assert!(incoming.is_ok(), "adopted track rejected: {incoming:?}");
+    assert!(outgoing.unwrap_err().contains("track changed"));
+}
+
+#[test]
 fn source_switch_catchup_handoff_keeps_output_samples_continuous() {
     let _guard = TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
     let wav = TestWav::new(6.0, 440.0, 120.0, 0.0, 0.0);

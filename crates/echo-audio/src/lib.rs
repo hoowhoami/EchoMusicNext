@@ -274,6 +274,7 @@ pub(crate) enum GaplessDecodeResult {
 
 pub(crate) struct GaplessDecoderActivation {
     decoder: decoder::DecoderData,
+    seq: u64,
     decoded_position_secs: f64,
     produced_frames: u64,
 }
@@ -1496,6 +1497,7 @@ pub(crate) fn activate_gapless_next_decoder(
     }
     GaplessDecodeResult::Activated(Some(GaplessDecoderActivation {
         decoder: next.decoder,
+        seq: next.seq,
         decoded_position_secs,
         produced_frames,
     }))

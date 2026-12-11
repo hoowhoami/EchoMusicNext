@@ -892,6 +892,7 @@ add_test(
     COMMAND
         echo-desktop-pages-test mainWindowUnloadRestoresProductionUi
         mainWindowBackgroundKeepsPluginPlaybackAndFloating
+        mainWindowBackgroundAutoTrackCanChangeQuality
         mainWindowPausedPlaybackResumesAfterOutputRelease
         mainWindowRecoveryRejectsStaleRetirementAndRetriesFailure backgroundRestoresPlaybackPage
 )

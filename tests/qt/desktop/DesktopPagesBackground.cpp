@@ -6,6 +6,7 @@
 #include "TrackTransitionController.h"
 #include "SettingsKeys.h"
 #include <QScreen>
+#include <algorithm>
 
 namespace
 {
@@ -359,6 +360,117 @@ void DesktopPagesTest::mainWindowBackgroundKeepsPluginPlaybackAndFloating()
     QTRY_VERIFY(selection->property("opened").toBool());
     QVERIFY(playbackClosed.isEmpty());
     QVERIFY(pluginsClosed.isEmpty());
+}
+
+void DesktopPagesTest::mainWindowBackgroundAutoTrackCanChangeQuality()
+{
+    Session session;
+    session.shell.acceptUserAgreement();
+    session.shell.setMotionEnabled(false);
+    const auto first = session.directory.filePath("first.wav");
+    const auto incoming = session.directory.filePath("incoming.wav");
+    QVERIFY(writeShortWave(first, 8));
+    QVERIFY(writeShortWave(incoming, 40));
+    const QString hashA(32, 'a'), hashB(32, 'b');
+    // Domain replies isolate the transport/state regression from accounts and
+    // upstream rights. Decode, output, EOF adoption and replacement are real.
+    session.api.addInterceptor(100, [&api = session.api, first, incoming, hashA,
+                                     hashB](const QJsonObject &request, ApiInterceptNext,
+                                            ApiInterceptDone done) {
+        QByteArray payload;
+        const auto operation = request.value("operation").toString();
+        if (operation == "privilege_lite") {
+            QJsonArray rights;
+            for (const auto &hash : {hashA, hashB})
+                rights.append(QJsonObject{
+                    {"hash", hash},
+                    {"variants", QJsonArray{QJsonObject{{"quality", "128"}, {"hash", hash}},
+                                            QJsonObject{{"quality", "320"}, {"hash", hash}}}}});
+            payload = QJsonDocument(rights).toJson();
+        } else if (operation == "song_url_auth_merge") {
+            const auto hash = request.value("query").toObject().value("hash").toString();
+            payload =
+                QJsonDocument(QJsonObject{{"hash", hash},
+                                          {"urls", QJsonArray{hash == hashA ? first : incoming}},
+                                          {"backup_urls", QJsonArray{}},
+                                          {"duration_ms", hash == hashA ? 8000 : 40000}})
+                    .toJson();
+        } else {
+            return std::function<void()>([] {});
+        }
+        auto cancelled = std::make_shared<bool>(false);
+        QTimer::singleShot(0, &api, [cancelled, done = std::move(done), payload] {
+            if (!*cancelled)
+                done({0, payload});
+        });
+        return std::function<void()>([cancelled] { *cancelled = true; });
+    });
+    PlaybackService playback(session.api, session.preferences, nullptr,
+                             session.directory.filePath("background-quality.sqlite"));
+    playback.setVolume(0);
+    playback.transition()->setMode("none");
+    playback.preferences()->setDefaultQuality("standard");
+    QVERIFY(session.create(&playback));
+    const auto properties = detachMain(session);
+    ShortcutService shortcuts(session.preferences, false);
+    MainWindowHost host(
+        session.engine, session.windows, shortcuts, [&] { return createMain(session, properties); },
+        &session.router);
+    QSignalSpy closed(&playback, &PlaybackService::closed);
+    const auto cleanup = qScopeGuard([&] {
+        host.shutdown();
+        session.window = nullptr;
+        session.auxiliary.reset();
+        playback.shutdown();
+        if (!QTest::qWaitFor([&] { return !closed.isEmpty(); }, 15000))
+            QTest::qFail("Background quality playback did not drain", __FILE__, __LINE__);
+    });
+    QSignalSpy failures(&playback, &PlaybackService::sourceOperationFailed);
+    QSignalSpy events(&PlaybackServiceTestAccess::engine(playback), &AudioEngine::eventReceived);
+    PlaybackTracks tracks;
+    for (int i = 0; i < 2; ++i) {
+        PlaybackTrack track;
+        track.id = QString::number(i + 1);
+        track.hash = i == 0 ? hashA : hashB;
+        track.songId = quint64(100 + i);
+        track.albumId = 10;
+        track.title = QString("Background quality %1").arg(i);
+        track.durationMs = i == 0 ? 8000 : 40000;
+        tracks.append(track);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(playback.engineReady(), 15000);
+    playback.playTracks(tracks, 0, "Background quality", "background-quality-test");
+    QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 15000);
+    const auto originalSequence = playback.audioSequence();
+    host.show();
+    QPointer<QQuickWindow> main = host.window();
+    QVERIFY(main);
+    host.unload();
+    QTRY_VERIFY(main.isNull());
+    QTRY_VERIFY_WITH_TIMEOUT(playback.currentTrack().hash == hashB && playback.playing(), 15000);
+    QVERIFY(!host.window());
+    QVERIFY(playback.audioSequence() > originalSequence);
+    const auto adoptedSequence = playback.audioSequence();
+    host.show();
+    QVERIFY(host.window());
+    events.clear();
+    playback.setQuality("higher");
+    QTRY_VERIFY_WITH_TIMEOUT(!playback.loading(), 15000);
+    for (const auto &args : events) {
+        const auto event = args[0].toJsonObject();
+        if (event.value("event") == "error")
+            qInfo().noquote() << "Background quality native failure:"
+                              << event.value("message").toString();
+    }
+    QVERIFY2(failures.isEmpty(), qPrintable(playback.errorMessage()));
+    QCOMPARE(playback.quality(), QString("higher"));
+    // Synthetic WAV has no catalog bitrate/codec facts; do not present it as HQ.
+    QCOMPARE(playback.resolvedQuality(), QString("unknown"));
+    QCOMPARE(playback.audioSequence(), adoptedSequence);
+    QVERIFY(playback.playing());
+    QVERIFY(std::any_of(events.cbegin(), events.cend(), [](const auto &args) {
+        return args[0].toJsonObject().value("event") == "source-switched";
+    }));
 }
 
 void DesktopPagesTest::mainWindowPausedPlaybackResumesAfterOutputRelease()
