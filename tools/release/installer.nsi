@@ -5,6 +5,9 @@
 !include "WordFunc.nsh"
 !include "nsDialogs.nsh"
 !addplugindir /x86-unicode "${NSIS_PLUGINS}"
+!ifndef APP_ID
+  !define APP_ID "io.github.hoowhoami.echomusicnext"
+!endif
 Name "EchoMusicNext"
 OutFile "${OUTPUT}"
 InstallDir "$LOCALAPPDATA\Programs\EchoMusicNext"
@@ -97,7 +100,9 @@ Section "EchoMusicNext" Main
   WriteRegStr SHCTX "Software\Classes\io.github.hoowhoami.echomusicnext.echomod\shell\open\command" "" '$\"$INSTDIR\bin\EchoMusicNext.exe$\" $\"%1$\"'
   CreateDirectory "$SMPROGRAMS\EchoMusicNext"
   CreateShortcut "$SMPROGRAMS\EchoMusicNext\EchoMusicNext.lnk" "$INSTDIR\bin\EchoMusicNext.exe"
+  WinShell::SetLnkAUMI "$SMPROGRAMS\EchoMusicNext\EchoMusicNext.lnk" "${APP_ID}"
   CreateShortcut "$DESKTOP\EchoMusicNext.lnk" "$INSTDIR\bin\EchoMusicNext.exe"
+  WinShell::SetLnkAUMI "$DESKTOP\EchoMusicNext.lnk" "${APP_ID}"
   ${If} ${Errors}
     SetErrorLevel 5
     Abort
