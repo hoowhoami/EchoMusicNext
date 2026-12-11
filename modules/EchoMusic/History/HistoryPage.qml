@@ -218,7 +218,7 @@ RoutePage {
                     EchoDetailTabs {
                         Layout.preferredHeight: 56
                         labels: [qsTr("最近播放"), qsTr("听歌排行"), qsTr("本机统计")]
-                        counts: ["", "", ""]
+                        counts: [page.service.recent.songs.totalCount === 0 && (page.service.loading || page.service.cloudHistory.loading) ? "" : String(page.service.recent.songs.totalCount), page.onlineSource.loaded || page.onlineSource.songs.totalCount > 0 ? String(page.onlineSource.songs.totalCount) : "", ""]
                         objectNames: ["historyTabSongs", "historyTabRank", "historyTabStats"]
                         currentIndex: page.activeTab === "songs" ? 0 : page.activeTab === "rank" ? 1 : 2
                         onPicked: index => page.selectTab(index === 0 ? "songs" : index === 1 ? "rank" : "stats")

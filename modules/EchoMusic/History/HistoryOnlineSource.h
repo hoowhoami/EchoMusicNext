@@ -17,6 +17,7 @@ class HistoryOnlineSource final : public QObject
     Q_PROPERTY(EchoMusic::SongCatalogModel *songs READ songs CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
+    Q_PROPERTY(bool loaded READ loaded NOTIFY changed)
     Q_PROPERTY(bool hasMore READ hasMore NOTIFY changed)
     Q_PROPERTY(bool authenticated READ authenticated NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
@@ -53,6 +54,10 @@ public:
     bool hasMore() const
     {
         return m_more;
+    }
+    bool loaded() const
+    {
+        return m_loaded;
     }
     bool authenticated() const
     {

@@ -1992,6 +1992,12 @@ Window {
                  recent ? QString("播放历史") : QString("听歌排行"));
         QCOMPARE(loadingTag->property("text").toString(), QString("HISTORY"));
         QVERIFY(historyVisual(construction, "loading-detailTabLabel-2"));
+        for (int i = 0; i < 3; ++i) {
+            auto *badge =
+                historyVisual(construction, "loading-detailTabBadge-" + QString::number(i));
+            QVERIFY(badge);
+            QVERIFY(!badge->isVisible());
+        }
         QVERIFY(historyVisual(construction, "loadingCatalogFilter"));
         QVERIFY(historyVisual(construction, "loading-songListHeader"));
         auto *loadingPlay = historyVisual(construction, "loading-catalogPlayAll");
@@ -2043,6 +2049,12 @@ Window {
         QVERIFY(source->loading());
         QVERIFY(HistoryOnlineSourceTestAccess::pending(*source));
         QCOMPARE(model->totalCount(), 0);
+        const auto badge = [](QQuickItem *root, int index) {
+            return historyVisual(root, "detailTabBadge-" + QString::number(index));
+        };
+        QVERIFY(!badge(page, recent ? 0 : 1)->isVisible());
+        QVERIFY(!badge(page, 1)->isVisible());
+        QVERIFY(!badge(page, 2)->isVisible());
         auto *header = historyVisual(page, "songDetailHeader");
         const auto listName = recent            ? QString("catalogSongList")
                               : period == "all" ? QString("historyAllRankList")
@@ -2085,6 +2097,20 @@ Window {
         HistoryOnlineSourceTestAccess::finish(*source, {{"items", songs}, {"has_more", false}});
         QTRY_COMPARE(model->totalCount(), 2);
         QVERIFY(!loading->isVisible());
+        QTRY_COMPARE(badge(page, recent ? 0 : 1)->property("count").toString(), QString("2"));
+        model->setQuery("No matching history song");
+        QTRY_VERIFY(!model->querying());
+        QTRY_COMPARE(model->count(), 0);
+        QCOMPARE(badge(page, recent ? 0 : 1)->property("count").toString(), QString("2"));
+        model->setQuery("");
+        QTRY_VERIFY(!model->querying());
+        QTRY_COMPARE(model->count(), 2);
+        if (!artifacts.isEmpty()) {
+            window->update();
+            QTest::qWait(50);
+            QVERIFY(window->grabWindow().save(artifacts + "/badges-history-" +
+                                              QTest::currentDataTag() + ".png"));
+        }
         QPointer<QQuickItem> retired = page;
         router.refresh();
         QTRY_VERIFY(!retired);
@@ -2101,6 +2127,22 @@ Window {
         auto *warmList = historyVisual(page, listName);
         QVERIFY(warmList);
         QVERIFY(!historyVisual(warmList, "catalogLoadingSongs")->isVisible());
+        QCOMPARE(badge(page, recent ? 0 : 1)->property("count").toString(), QString("2"));
+        if (!recent) {
+            const auto otherPeriod = period == "all" ? QString("week") : QString("all");
+            auto *otherSource = period == "all" ? service.weekRank() : service.allRank();
+            router.replaceQuery({{"tab", "rank"}, {"period", otherPeriod}});
+            QTRY_COMPARE(page->property("allTimeSelected").toBool(), otherPeriod == "all");
+            QTRY_VERIFY(!badge(page, 1)->isVisible());
+            HistoryOnlineSourceTestAccess::finish(*otherSource, {{"items", QJsonArray{}}});
+            QTRY_COMPARE(badge(page, 1)->property("count").toString(), QString("0"));
+            QVERIFY(badge(page, 1)->isVisible());
+            router.replaceQuery({{"tab", "rank"}, {"period", period}});
+            QTRY_COMPARE(badge(page, 1)->property("count").toString(), QString("2"));
+            // Account replacement must withdraw the old accepted count.
+            QVERIFY(api.setAccount(200, "other-offline-loading-fixture"));
+            QTRY_VERIFY(!badge(page, 1)->isVisible());
+        }
         QCOMPARE(warnings.count(), 0);
         root.reset();
         service.shutdown();
