@@ -155,7 +155,6 @@ EchoPageScrollContainer {
                 video: page.service.kind === SearchModel.Mv
                 geometry: songList.geometry
                 showAlbum: page.showAlbum
-                lyricColumn: page.service.kind === SearchModel.Lyric
                 pageActive: page.pageActive && visible
             }
             Column {
@@ -205,7 +204,6 @@ EchoPageScrollContainer {
         onAlbumRequested: id => page.service.openAlbum(id)
         onMvRequested: id => page.service.openMv(id)
         onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
-        lyricColumn: page.service.kind === SearchModel.Lyric
         showAlbum: page.showAlbum
         topMargin: page.resultStart
         footer: Item {

@@ -1805,6 +1805,31 @@ void DesktopPagesTest::productionNetworkSettingsAutoSaveResetAndTheme()
     QTRY_COMPARE(catalog->filter(), QString());
     catalog->select("network");
     QVERIFY(session.settingsSectionReady());
+    auto *dnsProvider = visual(session.window->contentItem(), "settingsDohProvider");
+    QVERIFY(dnsProvider);
+    QCOMPARE(dnsProvider->property("currentIndex").toInt(), 0);
+    QCOMPARE(network.dohProvider(), QString("system"));
+    dnsProvider->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_End);
+    QTest::keyClick(session.window, Qt::Key_Return);
+    QQuickItem *dnsUrl = nullptr;
+    QTRY_VERIFY((dnsUrl = visual(session.window->contentItem(), "settingsDohUrl")) &&
+                dnsUrl->isVisible());
+    QCOMPARE(network.dohProvider(), QString("system"));
+    dnsUrl->forceActiveFocus(Qt::TabFocusReason);
+    for (const auto key : QByteArray("https://dns.example/dns-query"))
+        QTest::keyClick(session.window, key);
+    visual(session.window->contentItem(), "settingsProxyMode")
+        ->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_COMPARE(network.dohProvider(), QString("custom"));
+    QTRY_VERIFY(!network.busy());
+    QCOMPARE(network.dohCustomUrl(), QString("https://dns.example/dns-query"));
+    dnsProvider->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Home);
+    QTest::keyClick(session.window, Qt::Key_Return);
+    QTRY_COMPARE(network.dohProvider(), QString("system"));
+    QTRY_VERIFY(!network.busy());
+    applied.clear();
     QQuickItem *mode = nullptr;
     QTRY_VERIFY((mode = visual(session.window->contentItem(), "settingsProxyMode")));
     mode->forceActiveFocus(Qt::TabFocusReason);

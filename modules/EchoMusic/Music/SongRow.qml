@@ -105,7 +105,6 @@ ItemDelegate {
     required property string albumId
     signal artistRequested(string id)
     signal albumRequested(string id)
-    property bool lyricColumn: false
     property bool showAlbum: true
     property bool resourceActive: true
     property bool playbackAvailable: false
@@ -459,12 +458,12 @@ ItemDelegate {
                 id: albumLink
                 objectName: "songAlbumLink"
                 visible: row.showAlbum
-                Layout.preferredWidth: row.lyricColumn ? row.geometry.lyricWidth : row.geometry.albumWidth
+                Layout.preferredWidth: row.geometry.albumWidth
                 Layout.preferredHeight: albumLabel.implicitHeight
-                text: row.lyricColumn ? row.extraText : row.albumText.trim().length ? row.albumText : "-"
+                text: row.albumText.trim().length ? row.albumText : "-"
                 padding: 0
                 rightPadding: 12
-                enabled: !row.lyricColumn && row.albumId.length > 0 && row.albumText.trim().length > 0
+                enabled: row.albumId.length > 0 && row.albumText.trim().length > 0
                 focusPolicy: enabled ? Qt.StrongFocus : Qt.NoFocus
                 hoverEnabled: true
                 background: null
@@ -472,7 +471,7 @@ ItemDelegate {
                     id: albumLabel
                     textItem.objectName: "songAlbumText"
                     text: albumLink.text
-                    highlightRanges: !row.lyricColumn && row.searchPresentation.album && row.searchPresentation.album.text === text ? row.searchPresentation.album.highlights : []
+                    highlightRanges: row.searchPresentation.album && row.searchPresentation.album.text === text ? row.searchPresentation.album.highlights : []
                     color: publicRow.value("secondaryForeground", row.active || albumLink.hovered || albumLink.visualFocus ? Theme.accentText : Theme.secondaryText)
                     font: publicRow.styledFont(Theme.font(13, Theme.regularWeight))
                 }

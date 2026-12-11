@@ -1278,9 +1278,9 @@ add_test(
         pluginWindowIgnoresMainWindowMinimize resourceAuthorizationDenialCancelAndIsolation
         resourceAuthorizationBatchesAndSerializes resourceAuthorizationCancelBatchAndAccount
         resourceAuthorizationDoesNotConsumeActivationDeadline
-        tcpRealBinaryCancellationAndRevocation tcpHalfCloseReceivesResponseAfterFin
-        localHttpRealRequestsChunkingAndErrors localWebSocketUpgradeBinaryPingAndLimits
-        resourceAccountAndDisableDrainRealTransports
+        tcpRealBinaryCancellationAndRevocation tcpUsesSharedDohWithoutChangingItsDirectRoute
+        tcpHalfCloseReceivesResponseAfterFin localHttpRealRequestsChunkingAndErrors
+        localWebSocketUpgradeBinaryPingAndLimits resourceAccountAndDisableDrainRealTransports
 )
 if(WIN32)
     add_test(NAME windows-floating-windows COMMAND echo-desktop-pages-test
@@ -1598,6 +1598,11 @@ add_test(NAME playback-page COMMAND echo-playback-page-test)
 target_link_libraries(echo-playback-page-test PRIVATE Qt6::QuickPrivate)
 set_tests_properties(playback-page PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 echo_copy_rust_runtime(echo-playback-page-test)
+qt_add_executable(echo-doh-test DohTest.cpp)
+set_target_properties(echo-doh-test PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)
+target_link_libraries(echo-doh-test PRIVATE echo_network Qt6::Network Qt6::Test)
+add_test(NAME echo-doh COMMAND echo-doh-test)
+set_tests_properties(echo-doh PROPERTIES TIMEOUT 45)
 qt_add_executable(echo-network-transport-test NetworkTransportTest.cpp)
 # This executable evaluates isolated PAC JavaScript only; it must not import
 # every application QML plugin found by the source-tree import scanner.

@@ -43,6 +43,7 @@ struct NetworkConfiguration
     QString pacScript, proxyRules, username;
     QString bypassRules = QStringLiteral("<local>");
     double apiTimeoutSeconds = 0, playerTimeoutSeconds = 60;
+    QString dohProvider = QStringLiteral("system"), dohCustomUrl;
     bool operator==(const NetworkConfiguration &) const = default;
 
     static QString modeKey(Mode mode);
@@ -50,6 +51,9 @@ struct NetworkConfiguration
     static QString normalizedPacScript(const QString &value);
     static std::optional<QList<NetworkProxyGroup>> parseProxyRules(const QString &value);
     static QString normalizedBypassRules(const QString &value);
+    static QString normalizedDohUrl(const QString &value);
+    static QString normalizedDohProvider(const QString &value);
+    QUrl dohEndpoint() const;
     NetworkConfiguration normalized() const;
     QString validationError() const;
 };

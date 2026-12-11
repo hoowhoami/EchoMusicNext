@@ -14,6 +14,9 @@
 #include <QRegularExpression>
 #include <QPointer>
 #include <QLoggingCategory>
+#include <QNetworkInformation>
+#include <QTcpSocket>
+#include <QTimer>
 
 namespace EchoMusic
 {
@@ -120,6 +123,9 @@ NetworkPreferences::NetworkPreferences(EchoMusic::SettingsStore &settings, ApiCl
     m_configuration.proxyRules = saved.value("proxyRules").toString();
     m_configuration.username = saved.value("username").toString();
     m_configuration.bypassRules = saved.value("bypassRules", "<local>").toString();
+    m_configuration.dohProvider = NetworkConfiguration::normalizedDohProvider(
+        saved.value("dohProvider", "system").toString());
+    m_configuration.dohCustomUrl = saved.value("dohCustomUrl").toString();
     m_configuration.apiTimeoutSeconds = m_apiSeconds;
     m_configuration.playerTimeoutSeconds = m_playerSeconds;
     m_passwordId = saved.value("passwordId").toString();
@@ -137,6 +143,7 @@ NetworkPreferences::NetworkPreferences(EchoMusic::SettingsStore &settings, ApiCl
     connect(monitor, &SystemNetworkMonitor::changed, this, [this](bool proxyOnly) {
         if (!proxyOnly || m_configuration.mode == NetworkConfiguration::Mode::System) {
             qCDebug(networkPolicyLog) << "Network configuration changed; retiring cached routes";
+            ++m_dnsRevision;
             m_transport->recoverAfterWake();
         }
     });
@@ -173,6 +180,10 @@ bool NetworkPreferences::ensureStartupTransport()
 {
     if (m_busy || !m_api.initializeRuntime())
         return false;
+    if (const auto error = m_configuration.validationError(); !error.isEmpty()) {
+        setError(error);
+        return false;
+    }
     if (!m_transport->isReady()) {
         m_transport = std::make_unique<NetworkTransport>();
         connect(m_transport.get(), &NetworkTransport::mediaRequestRejected, this,
@@ -205,6 +216,7 @@ QUrl NetworkPreferences::acceleratedGithubUrl(const QUrl &url) const
 }
 void NetworkPreferences::recoverAfterWake()
 {
+    ++m_dnsRevision;
     m_transport->recoverAfterWake();
 }
 QVariantMap NetworkPreferences::record(const NetworkConfiguration &configuration,
@@ -215,7 +227,9 @@ QVariantMap NetworkPreferences::record(const NetworkConfiguration &configuration
             {"proxyRules", configuration.proxyRules},
             {"username", configuration.username},
             {"bypassRules", configuration.bypassRules},
-            {"passwordId", reference}};
+            {"passwordId", reference},
+            {"dohProvider", configuration.dohProvider},
+            {"dohCustomUrl", configuration.dohCustomUrl}};
 }
 bool NetworkPreferences::commit(const NetworkConfiguration &configuration, const QString &password,
                                 const QString &reference)
@@ -249,6 +263,14 @@ bool NetworkPreferences::commit(const NetworkConfiguration &configuration, const
     const bool changedTimeouts = m_apiSeconds != configuration.apiTimeoutSeconds ||
                                  m_playerSeconds != configuration.playerTimeoutSeconds;
     const auto oldReference = m_passwordId;
+    if (m_configuration.dohProvider != configuration.dohProvider ||
+        m_configuration.dohCustomUrl != configuration.dohCustomUrl ||
+        m_configuration.mode != configuration.mode ||
+        m_configuration.pacScript != configuration.pacScript ||
+        m_configuration.proxyRules != configuration.proxyRules ||
+        m_configuration.bypassRules != configuration.bypassRules ||
+        m_configuration.username != configuration.username || m_password != password)
+        ++m_dnsRevision;
     m_configuration = configuration;
     m_password = password;
     m_passwordId = reference;
@@ -270,7 +292,7 @@ void NetworkPreferences::apply(const QString &mode, const QString &pac, const QS
 {
     if (m_busy)
         return;
-    NetworkConfiguration requested;
+    NetworkConfiguration requested = m_configuration;
     requested.mode = NetworkConfiguration::modeFromKey(mode);
     requested.pacScript = pac;
     requested.proxyRules = rules;
@@ -321,6 +343,103 @@ void NetworkPreferences::apply(const QString &mode, const QString &pac, const QS
         }
     };
     m_store->write(m_pendingSecretOperation, reference, password.toUtf8());
+}
+bool NetworkPreferences::applyDoh(const QString &provider, const QString &customUrl)
+{
+    if (m_busy)
+        return false;
+    if (!m_secretAvailable) {
+        setError(tr("请重新输入代理密码或清除已保存密码"));
+        return false;
+    }
+    auto requested = m_configuration;
+    requested.dohProvider = NetworkConfiguration::normalizedDohProvider(provider);
+    requested.dohCustomUrl = customUrl;
+    if (const auto error = requested.validationError(); !error.isEmpty()) {
+        setError(error);
+        return false;
+    }
+    m_busy = true;
+    emit changed();
+    if (!commit(requested.normalized(), m_password, m_passwordId)) {
+        m_busy = false;
+        emit changed();
+        return false;
+    }
+    finishApply();
+    return true;
+}
+void NetworkPreferences::lookupHost(const QString &host, QObject *receiver,
+                                    std::function<void(QList<QHostAddress>, QString)> complete)
+{
+    const auto revision = m_dnsRevision;
+    m_transport->lookupHost(host, receiver,
+                            [this, revision, complete = std::move(complete)](
+                                QList<QHostAddress> addresses, QString error) {
+                                if (revision != m_dnsRevision)
+                                    complete({}, tr("DNS 配置已变更，请重试"));
+                                else
+                                    complete(std::move(addresses), std::move(error));
+                            });
+}
+void NetworkPreferences::checkStartupConnectivity()
+{
+    if (m_connectivityChecked)
+        return;
+    m_connectivityChecked = true;
+    if (auto *information = QNetworkInformation::instance();
+        information &&
+        information->reachability() == QNetworkInformation::Reachability::Disconnected) {
+        emit notice(tr("当前网络未连接，请恢复网络后重试。"));
+        return;
+    }
+    if (m_configuration.dohEndpoint().isEmpty())
+        return;
+    const auto revision = m_dnsRevision;
+    lookupHost(
+        "www.kugou.com", this,
+        [this, revision](const QList<QHostAddress> &addresses, const QString &) {
+            if (revision != m_dnsRevision || !addresses.isEmpty())
+                return;
+            const auto report = [this, revision](bool reachable) {
+                if (revision != m_dnsRevision)
+                    return;
+                if (reachable)
+                    emit dohUnavailable(
+                        tr("安全 DNS 连接失败，请在「设置 → 网络」中更换服务商或切换为系统 DNS。"));
+                else
+                    emit notice(tr("当前网络无法连接外部服务，请检查网络连接后重试。"));
+            };
+            if (m_configuration.mode != NetworkConfiguration::Mode::Direct) {
+                report(true);
+                return;
+            }
+            // IP-only TCP probes distinguish a general link failure from a resolver
+            // failure. They never query DNS, bypass a configured proxy, or change policy.
+            auto *probe = new QObject(this);
+            auto remaining = std::make_shared<int>(2);
+            auto reachable = std::make_shared<bool>(false);
+            for (const auto &ip : {"223.5.5.5", "1.1.1.1"}) {
+                auto *socket = new QTcpSocket(probe);
+                socket->setProxy(QNetworkProxy::NoProxy);
+                auto done = std::make_shared<bool>(false);
+                const auto finish = [probe, socket, remaining, reachable, done,
+                                     report](bool success) {
+                    if (std::exchange(*done, true))
+                        return;
+                    *reachable |= success;
+                    socket->abort();
+                    if (--*remaining == 0) {
+                        report(*reachable);
+                        probe->deleteLater();
+                    }
+                };
+                connect(socket, &QTcpSocket::connected, probe, [finish] { finish(true); });
+                connect(socket, &QTcpSocket::errorOccurred, probe, [finish] { finish(false); });
+                QTimer::singleShot(1500, probe, [finish] { finish(false); });
+                socket->connectToHost(QHostAddress(QString::fromLatin1(ip)), 443);
+            }
+        });
 }
 void NetworkPreferences::discardSecret(const QString &reference)
 {

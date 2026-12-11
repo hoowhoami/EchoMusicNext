@@ -14,6 +14,10 @@ add_library(
     DeviceRegistrationService.h
     NetworkConfiguration.cpp
     NetworkConfiguration.h
+    DohProtocol.cpp
+    DohProtocol.h
+    DohResolver.cpp
+    DohResolver.h
     NetworkBootstrap.cpp
     NetworkBootstrap.h
     QmlImageNetworkFactory.cpp

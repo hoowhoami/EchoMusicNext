@@ -19,6 +19,9 @@ SettingsSection {
     property double apiDraft: network.apiTimeoutSeconds
     property double playerDraft: network.playerTimeoutSeconds
     property string userAgentDraft: network.playerUserAgent
+    property string dohDraft: network.dohProvider
+    property string dohUrlDraft: network.dohCustomUrl
+    readonly property list<string> dohProviders: ["system", "off", "cloudflare", "google", "quad9", "alidns", "dnspod", "custom"]
     property bool clearPassword: false
     readonly property list<string> modes: ["direct", "system", "auto_detect", "pac_script", "fixed_servers"]
     heading: qsTr("网络设置")
@@ -30,6 +33,8 @@ SettingsSection {
         network.apply(modeDraft, pacDraft, rulesDraft, usernameDraft, password.text, clearPassword, bypassDraft, apiDraft, playerDraft);
     }
     function resetDrafts() {
+        dohDraft = network.dohProvider;
+        dohUrlDraft = network.dohCustomUrl;
         modeDraft = network.proxyMode;
         pacDraft = network.proxyPacScript;
         rulesDraft = network.proxyRules;
@@ -50,6 +55,45 @@ SettingsSection {
         }
     }
     Component.onDestruction: password.clear()
+    SettingsRow {
+        heading: qsTr("安全 DNS（DoH）")
+        description: qsTr("默认使用系统 DNS；选择服务商后加密解析域名，连接失败时不会自动回退")
+        EchoSelect {
+            objectName: "settingsDohProvider"
+            colors: Theme.floating
+            implicitWidth: 180
+            enabled: !section.network.busy
+            model: [qsTr("跟随系统"), qsTr("关闭 DoH"), "Cloudflare", "Google", "Quad9", qsTr("阿里云 DNS"), "DNSPod", qsTr("自定义")]
+            currentIndex: section.dohProviders.indexOf(section.dohDraft)
+            Accessible.name: qsTr("安全 DNS 服务商")
+            onActivated: {
+                section.dohDraft = section.dohProviders[currentIndex];
+                if (section.dohDraft !== "custom" || section.dohUrlDraft.length)
+                    section.network.applyDoh(section.dohDraft, section.dohUrlDraft);
+            }
+        }
+    }
+    SettingsDivider {
+        visible: section.dohDraft === "custom"
+    }
+    SettingsRow {
+        visible: section.dohDraft === "custom"
+        heading: qsTr("自定义 DoH 地址")
+        description: qsTr("使用 HTTPS 地址，例如 https://dns.example/dns-query")
+        EchoTextField {
+            objectName: "settingsDohUrl"
+            colors: Theme.floating
+            implicitWidth: 240
+            enabled: !section.network.busy
+            clearable: true
+            text: section.dohUrlDraft
+            placeholderText: "https://dns.example/dns-query"
+            Accessible.name: qsTr("自定义 DoH 地址")
+            onTextEdited: section.dohUrlDraft = text
+            onEditingFinished: section.network.applyDoh(section.dohDraft, section.dohUrlDraft)
+        }
+    }
+    SettingsDivider {}
     SettingsRow {
         heading: qsTr("全局网络代理")
         description: qsTr("同时用于接口、封面、音频直链、更新和其他应用网络请求")

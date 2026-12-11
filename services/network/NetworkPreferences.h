@@ -29,6 +29,8 @@ class NetworkPreferences final : public QObject
     Q_PROPERTY(double playerTimeoutSeconds READ playerTimeoutSeconds NOTIFY timeoutsChanged)
     Q_PROPERTY(QString playerUserAgent READ playerUserAgent NOTIFY playerUserAgentChanged)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorChanged)
+    Q_PROPERTY(QString dohProvider READ dohProvider NOTIFY changed)
+    Q_PROPERTY(QString dohCustomUrl READ dohCustomUrl NOTIFY changed)
 public:
     explicit NetworkPreferences(EchoMusic::SettingsStore &settings, ApiClient &api,
                                 QObject *parent = nullptr, LocalCredentialStore *store = nullptr);
@@ -94,6 +96,19 @@ public:
         m_transport->afterPendingChanges(std::move(complete));
     }
     void recoverAfterWake();
+    QString dohProvider() const
+    {
+        return m_configuration.dohProvider;
+    }
+    QString dohCustomUrl() const
+    {
+        return m_configuration.dohCustomUrl;
+    }
+    Q_INVOKABLE bool applyDoh(const QString &provider, const QString &customUrl);
+    void lookupHost(const QString &host, QObject *receiver,
+                    std::function<void(QList<QHostAddress>, QString)> complete);
+    /// Called once when the real main UI is ready; advisory only, never gates startup.
+    void checkStartupConnectivity();
     void installApplicationTransport();
     bool ensureStartupTransport();
     bool transportAvailable() const
@@ -131,6 +146,7 @@ public:
 signals:
     void changed();
     void notice(const QString &message);
+    void dohUnavailable(const QString &message);
     void applied();
     void timeoutsChanged();
     void playerUserAgentChanged();
@@ -155,6 +171,8 @@ private:
     std::unique_ptr<QmlImageNetworkFactory> m_imageNetwork;
     QString m_password, m_passwordId, m_githubProxy;
     bool m_busy = false, m_secretAvailable = true;
+    bool m_connectivityChecked = false;
+    quint64 m_dnsRevision = 0;
     LocalCredentialStore *m_store;
     quint64 m_nextSecretOperation = 0, m_pendingSecretOperation = 0;
     std::function<void(bool, const QByteArray &)> m_secretCompletion;

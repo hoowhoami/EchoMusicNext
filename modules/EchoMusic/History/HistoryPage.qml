@@ -150,6 +150,7 @@ RoutePage {
                 height: statsColumn.implicitHeight + 20
                 HistoryStatsContent {
                     id: statsColumn
+                    objectName: "historyStatsContent"
                     width: parent.width
                     viewportWidth: page.responsiveWidth
                     stats: page.stats
@@ -181,7 +182,7 @@ RoutePage {
                         heading: page.activeTab === "rank" ? qsTr("听歌排行") : qsTr("播放历史")
                         descriptionText: page.activeTab === "rank" ? (page.onlineSource.summary.listen_total !== undefined && page.onlineSource.summary.listen_total !== null ? qsTr("云端累计听歌 %1 次").arg(page.onlineSource.summary.listen_total) : qsTr("酷狗云端听歌排行")) : page.activeTab === "stats" ? qsTr("统计仅包含本机记录的播放次数与收听时长。") : page.service.recent.deleting ? qsTr("正在移除播放历史…") : page.service.cloudHistory.loading ? qsTr("正在合并云端记录 · 本机播放会即时显示") : qsTr("本机与云端记录合并，按最近播放时间展示。")
                         countHint: page.activeTab === "rank" ? qsTr("最多展示 120 首歌曲") : ""
-                        onShareRequested: page.service.statsShare.share(page)
+                        onShareRequested: page.service.statsShare.share(page, statsView)
                         onPlayRequested: page.currentActions.play()
                         onBatchRequested: batchOwner.open()
                     }

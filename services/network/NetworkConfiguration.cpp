@@ -5,6 +5,43 @@
 
 namespace EchoMusic
 {
+QString NetworkConfiguration::normalizedDohProvider(const QString &value)
+{
+    const auto key = value.trimmed();
+    return QStringList{"off",   "system", "cloudflare", "google",
+                       "quad9", "alidns", "dnspod",     "custom"}
+                   .contains(key)
+               ? key
+               : QStringLiteral("system");
+}
+QString NetworkConfiguration::normalizedDohUrl(const QString &value)
+{
+    const auto raw = value.trimmed();
+    if (raw.isEmpty() || raw.size() > 2048)
+        return {};
+    for (const auto c : raw)
+        if (c.isSpace() || c.unicode() < 32 || c.unicode() == 127 || c == '{' || c == '}' ||
+            c == '\\')
+            return {};
+    const QUrl url(raw, QUrl::StrictMode);
+    if (!url.isValid() || url.scheme() != "https" || url.host().isEmpty() ||
+        !url.userInfo().isEmpty() || url.hasFragment() || url.port(443) <= 0)
+        return {};
+    return url.toString(QUrl::FullyEncoded);
+}
+QUrl NetworkConfiguration::dohEndpoint() const
+{
+    if (dohProvider == "off" || dohProvider == "system")
+        return {};
+    if (dohProvider == "custom")
+        return QUrl(dohCustomUrl, QUrl::StrictMode);
+    const QString host = dohProvider == "cloudflare" ? "cloudflare-dns.com"
+                         : dohProvider == "google"   ? "dns.google"
+                         : dohProvider == "quad9"    ? "dns.quad9.net"
+                         : dohProvider == "alidns"   ? "dns.alidns.com"
+                                                     : "doh.pub";
+    return QUrl("https://" + host + "/dns-query");
+}
 QString NetworkConfiguration::modeKey(Mode mode)
 {
     switch (mode) {
@@ -115,6 +152,8 @@ NetworkConfiguration NetworkConfiguration::normalized() const
     result.proxyRules = parseProxyRules(proxyRules) ? proxyRules.trimmed() : QString();
     result.username = username.trimmed();
     result.bypassRules = normalizedBypassRules(bypassRules);
+    result.dohProvider = normalizedDohProvider(dohProvider);
+    result.dohCustomUrl = normalizedDohUrl(dohCustomUrl);
     result.apiTimeoutSeconds =
         std::isfinite(apiTimeoutSeconds) ? qBound(0., apiTimeoutSeconds, 300.) : 0.;
     result.playerTimeoutSeconds =
@@ -123,6 +162,8 @@ NetworkConfiguration NetworkConfiguration::normalized() const
 }
 QString NetworkConfiguration::validationError() const
 {
+    if (dohProvider == "custom" && normalizedDohUrl(dohCustomUrl).isEmpty())
+        return QObject::tr("自定义 DoH 地址无效：仅支持 HTTPS 的 RFC 8484 固定地址");
     if (mode == Mode::PacScript && normalizedPacScript(pacScript).isEmpty())
         return QObject::tr("PAC 脚本地址无效");
     if (mode == Mode::FixedServers && !parseProxyRules(proxyRules))

@@ -31,6 +31,49 @@ class NetworkTransportTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void dohDefaultsValidationPersistenceAndProxyApply()
+    {
+        NetworkConfiguration config;
+        QCOMPARE(config.dohProvider, QString("system"));
+        QVERIFY(config.dohEndpoint().isEmpty());
+        config.dohProvider = "alidns";
+        QCOMPARE(config.dohEndpoint(), QUrl("https://dns.alidns.com/dns-query"));
+        config.dohProvider = "custom";
+        for (const auto &url :
+             {"http://dns.example/query", "https://user:pass@dns.example/query",
+              "https://dns.example/query#fragment", "https://dns.example/query{?dns}",
+              "https://dns.example:bad/query", "https:///query"}) {
+            config.dohCustomUrl = url;
+            QVERIFY2(!config.validationError().isEmpty(), url);
+        }
+        QTemporaryDir directory;
+        const auto path = directory.filePath("network.ini");
+        {
+            SettingsStore settings(path);
+            ApiClient api(DeviceIdentity::temporary());
+            TestProxyStore store;
+            NetworkPreferences preferences(settings, api, nullptr, &store);
+            QCOMPARE(preferences.dohProvider(), QString("system"));
+            QVERIFY(!preferences.applyDoh("custom", "http://invalid/query"));
+            QCOMPARE(preferences.dohProvider(), QString("system"));
+            QVERIFY(preferences.applyDoh("custom", "https://dns.example:8443/query?token=private"));
+            QTRY_VERIFY(!preferences.busy());
+            preferences.apply("direct", {}, {}, {}, {}, false, "<local>", 8, 20);
+            QTRY_VERIFY(!preferences.busy());
+            QCOMPARE(preferences.dohProvider(), QString("custom"));
+        }
+        SettingsStore settings(path);
+        ApiClient api(DeviceIdentity::temporary());
+        TestProxyStore store;
+        NetworkPreferences restored(settings, api, nullptr, &store);
+        QCOMPARE(restored.dohProvider(), QString("custom"));
+        QCOMPARE(restored.dohCustomUrl(), QString("https://dns.example:8443/query?token=private"));
+        QVERIFY(restored.applyDoh("system", restored.dohCustomUrl()));
+        QTRY_VERIFY(!restored.busy());
+        QCOMPARE(restored.dohProvider(), QString("system"));
+        QCOMPARE(restored.apiTimeoutSeconds(), 8.);
+        QCOMPARE(restored.playerTimeoutSeconds(), 20.);
+    }
     void playerUserAgentPersistsAndRegeneratesOnlyOnRequest()
     {
         QTemporaryDir directory;

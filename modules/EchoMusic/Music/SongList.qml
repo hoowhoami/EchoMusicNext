@@ -10,7 +10,6 @@ ListView {
         listMotion.promote();
     }
     property EchoPageScrollContainer pageContainer: null
-    property bool lyricColumn: false
     property bool showAlbum: true
     property bool showOriginal: false
     property bool playbackAvailable: false
@@ -66,7 +65,6 @@ ListView {
         showOriginal: list.showOriginal
         width: list.width
         geometry: list.geometry
-        lyricColumn: list.lyricColumn
         showAlbum: list.showAlbum
         playbackAvailable: list.playbackAvailable
         active: resourceId.length > 0 && resourceId === list.activeTrackId

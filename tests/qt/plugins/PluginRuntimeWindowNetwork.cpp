@@ -1,6 +1,7 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeEcosystemFixture.h"
 #include "EchoPluginTcp.h"
+#include "TestDohServer.h"
 #include "EchoPluginWebServer.h"
 #include "EchoPluginWindow.h"
 #include "FloatingWindowTest.h"
@@ -396,6 +397,51 @@ void PluginRuntimeTest::resourceAuthorizationCancelBatchAndAccount()
     QTRY_COMPARE(again->state(), EchoPluginOperation::Canceled);
     store->decide(prompts.last()[0].toString(), true);
     QVERIFY(store->records().isEmpty());
+}
+void PluginRuntimeTest::tcpUsesSharedDohWithoutChangingItsDirectRoute()
+{
+    const auto original = QSslConfiguration::defaultConfiguration();
+    const auto restore = qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+    trustTestAuthority();
+    LocalDoh dns;
+    QVERIFY(dns.start());
+    Host host({}, true);
+    QTRY_VERIFY(!host.network->busy());
+    QVERIFY(host.network->applyDoh("custom", dns.url().toString()));
+    QTRY_VERIFY(!host.network->busy());
+    auto *scope = resources(host);
+    QVERIFY(scope);
+    QTcpServer server;
+    server.setProxy(QNetworkProxy::NoProxy);
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    auto *open = scope->net()->tcp()->connect(
+        {{"host", "tcp-only-doh.invalid"}, {"port", server.serverPort()}});
+    auto retained = host.engine.newQObject(open);
+    QTRY_COMPARE(open->state(), EchoPluginOperation::Succeeded);
+    QVERIFY(server.hasPendingConnections());
+    QCOMPARE(dns.requests, 2);
+    auto *peer = server.nextPendingConnection();
+    QVERIFY(connection(open));
+    auto *read = connection(open)->read();
+    auto readRetained = host.engine.newQObject(read);
+    peer->write("direct-data");
+    QTRY_COMPARE(read->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(read->result().toByteArray(), QByteArray("direct-data"));
+    connection(open)->close();
+    dns.hold = true;
+    auto *cancelled = scope->net()->tcp()->connect(
+        {{"host", "cancel-doh.invalid"}, {"port", server.serverPort()}});
+    auto cancelRetained = host.engine.newQObject(cancelled);
+    QTRY_COMPARE(dns.requests, 4);
+    cancelled->cancel();
+    QCOMPARE(cancelled->state(), EchoPluginOperation::Canceled);
+    auto *timed = scope->net()->tcp()->connect({{"host", "timeout-doh.invalid"},
+                                                {"port", server.serverPort()},
+                                                {"connectTimeoutMs", 100}});
+    auto timedRetained = host.engine.newQObject(timed);
+    QTRY_COMPARE(timed->state(), EchoPluginOperation::Failed);
+    QCOMPARE(timed->errorCode(), QString("Timeout"));
+    QVERIFY(!server.hasPendingConnections());
 }
 void PluginRuntimeTest::tcpRealBinaryCancellationAndRevocation()
 {

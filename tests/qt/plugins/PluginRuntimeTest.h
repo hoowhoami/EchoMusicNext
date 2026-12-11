@@ -153,6 +153,7 @@ private slots:
     void outboundWebSocketHostProxy_data();
     void outboundWebSocketHostProxy();
     void tcpRealBinaryCancellationAndRevocation();
+    void tcpUsesSharedDohWithoutChangingItsDirectRoute();
     void tcpHalfCloseReceivesResponseAfterFin();
     void localHttpRealRequestsChunkingAndErrors();
     void localWebSocketUpgradeBinaryPingAndLimits();

@@ -1685,19 +1685,17 @@ Window {
         QCOMPARE(artists.size(), 2);
         auto *album = find(row, "songAlbumLink");
         QVERIFY(album);
-        QCOMPARE(album->isEnabled(), !lyric);
+        QVERIFY(album->isEnabled());
         clickMetadata(album);
-        QCOMPARE(albums.size(), lyric ? 0 : 1);
-        if (!lyric)
-            QCOMPARE(albums.first().first().toString(), QString("12345"));
+        QCOMPARE(albums.size(), 1);
+        QCOMPARE(albums.first().first().toString(), QString("12345"));
         QCOMPARE(playback.queue()->rowCount(), queueSize);
         QVERIFY(playback.playing());
         auto *otherRow = find(window->contentItem(), "songDelegate", "2");
         QVERIFY(otherRow);
         auto *missingAlbum = find(otherRow, "songAlbumText");
         QVERIFY(missingAlbum);
-        QCOMPARE(missingAlbum->property("text").toString(),
-                 lyric ? QStringLiteral("匹配歌词 Lyric") : QString("-"));
+        QCOMPARE(missingAlbum->property("text").toString(), QString("-"));
         QVERIFY(!find(otherRow, "songAlbumLink")->isEnabled());
         Test::moveNativePointer(window, QPoint(window->width() - 4, window->height() - 4));
         QTRY_VERIFY(!row->property("hovered").toBool());

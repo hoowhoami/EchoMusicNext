@@ -94,12 +94,23 @@ void AppContext::createNetworkPlayback()
                                                              : EchoMusic::ToastService::Info);
          });
     bind(&network, &EchoMusic::NetworkPreferences::applied, &shellController, [&] {
+        shellController.toasts()->dismissProvider(&network);
         shellController.toasts()->show(QObject::tr("全局网络设置已应用"),
                                        EchoMusic::ToastService::Success);
     });
     bind(&network, &EchoMusic::NetworkPreferences::notice, &shellController,
          [&](const QString &message) {
              shellController.toasts()->show(message, EchoMusic::ToastService::Warning);
+         });
+    bind(&network, &EchoMusic::NetworkPreferences::dohUnavailable, &shellController,
+         [&](const QString &message) {
+             shellController.toasts()->showAction(
+                 network, message, QObject::tr("打开网络设置"),
+                 [router = QPointer(m_router.get())] {
+                     if (router)
+                         emit router->settingsRequested("network");
+                 },
+                 EchoMusic::ToastService::Warning, 0, QObject::tr("安全 DNS 不可用"));
          });
     m_playback = std::make_unique<PlaybackService>(
         api, settings, nullptr,

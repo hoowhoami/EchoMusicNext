@@ -132,7 +132,6 @@ Rectangle {
             Layout.preferredHeight: 44
             Layout.minimumHeight: 44
             Layout.maximumHeight: 44
-            lyricColumn: toolbar.kind === SearchModel.Lyric
             showAlbum: toolbar.showAlbum
             sortField: toolbar.service ? toolbar.service.results.sortField : 0
             sortDirection: toolbar.service ? toolbar.service.results.sortDirection : 0

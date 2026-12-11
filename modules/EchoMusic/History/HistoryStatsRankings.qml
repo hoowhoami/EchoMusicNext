@@ -16,7 +16,7 @@ GridLayout {
         let count = 0;
         for (let i = 0; i < songs.count; ++i) {
             const tile = songs.itemAt(i) as SongTile;
-            if (tile && tile.coverStatus === Image.Loading)
+            if (tile && tile.coverPending)
                 ++count;
         }
         return count;
@@ -119,7 +119,7 @@ GridLayout {
         id: song
         required property var modelData
         required property int index
-        readonly property int coverStatus: cover.status
+        readonly property bool coverPending: String(modelData.cover || "").length > 0 && (cover.status === Image.Null || cover.status === Image.Loading)
         objectName: "historyTopSongRow"
         Layout.fillWidth: true
         Layout.minimumWidth: 0
@@ -140,6 +140,7 @@ GridLayout {
                 Layout.preferredHeight: width
                 EchoCover {
                     id: cover
+                    objectName: "historyTopSongArtwork"
                     anchors.fill: parent
                     source: song.modelData.cover || ""
                     cornerRadius: Theme.mediaRadius

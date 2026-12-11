@@ -16,7 +16,7 @@ ColumnLayout {
     readonly property bool compact: width < 470 * Theme.store.globalFontSizeScale / 100
     readonly property var favorite: (stats.topSongs || [])[0] || ({})
     readonly property var album: stats.topAlbum || ({})
-    readonly property int pendingImages: (songCover.status === Image.Loading ? 1 : 0) + (albumCover.status === Image.Loading ? 1 : 0)
+    readonly property int pendingImages: (String(favorite.cover || "").length && (songCover.status === Image.Null || songCover.status === Image.Loading) ? 1 : 0) + (String(album.cover || "").length && (albumCover.status === Image.Null || albumCover.status === Image.Loading) ? 1 : 0)
     spacing: 22
     RowLayout {
         Layout.fillWidth: true
@@ -194,10 +194,12 @@ ColumnLayout {
                     Layout.fillWidth: true
                     Layout.preferredHeight: 136
                     Rectangle {
-                        width: 112
+                        id: vinylDisc
+                        objectName: "historyVinylDisc"
+                        width: 96
                         height: width
                         x: (parent.width - width) / 2 + 34
-                        y: 8
+                        y: 16
                         radius: width / 2
                         color: Theme.dark ? "#202126" : "#30313a"
                         Repeater {
@@ -205,7 +207,7 @@ ColumnLayout {
                             delegate: EchoDashedFrame {
                                 required property int index
                                 anchors.centerIn: parent
-                                width: 98 - index * 16
+                                width: vinylDisc.width * (98 - index * 16) / 112
                                 height: width
                                 solid: true
                                 strokeColor: "#45464c"
@@ -214,7 +216,7 @@ ColumnLayout {
                         }
                         Rectangle {
                             anchors.centerIn: parent
-                            width: 30
+                            width: vinylDisc.width * 30 / 112
                             height: width
                             radius: width / 2
                             color: Theme.accent

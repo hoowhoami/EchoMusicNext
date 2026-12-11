@@ -15,7 +15,6 @@ QtObject {
     readonly property font titleFont: Theme.spacedFont(13, Theme.semiboldWeight, -0.2)
     readonly property font artistFont: Theme.font(12, Theme.mediumWeight)
     readonly property real albumWidth: 142
-    readonly property real lyricWidth: 260
     readonly property real durationWidth: 68
     readonly property font numberFont: digitMetrics.font
     readonly property FontMetrics digitMetrics: FontMetrics {

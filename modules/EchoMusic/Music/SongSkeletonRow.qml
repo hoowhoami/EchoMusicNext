@@ -10,7 +10,6 @@ Item {
     required property SongListGeometry geometry
     property bool animate: true
     property bool showAlbum: true
-    property bool lyricColumn: false
     // A Layout owns and recalculates its implicit height from its children.
     // Keep the 60px delegate extent on this Item so standalone ListViews and
     // parent layouts receive the same row height.
@@ -90,7 +89,7 @@ Item {
         }
         Item {
             visible: row.showAlbum
-            Layout.preferredWidth: row.lyricColumn ? row.geometry.lyricWidth : row.geometry.albumWidth
+            Layout.preferredWidth: row.geometry.albumWidth
             Layout.fillHeight: true
             EchoSkeleton {
                 variant: EchoSkeleton.Text

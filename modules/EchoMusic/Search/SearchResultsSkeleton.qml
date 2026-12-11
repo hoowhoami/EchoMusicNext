@@ -13,7 +13,6 @@ Item {
     property bool showColumns: true
     property bool video: false
     property bool pageActive: true
-    property bool lyricColumn: false
     property bool showAlbum: true
     required property SongListGeometry geometry
     implicitHeight: songs ? songContent.implicitHeight + 48 : cards.implicitHeight + 52
@@ -28,7 +27,7 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
             service: null
-            kind: skeleton.lyricColumn ? SearchModel.Lyric : SearchModel.Song
+            kind: SearchModel.Song
             objectNamePrefix: "loading-"
             geometry: skeleton.geometry
             showAlbum: skeleton.showAlbum
@@ -40,7 +39,6 @@ Item {
             Layout.fillWidth: true
             Layout.preferredHeight: 44
             geometry: skeleton.geometry
-            lyricColumn: skeleton.lyricColumn
             showAlbum: skeleton.showAlbum
             enabled: false
         }
@@ -58,7 +56,6 @@ Item {
                     geometry: skeleton.geometry
                     animate: skeleton.pageActive
                     showAlbum: skeleton.showAlbum
-                    lyricColumn: skeleton.lyricColumn
                 }
             }
         }

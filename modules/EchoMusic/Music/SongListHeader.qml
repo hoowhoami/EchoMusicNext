@@ -12,7 +12,6 @@ Item {
     required property SongListGeometry geometry
     property string trailingLabel: qsTr("时长")
     property bool trailingSortable: true
-    property bool lyricColumn: false
     property bool showAlbum: true
     property int sortField: 0
     property int sortDirection: 0
@@ -91,12 +90,12 @@ Item {
         }
         Item {
             visible: header.showAlbum
-            Layout.preferredWidth: header.lyricColumn ? header.geometry.lyricWidth : header.geometry.albumWidth
+            Layout.preferredWidth: header.geometry.albumWidth
             Layout.fillHeight: true
             SortChoice {
                 anchors.verticalCenter: parent.verticalCenter
                 field: 4
-                label: header.lyricColumn ? qsTr("歌词") : qsTr("专辑")
+                label: qsTr("专辑")
                 owner: header
             }
         }

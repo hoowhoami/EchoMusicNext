@@ -15,7 +15,7 @@ class ProxySocketPipe final : public QObject
 {
 public:
     ProxySocketPipe(QTcpSocket *local, const QUrl &endpoint, std::function<void()> failed,
-                    QObject *parent, QTcpSocket *initial)
+                    QObject *parent, QTcpSocket *initial, const QHostAddress &selectedAddress)
         : QObject(parent), m_local(local),
           m_remote(initial                        ? initial
                    : endpoint.scheme() == "https" ? new QSslSocket(this)
@@ -70,9 +70,12 @@ public:
         if (!initial) {
             if (endpoint.scheme() == "https")
                 qobject_cast<QSslSocket *>(m_remote)->connectToHostEncrypted(
-                    endpoint.host(), quint16(endpoint.port(443)));
+                    selectedAddress.isNull() ? endpoint.host() : selectedAddress.toString(),
+                    quint16(endpoint.port(443)), endpoint.host());
             else
-                m_remote->connectToHost(endpoint.host(), quint16(endpoint.port(80)));
+                m_remote->connectToHost(selectedAddress.isNull() ? endpoint.host()
+                                                                 : selectedAddress.toString(),
+                                        quint16(endpoint.port(80)));
         }
         send();
         receive();
@@ -109,7 +112,8 @@ ProxySocketBridge::ProxySocketBridge(QUrl endpoint, std::function<void()> failed
     m_server.setProxy(QNetworkProxy::NoProxy);
     m_server.setMaxPendingConnections(1);
     connect(&m_server, &QTcpServer::newConnection, this,
-            [this, endpoint = std::move(endpoint), failed = std::move(failed)] {
+            [this, endpoint = std::move(endpoint), failed = std::move(failed),
+             selectedAddress = initial ? initial->peerAddress() : QHostAddress{}] {
                 while (m_server.hasPendingConnections()) {
                     auto *local = m_server.nextPendingConnection();
                     // A normal auth retry may reconnect while the prior TLS
@@ -125,7 +129,8 @@ ProxySocketBridge::ProxySocketBridge(QUrl endpoint, std::function<void()> failed
                             initial->deleteLater();
                             initial = nullptr;
                         }
-                        auto *pipe = new ProxySocketPipe(local, endpoint, failed, this, initial);
+                        auto *pipe = new ProxySocketPipe(local, endpoint, failed, this, initial,
+                                                         selectedAddress);
                         ++m_pipeCount;
                         connect(pipe, &QObject::destroyed, this, [this] { --m_pipeCount; });
                     }

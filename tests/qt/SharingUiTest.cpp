@@ -20,6 +20,7 @@
 #include "WindowController.h"
 #include "NativeWindow.h"
 #include <QClipboard>
+#include <QMimeData>
 #include <QDir>
 #include <QQmlComponent>
 #include <QQmlEngine>
@@ -317,6 +318,12 @@ Window {
     }
     void productionHistoryBitmapAndIncomingPage()
     {
+        auto previousClipboard = std::make_unique<QMimeData>();
+        if (const auto *mime = QGuiApplication::clipboard()->mimeData())
+            for (const auto &format : mime->formats())
+                previousClipboard->setData(format, mime->data(format));
+        const auto restoreClipboard = qScopeGuard(
+            [&] { QGuiApplication::clipboard()->setMimeData(previousClipboard.release()); });
         QTemporaryDir dir;
         EchoMusic::SettingsStore prefs(dir.filePath("prefs.ini"));
         prefs.setValue("ui/motionEnabled", false);
@@ -389,13 +396,18 @@ Window {
         bool snapshotMatches = true;
         bool viewportMatches = true;
         bool clockCentered = false;
+        bool contentWidthMatches = false;
         bool staticNumbers = false;
+        QList<QPointF> galleryCenters;
         connect(history.statsShare(), &HistoryStatsShare::busyChanged, this, [&] {
             if (history.statsShare()->busy()) {
                 lastStage = visual(window->contentItem(), "historyStatsCapture");
                 ++createdStages;
                 snapshotMatches =
                     lastStage && lastStage->property("stats").toMap() == history.stats();
+                auto *liveContent = visual(window->contentItem(), "historyStatsContent");
+                contentWidthMatches = liveContent && lastStage &&
+                                      qAbs(lastStage->width() - liveContent->width() - 32) < .001;
                 const auto viewportWidth = window->width() / settings.uiScale();
                 auto *grid = lastStage ? visual(lastStage, "historyStatGrid") : nullptr;
                 viewportMatches =
@@ -409,6 +421,18 @@ Window {
             } else if (lastStage) {
                 // Capture releases the polished tree before publishing. Observe
                 // geometry here, while deleteLater has not retired the stage.
+                galleryCenters.clear();
+                QList<QQuickItem *> pending{lastStage};
+                while (!pending.isEmpty()) {
+                    auto *artwork = pending.takeLast();
+                    pending.append(artwork->childItems());
+                    if (artwork->objectName() != "historyTopSongArtwork")
+                        continue;
+                    const auto center = artwork->mapToItem(
+                        lastStage, {artwork->width() / 2, artwork->height() / 2});
+                    galleryCenters.append(
+                        {center.x() / lastStage->width(), center.y() / lastStage->height()});
+                }
                 auto *clock = visual(lastStage, "historyClockDial");
                 auto *timePanel = visual(lastStage, "historyTimeCard");
                 clockCentered =
@@ -435,8 +459,18 @@ Window {
                     window->update();
                     QTRY_VERIFY(!frames.isEmpty());
                     QVERIFY(Test::prepareNativeInput(window));
-                    auto *button = visual(window->contentItem(), "historyStatsShareCollapsed");
-                    QVERIFY(button && button->isVisible() && button->isEnabled());
+                    QQuickItem *button = nullptr;
+                    QTRY_VERIFY(([&] {
+                        for (const auto &name :
+                             {"historyStatsShareAction", "historyStatsShareCollapsed"}) {
+                            auto *candidate = visual(window->contentItem(), name);
+                            if (candidate && candidate->isVisible() && candidate->isEnabled()) {
+                                button = candidate;
+                                return true;
+                            }
+                        }
+                        return false;
+                    })());
                     const auto point =
                         button->mapToScene(QPointF(button->width() / 2, button->height() / 2))
                             .toPoint();
@@ -449,6 +483,7 @@ Window {
                                             .arg(captured.size())
                                             .arg(notices.size())));
                     QVERIFY(snapshotMatches);
+                    QVERIFY(contentWidthMatches);
                     QVERIFY(viewportMatches);
                     QVERIFY(staticNumbers);
                     auto *metrics = visual(lastStage, "historyStatGrid");
@@ -463,8 +498,10 @@ Window {
                     QVERIFY(!visual(window->contentItem(), "historyStatsCapture"));
                     const auto image = qvariant_cast<QImage>(captured.last().first());
                     QVERIFY(!image.isNull());
-                    QVERIFY(image.width() <= (window->width() - 32) * window->devicePixelRatio());
-                    QVERIFY(image.height() <= (window->height() - 32) * window->devicePixelRatio());
+                    QVERIFY(image.width() <= 8192);
+                    QVERIFY(image.height() <= 8192);
+                    QVERIFY(qint64(image.width()) * image.height() <= 16 * 1024 * 1024);
+                    QVERIFY(image.height() >= 2048 - qCeil(window->effectiveDevicePixelRatio()));
                     QCOMPARE(image.pixelColor(0, 0).alpha(), 255);
                     int redPixels = 0;
                     for (int y = 0; y < image.height(); ++y)
@@ -479,6 +516,14 @@ Window {
                                                              .arg(redPixels)
                                                              .arg(image.width())
                                                              .arg(image.height())));
+                    QCOMPARE(galleryCenters.size(), 5);
+                    for (const auto &center : std::as_const(galleryCenters)) {
+                        const auto pixel = image.pixelColor(
+                            qBound(0, qRound(center.x() * image.width()), image.width() - 1),
+                            qBound(0, qRound(center.y() * image.height()), image.height() - 1));
+                        QVERIFY2(pixel.red() > 230 && pixel.green() < 60 && pixel.blue() < 80,
+                                 "Every supplied gallery cover must reach the exported bitmap");
+                    }
                     QVERIFY(QGuiApplication::clipboard()->mimeData()->hasImage());
                     QCOMPARE(QGuiApplication::clipboard()->image(), image);
                     if (!output.isEmpty())
@@ -490,10 +535,35 @@ Window {
                 }
             }
         }
+        auto *sharePage = visual(window->contentItem(), "historyPage");
+        int overwritten = 0;
+        const auto replaceClipboard =
+            connect(QGuiApplication::clipboard(), &QClipboard::dataChanged, this, [&] {
+                if (overwritten >= 4)
+                    return;
+                ++overwritten;
+                auto wrong = QGuiApplication::clipboard()->image();
+                if (!wrong.isNull()) {
+                    wrong.fill(Qt::green);
+                    const QSignalBlocker blocker(QGuiApplication::clipboard());
+                    QGuiApplication::clipboard()->setImage(wrong);
+                }
+            });
+        const auto beforeRejected = captured.size();
+        history.statsShare()->share(sharePage, visual(sharePage, "historyStatsContent"));
+        QTRY_VERIFY(!history.statsShare()->busy());
+        disconnect(replaceClipboard);
+        QCOMPARE(overwritten, 4);
+        QCOMPARE(captured.size(), beforeRejected);
+        QVERIFY(notices.last().at(1).toBool());
+        // The bounded failure leaves the real share action available.
+        history.statsShare()->share(sharePage, visual(sharePage, "historyStatsContent"));
+        QTRY_COMPARE(captured.size(), beforeRejected + 1);
+        QVERIFY(!notices.last().at(1).toBool());
         // Cancellation destroys the whole temporary tree before any image is
         // published, and a later real action remains usable.
         auto *page = visual(window->contentItem(), "historyPage");
-        history.statsShare()->share(page);
+        history.statsShare()->share(page, visual(page, "historyStatsContent"));
         QPointer<QQuickItem> cancelled(visual(window->contentItem(), "historyStatsCapture"));
         QVERIFY(cancelled);
         const auto beforeCancel = captured.size();

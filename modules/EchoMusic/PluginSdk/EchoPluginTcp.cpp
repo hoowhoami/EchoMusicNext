@@ -2,11 +2,15 @@
 #include "EchoPluginContext.h"
 #include "AccountService.h"
 #include "ApiClient.h"
+#include "NetworkPreferences.h"
+#include <QElapsedTimer>
 #include <QTcpSocket>
 #include <QNetworkProxy>
 #include <QTimer>
 #include <QUuid>
 #include <cmath>
+#include <algorithm>
+#include <utility>
 #ifdef Q_OS_WIN
 #include <winsock2.h>
 #include <mstcpip.h>
@@ -72,6 +76,8 @@ public:
         QString opening, reading;
         QList<Write> writes;
         int timeout;
+        QStringList addresses;
+        int nextAddress = 0;
         bool eof = false, ended = false;
     };
     explicit PluginTcpWorker(EchoPluginTcp &owner) : owner(owner) {}
@@ -109,7 +115,13 @@ public:
         s->setReadBufferSize(128 * 1024);
         auto *timer = new QTimer(s);
         timer->setSingleShot(true);
-        connections.insert(id, {s, timer, op, {}, {}, options.value("writeTimeoutMs").toInt()});
+        connections.insert(id, {s,
+                                timer,
+                                op,
+                                {},
+                                {},
+                                options.value("writeTimeoutMs").toInt(),
+                                options.value("_addresses").toStringList()});
         QObject::connect(timer, &QTimer::timeout, this,
                          [this, id] { close(id, "Timeout", "TCP operation timed out"); });
         QObject::connect(s, &QTcpSocket::connected, this, [this, id, options] {
@@ -140,12 +152,26 @@ public:
             }
             readReady(id);
         });
-        QObject::connect(s, &QTcpSocket::errorOccurred, this, [this, id, s](auto error) {
-            if (error != QAbstractSocket::RemoteHostClosedError)
-                close(id, "NetworkError", s->errorString());
-        });
+        QObject::connect(
+            s, &QTcpSocket::errorOccurred, this,
+            [this, id, s, port = quint16(options.value("port").toInt())](auto error) {
+                if (error != QAbstractSocket::RemoteHostClosedError) {
+                    if (connections.contains(id)) {
+                        auto &c = connections[id];
+                        if (!c.opening.isEmpty() && c.nextAddress < c.addresses.size()) {
+                            c.socket->connectToHost(c.addresses[c.nextAddress++], port);
+                            return;
+                        }
+                    }
+                    close(id, "NetworkError", s->errorString());
+                }
+            });
         timer->start(options.value("connectTimeoutMs").toInt());
-        s->connectToHost(options.value("host").toString(), quint16(options.value("port").toInt()));
+        auto &connection = connections[id];
+        const auto address = connection.addresses.isEmpty()
+                                 ? options.value("host").toString()
+                                 : connection.addresses[connection.nextAddress++];
+        s->connectToHost(address, quint16(options.value("port").toInt()));
     }
     void readReady(const QString &id)
     {
@@ -290,6 +316,10 @@ EchoPluginOperation *EchoPluginTcp::connect(const QVariantMap &input)
                 op->cancel();
                 return;
             }
+            if (m_pending.size() >= 64) {
+                op->fail("Backpressure", "TCP dispatch queue is full");
+                return;
+            }
             start();
             const auto id = QUuid::createUuid().toString(QUuid::WithoutBraces);
             m_pending.insert(op->id(), op);
@@ -298,9 +328,42 @@ EchoPluginOperation *EchoPluginTcp::connect(const QVariantMap &input)
                 if (op->state() == EchoPluginOperation::Canceled)
                     close(id);
             });
-            QMetaObject::invokeMethod(m_worker, [w = m_worker, id, oid = op->id(), options] {
-                w->open(id, oid, options);
+            auto *network = m_scope.host().network;
+            if (!network || network->dohProvider() == "system" || network->dohProvider() == "off") {
+                QMetaObject::invokeMethod(m_worker, [w = m_worker, id, oid = op->id(), options] {
+                    w->open(id, oid, options);
+                });
+                return;
+            }
+            auto *lookup = new QObject(this);
+            QObject::connect(op, &EchoPluginOperation::completed, lookup, &QObject::deleteLater);
+            QElapsedTimer elapsed;
+            elapsed.start();
+            QTimer::singleShot(options.value("connectTimeoutMs").toInt(), lookup, [op] {
+                if (!op->finished())
+                    op->fail("Timeout", "TCP connection timed out");
             });
+            network->lookupHost(
+                options.value("host").toString(), lookup,
+                [this, op, lookup, id, options, elapsed](const QList<QHostAddress> &addresses,
+                                                         const QString &error) mutable {
+                    if (op->finished() || m_stopping)
+                        return;
+                    lookup->deleteLater();
+                    if (addresses.isEmpty()) {
+                        op->fail("NetworkError",
+                                 error.isEmpty() ? tr("DNS 未返回可用地址") : error);
+                        return;
+                    }
+                    QStringList values;
+                    for (const auto &address : addresses)
+                        values.append(address.toString());
+                    options["_addresses"] = values;
+                    options["connectTimeoutMs"] = std::max(
+                        1, options.value("connectTimeoutMs").toInt() - int(elapsed.elapsed()));
+                    QMetaObject::invokeMethod(m_worker, [w = m_worker, id, oid = op->id(),
+                                                         options] { w->open(id, oid, options); });
+                });
         });
 }
 void EchoPluginTcp::result(const QString &id, QVariant value, const QString &code,

@@ -46,7 +46,6 @@ Item {
             showToolbar: false
             songs: loading.kind === SearchModel.Song || loading.kind === SearchModel.Lyric
             video: loading.kind === SearchModel.Mv
-            lyricColumn: loading.kind === SearchModel.Lyric
             showAlbum: loading.width >= 768
         }
     }

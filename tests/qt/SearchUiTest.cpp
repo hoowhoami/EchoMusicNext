@@ -1128,7 +1128,10 @@ Window {
         QTRY_VERIFY(tag->isVisible());
         QCOMPARE(tag->property("text").toString(), QString("原唱"));
         QVERIFY(view->setProperty("showOriginal", false));
-        QTRY_VERIFY(!findVisual(view, "songOriginalTag"));
+        // The shared row retains its once-created lightweight tag while pooled.
+        // Opting out withdraws presentation and layout rather than recreating it.
+        QTRY_VERIFY(!findVisual(view, "songOriginalTag") ||
+                    !findVisual(view, "songOriginalTag")->isVisible());
         QVERIFY(view->setProperty("showOriginal", true));
         QTRY_VERIFY((tag = findVisual(view, "songOriginalTag")));
         QTRY_VERIFY(tag->isVisible());

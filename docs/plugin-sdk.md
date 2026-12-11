@@ -186,7 +186,7 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 
 `ctx.net.webSocket.connect(url, options?)` 主动建立 `ws://` / `wss://` 长连接，声明独立的 `webSocket` capability 与 `net.webSocket.client` feature，经用户授权后使用；不需要本地监听权限。结果为 `EchoPluginWebSocketConnection`，提供 `sendText/sendBytes/ping/close`、`message/error/closed/pong`，以及 `readyState/closeCode/closeReason/protocol`。TLS 始终校验证书及主机名，远端连接沿用宿主代理路由（回环目标保留Qt socket原生直连例外）；握手失败、TLS失败与超时分别为 NetworkError/TlsError/Timeout。取消、撤权、换账号及scope退休同步撤销句柄、取消握手并排空后台连接，丢弃旧实例消息。每scope最多16连接；`maxMessageBytes`与`maxBufferedBytes`按连接显式配置消息及各阶段累计载荷字节，默认分别为1MiB与max(4MiB, maxMessageBytes)，不加额外业务封顶、不按声明预分配。配置须为正安全整数、缓冲至少容纳一条消息，并满足Qt原生可表示范围。文本按UTF-8字节计量，异步收发继续有界；发送成功仅表示交给传输缓冲。选项、额度和用法见作者仓库 `docs/windows-network.md`。现有 `net.webSocket` feature 和 `ctx.webServer.onConnection` 继续表示入站连接。
 
-`ctx.net.tcp.connect` 返回类型化连接，提供可取消的二进制 `read/write/end` 和 `close`；end 排空写入并发送 FIN，保留读取。TCP 直接连接，不套用 HTTP 代理或 TLS。
+`ctx.net.tcp.connect` 返回类型化连接，提供可取消的二进制 `read/write/end` 和 `close`；end 排空写入并发送 FIN，保留读取。TCP直接连接，不套用HTTP代理或TLS；域名遵循宿主网络设置的系统DNS/DoH策略，DNS查询沿宿主代理。取消、停用和账号切换会撤回尚未完成的解析，连接超时包含解析时间。
 
 `ctx.webServer` 提供 loopback 同端口 HTTP/WebSocket 服务：`onRequest/onUpgrade/onConnection` 注册、`listen/status/close` 生命周期，异步请求/升级决策、二进制消息、ping/pong、Origin/Host 检查及消息/连接/缓冲限额。
 

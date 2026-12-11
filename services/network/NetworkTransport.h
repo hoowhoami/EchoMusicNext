@@ -2,6 +2,7 @@
 #include "NetworkConfiguration.h"
 #include <QObject>
 #include <QThread>
+#include <QHostAddress>
 #include <functional>
 class QHostAddress;
 
@@ -30,13 +31,19 @@ public:
     void apply(const NetworkConfiguration &configuration, const QString &password);
     void recoverAfterWake();
     void afterPendingChanges(std::function<void()> complete);
+    /// GUI-thread request with receiver-owned cancellation and queued completion.
+    /// Raw TCP uses the DNS policy while retaining its direct socket route.
+    void lookupHost(const QString &host, QObject *receiver,
+                    std::function<void(QList<QHostAddress>, QString)> complete);
 signals:
     void mediaRequestRejected(const QString &token, int status);
+    void hostResolved(quint64 request, const QList<QHostAddress> &addresses, const QString &error);
 
 private:
     QThread m_thread;
     NetworkTransportWorker *m_worker;
     quint16 m_port = 0;
     quint16 m_mediaPort = 0;
+    quint64 m_nextLookup = 0;
 };
 } // namespace EchoMusic

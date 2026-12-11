@@ -116,6 +116,8 @@ void AppContext::mountUi()
             return;
         router.navigateHome();
         search.initialize();
+        if (!smoke)
+            network.checkStartupConnectivity();
         playback.setStartupHeld(false);
         startBusiness();
     });

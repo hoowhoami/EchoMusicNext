@@ -1,4 +1,5 @@
 #include "NetworkTransport.h"
+#include "DohResolver.h"
 #include "ProxyResolver.h"
 #include "NetworkMediaConnection.h"
 #include "ProxyFailureCache.h"
@@ -41,10 +42,11 @@ class TransportConnection final : public QObject
 public:
     TransportConnection(QTcpSocket *client, NetworkConfiguration configuration, QString password,
                         QThreadPool &resolvers, ProxyFailureCache &failures,
-                        std::shared_ptr<QSemaphore> resolverSlots, QObject *parent)
+                        std::shared_ptr<QSemaphore> resolverSlots, DohResolver &dns,
+                        QObject *parent)
         : QObject(parent), m_client(client), m_config(std::move(configuration)),
           m_password(std::move(password)), m_resolvers(resolvers), m_failures(failures),
-          m_resolverSlots(std::move(resolverSlots))
+          m_resolverSlots(std::move(resolverSlots)), m_dns(dns)
     {
         client->setParent(this);
         client->setReadBufferSize(bufferLimit);
@@ -82,6 +84,12 @@ public:
         m_deadline.stop();
         m_client->abort();
         deleteLater();
+    }
+
+    void dnsChanged()
+    {
+        if (!m_relay)
+            close();
     }
 
 private:
@@ -173,6 +181,8 @@ private:
     {
         if (m_failed)
             return;
+        if (m_lookup)
+            delete m_lookup.data();
         if (m_upstream) {
             m_upstream->disconnect(this);
             m_upstream->abort();
@@ -189,6 +199,45 @@ private:
         m_handshake.clear();
         m_stage = 0;
         const bool direct = m_endpoint.kind == NetworkProxyEndpoint::Kind::Direct;
+        const auto host = direct ? m_target.host() : m_endpoint.address.host();
+        const auto attempt = ++m_attempt;
+        // The resolver's own HTTPS request still follows the selected proxy,
+        // but bootstraps both its endpoint and proxy hostname through the OS.
+        const bool bootstrap =
+            !m_config.dohEndpoint().isEmpty() &&
+            m_target.host().compare(m_config.dohEndpoint().host(), Qt::CaseInsensitive) == 0;
+        m_connectHost = host;
+        m_addresses.clear();
+        m_address = 0;
+        if (m_dns.endpoint().isEmpty() || bootstrap) {
+            connectAddress();
+            return;
+        }
+        m_lookup = m_dns.lookup(
+            host, this,
+            [this, attempt](const DohProtocol::Answer &answer) {
+                if (m_failed || attempt != m_attempt)
+                    return;
+                m_lookup.clear();
+                m_addresses = answer.addresses;
+                m_address = 0;
+                if (m_addresses.isEmpty())
+                    tryNext();
+                else
+                    connectAddress();
+            },
+            bootstrap);
+    }
+    void connectAddress()
+    {
+        if (m_upstream) {
+            m_upstream->disconnect(this);
+            m_upstream->abort();
+            m_upstream->deleteLater();
+        }
+        const bool direct = m_endpoint.kind == NetworkProxyEndpoint::Kind::Direct;
+        const auto address =
+            m_addresses.isEmpty() ? m_connectHost : m_addresses[m_address++].toString();
         auto *socket = new QSslSocket(this);
         m_upstream = socket;
         socket->setProxy(QNetworkProxy::NoProxy);
@@ -214,8 +263,12 @@ private:
                         error == QAbstractSocket::ProxyProtocolError)
                         fail();
                     else {
-                        m_failures.failed(m_endpoint);
-                        tryNext();
+                        if (m_address < m_addresses.size())
+                            connectAddress();
+                        else {
+                            m_failures.failed(m_endpoint);
+                            tryNext();
+                        }
                     }
                 });
         const auto connected = [this] { connectedUpstream(); };
@@ -225,12 +278,12 @@ private:
                     qCWarning(transportLog) << "Proxy TLS validation failed" << error.errorString();
             });
             connect(socket, &QSslSocket::encrypted, this, connected);
-            socket->connectToHostEncrypted(m_endpoint.address.host(),
-                                           quint16(m_endpoint.address.port(443)));
+            socket->connectToHostEncrypted(address, quint16(m_endpoint.address.port(443)),
+                                           m_endpoint.address.host());
         } else {
             connect(socket, &QTcpSocket::connected, this, connected);
             socket->connectToHost(
-                direct ? m_target.host() : m_endpoint.address.host(),
+                address,
                 quint16(
                     direct ? m_target.port(m_connect ? 443 : 80)
                            : m_endpoint.address.port(
@@ -269,24 +322,31 @@ private:
             m_stage = 20;
         } else {
             // SOCKS4 resolves at the client, unlike SOCKS5's remote hostname.
-            QHostInfo::lookupHost(m_target.host(), this, [this](const QHostInfo &info) {
-                if (m_failed || m_stage != 0)
-                    return;
-                for (const auto &ip : info.addresses()) {
-                    if (ip.protocol() != QAbstractSocket::IPv4Protocol)
-                        continue;
-                    QByteArray request = QByteArray::fromHex("0401");
-                    appendPort(request);
-                    const auto number = ip.toIPv4Address();
-                    for (int shift = 24; shift >= 0; shift -= 8)
-                        request.append(char(number >> shift));
-                    request += m_config.username.toUtf8() + '\0';
-                    m_upstream->write(request);
-                    m_stage = 30;
-                    return;
-                }
-                tryNext();
-            });
+            const auto attempt = m_attempt;
+            m_lookup = m_dns.lookup(
+                m_target.host(), this,
+                [this, attempt](const DohProtocol::Answer &answer) {
+                    if (m_failed || m_stage != 0 || attempt != m_attempt)
+                        return;
+                    m_lookup.clear();
+                    for (const auto &ip : answer.addresses) {
+                        if (ip.protocol() != QAbstractSocket::IPv4Protocol)
+                            continue;
+                        QByteArray request = QByteArray::fromHex("0401");
+                        appendPort(request);
+                        const auto number = ip.toIPv4Address();
+                        for (int shift = 24; shift >= 0; shift -= 8)
+                            request.append(char(number >> shift));
+                        request += m_config.username.toUtf8() + '\0';
+                        m_upstream->write(request);
+                        m_stage = 30;
+                        return;
+                    }
+                    tryNext();
+                },
+                !m_config.dohEndpoint().isEmpty() &&
+                    m_target.host().compare(m_config.dohEndpoint().host(), Qt::CaseInsensitive) ==
+                        0);
         }
     }
     QByteArray proxyAuthorization() const
@@ -472,6 +532,12 @@ private:
     ProxyResolveCancellation m_cancelled = std::make_shared<std::atomic_bool>(false);
     QTimer m_deadline;
     QByteArray m_header, m_initialBody, m_handshake;
+    DohResolver &m_dns;
+    QPointer<QObject> m_lookup;
+    QString m_connectHost;
+    QList<QHostAddress> m_addresses;
+    qsizetype m_address = 0;
+    quint64 m_attempt = 0;
     QUrl m_target;
     QList<NetworkProxyEndpoint> m_candidates;
     NetworkProxyEndpoint m_endpoint;
@@ -486,7 +552,8 @@ class NetworkTransportWorker final : public QObject
     Q_DECLARE_TR_FUNCTIONS(EchoMusic::NetworkTransportWorker)
 public:
     explicit NetworkTransportWorker(std::function<void(QString, int)> rejected)
-        : m_mediaNetwork(this), m_rejected(std::move(rejected))
+        : m_mediaNetwork(this), m_dnsNetwork(this), m_dns(m_dnsNetwork, this),
+          m_rejected(std::move(rejected))
     {
         m_resolvers.setMaxThreadCount(4);
         m_server.setProxy(QNetworkProxy::NoProxy);
@@ -564,6 +631,10 @@ public:
     }
     ~NetworkTransportWorker() override
     {
+        const auto lookups = std::exchange(m_lookups, {});
+        for (const auto &ticket : lookups)
+            if (ticket)
+                delete ticket.data();
         m_server.close();
         m_mediaServer.close();
         m_castServer.close();
@@ -627,6 +698,20 @@ public:
         resource.setPath('/' + token);
         return {resource, {}};
     }
+    void lookupHost(quint64 request, const QString &host, DohResolver::Completion complete)
+    {
+        m_lookups.insert(
+            request,
+            m_dns.lookup(host, this, [this, request, complete](DohProtocol::Answer result) {
+                m_lookups.remove(request);
+                complete(result);
+            }));
+    }
+    void cancelLookup(quint64 request)
+    {
+        if (const auto ticket = m_lookups.take(request))
+            delete ticket.data();
+    }
     void releaseMedia(const QString &token)
     {
         m_mediaSources.remove(token);
@@ -640,6 +725,10 @@ public:
     }
     void apply(const NetworkConfiguration &configuration, const QString &password)
     {
+        if (!configuration.validationError().isEmpty())
+            return;
+        m_dnsNetwork.setProxy(
+            QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", m_server.serverPort()));
         if (m_enabled && m_config == configuration && m_password == password)
             return;
         const bool changedRoute =
@@ -647,10 +736,20 @@ public:
             m_config.proxyRules != configuration.proxyRules ||
             m_config.username != configuration.username ||
             m_config.bypassRules != configuration.bypassRules || m_password != password;
+        const bool changedDns = m_config.dohProvider != configuration.dohProvider ||
+                                m_config.dohCustomUrl != configuration.dohCustomUrl;
         m_config = configuration;
         m_password = password;
         if (changedRoute)
             recover();
+        else if (changedDns) {
+            m_dns.clear();
+            m_dnsNetwork.clearAccessCache();
+            QHostInfo::clearCache();
+            for (auto *connection : std::as_const(m_connections))
+                connection->dnsChanged();
+        }
+        m_dns.configure(configuration.dohEndpoint());
         m_enabled = true;
         const auto waiting = std::exchange(m_waiting, {});
         for (auto *socket : waiting) {
@@ -665,6 +764,8 @@ public:
         ProxyResolver::invalidate();
         m_failures.clear();
         QHostInfo::clearCache();
+        m_dns.clear();
+        m_dnsNetwork.clearAccessCache();
         const auto connections = m_connections;
         for (auto *connection : connections)
             connection->close();
@@ -688,7 +789,7 @@ private:
     void accept(QTcpSocket *socket)
     {
         auto *connection = new TransportConnection(socket, m_config, m_password, m_resolvers,
-                                                   m_failures, m_resolverSlots, this);
+                                                   m_failures, m_resolverSlots, m_dns, this);
         m_connections.insert(connection);
         connect(connection, &QObject::destroyed, this,
                 [this, connection] { m_connections.remove(connection); });
@@ -701,6 +802,8 @@ private:
     QTcpServer m_mediaServer;
     QTcpServer m_castServer;
     QNetworkAccessManager m_mediaNetwork;
+    QNetworkAccessManager m_dnsNetwork;
+    DohResolver m_dns;
     QHash<QString, QUrl> m_mediaSources;
     QHash<QString, QUrl> m_castSources;
     QSet<NetworkMediaConnection *> m_castConnections;
@@ -711,6 +814,7 @@ private:
     std::shared_ptr<QSemaphore> m_resolverSlots = std::make_shared<QSemaphore>(128);
     QSet<TransportConnection *> m_connections;
     QSet<QTcpSocket *> m_waiting;
+    QHash<quint64, QPointer<QObject>> m_lookups;
     NetworkConfiguration m_config;
     QString m_password;
     bool m_enabled = false;
@@ -802,6 +906,32 @@ void NetworkTransport::apply(const NetworkConfiguration &configuration, const QS
 void NetworkTransport::recoverAfterWake()
 {
     QMetaObject::invokeMethod(m_worker, [worker = m_worker] { worker->recover(); });
+}
+void NetworkTransport::lookupHost(const QString &host, QObject *receiver,
+                                  std::function<void(QList<QHostAddress>, QString)> complete)
+{
+    auto *delivery = new QObject(receiver);
+    const auto request = ++m_nextLookup;
+    connect(this, &NetworkTransport::hostResolved, delivery,
+            [delivery, request, complete = std::move(complete)](
+                quint64 id, const QList<QHostAddress> &addresses, const QString &error) {
+                if (id != request)
+                    return;
+                delivery->deleteLater();
+                complete(addresses, error);
+            });
+    connect(delivery, &QObject::destroyed, this, [this, request] {
+        QMetaObject::invokeMethod(m_worker,
+                                  [worker = m_worker, request] { worker->cancelLookup(request); });
+    });
+    connect(this, &QObject::destroyed, delivery, &QObject::deleteLater);
+    QMetaObject::invokeMethod(m_worker, [this, worker = m_worker, request, host] {
+        worker->lookupHost(request, host, [this, request](const DohProtocol::Answer &answer) {
+            QMetaObject::invokeMethod(this, [this, request, answer] {
+                emit hostResolved(request, answer.addresses, answer.error);
+            });
+        });
+    });
 }
 void NetworkTransport::afterPendingChanges(std::function<void()> complete)
 {

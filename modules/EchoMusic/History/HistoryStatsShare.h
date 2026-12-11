@@ -27,9 +27,9 @@ public:
     ~HistoryStatsShare() override;
     bool busy() const
     {
-        return !m_stage.isNull();
+        return !m_stage.isNull() || !m_clipboardImage.isNull();
     }
-    Q_INVOKABLE void share(QQuickItem *page);
+    Q_INVOKABLE void share(QQuickItem *page, QQuickItem *content);
     Q_INVOKABLE void cancel();
 signals:
     void busyChanged();
@@ -37,6 +37,7 @@ signals:
     void captured(const QImage &image);
 private slots:
     void tryCapture();
+    void tryClipboard();
 
 private:
     friend class HistoryStatsShareTestAccess;
@@ -46,6 +47,9 @@ private:
     QPointer<QQuickWindow> m_window;
     QSharedPointer<QQuickItemGrabResult> m_grab;
     QTimer m_imageDeadline;
+    QTimer m_clipboardTimer;
+    QImage m_clipboardImage;
+    int m_clipboardAttempts = 0;
     quint64 m_generation = 0;
     qreal m_uiScale = 1;
     bool m_prepared = false, m_imageExpired = false;
