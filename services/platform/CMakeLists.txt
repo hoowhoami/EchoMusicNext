@@ -36,6 +36,10 @@ add_library(
     # aspect-ratio mapping is testable without a taskbar.
     TaskbarThumbnailLayout.h
     TaskbarThumbnailLayout.cpp
+    # The thumbnail toolbar protocol: click decoding and the registration
+    # Explorer holds. Pure so both are testable without a taskbar.
+    TaskbarThumbarState.h
+    TaskbarThumbarState.cpp
     # Shared Win32 plumbing for the taskbar adapters (COM acquisition and GDI
     # conversions); callers only exist inside Q_OS_WIN blocks.
     WindowsTaskbarInterop.h

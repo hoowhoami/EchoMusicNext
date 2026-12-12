@@ -200,6 +200,14 @@ qt_add_executable(echo-taskbar-thumbnail-layout-test TaskbarThumbnailLayoutTest.
 target_link_libraries(echo-taskbar-thumbnail-layout-test PRIVATE echo_platform Qt6::Test)
 add_test(NAME taskbar-thumbnail-layout COMMAND echo-taskbar-thumbnail-layout-test)
 set_tests_properties(taskbar-thumbnail-layout PROPERTIES TIMEOUT 20)
+# Windows 10 hands a thumbnail toolbar click over with the toolbar control in
+# lParam, Windows 11 with null; keying on lParam left the buttons dead on
+# Windows 10. The push order is pinned too: buttons go out only once Explorer
+# has a taskbar button for the window.
+qt_add_executable(echo-taskbar-thumbar-state-test TaskbarThumbarStateTest.cpp)
+target_link_libraries(echo-taskbar-thumbar-state-test PRIVATE echo_platform Qt6::Test)
+add_test(NAME taskbar-thumbar-state COMMAND echo-taskbar-thumbar-state-test)
+set_tests_properties(taskbar-thumbar-state PROPERTIES TIMEOUT 20)
 if(WIN32)
     qt_add_executable(echo-windows-app-identity-test WindowsAppIdentityTest.cpp)
     target_link_libraries(echo-windows-app-identity-test PRIVATE echo_platform Qt6::Test)

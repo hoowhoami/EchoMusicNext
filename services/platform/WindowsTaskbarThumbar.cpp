@@ -1,5 +1,7 @@
 #include "WindowsTaskbarThumbar.h"
+#include "TaskbarThumbarState.h"
 #include "WindowsTaskbarInterop.h"
+#include <QLoggingCategory>
 #ifdef Q_OS_WIN
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
@@ -12,10 +14,15 @@ namespace EchoMusic
 #ifdef Q_OS_WIN
 namespace
 {
+Q_LOGGING_CATEGORY(thumbarLog, "echo.taskbar.thumbar")
 constexpr UINT_PTR ThumbarSubclassId = 0x45434842;
-/// Menu command ids are allocated by the toolkit from 0x8000 upward; a private
-/// base keeps the thumbbar from colliding with a real command.
-constexpr int ThumbarIdBase = 0xec00;
+// The decoding spells the shell's numbers out; they have to match the SDK's.
+static_assert(TaskbarThumbarCommand == WM_COMMAND);
+static_assert(TaskbarThumbarClicked == THBN_CLICKED);
+QString hresultText(HRESULT result)
+{
+    return QStringLiteral("0x%1").arg(quint32(result), 8, 16, QLatin1Char('0'));
+}
 LRESULT CALLBACK thumbarSubclass(HWND hwnd, UINT message, WPARAM wparam, LPARAM lparam, UINT_PTR,
                                  DWORD_PTR ref)
 {
@@ -25,22 +32,25 @@ LRESULT CALLBACK thumbarSubclass(HWND hwnd, UINT message, WPARAM wparam, LPARAM 
             self->detach();
         RemoveWindowSubclass(hwnd, thumbarSubclass, ThumbarSubclassId);
     } else if (self && message == self->taskbarCreatedMessage()) {
-        // Explorer recreated the button (the window was hidden to the tray, or
-        // the shell restarted); the old toolbar went with it.
-        self->reregister();
-        return 0;
-    } else if (message == WM_COMMAND && lparam == 0) {
-        const int id = int(LOWORD(wparam));
-        if (id >= ThumbarIdBase && id < ThumbarIdBase + 32) {
-            if (self)
+        // Explorer has a taskbar button for the window again (the window was
+        // hidden to the tray, or the shell restarted). Qt reads the same
+        // message to refresh its application badge, so it is passed on.
+        self->buttonCreated();
+    } else if (message == TaskbarThumbarCommand) {
+        const int id = taskbarThumbarClickId(message, wparam);
+        if (self) {
+            self->traceCommand(wparam, lparam, id);
+            if (id >= 0)
                 self->notifyClicked(id);
-            return 0;
         }
+        if (id >= 0)
+            return 0;
     }
     return DefSubclassProc(hwnd, message, wparam, lparam);
 }
 } // namespace
-WindowsTaskbarThumbar::WindowsTaskbarThumbar(QObject *parent) : QObject(parent)
+WindowsTaskbarThumbar::WindowsTaskbarThumbar(QObject *parent)
+    : QObject(parent), m_diagnostics(qEnvironmentVariableIntValue("ECHO_TASKBAR_DIAGNOSTICS") == 1)
 {
     // Registered before the window exists: Explorer sends this whenever it
     // creates (or recreates) the taskbar button for a window.
@@ -78,7 +88,7 @@ void WindowsTaskbarThumbar::detach()
         RemoveWindowSubclass(handle, thumbarSubclass, ThumbarSubclassId);
     m_subclassed = false;
     m_hwnd = 0;
-    m_buttonCount = 0;
+    m_registration.reset();
 }
 void WindowsTaskbarThumbar::apply(quintptr hwnd, const QList<TaskbarThumbarButton> &buttons)
 {
@@ -97,6 +107,11 @@ void WindowsTaskbarThumbar::apply(quintptr hwnd, const QList<TaskbarThumbarButto
             return;
         m_subclassed = true;
         m_hwnd = hwnd;
+        // The host attaches before its first show, and the buttons wait for
+        // Explorer's message. A window that is already up got that message
+        // before the subclass existed.
+        if (IsWindowVisible(handle))
+            m_registration.buttonCreated();
     }
     m_buttons = buttons;
     push();
@@ -107,6 +122,12 @@ void WindowsTaskbarThumbar::push()
         return;
     const auto handle = reinterpret_cast<HWND>(m_hwnd);
     if (!IsWindow(handle))
+        return;
+    const int count = int(m_buttons.size());
+    const auto action = m_registration.plan(count);
+    // Before the taskbar button exists Explorer refuses the buttons; the set
+    // goes out with buttonCreated().
+    if (action == TaskbarThumbarRegistration::Action::Wait)
         return;
     releaseIcons();
     QList<THUMBBUTTON> native;
@@ -125,20 +146,45 @@ void WindowsTaskbarThumbar::push()
         native.append(entry);
     }
     auto *list = taskbarListFrom(m_taskbar);
-    // Explorer only accepts a new button set through AddButtons; an update in
-    // place needs the same count.
-    if (native.size() != m_buttonCount) {
-        if (SUCCEEDED(list->ThumbBarAddButtons(handle, UINT(native.size()), native.data())))
-            m_buttonCount = int(native.size());
-    } else {
-        list->ThumbBarUpdateButtons(handle, UINT(native.size()), native.data());
+    const bool add = action == TaskbarThumbarRegistration::Action::Add;
+    HRESULT result = add ? list->ThumbBarAddButtons(handle, UINT(count), native.data())
+                         : list->ThumbBarUpdateButtons(handle, UINT(count), native.data());
+    const HRESULT added = add ? result : S_OK;
+    if (FAILED(result) && add) {
+        // A set Explorer already holds can only be altered in place, so an add
+        // it refuses is retried as an update.
+        result = list->ThumbBarUpdateButtons(handle, UINT(count), native.data());
+    }
+    m_registration.settle(count, SUCCEEDED(result));
+    if (FAILED(result)) {
+        // Both calls are named when the add was refused as well.
+        const QString detail =
+            FAILED(added) ? QStringLiteral("ThumbBarAddButtons %1, ThumbBarUpdateButtons %2")
+                                .arg(hresultText(added), hresultText(result))
+                          : QStringLiteral("ThumbBarUpdateButtons %1").arg(hresultText(result));
+        qCWarning(thumbarLog).noquote()
+            << "Thumbnail toolbar push failed" << detail << "buttons" << count;
+    } else if (FAILED(added) && m_diagnostics) {
+        qCInfo(thumbarLog) << "ThumbBarAddButtons refused" << hresultText(added)
+                           << "; updated the set in place";
     }
 }
-void WindowsTaskbarThumbar::reregister()
+void WindowsTaskbarThumbar::buttonCreated()
 {
-    // The toolbar died with the previous button, so this is a first add again.
-    m_buttonCount = 0;
+    // The toolbar went with the previous button, so this is a first add again.
+    m_registration.buttonCreated();
     push();
+}
+void WindowsTaskbarThumbar::traceCommand(quintptr wparam, quintptr lparam, int id)
+{
+    // lParam is the one thing that differs between the shells: Windows 10
+    // names the toolbar control, Windows 11 sends null.
+    if (!m_diagnostics)
+        return;
+    qCInfo(thumbarLog).noquote() << QStringLiteral("WM_COMMAND wParam=0x%1 lParam=0x%2 button=%3")
+                                        .arg(wparam, 0, 16)
+                                        .arg(lparam, 0, 16)
+                                        .arg(id);
 }
 void WindowsTaskbarThumbar::notifyClicked(int id)
 {
@@ -161,7 +207,13 @@ void WindowsTaskbarThumbar::apply(quintptr hwnd, const QList<TaskbarThumbarButto
 void WindowsTaskbarThumbar::detach() {}
 void WindowsTaskbarThumbar::releaseIcons() {}
 void WindowsTaskbarThumbar::push() {}
-void WindowsTaskbarThumbar::reregister() {}
+void WindowsTaskbarThumbar::buttonCreated() {}
+void WindowsTaskbarThumbar::traceCommand(quintptr wparam, quintptr lparam, int id)
+{
+    Q_UNUSED(wparam)
+    Q_UNUSED(lparam)
+    Q_UNUSED(id)
+}
 void WindowsTaskbarThumbar::notifyClicked(int id)
 {
     Q_UNUSED(id)
