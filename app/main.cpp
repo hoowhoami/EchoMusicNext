@@ -167,10 +167,12 @@ int main(int argc, char *argv[])
         }
     }
     // Windows labels a media session by resolving its AppUserModelID through a
-    // Start Menu shortcut. Installed copies get one from the installer; a build
-    // run from its output directory does not, so keep the entry in place.
-    if (!smoke)
-        EchoMusic::WindowsAppIdentity::ensureStartMenuShortcut();
+    // Start Menu shortcut, and the taskbar groups buttons by the same id. Keep
+    // every shortcut that can launch this build on the published identity.
+#ifdef Q_OS_WIN
+    if (!smoke && !EchoMusic::WindowsAppIdentity::ensureShortcuts())
+        qWarning("Windows app identity shortcuts could not be fully repaired");
+#endif
     // Outlives all application services, including Rust runtime destruction.
     // The writer drains only after run() exits its GUI event loop.
     EchoMusic::SettingsStore logPreferences;

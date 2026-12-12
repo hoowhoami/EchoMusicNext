@@ -4,7 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { spawnSync } from 'node:child_process';
-import { root } from './contract.mjs';
+import { root, appId } from './contract.mjs';
 import { nsisPluginDirectory } from './nsis-plugins.mjs';
 
 const tools = path.join(root, 'build/release-tools');
@@ -38,6 +38,7 @@ function compile(directory, arch, runtime = {}) {
     STAGE: stage,
     OUTPUT: output,
     VERSION: '0.1.13',
+    APP_ID: appId,
     ARCH: arch,
     REDIST: redist,
     REDIST_VERSION: runtime.version || '0.0.0.0',
@@ -112,6 +113,8 @@ test(
           installer,
           '-TestDirectory',
           directory,
+          '-AppId',
+          appId,
         ]),
       );
     } finally {

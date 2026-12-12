@@ -51,3 +51,12 @@ The Windows installer and uninstaller use the unmodified Unicode StdUtils NSIS p
 - [LGPL license](licenses/StdUtils-LGPL-2.1.txt) and [upstream clarification](licenses/StdUtils-LGPL-clarification.txt)
 
 The installer source is available in `tools/release/installer.nsi` and `installer-mode.nsh`. To use a modified plug-in, rebuild the installer with NSIS and point the `NSIS_PLUGINS` define at its Unicode plug-in directory. Release builds verify the original bundle and plug-in checksums.
+
+## WinShell for the Windows installer
+
+The Windows installer uses the unmodified Unicode WinShell NSIS plug-in (version 20121005), copyright (C) Anders. WinShell is distributed as freeware and is used only at install time to stamp `PKEY_AppUserModel_ID` onto the Start Menu and desktop shortcuts. It is build-time downloaded from the pinned electron-builder `nsis-resources-3.4.1` bundle; it is not a player dependency.
+
+- [Upstream plug-in page](https://nsis.sourceforge.io/WinShell_plug-in)
+- [Distributed binary bundle](https://github.com/electron-userland/electron-builder-binaries/releases/tag/nsis-resources-3.4.1)
+
+Release builds verify the original bundle and both plug-in checksums.

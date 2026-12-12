@@ -12,6 +12,7 @@ import { prepareQtDeployment } from './qt-deployment.mjs';
 import { verifyWindowsQtBuild, verifyWindowsQtStage } from './qt-windows-patch.mjs';
 import {
   root,
+  appId,
   matrix,
   releaseVersion,
   assetName,
@@ -184,6 +185,7 @@ if (platform === 'macOS') {
     define('STAGE', stage),
     define('OUTPUT', name('nsis')),
     define('VERSION', version),
+    define('APP_ID', appId),
     define('ARCH', arch),
     define('REDIST', redist),
     define('REDIST_VERSION', redistVersion),

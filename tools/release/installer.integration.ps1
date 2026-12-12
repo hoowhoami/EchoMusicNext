@@ -1,6 +1,7 @@
 # Opt-in only on an isolated Windows CI runner; never starts the player or a GUI.
 param([Parameter(Mandatory = $true)][string]$Installer,
-      [Parameter(Mandatory = $true)][string]$TestDirectory)
+      [Parameter(Mandatory = $true)][string]$TestDirectory,
+      [Parameter(Mandatory = $true)][string]$AppId)
 $ErrorActionPreference = 'Stop'
 function Assert($Condition, [string]$Message) {
     if (-not $Condition) { throw $Message }
@@ -18,6 +19,12 @@ function RunSetup([string]$Arguments, [int]$Expected = 0) {
     $process = Start-Process -FilePath $Installer -ArgumentList $Arguments -PassThru -Wait
     Assert ($process.ExitCode -eq $Expected) "Setup exit $($process.ExitCode), expected $Expected"
 }
+function ShortcutAumid([string]$Path) {
+    $folder = Split-Path -Parent $Path
+    $leaf = Split-Path -Leaf $Path
+    $shell = New-Object -ComObject Shell.Application
+    return $shell.Namespace($folder).ParseName($leaf).ExtendedProperty('System.AppUserModel.ID')
+}
 function CheckScope([string]$Scope, [string]$Directory) {
     $other = if ($Scope -eq 'all') { 'current' } else { 'all' }
     Assert ((Registry $Scope 'Software\EchoMusicNext' 'InstallLocation') -eq $Directory) "Wrong install location for $Scope"
@@ -32,6 +39,11 @@ function CheckScope([string]$Scope, [string]$Directory) {
     Assert (Test-Path -LiteralPath $shortcut) 'Missing start-menu shortcut'
     $shell = New-Object -ComObject WScript.Shell
     Assert ($shell.CreateShortcut($shortcut).TargetPath -eq (Join-Path $Directory 'bin\EchoMusicNext.exe')) 'Wrong shortcut target'
+    Assert ((ShortcutAumid $shortcut) -eq $AppId) 'Start-menu shortcut lacks AppUserModelID'
+    $desktop = if ($Scope -eq 'all') { [Environment]::GetFolderPath('CommonDesktopDirectory') } else { [Environment]::GetFolderPath('Desktop') }
+    $desktopShortcut = Join-Path $desktop 'EchoMusicNext.lnk'
+    Assert (Test-Path -LiteralPath $desktopShortcut) 'Missing desktop shortcut'
+    Assert ((ShortcutAumid $desktopShortcut) -eq $AppId) 'Desktop shortcut lacks AppUserModelID'
 }
 function Uninstall([string]$Directory) {
     $exe = Join-Path $Directory 'Uninstall.exe'
