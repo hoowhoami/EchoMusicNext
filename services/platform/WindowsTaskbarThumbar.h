@@ -1,4 +1,5 @@
 #pragma once
+#include "TaskbarThumbarState.h"
 #include <QImage>
 #include <QList>
 #include <QObject>
@@ -18,8 +19,9 @@ struct TaskbarThumbarButton
 /// Windows thumbnail toolbar (ITaskbarList3 thumbbar): the transport buttons
 /// beside the taskbar hover preview. Off Windows every call is a no-op.
 ///
-/// Clicks arrive as WM_COMMAND on the host window, so the window is subclassed
-/// to translate the button ids into a queued signal; running playback work
+/// Explorer ties the toolbar to the window's taskbar button, so the window is
+/// subclassed to learn when that button exists. Clicks arrive there as
+/// WM_COMMAND and are translated into a queued signal; running playback work
 /// inside the message dispatch would re-enter the shell.
 class WindowsTaskbarThumbar final : public QObject
 {
@@ -34,15 +36,19 @@ public:
     void detach();
     /// Called by the window subclass when a button is pressed.
     void notifyClicked(int id);
-    /// Explorer's "taskbar button was created" message. The toolbar belongs to
-    /// that button, so hiding to the tray destroys it and it must be registered
-    /// again once the button is back.
+    /// Called by the window subclass for a WM_COMMAND of the host window;
+    /// logs it with the decoded button, -1 for the window's own commands.
+    void traceCommand(quintptr wparam, quintptr lparam, int id);
+    /// Explorer's "taskbar button was created" message.
     unsigned taskbarCreatedMessage() const
     {
         return m_taskbarCreatedMessage;
     }
-    /// Re-registers the current button set for a freshly created button.
-    void reregister();
+    /// Called by the window subclass once Explorer reports a taskbar button:
+    /// the first one, a fresh one after the window was hidden to the tray, or
+    /// the shell restarting. The toolbar belongs to that button, so the current
+    /// set is added again.
+    void buttonCreated();
 
 signals:
     void buttonClicked(int id);
@@ -55,9 +61,12 @@ private:
     void *m_taskbar = nullptr;
     bool m_attempted = false;
     quintptr m_hwnd = 0;
-    int m_buttonCount = 0;
     bool m_subclassed = false;
     unsigned m_taskbarCreatedMessage = 0;
+    /// ECHO_TASKBAR_DIAGNOSTICS=1: logs every WM_COMMAND and every refused
+    /// add that an update then landed.
+    bool m_diagnostics = false;
+    TaskbarThumbarRegistration m_registration;
     /// Last set while attached, so Explorer button recreation does not need
     /// another render. Retiring the host also releases these source images.
     QList<TaskbarThumbarButton> m_buttons;
