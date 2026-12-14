@@ -56,9 +56,10 @@ SettingsSection {
     SettingsRow {
         heading: qsTr("暂停时显示")
         EchoSelect {
+            objectName: "taskbarPausedDisplay"
             colors: Theme.floating
             implicitWidth: 180
-            model: [qsTr("封面"), qsTr("歌名 · 歌手"), qsTr("两者")]
+            model: [qsTr("封面"), qsTr("歌名 · 歌手"), qsTr("两者"), qsTr("歌词")]
             currentIndex: section.style.pausedDisplay
             onActivated: section.style.pausedDisplay = currentIndex
         }

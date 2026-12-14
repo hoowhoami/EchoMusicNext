@@ -26,6 +26,7 @@ class TaskbarLyricPreferencesTest : public QObject
     Q_OBJECT
 private slots:
     void defaultsMatchTheShippedStrip();
+    void pausedLyricsPersistIndependently();
     void positionOrderIsThePickerOrder();
     void positionRoundTripsThroughItsStorageKey();
     void unknownPositionFallsBackToAutoRight();
@@ -54,6 +55,20 @@ void TaskbarLyricPreferencesTest::defaultsMatchTheShippedStrip()
     TaskbarLyricPreferences restored(settings);
     QCOMPARE(restored.playingDisplay(), 1);
     QCOMPARE(restored.pausedDisplay(), 0);
+}
+
+void TaskbarLyricPreferencesTest::pausedLyricsPersistIndependently()
+{
+    QTemporaryDir directory;
+    EchoMusic::SettingsStore settings(directory.filePath("taskbar.ini"));
+    TaskbarLyricPreferences preferences(settings);
+    preferences.setPausedDisplay(3);
+    preferences.setPlayingDisplay(3);
+    preferences.setPausedDisplay(4);
+    QCOMPARE(settings.value(taskbarKey("pausedDisplay")).toInt(), 3);
+    TaskbarLyricPreferences restored(settings);
+    QCOMPARE(restored.pausedDisplay(), 3);
+    QCOMPARE(restored.playingDisplay(), 2);
 }
 
 void TaskbarLyricPreferencesTest::positionOrderIsThePickerOrder()

@@ -2037,6 +2037,114 @@ Item {
             QVERIFY(warnings.isEmpty());
         }
 }
+void PlaybackPageTest::desktopLyricHandoffTracksSourceTime()
+{
+    Session session;
+    QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
+    session.theme.setMotionEnabled(true);
+    session.theme.attachToEngine(session.engine);
+    session.playback.setSpeed(.5);
+    const QJsonArray words{
+        QJsonObject{{"text", "听"}, {"start_ms", 2200}, {"duration_ms", 200}},
+        QJsonObject{{"text", "风"}, {"start_ms", 2400}, {"duration_ms", 200}},
+        QJsonObject{{"text", "吹过海岸"}, {"start_ms", 2600}, {"duration_ms", 1000}}};
+    const QJsonArray lines{
+        QJsonObject{{"text", "上一句还在唱"},
+                    {"start_ms", 0},
+                    {"duration_ms", 3000},
+                    {"words", QJsonArray{}}},
+        QJsonObject{
+            {"text", "听风吹过海岸"}, {"start_ms", 2000}, {"duration_ms", 1600}, {"words", words}},
+        QJsonObject{{"text", "等到下一句"},
+                    {"start_ms", 4800},
+                    {"duration_ms", 2000},
+                    {"words", QJsonArray{}}}};
+    QVERIFY(session.playback.lyrics()->replace({{"lines", lines}, {"offset_ms", 250}}));
+    PlaybackServiceTestAccess::position(session.playback, 2150);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QQuickWindow window;
+    window.resize(720, 180);
+    window.setColor(Qt::black);
+    QQmlComponent component(&session.engine);
+    component.loadFromModule("EchoMusic.Playback", "FloatingLyricViewport");
+    QScopedPointer<QObject> root(
+        component.createWithInitialProperties({{"playback", QVariant::fromValue(&session.playback)},
+                                               {"sourceSpacing", true},
+                                               {"playedColor", QColor("#00ff00")},
+                                               {"unplayedColor", QColor("#999999")}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *viewport = qobject_cast<QQuickItem *>(root.data());
+    QVERIFY(viewport);
+    viewport->setParentItem(window.contentItem());
+    viewport->setSize(window.size());
+    window.show();
+    auto *content = findVisual(viewport, "desktopCurrentLyricContent");
+    QVERIFY(content);
+    auto *ink = qobject_cast<LyricLine *>(findVisual(content, "desktopLyricInk"));
+    QVERIFY(ink && Test::settleNativeItem(ink));
+    const auto capture = qEnvironmentVariable("ECHO_FLOATING_CAPTURE_DIR");
+    const auto sample = [&](int ms, int row, bool sung) {
+        viewport->setProperty("renderTime", ms);
+        QCOMPARE(viewport->property("currentIndex").toInt(), row);
+        QCOMPARE(ink->current(), sung);
+        if (window.rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+            return;
+        const auto image = window.grabWindow();
+        QVERIFY(!image.isNull());
+        if (!capture.isEmpty())
+            QVERIFY(image.save(capture + QString("/handoff-%1.png").arg(ms)));
+        // Only sample the main ink. Subpixel antialiasing of the secondary
+        // preview can introduce colored edges even on neutral gray text.
+        auto *clip = ink->parentItem();
+        const auto bounds = clip->mapRectToScene(clip->boundingRect());
+        const auto ratio = image.devicePixelRatio();
+        const auto pixels = QRectF(bounds.topLeft() * ratio, bounds.size() * ratio)
+                                .toAlignedRect()
+                                .intersected(image.rect());
+        QVERIFY(!pixels.isEmpty());
+        int lit = 0;
+        for (int y = pixels.top(); y <= pixels.bottom(); ++y)
+            for (int x = pixels.left(); x <= pixels.right(); ++x) {
+                const auto pixel = image.pixelColor(x, y);
+                lit += pixel.green() > pixel.red() + 40;
+            }
+        qInfo() << "desktop sample" << ms << ink->text() << ink->current() << "lit pixels" << lit;
+        if (sung)
+            QVERIFY(lit > 20);
+        else
+            QCOMPARE(lit, 0);
+    };
+    // A compact surface only has one lead. A lingering prior voice must
+    // not prevent the new line from appearing before its first sung word.
+    sample(2249, 0, true);
+    sample(2250, 1, false);
+    sample(2449, 1, false);
+    sample(2600, 1, true);
+    sample(3050, 1, true);
+    sample(3850, 2, false);
+    sample(4900, 2, false);
+    sample(5050, 2, true);
+    viewport->setProperty("renderTime", 2450);
+    QVERIFY(ink->current());
+    QCOMPARE(ink->timeMs(), 2200.);
+    PlaybackServiceTestAccess::position(session.playback, 1000);
+    PlaybackServiceTestAccess::position(session.playback, 2150);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    QTRY_VERIFY_WITH_TIMEOUT(viewport->property("arrival").toReal() > .1, 900);
+    QCOMPARE(viewport->property("currentIndex").toInt(), 1);
+    QVERIFY(!ink->current());
+    QCOMPARE(ink->highlightAmount(), 1.);
+    if (!capture.isEmpty())
+        QVERIFY(window.grabWindow().save(capture + "/arrival.png"));
+    const auto labels = viewport->findChildren<QQuickItem *>("desktopLyricSecondaryText");
+    for (auto *label : labels)
+        if (label->isVisible())
+            QVERIFY(label->property("text").toString() != ink->text());
+    QTRY_VERIFY_WITH_TIMEOUT(ink->current(), 900);
+    PlaybackServiceTestAccess::playing(session.playback, false);
+    QCOMPARE(viewport->property("arrival").toReal(), 0.);
+    QVERIFY(warnings.isEmpty());
+}
 void PlaybackPageTest::desktopSubtitlesUseRestingColorInBothLayouts()
 {
     Session session;
@@ -3103,6 +3211,54 @@ void PlaybackPageTest::secondaryColorsResolveAcrossPageSkins()
                  strip->property("muted").value<QColor>());
     QCOMPARE(warnings.size(), 0);
 }
+void PlaybackPageTest::taskbarPausedLyricsFollowSeek()
+{
+    Session session;
+    auto &playback = session.playback;
+    QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(playback));
+    session.theme.attachToEngine(session.engine);
+    playback.attachLibrary(*new UserPlaylistModel(session.api, &playback),
+                           *new PlaylistMutationService(session.api, &playback));
+    PlaybackServiceTestAccess::albumScene(playback, "ready");
+    TaskbarLyricController taskbar(session.settings);
+    QQmlComponent component(&session.engine,
+                            QUrl("qrc:/qt/qml/EchoMusic/Shell/TaskbarLyricWindow.qml"));
+    QScopedPointer<QObject> strip(
+        component.createWithInitialProperties({{"controller", QVariant::fromValue(&taskbar)},
+                                               {"playback", QVariant::fromValue(&playback)}}));
+    QVERIFY2(strip, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(strip.data());
+    QVERIFY(window);
+    auto *viewport = findVisual(window->contentItem(), "taskbarLyricViewport");
+    QVERIFY(viewport);
+    const auto text = [viewport] {
+        auto *row = viewport->property("primaryRow").value<QQuickItem *>();
+        return row ? row->property("text").toString() : QString();
+    };
+    QVERIFY(!playback.playing());
+    QTRY_COMPARE(text(), QStringLiteral("日落以西 · 林屿"));
+    QVERIFY(window->property("showCover").toBool());
+    taskbar.settings()->setPausedDisplay(3);
+    QTRY_COMPARE(text(), QStringLiteral("去日落以西等你"));
+    QVERIFY(!window->property("showCover").toBool());
+    QVERIFY(window->property("showCopy").toBool());
+    PlaybackServiceTestAccess::position(playback, 29000);
+    QTRY_COMPARE(text(), QStringLiteral("看星光落进潮汐"));
+    QCOMPARE(viewport->property("timeMs").toDouble(), 29000.);
+    QVERIFY(!viewport->property("rolling").toBool());
+    PlaybackServiceTestAccess::playing(playback, true);
+    QVERIFY(window->property("showCover").toBool());
+    PlaybackServiceTestAccess::playing(playback, false);
+    QVERIFY(!window->property("showCover").toBool());
+    PlaybackServiceTestAccess::albumScene(playback, "empty");
+    QTRY_COMPARE(text(), QStringLiteral("日落以西"));
+    PlaybackServiceTestAccess::albumScene(playback, "ready");
+    QTRY_COMPARE(text(), QStringLiteral("去日落以西等你"));
+    taskbar.settings()->setPausedDisplay(1);
+    QTRY_COMPARE(text(), QStringLiteral("日落以西 · 林屿"));
+    QVERIFY(!window->property("showCover").toBool());
+}
+
 void PlaybackPageTest::taskbarLyricsPromotePreviewAndKeepSubtitlesTogether_data()
 {
     QTest::addColumn<bool>("dark");

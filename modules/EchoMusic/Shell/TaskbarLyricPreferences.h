@@ -43,6 +43,15 @@ public:
         Center,
     };
     Q_ENUM(Position)
+    // Stored picker indices. Text is lyrics during playback and track info while paused.
+    enum Display
+    {
+        CoverOnly = 0,
+        TextOnly = 1,
+        CoverAndText = 2,
+        PausedLyrics = 3,
+    };
+    Q_ENUM(Display)
     Q_PROPERTY(Position position READ position WRITE setPosition NOTIFY changed)
     Q_PROPERTY(int playingDisplay READ playingDisplay WRITE setPlayingDisplay NOTIFY changed)
     Q_PROPERTY(int pausedDisplay READ pausedDisplay WRITE setPausedDisplay NOTIFY changed)
@@ -123,7 +132,7 @@ private:
     bool m_secondaryFollowCoverColor = false;
     EchoMusic::SettingsStore &m_settings;
     Position m_position = Position::AutoRight;
-    int m_playingDisplay = 2, m_pausedDisplay = 2;
+    int m_playingDisplay = CoverAndText, m_pausedDisplay = CoverAndText;
     int m_maxWidth = 400;
     /// Defaults to InfoOffsetMax: keeps the shift the strip shipped with
     /// before this preference existed.

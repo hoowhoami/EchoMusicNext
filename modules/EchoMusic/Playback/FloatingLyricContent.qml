@@ -29,8 +29,10 @@ Item {
         motion.settle();
     }
     onLineChanged: if (initialized) {
+        // The word mask already reveals the singing. A second fade would
+        // hide the first short words and bring them up together.
         if (animateChange && !departing)
-            motion.startFrom(0, 1.6, .97);
+            motion.startFrom(line.wordTimed ? 1 : 0, line.wordTimed ? 0 : 1.6, .97);
         else
             motion.settle();
     }
@@ -56,6 +58,10 @@ Item {
     readonly property var loadedLine: main.item
     property var line: ({})
     property var nextLine: ({})
+    // Presentation can move into place during a rest. The line timestamp
+    // includes the display offset, whereas the individual word times do not.
+    readonly property real onsetMs: line.wordTimed ? Math.max(line.startMs, line.words[0].start_ms + playback.lyrics.offsetMs) : (line.startMs ?? 0)
+    readonly property bool singing: line.lineText !== undefined && (!playback.lyrics.scrollable || renderTime >= onsetMs) && (!departing || motion.highlight > .001)
     property var rubyUnits: []
     property var verticalUnits: []
     property var nextVerticalUnits: []
@@ -174,7 +180,7 @@ Item {
                 words: content.line.words || []
                 startMs: (content.line.startMs || 0) - content.playback.lyrics.offsetMs
                 durationMs: content.line.durationMs || 0
-                current: content.line.lineText !== undefined && (!content.departing || motion.highlight > .001)
+                current: content.singing
                 highlightAmount: motion.highlight
                 timeMs: content.renderTime - content.playback.lyrics.offsetMs
                 font: linePart.styledFont(content.textFont)
@@ -196,7 +202,7 @@ Item {
             units: content.rubyUnits
             font: linePart.styledFont(content.textFont)
             timeMs: content.renderTime - content.playback.lyrics.offsetMs
-            current: !content.departing || motion.highlight > .001
+            current: content.singing
             highlightAmount: motion.highlight
             playedColor: linePart.value("foreground", content.playedColor)
             unplayedColor: linePart.value("secondaryForeground", content.unplayedColor)
@@ -215,14 +221,14 @@ Item {
             animateWords: content.resourceActive && content.playback.playing && Theme.store.motionEnabled
             font: linePart.styledFont(content.textFont)
             timeMs: content.renderTime - content.playback.lyrics.offsetMs
-            current: !content.departing || motion.highlight > .001
+            current: content.singing
             highlightAmount: motion.highlight
             playedColor: linePart.value("foreground", content.playedColor)
             unplayedColor: content.line.lineText !== undefined ? content.unplayedColor : content.playedColor
         }
     }
     Loader {
-        active: content.vertical && content.preview
+        active: content.vertical && content.preview && !content.departing
         x: 0
         width: parent.width / 2
         height: parent.height
@@ -239,7 +245,14 @@ Item {
         width: parent.width
         visible: !content.vertical && (content.secondary.length > 0 || content.preview || content.line.lineText === undefined)
         Repeater {
-            model: content.secondary.length ? content.secondary.split("\n") : content.preview ? [content.nextLine.lineText || ""] : [content.playback.artist]
+            // The incoming main line now owns the old preview's text.
+            model: {
+                if (content.secondary.length)
+                    return content.secondary.split("\n");
+                if (content.preview)
+                    return content.departing ? [] : [content.nextLine.lineText || ""];
+                return [content.playback.artist];
+            }
             delegate: Item {
                 id: secondaryRow
                 required property string modelData

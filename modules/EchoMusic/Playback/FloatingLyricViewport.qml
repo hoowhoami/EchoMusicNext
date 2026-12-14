@@ -90,22 +90,35 @@ Item {
     property var rubyUnits: []
     property var verticalUnits: []
     property var nextVerticalUnits: []
+    // A single lead cannot use the scrolling page's earliest overlapping
+    // voice. Promote the next row in a rest, or as soon as it takes over.
+    function primaryRow(): int {
+        const lyrics = playback.lyrics;
+        const row = lyrics.visibleIndexAt(Math.floor(renderTime));
+        if (row < 0)
+            return lyrics.nextVisible(-1);
+        const duration = lyrics.durationAt(row);
+        if (lyrics.scrollable && duration > 0 && renderTime >= lyrics.startAt(row) + duration) {
+            const next = lyrics.nextVisible(row);
+            if (next >= 0)
+                return next;
+        }
+        return row;
+    }
     // Only refresh the bounded presentation slice when its row/model changes.
     // Frame samples update uniforms; they do not allocate new text/timing groups.
     function syncLines(force: bool): void {
-        if (!playback)
+        if (!playback || !resourceActive)
             return;
-        const index = playback.lyrics.scrollable ? timeline.focusIndex : playback.lyrics.nextVisible(-1);
+        const index = primaryRow();
         if (!force && index === currentIndex)
             return;
-        animateChange = !force && initialized && index >= 0 && index !== currentIndex && Math.abs(index - currentIndex) === 1 && currentIndex >= 0 && resourceActive && playback.playing && Theme.store.motionEnabled;
+        animateChange = !force && initialized && currentIndex >= 0 && index >= 0 && index === nextIndex && playback.playing && Theme.store.motionEnabled;
         if (animateChange) {
             previous = {
                 line: line,
-                nextLine: nextLine,
                 rubyUnits: rubyUnits,
                 verticalUnits: verticalUnits,
-                nextVerticalUnits: nextVerticalUnits,
                 ruby: ruby,
                 preview: preview,
                 secondary: secondary,
@@ -147,15 +160,6 @@ Item {
         return !vertical && visualLineCount >= 3 ? Math.max(16, Math.round(base * .7)) : base;
     }
     readonly property int textAlignment: alignment === "center" ? Qt.AlignHCenter : alignment === "right" || alignment === "both" && currentIndex % 2 === 1 ? Qt.AlignRight : Qt.AlignLeft
-    LyricTimeline {
-        id: timeline
-        objectName: "desktopLyricTimeline"
-        model: root.resourceActive ? root.playback.lyrics : null
-        filter: true
-        timeMs: root.renderTime
-        onChanged: if (root.resourceActive)
-            root.syncLines(false)
-    }
     LyricClock {
         id: clock
     }
@@ -164,10 +168,8 @@ Item {
             return;
         clock.observe(playback.positionMs, playback.playing, playback.speed, reset);
         renderTime = clock.sample();
-        if (reset) {
-            timeline.reset(renderTime);
+        if (reset)
             syncLines(true);
-        }
     }
     Component.onCompleted: {
         observe(true);
@@ -252,10 +254,8 @@ Item {
             playback: root.playback
             resourceActive: root.resourceActive
             line: root.previous.line || ({})
-            nextLine: root.previous.nextLine || ({})
             rubyUnits: root.previous.rubyUnits || []
             verticalUnits: root.previous.verticalUnits || []
-            nextVerticalUnits: root.previous.nextVerticalUnits || []
             ruby: root.previous.ruby || false
             preview: root.previous.preview || false
             secondary: root.previous.secondary || ""

@@ -36,7 +36,7 @@ TaskbarLyricPreferences::Position positionFromKey(QStringView key)
 
 void TaskbarLyricPreferences::setPlayingDisplay(int value)
 {
-    if (value < 0 || value > 2 || m_playingDisplay == value)
+    if (value < CoverOnly || value > CoverAndText || m_playingDisplay == value)
         return;
     m_playingDisplay = value;
     m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayingDisplay,
@@ -45,7 +45,7 @@ void TaskbarLyricPreferences::setPlayingDisplay(int value)
 }
 void TaskbarLyricPreferences::setPausedDisplay(int value)
 {
-    if (value < 0 || value > 2 || m_pausedDisplay == value)
+    if (value < CoverOnly || value > PausedLyrics || m_pausedDisplay == value)
         return;
     m_pausedDisplay = value;
     m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PausedDisplay,
@@ -76,18 +76,20 @@ TaskbarLyricPreferences::TaskbarLyricPreferences(EchoMusic::SettingsStore &setti
                        SettingsKeys::TaskbarFields::SecondaryFollowCoverColor,
                    false)
             .toBool());
-    m_playingDisplay = qBound(
-        0,
+    m_playingDisplay = qBound<int>(
+        CoverOnly,
         settings
-            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayingDisplay, 2)
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayingDisplay,
+                   int(CoverAndText))
             .toInt(),
-        2);
-    m_pausedDisplay = qBound(
-        0,
+        CoverAndText);
+    m_pausedDisplay = qBound<int>(
+        CoverOnly,
         settings
-            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PausedDisplay, 2)
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PausedDisplay,
+                   int(CoverAndText))
             .toInt(),
-        2);
+        PausedLyrics);
     m_position = positionFromKey(
         settings.value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::Position)
             .toString());

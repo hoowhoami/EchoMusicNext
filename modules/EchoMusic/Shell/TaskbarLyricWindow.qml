@@ -44,15 +44,16 @@ Window {
     readonly property bool expanded: playback.hasTrack && (controller.hovered || seekArea.dragging)
 
     // ---- 歌词数据（同进程直读，无需 IPC 快照） ----
-    readonly property int lineIndex: playback.lyrics.visibleIndexAt(playback.positionMs)
-    readonly property var lineMap: playback.lyrics.lineAt(lineIndex)
-    readonly property var nextMap: playback.lyrics.lineAt(playback.lyrics.nextVisible(lineIndex))
+    readonly property int lineIndex: playback.lyrics.count > 0 ? playback.lyrics.visibleIndexAt(playback.positionMs) : -1
+    // Lyrics can arrive or be replaced at the same position while paused.
+    readonly property var lineMap: lineIndex >= 0 && lineIndex < playback.lyrics.count ? playback.lyrics.lineAt(lineIndex) : null
+    readonly property var nextMap: playback.lyrics.count > 0 ? playback.lyrics.lineAt(playback.lyrics.nextVisible(lineIndex)) : null
     // LyricModel::lineAt returns an empty map for an out-of-range index, and an
     // empty map is a truthy object in QML. A map check therefore never reports
     // "no line"; the index and the text decide whether a line really exists.
     readonly property bool hasLine: lineIndex >= 0 && !!(lineMap && lineMap.lineText)
     readonly property bool hasNextLine: !!(nextMap && nextMap.lineText)
-    readonly property var units: wordByWord ? playback.lyrics.verticalAt(lineIndex) : []
+    readonly property var units: wordByWord && lineIndex >= 0 && lineIndex < playback.lyrics.count ? playback.lyrics.verticalAt(lineIndex) : []
     readonly property real lyricOffset: playback.lyrics.offsetMs
     readonly property real lineStartMs: hasLine ? (lineMap.startMs || 0) + lyricOffset : 0
     readonly property real lineEndTimeMs: {
@@ -118,8 +119,9 @@ Window {
 
     // ---- 内容宽度（对应 lyricWidth.ts：自然宽度受 maxWidth 约束） ----
     readonly property int displayMode: playback.playing ? controller.settings.playingDisplay : controller.settings.pausedDisplay
-    readonly property bool showCover: expanded || displayMode !== 1 || !playback.hasTrack
-    readonly property bool showCopy: playback.hasTrack && displayMode !== 0
+    readonly property bool showCover: expanded || !playback.hasTrack || displayMode === TaskbarLyricPreferences.CoverOnly || displayMode === TaskbarLyricPreferences.CoverAndText
+    readonly property bool showCopy: playback.hasTrack && displayMode !== TaskbarLyricPreferences.CoverOnly
+    readonly property bool showLyrics: playback.playing || displayMode === TaskbarLyricPreferences.PausedLyrics
     readonly property bool centered: controller.settings.position === TaskbarLyricPreferences.Center
     readonly property real naturalWidth: showCopy ? copy.naturalWidth : 0
     readonly property real chromeWidth: (showCover ? coverWidth + 4 : 0) + (showCopy ? 16 : 4)
@@ -288,7 +290,7 @@ Window {
                         opacity: window.expanded ? 0 : 1
                         visible: opacity > 0.01
                         animate: window.playback.playing && !window.expanded && window.visible && window.visibility !== Window.Minimized
-                        timeMs: window.renderTime
+                        timeMs: window.playback.playing ? window.renderTime : window.playback.positionMs
                         fontSize: window.lyricFontSize
                         anchorRight: window.anchorRight
                         foreground: window.fg
@@ -299,11 +301,11 @@ Window {
                                 index: window.lineIndex,
                                 nextIndex: window.playback.lyrics.nextVisible(window.lineIndex),
                                 nextStartMs: window.hasNextLine ? window.nextMap.startMs + window.lyricOffset : 0,
-                                hasLine: window.playback.playing && window.hasLine,
-                                primary: window.playback.playing ? window.primaryText : window.songTitle + " · " + window.artist,
-                                secondary: window.playback.playing ? window.secondaryText : "",
+                                hasLine: window.showLyrics && window.hasLine,
+                                primary: window.showLyrics ? window.primaryText : window.songTitle + " · " + window.artist,
+                                secondary: window.showLyrics ? window.secondaryText : "",
                                 preview: window.secondaryIsPreview,
-                                wordByWord: window.playback.playing && window.wordByWord,
+                                wordByWord: window.showLyrics && window.wordByWord,
                                 units: window.units,
                                 startMs: window.lineStartMs,
                                 endTimeMs: window.lineEndTimeMs,

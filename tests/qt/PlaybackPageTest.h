@@ -34,6 +34,7 @@ private slots:
     void popupFrostSamplesTheVisiblePageAndReleases();
     void untimedLyricsUseFullInkAndKeepRomanizationOnEverySurface();
     void desktopUnwrappedReadingUsesNativeCursorPositions();
+    void desktopLyricHandoffTracksSourceTime();
     void desktopSubtitlesUseRestingColorInBothLayouts();
     void sceneGraphPlaybackCpu();
     void pageArtworkTransitionPreservesGeometryAndReverses();
@@ -51,6 +52,7 @@ private slots:
     void preferencesValidateAndPersistWithoutResettingGlobalBackground();
     void lyricColorLayersResolvePerSlotInQml();
     void secondaryColorsResolveAcrossPageSkins();
+    void taskbarPausedLyricsFollowSeek();
     void taskbarLyricsPromotePreviewAndKeepSubtitlesTogether_data();
     void taskbarLyricsPromotePreviewAndKeepSubtitlesTogether();
     void playbackHoverTracksSourceBackgroundPalette();

@@ -1152,6 +1152,13 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
             lastSection = child;
     QVERIFY(lastSection);
     QCOMPARE(lastSection->property("heading").toString(), QStringLiteral("动态歌词壁纸"));
+    auto *pausedDisplay = visual(section, "taskbarPausedDisplay");
+    QVERIFY(pausedDisplay);
+    QCOMPARE(pausedDisplay->property("currentText").toString(), QStringLiteral("两者"));
+    QVERIFY(QMetaObject::invokeMethod(pausedDisplay, "choose", Q_ARG(int, 3)));
+    QCOMPARE(pausedDisplay->property("currentText").toString(), QStringLiteral("歌词"));
+    QCOMPARE(session.windows.taskbar()->settings()->pausedDisplay(), 3);
+    QCOMPARE(session.windows.taskbar()->settings()->playingDisplay(), 2);
     for (const auto &title : {"通用", "播放页", "桌面歌词", "Mini 歌词", "显示翻译", "显示音译",
                               "歌词过滤", "下一行预览", "主歌词字号"})
         QVERIFY2(headings.contains(QString::fromUtf8(title)), title);
