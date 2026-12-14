@@ -89,7 +89,12 @@ jobs:
         run: sudo gem install fpm -v 1.17.0 --no-document
       - name: Windows packaging tools
         if: runner.os == 'Windows'
-        run: choco install nsis --version=3.11 -y --no-progress
+        run: |
+          choco install nsis --version=3.11 -y --no-progress
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          if (!(Get-Command 7z.exe -ErrorAction SilentlyContinue) -and !(Test-Path "$env:ProgramFiles/7-Zip/7z.exe")) {
+            choco install 7zip.install -y --no-progress
+          }
       - name: Rust toolchain
         shell: bash
         run: |
@@ -140,6 +145,13 @@ jobs:
         shell: bash
         run: |
           python -c "from scripts.qt_sdk import preferred_prefix; import os; p=preferred_prefix(); open(os.environ['GITHUB_PATH'], 'a').write(str(p / 'bin') + '\n'); open(os.environ['GITHUB_ENV'], 'a').write('QT_PREFIX=' + p.as_posix() + '\n')"
+      - name: Prepare deployment materials
+        run: node tools/release/prepare.mjs
+      - name: Validate Windows installer scopes
+        if: runner.os == 'Windows'
+        env:
+          ECHO_NSIS_INSTALL_TESTS: '1'
+        run: node --test tools/release/installer.test.mjs
       - name: Build pinned LayerShellQt against the desktop SDK
         if: runner.os == 'Linux'
         run: |
@@ -169,13 +181,6 @@ jobs:
         run: python scripts/build.py --preset release --configure-only --distribution --no-tests --no-ffi-check --icu-root build/icu4c-78.3
       - name: Build
         run: cmake --build --preset release
-      - name: Prepare deployment materials
-        run: node tools/release/prepare.mjs
-      - name: Validate Windows installer scopes
-        if: runner.os == 'Windows'
-        env:
-          ECHO_NSIS_INSTALL_TESTS: '1'
-        run: node --test tools/release/installer.test.mjs
       - name: Package
         shell: bash
         run: node tools/release/package.mjs --arch=${{ matrix.arch }} "--qt=$QT_PREFIX" --linuxdeploy=build/release-tools/linuxdeploy-${{ matrix.arch == 'arm64' && 'aarch64' || 'x86_64' }}.AppImage
@@ -221,9 +226,11 @@ jobs:
             app=/opt/echomusicnext/usr
             test -s "$app/plugins/wayland-shell-integration/liblayer-shell.so"
             test -s "$app/lib/libLayerShellQtInterface.so.6"
-            for file in "$app/bin/EchoMusicNext" "$app/plugins/wayland-shell-integration/liblayer-shell.so"; do
+            for file in "$app/bin/EchoMusicNext" "$app/plugins/wayland-shell-integration/liblayer-shell.so" "$app/plugins/platforms/libqxcb.so" "$app/plugins/platforms/libqwayland.so"; do
               linked=$(LC_ALL=C ldd "$file")
-              echo "$linked" | grep -F "libLayerShellQtInterface.so.6 => /opt/echomusicnext/"
+              case "$file" in
+                */EchoMusicNext|*/liblayer-shell.so) echo "$linked" | grep -F "libLayerShellQtInterface.so.6 => /opt/echomusicnext/" ;;
+              esac
               if echo "$linked" | grep -F "not found"; then exit 1; fi
             done
             apt-get check

@@ -24,7 +24,15 @@ export function nsisPluginDirectory(directory) {
   }
   return plugins;
 }
-export async function prepareNsisPlugins(directory) {
+function windowsSevenZip() {
+  const installed = path.join(process.env.ProgramFiles || 'C:/Program Files', '7-Zip/7z.exe');
+  return fs.existsSync(installed) ? installed : '7z.exe';
+}
+
+export async function prepareNsisPlugins(
+  directory,
+  sevenZip = process.platform === 'win32' ? windowsSevenZip() : '',
+) {
   fs.mkdirSync(directory, { recursive: true });
   const archive = path.join(directory, 'nsis-resources-3.4.1.7z');
   if (!fs.existsSync(archive) || digest(archive, 'sha512', 'base64') !== archiveHash) {
@@ -37,27 +45,18 @@ export async function prepareNsisPlugins(directory) {
   }
   const destination = path.join(directory, 'nsis-plugins');
   fs.mkdirSync(destination, { recursive: true });
-  // Git for Windows ships GNU tar, which cannot read the 7z bundle. The
-  // Windows bsdtar under System32 handles it and is what the packaging shell
-  // resolves; name it explicitly so a developer Git-Bash PATH cannot break
-  // plug-in preparation.
-  const systemTar =
-    process.platform === 'win32'
-      ? path.join(process.env.SystemRoot || 'C:/Windows', 'System32/tar.exe')
-      : '';
-  const tar = systemTar && fs.existsSync(systemTar) ? systemTar : 'tar';
+  // Windows System32 tar can lack LZMA support. Extract only the verified plug-ins.
+  const files = Object.keys(pluginHashes).map((name) => `plugins/x86-unicode/${name}`);
   const result = spawnSync(
-    tar,
-    [
-      '-xf',
-      archive,
-      '-C',
-      destination,
-      ...Object.keys(pluginHashes).map((name) => `plugins/x86-unicode/${name}`),
-    ],
+    sevenZip || 'tar',
+    sevenZip
+      ? ['x', '-y', `-o${destination}`, archive, ...files]
+      : ['-xf', archive, '-C', destination, ...files],
     { encoding: 'utf8', windowsHide: true },
   );
   if (result.error || result.status !== 0)
-    throw new Error(`Cannot extract NSIS plug-ins: ${result.error?.message || result.stderr}`);
+    throw new Error(
+      `Cannot extract NSIS plug-ins: ${result.error?.message || result.stderr || result.stdout}`,
+    );
   return nsisPluginDirectory(directory);
 }

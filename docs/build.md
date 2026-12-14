@@ -112,7 +112,7 @@ HTTP 代理认证使用 libcurl：macOS 链接系统库，Linux 需要 `libcurl4
 
 Linux 还需要 `libproxy-dev` 和 `libglib2.0-dev`。系统代理与 PAC 功能依赖桌面环境提供的 libproxy 配置和 JavaScript 插件，CI 的安装列表包含所需软件包。源码 Qt Multimedia SDK 需要 FFmpeg 及相应音频开发库。
 
-DEB 声明 PipeWire、OpenGL/EGL、Wayland 和 X11 运行库，兼容 libproxy 0.4 的独立 GSettings/PAC 插件与 libproxy 0.5 的集成功能，ALSA 优先选择 `libasound2t64` 并兼容旧版 `libasound2`，更新提权依赖 `pkexec`。发布流水线在 Ubuntu 22.04/24.04/26.04 x64 与 Ubuntu 24.04/26.04 ARM64 容器中安装生成的 DEB 并检查主程序和 Layer Shell 插件的动态链接。通过后才允许发布。此检查不启动桌面应用。
+DEB 声明 PipeWire、OpenGL/EGL、Wayland 和 X11 运行库，兼容 libproxy 0.4 的独立 GSettings/PAC 插件与 libproxy 0.5 的集成功能，ALSA 优先选择 `libasound2t64` 并兼容旧版 `libasound2`，更新提权依赖 `pkexec`。发布流水线在 Ubuntu 22.04/24.04/26.04 x64 与 Ubuntu 24.04/26.04 ARM64 容器中安装生成的 DEB 并检查主程序、Layer Shell、X11 和 Wayland 平台插件的动态链接。通过后才允许发布。此检查不启动桌面应用。
 
 Wayland 背景模糊适配还需要 Wayland 客户端开发库和 `wayland-scanner`，对应依赖已包含在 CI 共享清单中。运行时按合成器的 `ext-background-effect-v1` 与 BLUR 能力启用；Hyprland 保留 `hyprctl` 回退，其他不支持该协议的环境继续使用原有透明效果。
 
@@ -186,7 +186,7 @@ macOS/Linux 的部署工具使用独立的插件目录视图，只包含 SQLite 
 输出位于 `build/packages/`。使用其它构建目录时可传 `--build=build/your-build`；输出目录可用 `--out=build/your-packages` 指定。目录均需位于项目 `build/` 下。Node.js 仅用于开发、打包与检查，不随应用运行。
 
 - macOS：部署前从所选 Qt SDK 仅保留 SQLite SQL 驱动，避免引入无用数据库客户端。`macdeployqt -no-codesign` 完成 Qt 及辅助程序依赖部署后，按 `--arch=arm64` 或 `--arch=x64` 用 Apple `lipo` 仅保留目标架构，再统一签名并验证，生成单架构 DMG 和 ZIP。裁剪只修改部署副本，不修改 Qt SDK；检查覆盖主程序、辅助程序、Qt Framework、FFmpeg、原生/QML 插件等所有 Mach-O，缺目标架构、裁剪失败或仍含其它架构均停止打包。Qt 6.12 的 `macdeployqt` 没有架构筛选参数，构建架构设置不会裁剪预编译依赖。当前没有 Developer ID 签名和公证。
-- Windows：需要 NSIS 3.11，默认读取 `Program Files (x86)/NSIS/makensis.exe`，也可传 `--nsis=...`；通过 `windeployqt` 部署后生成支持“仅当前用户 / 所有用户”的安装程序；当前用户默认安装到 `%LOCALAPPDATA%\Programs\EchoMusicNext`，所有用户默认安装到 Program Files，并按需请求管理员授权。快捷方式、卸载项、协议与 `.echomod` 关联跟随安装范围；播放器保持普通用户权限。缺少运行库时单独请求授权安装已验证 Microsoft 签名的官方 VC14 Redistributable。准备阶段下载并校验安装器使用的 StdUtils、WinShell Unicode 插件，构建机需提供支持 7z 解包的系统 `tar`。
+- Windows：需要 7-Zip 解压经过校验的插件包，使用 NSIS 3.11 编译安装程序，默认读取 `Program Files (x86)/NSIS/makensis.exe`，也可传 `--nsis=...`；通过 `windeployqt` 部署后生成支持“仅当前用户 / 所有用户”的安装程序；当前用户默认安装到 `%LOCALAPPDATA%\Programs\EchoMusicNext`，所有用户默认安装到 Program Files，并按需请求管理员授权。快捷方式、卸载项、协议与 `.echomod` 关联跟随安装范围；播放器保持普通用户权限。缺少运行库时单独请求授权安装已验证 Microsoft 签名的官方 VC14 Redistributable。准备阶段下载并校验安装器使用的 StdUtils、WinShell Unicode 插件，构建机需提供支持 7z 解包的系统 `tar`。
 - Linux：x64 在 Ubuntu 22.04、ARM64 在 Ubuntu 24.04 构建。需要 Ruby/FPM 1.17.0、rpm、zstd、libarchive-tools、libfuse2；准备步骤下载并校验锁定的 linuxdeploy / Qt 插件。部署 Qt 6.12 的 `libqwayland.so`、offscreen 平台插件及 Wayland 客户端配套插件，保留 X11 支持。打包前会从所选 SDK 的 SQL 驱动目录移除非 SQLite 驱动；Qt Multimedia 后端保留，系统依赖清单包含 GStreamer Base、Play/Photography 和 GL 库。传 `--linuxdeploy=build/release-tools/linuxdeploy-x86_64.AppImage`（ARM64 使用 `aarch64`）生成 AppImage、DEB、RPM、Arch 包和 tar.gz。tar.gz 解压后运行 `echomusicnext/AppRun`。
 
 Linux 辅助程序与 `package-type` 标记通过 `services/platform/ExecutablePath.h` 从解析符号链接后的真实可执行文件目录定位。[Qt 6.12 的 Linux 实现](https://github.com/qt/qtbase/blob/v6.12.1/src/corelib/kernel/qcoreapplication.cpp#L2262-L2275)优先读取绝对路径形式的 `AT_EXECFN`，可能保留 `AppRun.wrapped` 这样的符号链接路径；未取得该路径时再读取 `/proc/self/exe`，操作系统查询失败后才回退到 `argv[0]`。因此不能直接把 `applicationDirPath()` 当作 AppDir 内的 `usr/bin`。

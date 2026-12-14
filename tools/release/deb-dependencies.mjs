@@ -16,6 +16,8 @@ export const debDependencies = Object.freeze([
   'libopengl0',
   'libwayland-client0',
   'libx11-xcb1',
+  'libsm6',
+  'libice6',
   'libfontconfig1',
   'libxkbcommon0',
   'libxcb1',
