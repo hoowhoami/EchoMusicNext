@@ -72,6 +72,15 @@ public:
                                       QJsonObject{{"id", "177130"}, {"name", "Benjamin"}}});
         emit playback.changed();
     }
+    static void setBarTimeline(PlaybackService &playback, qint64 time, bool playing)
+    {
+        playback.m_playing = playing;
+        playback.m_position = time;
+        playback.lyricText()->setPosition(time);
+        emit playback.changed();
+        emit playback.timelineReset();
+        emit playback.positionChanged();
+    }
     static void setPlayerTitle(PlaybackService &playback, const QString &title)
     {
         playback.m_track.title = title;
@@ -4140,7 +4149,55 @@ Window {
             QVERIFY(qAbs(slider->mapToScene({0, slider->height() / 2}).y() -
                          progress->mapToScene({0, progress->height() / 2}).y()) <= pixel + .01);
         }
+        // Only the metadata row changes. Preserve the action strip and all
+        // album/artist controls while the clock is projected on the same line.
+        const auto actionsRect = left->mapRectToScene(left->boundingRect());
+        const QString lyric = QStringLiteral("沿着海岸听风吹过 遥远的灯火慢慢亮起来");
+        const QJsonArray lines{
+            QJsonObject{
+                {"text", lyric},
+                {"start_ms", 40000},
+                {"duration_ms", 4000},
+                {"words", QJsonArray{QJsonObject{
+                              {"text", lyric}, {"start_ms", 40000}, {"duration_ms", 4000}}}}},
+            QJsonObject{{"text", "远方传来歌声"},
+                        {"start_ms", 49000},
+                        {"duration_ms", 3000},
+                        {"words", QJsonArray{}}}};
+        QVERIFY(playback.lyricText()->replace({{"lines", lines}}, playback.trackId()));
+        QVERIFY(!find("playerBarLyricInk"));
+        theme.setMotionEnabled(true);
+        playback.lyricText()->setPlayerBarLyrics(true);
+        QPointer<QQuickItem> ink;
+        QTRY_VERIFY((ink = find("playerBarLyricInk")) &&
+                    (ink->isVisible() || find("playerBarLyricPlain")));
+        QCOMPARE(ink->property("text").toString(), lyric);
+        const auto firstTime = ink->property("timeMs").toDouble();
+        QTRY_VERIFY(ink->property("timeMs").toDouble() > firstTime + 30);
+        QCOMPARE(left->mapRectToScene(left->boundingRect()), actionsRect);
+        if (const auto dir = qEnvironmentVariable("ECHO_PLAYERBAR_ALIGNMENT_CAPTURE_DIR");
+            !dir.isEmpty())
+            QVERIFY(window->grabWindow().save(
+                dir + QString("/lyric-%1-%2-font%3.png").arg(dark).arg(scale).arg(fontScale)));
+        PlaybackServiceTestAccess::setBarTimeline(playback, 43800, true);
+        QTRY_VERIFY(ink->property("scrollOffset").toDouble() > 0);
+        Test::moveNativePointer(window, song->mapToScene({15, 10}).toPoint());
+        QTRY_VERIFY(ink.isNull());
+        QVERIFY(!song->property("showingLyric").toBool());
+        Test::moveNativePointer(window, {2, 2});
+        QTRY_VERIFY((ink = find("playerBarLyricInk")));
+        PlaybackServiceTestAccess::setBarTimeline(playback, 46000, true);
+        QTRY_VERIFY(!song->property("showingLyric").toBool());
+        PlaybackServiceTestAccess::setBarTimeline(playback, 50000, true);
+        QTRY_COMPARE(ink->property("text").toString(), QStringLiteral("远方传来歌声"));
+        PlaybackServiceTestAccess::setBarTimeline(playback, 42000, false);
+        QTRY_VERIFY(ink.isNull());
+        theme.setMotionEnabled(false);
+        PlaybackServiceTestAccess::setBarTimeline(playback, 42000, true);
+        QTRY_VERIFY((ink = find("playerBarLyricInk")));
+        QCOMPARE(ink->property("playedColor"), ink->property("unplayedColor"));
         bar->setProperty("lyricStyle", true);
+        QTRY_VERIFY(ink.isNull());
         QTRY_COMPARE(song->y(), 4.);
         QTRY_COMPARE(left->y(), 28.);
         QTRY_COMPARE(transport->y(), 0.);

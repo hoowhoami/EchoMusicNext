@@ -95,6 +95,8 @@ LyricTextController::LyricTextController(LyricModel &model, NativeBridge &native
     m_filterPattern = settings.value(EchoMusic::SettingsKeys::Lyrics::FilterPattern).toString();
     updateFilter();
     m_mode = settings.value(EchoMusic::SettingsKeys::Lyrics::Conversion, "none").toString();
+    m_playerBarLyrics = settings.value(SettingsKeys::Lyrics::PlayerBarLyrics, false).toBool();
+    m_snapToLyric = settings.value(SettingsKeys::Lyrics::SnapToLyric, false).toBool();
     m_wantTranslation =
         settings.value(EchoMusic::SettingsKeys::Lyrics::WantTranslation, false).toBool();
     m_wantRomanization =
@@ -188,6 +190,22 @@ void LyricTextController::setPosition(qint64 position)
 {
     m_position = position;
     m_model.setPosition(position);
+}
+void LyricTextController::setPlayerBarLyrics(bool value)
+{
+    if (m_playerBarLyrics == value)
+        return;
+    m_playerBarLyrics = value;
+    m_settings.setValue(SettingsKeys::Lyrics::PlayerBarLyrics, value);
+    emit changed();
+}
+void LyricTextController::setSnapToLyric(bool value)
+{
+    if (m_snapToLyric == value)
+        return;
+    m_snapToLyric = value;
+    m_settings.setValue(SettingsKeys::Lyrics::SnapToLyric, value);
+    emit changed();
 }
 void LyricTextController::setWantTranslation(bool value)
 {

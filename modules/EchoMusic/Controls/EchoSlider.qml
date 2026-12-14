@@ -17,6 +17,8 @@ Slider {
     // Progress handles appear on hover, drag or keyboard focus.
     // Other sliders keep their handles visible.
     property bool progress: false
+    // A preview can pin both visuals without changing the native drag value.
+    property real horizontalPosition: visualPosition
     property bool busy: false
     // Optional bounded model with normalized start/end roles; no business state.
     property var markers: null
@@ -87,7 +89,7 @@ Slider {
             }
         }
         Rectangle {
-            width: control.horizontal ? (control.invertedRange ? 1 - control.visualPosition : control.visualPosition) * parent.width : parent.width
+            width: control.horizontal ? (control.invertedRange ? 1 - control.horizontalPosition : control.horizontalPosition) * parent.width : parent.width
             height: control.horizontal ? parent.height : (control.invertedRange ? 1 - control.position : control.position) * parent.height
             x: control.horizontal && control.invertedRange ? parent.width - width : 0
             y: control.horizontal || control.invertedRange ? 0 : parent.height - height
@@ -110,7 +112,7 @@ Slider {
                 duration: Theme.fastDuration
             }
         }
-        x: control.leftPadding + (control.horizontal ? control.visualPosition * (control.availableWidth - width) : control.availableWidth / 2 - width / 2)
+        x: control.leftPadding + (control.horizontal ? control.horizontalPosition * (control.availableWidth - width) : control.availableWidth / 2 - width / 2)
         y: control.topPadding + (control.horizontal ? control.availableHeight / 2 - height / 2 : (1 - control.position) * (control.availableHeight - height))
         implicitWidth: 12
         implicitHeight: 12

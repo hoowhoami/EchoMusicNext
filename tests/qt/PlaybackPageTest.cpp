@@ -844,10 +844,33 @@ void PlaybackPageTest::lyricPreviewUsesTimedPresentation()
     model.setFilter(true, "广告");
     QCOMPARE(model.previewTextAt(4000, true, true), QStringLiteral("第一句\ndi yi ju\nFirst"));
     QCOMPARE(model.previewTextAt(5500, true, true), QStringLiteral("第二句"));
+    QCOMPARE(model.snapIndexAt(0, 6000), -1);
+    QCOMPARE(model.snapIndexAt(100, 6000), 0);
+    QCOMPARE(model.snapIndexAt(2499, 6000), 0);
+    QCOMPARE(model.snapIndexAt(2500, 6000), 2);
+    QCOMPARE(model.snapIndexAt(3000, 6000), 2);
+    QCOMPARE(model.snapIndexAt(4000, 6000), 2);
+    QCOMPARE(model.snapIndexAt(5500, 5500), -1);
+    QCOMPARE(model.snapIndexAt(4900, 5000), 0);
+    QCOMPARE(model.singingStartAt(2), 5000);
+    QCOMPARE(model.previewTextAt(5000, true, true, 2), QStringLiteral("第二句"));
+    model.setFilter(false, {});
+    QCOMPARE(model.snapIndexAt(2600, 6000), 1);
+    QCOMPARE(model.snapIndexAt(2000, 6000), 1);
+    QCOMPARE(model.snapIndexAt(5000, 20000), 2);
+    QCOMPARE(model.snapIndexAt(15000, 20000), 2);
+    QCOMPARE(model.snapIndexAt(15001, 20000), -1);
     QCOMPARE(model.currentIndex(), 2);
     QCOMPARE(moved.count(), 0);
     QVERIFY(model.replace({{"lines", lines}, {"scrollable", false}}));
+    QCOMPARE(model.snapIndexAt(5000, 6000), -1);
     QCOMPARE(model.previewTextAt(6000, true, true), QString());
+    auto wordLine = lines.first().toObject();
+    wordLine["words"] =
+        QJsonArray{QJsonObject{{"text", "第一句"}, {"start_ms", 1700}, {"duration_ms", 300}}};
+    QVERIFY(model.replace({{"lines", QJsonArray{wordLine}}, {"offset_ms", -900}}));
+    QCOMPARE(model.singingStartAt(0), 1700);
+    QCOMPARE(model.snapIndexAt(2650, 8000), 0);
     model.clear();
     QCOMPARE(model.previewTextAt(6000, true, true), QString());
 }
@@ -1096,27 +1119,30 @@ Window {
                      .alpha(),
                  255);
 #ifdef Q_OS_MACOS
-        QTRY_VERIFY(
-            !Test::nativeWindowInputPolicy(content->window()).value("nativeShadow").toBool());
-        const auto native = Test::nativeWindowInputPolicy(content->window());
-        if (qEnvironmentVariableIsSet("ECHO_MINI_POPUP_FACTS"))
-            qInfo() << "Tooltip window facts" << content->window()->flags()
-                    << content->window()->format() << "clear" << content->window()->color()
-                    << native;
-        QCOMPARE(native.value("nativeOpaque").toBool(), false);
-        QCOMPARE(native.value("nativeViewOpaque").toBool(), false);
-        QCOMPARE(native.value("nativeLayerOpaque").toBool(), false);
-        if (const auto captures = qEnvironmentVariable("ECHO_NATIVE_TOOLTIP_CAPTURES");
-            !captures.isEmpty()) {
-            QDir().mkpath(captures);
-            qInfo() << "Mini Tooltip native" << native;
+        // Offscreen windows have no NSView backing their synthetic winId.
+        if (QGuiApplication::platformName() == "cocoa") {
+            QTRY_VERIFY(
+                !Test::nativeWindowInputPolicy(content->window()).value("nativeShadow").toBool());
+            const auto native = Test::nativeWindowInputPolicy(content->window());
+            if (qEnvironmentVariableIsSet("ECHO_MINI_POPUP_FACTS"))
+                qInfo() << "Tooltip window facts" << content->window()->flags()
+                        << content->window()->format() << "clear" << content->window()->color()
+                        << native;
             QCOMPARE(native.value("nativeOpaque").toBool(), false);
-            const auto path =
-                captures + "/native-" + QString::fromLatin1(QTest::currentDataTag()) + ".png";
-            QCOMPARE(QProcess::execute(
-                         "/usr/sbin/screencapture",
-                         {"-x", "-l", native.value("nativeWindowNumber").toString(), path}),
-                     0);
+            QCOMPARE(native.value("nativeViewOpaque").toBool(), false);
+            QCOMPARE(native.value("nativeLayerOpaque").toBool(), false);
+            if (const auto captures = qEnvironmentVariable("ECHO_NATIVE_TOOLTIP_CAPTURES");
+                !captures.isEmpty()) {
+                QDir().mkpath(captures);
+                qInfo() << "Mini Tooltip native" << native;
+                QCOMPARE(native.value("nativeOpaque").toBool(), false);
+                const auto path =
+                    captures + "/native-" + QString::fromLatin1(QTest::currentDataTag()) + ".png";
+                QCOMPARE(QProcess::execute(
+                             "/usr/sbin/screencapture",
+                             {"-x", "-l", native.value("nativeWindowNumber").toString(), path}),
+                         0);
+            }
         }
 #endif
     }
@@ -1259,6 +1285,63 @@ Window {
     hoverAt(.4);
     QTRY_VERIFY(popup() && popup()->property("visible").toBool());
     retired = popup();
+    // The preview and commit use the same original onset. The current clock
+    // remains untouched until release, even for a paused, restored track.
+    session.playback.lyricText()->setSnapToLyric(true);
+    const auto handleX = [&](int ms) {
+        return handle->width() / 2 + (slider->width() - handle->width()) * ms / 60000.;
+    };
+    const auto pointAt = [&](int ms) {
+        return slider->mapToScene({handleX(ms), slider->height() / 2}).toPoint();
+    };
+    const auto beforeClick = seeks.count();
+    Test::moveNativePointer(session.window, pointAt(30000));
+    QTRY_COMPARE(tip->property("previewMs").toInt(), 32000);
+    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, pointAt(30000));
+    QCOMPARE(session.playback.positionMs(), 32000);
+    QCOMPARE(seeks.count(), beforeClick + 1);
+    QVERIFY(!session.playback.playing());
+    const auto snapPoint = pointAt(26000);
+    Test::moveNativePointer(session.window, snapPoint);
+    QTRY_COMPARE(tip->property("previewMs").toInt(), 28000);
+    const auto beforeSnap = session.playback.positionMs();
+    const auto beforeSeeks = seeks.count();
+    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, press);
+    QTest::mouseMove(session.window, snapPoint, 20);
+    QTRY_COMPARE(tip->property("previewMs").toInt(), 28000);
+    QVERIFY(qAbs(handle->x() + handle->width() / 2 - handleX(28000)) < .1);
+    if (!captures.isEmpty()) {
+        QVERIFY(Test::settleNativeItem(slider));
+        QVERIFY(session.window->grabWindow().save(
+            captures + "/" + QString::fromLatin1(QTest::currentDataTag()) + "-snap.png"));
+    }
+    QCOMPARE(tip->property("lyricPreview").toString(),
+             session.playback.lyrics()->previewTextAt(28000, true, true));
+    session.playback.lyricText()->setSnapToLyric(false);
+    QVERIFY(qAbs(tip->property("previewMs").toDouble() - 26000) < 300);
+    QVERIFY(qAbs(handle->x() + handle->width() / 2 - handleX(26000)) < 1);
+    session.playback.lyricText()->setSnapToLyric(true);
+    QTest::mouseMove(session.window, pointAt(27400), 20);
+    QCOMPARE(tip->property("previewMs").toInt(), 28000);
+    QVERIFY(qAbs(handle->x() + handle->width() / 2 - handleX(28000)) < .1);
+    QCOMPARE(session.playback.positionMs(), beforeSnap);
+    QCOMPARE(seeks.count(), beforeSeeks);
+    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, pointAt(27400));
+    QCOMPARE(session.playback.positionMs(), 28000);
+    QCOMPARE(seeks.count(), beforeSeeks + 1);
+    QVERIFY(!session.playback.playing());
+    // Fine keyboard adjustments must be able to leave the snap radius.
+    session.window->requestActivate();
+    slider->forceActiveFocus();
+    QTRY_VERIFY(slider->hasActiveFocus());
+    slider->setProperty("stepSize", 250);
+    QTest::keyClick(session.window, Qt::Key_Right);
+    QCOMPARE(session.playback.positionMs(), 28250);
+    QCOMPARE(seeks.count(), beforeSeeks + 2);
+    // Retire the keyboard focus before disabling the control and opening
+    // another tool window. The mini controls also follow keyboard focus.
+    session.window->contentItem()->forceActiveFocus();
+    QVERIFY(Test::settleNativeItem(slider));
     session.playback.lyricText()->clear();
     QTRY_VERIFY(!tip->property("text").toString().contains('\n'));
     slider->setEnabled(false);
@@ -1279,7 +1362,8 @@ Window {
         const auto decoration = Qt::FramelessWindowHint | Qt::NoDropShadowWindowHint;
         QCOMPARE(previewWindowFlags & decoration, content->window()->flags() & decoration);
 #ifdef Q_OS_MACOS
-        if (qEnvironmentVariableIsSet("ECHO_MINI_POPUP_FACTS"))
+        if (QGuiApplication::platformName() == "cocoa" &&
+            qEnvironmentVariableIsSet("ECHO_MINI_POPUP_FACTS"))
             qInfo() << "Volume window facts" << content->window()->flags()
                     << content->window()->format() << "clear" << content->window()->color()
                     << Test::nativeWindowInputPolicy(content->window());
@@ -1449,14 +1533,26 @@ Window {
     session.playback.play();
     QTRY_VERIFY(session.playback.playing());
     QSignalSpy sought(&session.playback, &PlaybackService::seekCompleted);
+    const QJsonArray lyrics{QJsonObject{{"text", "当前句"},
+                                        {"start_ms", 12000},
+                                        {"duration_ms", 8000},
+                                        {"words", QJsonArray{}}},
+                            QJsonObject{{"text", "下一句"},
+                                        {"start_ms", 20000},
+                                        {"duration_ms", 5000},
+                                        {"words", QJsonArray{}}}};
+    QVERIFY(session.playback.lyricText()->replace({{"lines", lyrics}}, session.playback.trackId()));
+    session.playback.lyricText()->setSnapToLyric(true);
     const auto backStart =
         handle->mapToScene({handle->width() / 2, handle->height() / 2}).toPoint();
     const auto backEnd =
         slider->mapToScene({slider->width() * .25, slider->height() / 2}).toPoint();
     QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, backStart);
     QTest::mouseMove(session.window, backEnd, 20);
-    const auto backward = slider->property("value").toDouble();
-    QVERIFY(backward < 30000);
+    const auto raw = slider->property("value").toDouble();
+    QVERIFY(raw > 13000 && raw < 17500);
+    constexpr qint64 backward = 12000;
+    QVERIFY(qAbs(handle->x() - (slider->width() - handle->width()) * .2) < .1);
     QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, backEnd);
     QVERIFY(qAbs(slider->property("value").toDouble() - backward) < 500);
     QTRY_VERIFY(!sought.isEmpty());
@@ -2792,6 +2888,18 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
 {
     QTemporaryDir directory;
     EchoMusic::SettingsStore settings(directory.filePath("preferences.ini"));
+    NativeBridge native;
+    LyricModel model(nullptr);
+    LyricTextController preferences(model, native, settings);
+    QVERIFY(!preferences.playerBarLyrics());
+    QVERIFY(!preferences.snapToLyric());
+    preferences.setPlayerBarLyrics(true);
+    QVERIFY(!preferences.snapToLyric());
+    preferences.setSnapToLyric(true);
+    LyricModel restoredModel(nullptr);
+    LyricTextController restored(restoredModel, native, settings);
+    QVERIFY(restored.playerBarLyrics());
+    QVERIFY(restored.snapToLyric());
     LyricAppearance first(settings);
     QVERIFY(!first.customized());
     first.setAlignPosition(4);

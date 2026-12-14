@@ -126,6 +126,8 @@ ECHO_SETTING(Lyrics, AppearanceWordFadeWidth, "lyrics/appearance/wordFadeWidth",
 ECHO_SETTING(Lyrics, BarrageEnabled, "lyrics/barrageEnabled", Portable)
 ECHO_PREFIX(Lyrics, BarragePrefix, "lyrics/barrage/", Portable)
 ECHO_SETTING(Lyrics, Conversion, "lyrics/conversion", Portable)
+ECHO_SETTING(Lyrics, PlayerBarLyrics, "lyrics/playerBarLyrics", Portable)
+ECHO_SETTING(Lyrics, SnapToLyric, "lyrics/snapToLyric", Portable)
 ECHO_SETTING(Lyrics, FilterEnabled, "lyrics/filterEnabled", Portable)
 ECHO_SETTING(Lyrics, FilterPattern, "lyrics/filterPattern", Portable)
 ECHO_SETTING(Lyrics, GlobalOffsetMs, "lyrics/globalOffsetMs", Portable)

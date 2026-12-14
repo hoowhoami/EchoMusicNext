@@ -11,6 +11,30 @@ SettingsSection {
     heading: qsTr("通用")
     glyph: "music-share"
     SettingsRow {
+        heading: qsTr("播放栏动态歌词")
+        description: qsTr("播放时在歌名和歌手的位置显示当前歌词，鼠标悬停时恢复歌曲信息")
+        EchoSwitch {
+            objectName: "playerBarLyricsSwitch"
+            colors: Theme.floating
+            checked: section.playback.lyricText.playerBarLyrics
+            Accessible.name: qsTr("播放栏动态歌词")
+            onToggled: section.playback.lyricText.playerBarLyrics = checked
+        }
+    }
+    SettingsDivider {}
+    SettingsRow {
+        heading: qsTr("歌词吸附")
+        description: qsTr("调整进度时，距下一句 2.5 秒内对齐下一句，否则回到当前句首，最多回退 10 秒")
+        EchoSwitch {
+            objectName: "snapToLyricSwitch"
+            colors: Theme.floating
+            checked: section.playback.lyricText.snapToLyric
+            Accessible.name: qsTr("歌词吸附")
+            onToggled: section.playback.lyricText.snapToLyric = checked
+        }
+    }
+    SettingsDivider {}
+    SettingsRow {
         heading: qsTr("显示翻译")
         description: qsTr("有翻译时显示")
         EchoSwitch {

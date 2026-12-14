@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Layouts
 import QtQuick.Effects
 import EchoMusic.Theme
 import EchoMusic.Controls
@@ -682,8 +681,8 @@ EchoUiPartHost {
         function jumpToLine(): void {
             if (!viewport.resourceActive || line.pooled || !tap.enabled)
                 return;
-            const sourceTime = line.wordTimed && line.words.length > 0 ? line.words[0].start_ms : line.startMs - viewport.playback.lyrics.offsetMs;
-            if (!Number.isFinite(sourceTime))
+            const sourceTime = viewport.playback.lyrics.singingStartAt(line.index);
+            if (sourceTime < 0)
                 return;
             lines.cancelFlick();
             // The audio engine confirms seeks asynchronously. Keep the browsed

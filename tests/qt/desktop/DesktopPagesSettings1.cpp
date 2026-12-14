@@ -1167,6 +1167,16 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
     auto fields = visualAll(section, "lyricPlayedColor");
     QCOMPARE(fields.size(), 3);
     auto *appearance = playback.lyricAppearance();
+    auto *barLyrics = visual(section, "playerBarLyricsSwitch");
+    auto *snap = visual(section, "snapToLyricSwitch");
+    QVERIFY(barLyrics && snap);
+    QVERIFY(!barLyrics->property("checked").toBool());
+    QVERIFY(!snap->property("checked").toBool());
+    QVERIFY(QMetaObject::invokeMethod(barLyrics, "click"));
+    QVERIFY(playback.lyricText()->playerBarLyrics());
+    QVERIFY(!playback.lyricText()->snapToLyric());
+    QVERIFY(QMetaObject::invokeMethod(snap, "click"));
+    QVERIFY(playback.lyricText()->snapToLyric());
     auto *fps = visual(section, "playbackBackgroundFps");
     QVERIFY(fps && !fps->isVisible());
     const bool lyricRefresh = appearance->highRefreshRate();

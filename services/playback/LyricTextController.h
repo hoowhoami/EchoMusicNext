@@ -15,6 +15,8 @@ class LyricTextController final : public QObject
     Q_PROPERTY(int trackOffsetMs READ trackOffsetMs NOTIFY changed)
     Q_PROPERTY(double offsetStep READ offsetStep WRITE setOffsetStep NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
+    Q_PROPERTY(bool playerBarLyrics READ playerBarLyrics WRITE setPlayerBarLyrics NOTIFY changed)
+    Q_PROPERTY(bool snapToLyric READ snapToLyric WRITE setSnapToLyric NOTIFY changed)
     Q_PROPERTY(bool wantTranslation READ wantTranslation WRITE setWantTranslation NOTIFY changed)
     Q_PROPERTY(bool wantRomanization READ wantRomanization WRITE setWantRomanization NOTIFY changed)
     Q_PROPERTY(
@@ -65,6 +67,16 @@ public:
     bool replace(const QJsonObject &lyrics, const QString &track);
     void clear();
     void setPosition(qint64 position);
+    bool playerBarLyrics() const
+    {
+        return m_playerBarLyrics;
+    }
+    bool snapToLyric() const
+    {
+        return m_snapToLyric;
+    }
+    void setPlayerBarLyrics(bool value);
+    void setSnapToLyric(bool value);
     bool wantTranslation() const
     {
         return m_wantTranslation;
@@ -102,6 +114,7 @@ private:
     double m_step = .1;
     bool m_ruby = false, m_filterEnabled = false;
     QString m_filterPattern;
+    bool m_playerBarLyrics = false, m_snapToLyric = false;
     bool m_wantTranslation = false, m_wantRomanization = false;
 };
 } // namespace EchoMusic

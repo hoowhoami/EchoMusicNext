@@ -114,6 +114,7 @@ qt_add_qml_module(
     PluginSurfaceHost.qml
     PlayerBar.qml
     PlayerSongText.qml
+    PlayerBarLyric.qml
     ShellActionButton.qml
     ShellActionDragHandle.qml
     TitleBarMorePopup.qml

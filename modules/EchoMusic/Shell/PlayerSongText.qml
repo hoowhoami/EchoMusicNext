@@ -3,6 +3,7 @@ import QtQuick
 import EchoMusic.Controls
 import EchoMusic.Playback
 import EchoMusic.Theme
+import EchoMusic.Shell
 
 // The player bar uses a bounded two-cycle marquee.
 // The playback page elides text; only the title copies song information.
@@ -11,6 +12,9 @@ Item {
     required property PlaybackService playback
     property ThemeColors colors: Theme.colors
     property bool lyricStyle: false
+    property bool resourceActive: true
+    readonly property bool showingLyric: (lyricLoader.item as PlayerBarLyric)?.hasLine ?? false
+    onShowingLyricChanged: restartTimer.restart()
     signal artistRequested(string id)
     signal albumRequested(string id)
     signal copyRequested
@@ -51,7 +55,7 @@ Item {
         marqueeRestartPending = false;
         marquee.stop();
         offset = 0;
-        if (visible && !lyricStyle && Theme.store.motionEnabled && travel > 0)
+        if (visible && !lyricStyle && !showingLyric && motionEnabled && travel > 0)
             marquee.start();
     }
     function synchronizeMarqueePause(): void {
@@ -83,43 +87,66 @@ Item {
         requestedVisible: hover.hovered && song.hasTrack && (song.lyricStyle ? title.truncated || artistLine.truncated : textRow.implicitWidth > song.width)
         text: song.identity
     }
-    Row {
-        id: textRow
-        x: -song.offset
-        height: song.height
-        spacing: 4
-        EchoTextTagRow {
-            id: title
-            objectName: "playerbarSongTitle"
-            width: song.lyricStyle ? Math.max(0, Math.min(implicitWidth, song.width - (song.hasTrack ? 16 : 0))) : implicitWidth
-            lineHeight: song.height
-            text: song.songTitle
-            font: Theme.font(14, Theme.boldWeight)
-            color: titleHover.hovered && titleTap.enabled ? song.colors.accentText : song.colors.text
+    Loader {
+        id: lyricLoader
+        anchors.fill: parent
+        active: {
+            if (song.lyricStyle || !song.resourceActive || !song.visible || !song.hasTrack || !song.playback.lyricText.playerBarLyrics)
+                return false;
+            if (hover.hovered || artistLine.overflowVisible || details.activeFocus || song.Window.visibility === Window.Hidden || song.Window.visibility === Window.Minimized)
+                return false;
+            const player = song.playback;
+            return player.playing && !player.loading && !player.live && player.lyrics.scrollable && player.lyrics.count > 0;
         }
-        EchoTextTagRow {
-            id: separator
-            visible: song.hasTrack
-            lineHeight: song.height
-            text: "-"
-            font: Theme.font(14, Theme.regularWeight)
-            color: song.colors.secondaryText
+        sourceComponent: PlayerBarLyric {
+            playback: song.playback
+            colors: song.colors
         }
-        EchoArtistLinks {
-            id: artistLine
-            objectName: "playerbarArtistLinks"
-            visible: song.hasTrack
-            // Fit names independently of the title in the scrolling bar, so
-            // hidden credits contribute to its overflow instead of vanishing.
-            availableWidth: Math.max(0, song.lyricStyle ? Math.min(song.width * 0.52, song.remainingArtistWidth) : song.width * 0.52)
-            width: Math.ceil(contentWidth)
-            lineHeight: song.height
-            artists: song.playback ? song.playback.artistLinks : []
-            separatorSpacing: 2
-            onOverflowVisibleChanged: song.synchronizeMarqueePause()
-            onArtistRequested: id => song.artistRequested(id)
-            font: Theme.font(13, Theme.regularWeight)
-            color: song.colors.secondaryText
+    }
+    // Keep artist links in the tab chain. Focus and pointer entry both reveal
+    // the original controls before they can receive an action.
+    FocusScope {
+        id: details
+        anchors.fill: parent
+        opacity: song.showingLyric ? 0 : 1
+        Row {
+            id: textRow
+            x: -song.offset
+            height: song.height
+            spacing: 4
+            EchoTextTagRow {
+                id: title
+                objectName: "playerbarSongTitle"
+                width: song.lyricStyle ? Math.max(0, Math.min(implicitWidth, song.width - (song.hasTrack ? 16 : 0))) : implicitWidth
+                lineHeight: song.height
+                text: song.songTitle
+                font: Theme.font(14, Theme.boldWeight)
+                color: titleHover.hovered && titleTap.enabled ? song.colors.accentText : song.colors.text
+            }
+            EchoTextTagRow {
+                id: separator
+                visible: song.hasTrack
+                lineHeight: song.height
+                text: "-"
+                font: Theme.font(14, Theme.regularWeight)
+                color: song.colors.secondaryText
+            }
+            EchoArtistLinks {
+                id: artistLine
+                objectName: "playerbarArtistLinks"
+                visible: song.hasTrack
+                // Fit names independently of the title in the scrolling bar, so
+                // hidden credits contribute to its overflow instead of vanishing.
+                availableWidth: Math.max(0, song.lyricStyle ? Math.min(song.width * 0.52, song.remainingArtistWidth) : song.width * 0.52)
+                width: Math.ceil(contentWidth)
+                lineHeight: song.height
+                artists: song.playback ? song.playback.artistLinks : []
+                separatorSpacing: 2
+                onOverflowVisibleChanged: song.synchronizeMarqueePause()
+                onArtistRequested: id => song.artistRequested(id)
+                font: Theme.font(13, Theme.regularWeight)
+                color: song.colors.secondaryText
+            }
         }
     }
     Timer {

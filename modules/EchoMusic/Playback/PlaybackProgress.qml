@@ -27,7 +27,7 @@ RowLayout {
     Label {
         objectName: "playbackPositionText"
         visible: !root.edgeToEdge && !root.live
-        text: root.time(slider.previewing ? slider.value : root.playback ? root.playback.positionMs : 0)
+        text: root.time(slider.pressed ? seekTip.previewMs : slider.previewing ? slider.value : root.playback ? root.playback.positionMs : 0)
         color: root.colors.secondaryText
         font: Theme.font(root.compact ? 10 : 12, Theme.mediumWeight)
         Layout.preferredWidth: root.compact ? 36 : 46
@@ -66,6 +66,12 @@ RowLayout {
         opacity: enabled ? 1 : 0.5
         from: 0
         to: Math.max(1, root.playback ? root.playback.durationMs : 0)
+        horizontalPosition: {
+            if (!pressed || keyboardSeek || !root.playback?.lyricText.snapToLyric)
+                return visualPosition;
+            const target = seekTip.previewMs / to;
+            return mirrored ? 1 - target : target;
+        }
         enabled: root.playback && root.playback.hasTrack && root.playback.seekable && !root.playback.loading
         property bool held: false
         property bool submitted: false
@@ -75,8 +81,26 @@ RowLayout {
         readonly property real handlePosition: handle ? (handle.x + handle.width / 2) / Math.max(1, width) : 0.5
         property string heldTrackSequence: ""
         readonly property bool previewing: pressed || held || submitted && root.playback !== null && root.playback.clock.displayState === "seeking"
-        function commitSeek(): void {
+        property bool keyboardSeek: false
+        Keys.onPressed: event => {
+            if (event.key === Qt.Key_Left || event.key === Qt.Key_Right || event.key === Qt.Key_Up || event.key === Qt.Key_Down)
+                keyboardSeek = true;
+            event.accepted = false;
+        }
+        Keys.onReleased: event => {
+            // The horizontal slider may ignore a vertical arrow entirely.
+            if (!pressed)
+                keyboardSeek = false;
+            event.accepted = false;
+        }
+        function snapRow(ms: real): int {
+            return !keyboardSeek && root.playback?.lyricText.snapToLyric ? root.playback.lyrics.snapIndexAt(Math.round(ms), root.playback.durationMs) : -1;
+        }
+        function commitSeek(snap: bool): void {
+            const row = snap ? snapRow(value) : -1;
             submitted = true;
+            if (row >= 0)
+                value = root.playback.lyrics.singingStartAt(row);
             root.playback.seek(Math.round(value));
         }
         function releasePreview(): void {
@@ -110,7 +134,8 @@ RowLayout {
                 // Keep the drag value until seek() has synchronously published
                 // its pending state. Native confirmation resumes the binding.
                 if (enabled && visible && root.playback && heldTrackSequence === root.playback.clock.trackSeq)
-                    commitSeek();
+                    commitSeek(true);
+                keyboardSeek = false;
                 held = false;
             }
             // The native Control hover is current before HoverHandler resumes.
@@ -119,7 +144,7 @@ RowLayout {
                 Qt.callLater(slider.releasePreview);
         }
         onMoved: if (!pressed && root.playback)
-            commitSeek()
+            commitSeek(false)
         Accessible.name: !root.playback || root.playback.progressBusyReason === PlaybackService.ProgressReady ? qsTr("播放进度") : root.playback.progressBusyReason === PlaybackService.ProgressSeeking ? qsTr("播放进度，定位中") : qsTr("播放进度，缓冲中")
         HoverHandler {
             id: seekHover
@@ -139,12 +164,23 @@ RowLayout {
             // The Slider owns the pointer grab and clamps its drag target even
             // outside the track. Hover coordinates are only valid before/after
             // that gesture; never move the playback clock just to preview it.
-            readonly property real previewMs: slider.pressed ? slider.value : slider.previewHeld ? slider.releasedPreviewMs : slider.from + (slider.to - slider.from) * (slider.mirrored ? 1 - pointerPosition : pointerPosition)
+            readonly property real hoverFraction: {
+                // Match the native Slider's handle travel when previewing a snap.
+                if (!root.playback?.lyricText.snapToLyric)
+                    return pointerPosition;
+                const handleWidth = slider.handle?.width ?? 0;
+                return Math.max(0, Math.min(1, (seekHover.point.position.x - slider.leftPadding - handleWidth / 2) / Math.max(1, slider.availableWidth - handleWidth)));
+            }
+            readonly property real rawMs: slider.pressed ? slider.value : slider.previewHeld ? slider.releasedPreviewMs : slider.from + (slider.to - slider.from) * (slider.mirrored ? 1 - hoverFraction : hoverFraction)
+            property real previewMs: 0
             property string lyricPreview: ""
             function updateLyrics(): void {
-                lyricPreview = requestedVisible && root.playback ? root.playback.lyrics.previewTextAt(Math.round(previewMs), root.playback.lyricText.wantTranslation, root.playback.lyricText.wantRomanization) : "";
+                const player = root.playback;
+                const row = requestedVisible && player ? slider.snapRow(rawMs) : -1;
+                previewMs = row >= 0 ? player.lyrics.singingStartAt(row) : rawMs;
+                lyricPreview = requestedVisible && player ? player.lyrics.previewTextAt(Math.round(previewMs), player.lyricText.wantTranslation, player.lyricText.wantRomanization, row) : "";
             }
-            onPreviewMsChanged: updateLyrics()
+            onRawMsChanged: updateLyrics()
             onRequestedVisibleChanged: updateLyrics()
             text: qsTr("%1 / %2").arg(root.time(previewMs)).arg(root.time(root.playback ? root.playback.durationMs : 0)) + (lyricPreview.length ? "\n" + lyricPreview : "")
             anchorPosition: slider.pressed ? slider.handlePosition : slider.previewHeld ? slider.releasedPreviewAnchor : pointerPosition

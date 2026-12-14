@@ -55,7 +55,11 @@ public:
     /// timeline to follow. One call, so call sites never walk the model.
     Q_INVOKABLE int visibleIndexAt(qint64 positionMs) const;
     /// Read-only timed lyric preview; never moves the playback/current-line cursor.
-    Q_INVOKABLE QString previewTextAt(qint64 positionMs, bool translation, bool romanization) const;
+    Q_INVOKABLE QString previewTextAt(qint64 positionMs, bool translation, bool romanization,
+                                      int snappedRow = -1) const;
+    /// Seek uses the original first word or line time, independent of presentation offsets.
+    Q_INVOKABLE qint64 singingStartAt(int row) const;
+    Q_INVOKABLE int snapIndexAt(qint64 positionMs, qint64 durationMs) const;
     Q_INVOKABLE qint64 startAt(int index) const;
     Q_INVOKABLE qint64 durationAt(int index) const;
     /// Latest ending among all rows through index, including the lyric offset.
@@ -104,6 +108,9 @@ private:
     };
     static QVariantList verticalUnits(const Line &line);
     QList<Line> m_lines;
+    // Sorted lazily on first use. Vocal onsets can differ from the displayed row order.
+    mutable QList<QPair<qint64, int>> m_onsets;
+    mutable bool m_onsetsReady = false;
     QRegularExpression m_filter;
     bool m_filterEnabled = false;
     QList<qint64> m_endPrefix;

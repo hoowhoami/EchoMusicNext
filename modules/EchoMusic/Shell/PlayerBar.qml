@@ -146,6 +146,7 @@ EchoUiPartHost {
                 onWidthChanged: capacityUpdate.restart()
                 PlayerSongText {
                     objectName: "playerbarSongText"
+                    resourceActive: bar.manageCapacity && !bar.retiring
                     y: 4
                     width: parent.width
                     height: bar.lyricStyle ? 20 : 24

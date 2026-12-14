@@ -178,6 +178,8 @@ void LyricModel::copyPresentationFrom(const LyricModel &source)
         return;
     beginResetModel();
     m_lines = source.m_lines;
+    m_onsets.clear();
+    m_onsetsReady = false;
     m_filter = source.m_filter;
     m_filterEnabled = source.m_filterEnabled;
     m_endPrefix = source.m_endPrefix;
@@ -268,6 +270,8 @@ QVariantMap LyricModel::lineAt(int row) const
 void LyricModel::setFilter(bool enabled, const QString &pattern)
 {
     m_filterEnabled = enabled;
+    m_onsets.clear();
+    m_onsetsReady = false;
     m_filter = QRegularExpression(pattern);
     for (auto &line : m_lines)
         line.filtered = enabled && m_filter.isValid() && m_filter.match(line.text).hasMatch();
@@ -478,6 +482,8 @@ bool LyricModel::replace(const QJsonObject &lyrics)
                      [](const auto &a, const auto &b) { return a.start < b.start; });
     beginResetModel();
     m_lines = std::move(lines);
+    m_onsets.clear();
+    m_onsetsReady = false;
     metadata.insert("hasBackgroundVocals",
                     std::any_of(m_lines.cbegin(), m_lines.cend(),
                                 [](const Line &line) { return !line.backgroundVocals.isEmpty(); }));
@@ -507,6 +513,8 @@ void LyricModel::clear()
 {
     beginResetModel();
     m_lines.clear();
+    m_onsets.clear();
+    m_onsetsReady = false;
     m_metadata.clear();
     m_scrollable = true;
     m_endPrefix.clear();
@@ -533,10 +541,47 @@ int LyricModel::visibleIndexAt(qint64 positionMs) const
         return nextVisible(-1);
     return visibleIndex(indexAt(positionMs));
 }
-QString LyricModel::previewTextAt(qint64 positionMs, bool translation, bool romanization) const
+qint64 LyricModel::singingStartAt(int row) const
 {
-    const int row = visibleIndex(indexAt(positionMs));
-    if (row < 0)
+    if (row < 0 || row >= m_lines.size())
+        return -1;
+    const auto &line = m_lines[row];
+    return data(index(row), Qt::UserRole + 8).toBool()
+               ? line.words.first().toMap().value("start_ms").toLongLong()
+               : line.start;
+}
+int LyricModel::snapIndexAt(qint64 positionMs, qint64 durationMs) const
+{
+    if (!m_scrollable || positionMs <= 0 || positionMs >= durationMs)
+        return -1;
+    if (!m_onsetsReady) {
+        for (int i = 0; i < m_lines.size(); ++i) {
+            const auto &line = m_lines[i];
+            if (!line.filtered && !line.text.trimmed().isEmpty())
+                m_onsets.append({singingStartAt(i), i});
+        }
+        std::sort(m_onsets.begin(), m_onsets.end());
+        m_onsetsReady = true;
+    }
+    const auto next =
+        std::lower_bound(m_onsets.cbegin(), m_onsets.cend(), positionMs,
+                         [](const auto &entry, qint64 time) { return entry.first < time; });
+    // Prefer the approaching line. An exact onset stays on that line even
+    // when several short phrases follow in quick succession.
+    constexpr qint64 leadMs = 2500;
+    constexpr qint64 replayMs = 10000;
+    if (next != m_onsets.cend() && next->first < durationMs && next->first - positionMs <= leadMs)
+        return next->second;
+    if (next == m_onsets.cbegin())
+        return -1;
+    const auto &current = *(next - 1);
+    return positionMs - current.first <= replayMs ? current.second : -1;
+}
+QString LyricModel::previewTextAt(qint64 positionMs, bool translation, bool romanization,
+                                  int snappedRow) const
+{
+    const int row = snappedRow >= 0 ? snappedRow : visibleIndex(indexAt(positionMs));
+    if (row < 0 || row >= m_lines.size() || m_lines[row].filtered)
         return {};
     const auto &line = m_lines[row];
     QStringList text;

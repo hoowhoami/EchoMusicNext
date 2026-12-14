@@ -57,7 +57,8 @@ SettingsCatalog::SettingsCatalog(QObject *parent) : QAbstractListModel(parent)
          tr("歌词设置"),
          "typography",
 #ifdef Q_OS_MACOS
-         tr("动态歌词壁纸 显示器 帧率 播放页 背景样式 背景帧率 FPS 不限制 纯色 封面模糊 封面柔焦 "
+         tr("播放栏动态歌词 逐字 歌词吸附 进度条 句首 动态歌词壁纸 显示器 帧率 播放页 背景样式 "
+            "背景帧率 FPS 不限制 纯色 封面模糊 封面柔焦 "
             "背景律动 流沙 极光 "
             "水光 星河 沙丘 低频脉动 暂停时冻结背景 桌面歌词 Mini 歌词 菜单栏歌词 双语 滚动 "
             "任务栏歌词 "
@@ -65,7 +66,8 @@ SettingsCatalog::SettingsCatalog(QObject *parent) : QAbstractListModel(parent)
             "副行颜色 "
             "系统默认 跟随全局"),
 #else
-         tr("动态歌词壁纸 显示器 帧率 播放页 背景样式 背景帧率 FPS 不限制 纯色 封面模糊 封面柔焦 "
+         tr("播放栏动态歌词 逐字 歌词吸附 进度条 句首 动态歌词壁纸 显示器 帧率 播放页 背景样式 "
+            "背景帧率 FPS 不限制 纯色 封面模糊 封面柔焦 "
             "背景律动 流沙 极光 "
             "水光 星河 沙丘 低频脉动 暂停时冻结背景 桌面歌词 Mini 歌词 任务栏歌词 翻译 音译 校准 "
             "字体 "
