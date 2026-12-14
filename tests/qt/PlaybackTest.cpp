@@ -462,6 +462,17 @@ private slots:
         QCOMPARE(resume.start(other, song), 42000);
         QCOMPARE(resume.start("queue:search", song), -1);
         QCOMPARE(resume.cards({}, "chapter").size(), 2);
+        QCOMPARE(resume.cards({}, "Chapter 1").size(), 2);
+        QVERIFY(resume.playbackCards("18", {}, "queue:playlist:12").isEmpty());
+        QCOMPARE(resume.playbackCards("17", {}, "queue:search").size(), 1);
+        QCOMPARE(resume.playbackCards({}, {}, other).size(), 1);
+        resume.checkpoint("queue:artist:4", "Artist", song, 5000, 90000);
+        const QVariantList artists{QVariantMap{{"id", "4"}}, QVariantMap{{"id", "4"}}};
+        const auto hits = resume.playbackCards("17", artists, other);
+        QCOMPARE(hits.size(), 3);
+        QCOMPARE(hits[0].toMap()["key"].toString(), album);
+        QCOMPARE(hits[1].toMap()["key"].toString(), QString("queue:artist:4"));
+        QCOMPARE(hits[2].toMap()["key"].toString(), other);
         resume.locate(album);
         QVERIFY(!resume.located(album));
         prefs.setResumeOption("autoPlay", 1);

@@ -31,9 +31,6 @@ PlaybackResume::PlaybackResume(PlaybackPreferences &preferences) : m_preferences
     connect(&preferences, &PlaybackPreferences::changed, this, [this] {
         if (m_enabled != m_preferences.rememberProgress())
             reload();
-        const auto options = m_preferences.resumeOptions();
-        if (!options["enabled"].toBool() || !options["hint"].toBool())
-            dismiss();
     });
 }
 void PlaybackResume::attach(PlaybackRepository *repository, quint64 account)
@@ -58,6 +55,7 @@ void PlaybackResume::attach(PlaybackRepository *repository, quint64 account)
                 project();
                 ++m_revision;
                 emit changed();
+                emit recordsLoaded();
             });
     switchAccount(account);
 }
@@ -73,7 +71,7 @@ void PlaybackResume::reload()
     m_order.clear();
     m_records.clear();
     m_detached.clear();
-    dismiss();
+    emit dismissed();
     cancelLocate();
     project();
     ++m_revision;
@@ -120,8 +118,11 @@ QVariantList PlaybackResume::cards(const QString &source, const QString &keyword
         return cards;
     for (const auto &key : m_order) {
         const auto row = m_records.value(key);
-        if (row["name"].toString().contains(needle, Qt::CaseInsensitive) ||
-            row["title"].toString().contains(needle, Qt::CaseInsensitive)) {
+        const auto matches = [&needle](const QString &value) {
+            return !value.isEmpty() && (value.contains(needle, Qt::CaseInsensitive) ||
+                                        needle.contains(value, Qt::CaseInsensitive));
+        };
+        if (matches(row["name"].toString()) || matches(row["title"].toString())) {
             cards.append(row.toVariantMap());
             if (cards.size() == 7)
                 break;
@@ -129,34 +130,47 @@ QVariantList PlaybackResume::cards(const QString &source, const QString &keyword
     }
     return cards;
 }
-void PlaybackResume::dismiss()
+QVariantList PlaybackResume::playbackCards(const QString &albumId, const QVariantList &artists,
+                                           const QString &queue) const
 {
-    if (m_hints.isEmpty())
-        return;
-    m_hints.clear();
-    emit hintsChanged();
+    QVariantList result;
+    if (!m_enabled)
+        return result;
+    // A track can occur in many playlists. Only the active queue identifies a playlist.
+    QSet<QString> artistIds;
+    for (const auto &artist : artists) {
+        const auto id = artist.toMap().value("id").toString();
+        if (!id.isEmpty())
+            artistIds.insert(id);
+    }
+    const auto append = [&](const QString &key) {
+        const auto record = m_records.value(key);
+        if (result.size() < 7 && record["position"].toInteger() > 0)
+            result.append(record.toVariantMap());
+    };
+    if (!albumId.isEmpty()) {
+        append("queue:audiobook:" + albumId);
+        append("queue:album:" + albumId);
+    }
+    if (!artistIds.isEmpty()) {
+        for (const auto &key : m_order) {
+            if (key.startsWith("queue:artist:") && artistIds.contains(key.section(':', 2)))
+                append(key);
+            if (result.size() == 7)
+                break;
+        }
+    }
+    if (queue.startsWith("queue:playlist:"))
+        append(queue);
+    return result;
 }
 qint64 PlaybackResume::start(const QString &source, const PlaybackTrack &track)
 {
-    dismiss();
     if (!m_enabled)
         return -1;
     const auto key = scope(source, track);
     // A new start retires the previous occurrence, including its removal guard.
     m_detached.clear();
-    const auto options = m_preferences.resumeOptions();
-    if (options["enabled"].toBool() && options["hint"].toBool()) {
-        for (const auto &id : std::as_const(m_order)) {
-            const auto &r = m_records.constFind(id).value();
-            if (r["track"].toString() == track.id) {
-                m_hints.append(r.toVariantMap());
-                if (m_hints.size() == 7)
-                    break;
-            }
-        }
-        if (!m_hints.isEmpty())
-            emit hintsChanged();
-    }
     const auto record = m_records.value(key);
     if (record["track"].toString() != track.id || record["duration"].toInteger() < 30000)
         return -1;
@@ -242,18 +256,14 @@ void PlaybackResume::forget(const QString &key)
     m_order.removeOne(key);
     if (m_visible.contains(key))
         project();
-    for (int i = m_hints.size() - 1; i >= 0; --i)
-        if (m_hints[i].toMap()["key"].toString() == key)
-            m_hints.remove(i);
     ++m_revision;
-    emit hintsChanged();
     emit changed();
 }
 void PlaybackResume::locate(const QString &key)
 {
     if (!m_enabled || !m_records.contains(key))
         return;
-    dismiss();
+    emit dismissed();
     m_target = key;
     m_targetTrack = m_records.value(key)["track"].toString();
     const auto ticket = ++m_ticket;

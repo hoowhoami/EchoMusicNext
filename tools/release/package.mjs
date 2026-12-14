@@ -8,7 +8,7 @@ import { collectLicenses } from './licenses.mjs';
 import { verifyQtDeployment } from './qt-licenses.mjs';
 import { thinMacosBinaries } from './macos-architecture.mjs';
 import { deployIcu, verifyIcuDeployment } from './icu.mjs';
-import { prepareQtDeployment } from './qt-deployment.mjs';
+import { prepareQtDeployment, verifyLayerShellDeployment } from './qt-deployment.mjs';
 import { verifyWindowsQtBuild, verifyWindowsQtStage } from './qt-windows-patch.mjs';
 import {
   root,
@@ -76,7 +76,12 @@ const licenseDirectory =
     : path.join(stage, 'share/echomusicnext/licenses');
 collectLicenses(licenseDirectory, qt, version);
 const icuFiles = deployIcu(build, stage, platform, arch, licenseDirectory);
-const deploymentTools = prepareQtDeployment(qt, path.join(staging, 'qt-deployment'), platform);
+const deploymentTools = prepareQtDeployment(
+  qt,
+  path.join(staging, 'qt-deployment'),
+  platform,
+  path.join(root, 'build/layer-shell-qt/prefix'),
+);
 if (platform === 'macOS') {
   const app = path.join(stage, 'EchoMusicNext.app');
   const platforms = path.join(app, 'Contents/PlugIns/platforms');
@@ -218,6 +223,8 @@ if (platform === 'macOS') {
       path.join(stage, 'bin/crashpad_handler'),
       '--library',
       path.join(stage, 'lib/libecho_ffi.so'),
+      '--library',
+      path.join(stage, 'lib/libLayerShellQtInterface.so.6'),
       '--plugin',
       'qt',
       '--output',
@@ -245,6 +252,7 @@ if (platform === 'macOS') {
     },
   );
   if (!fs.existsSync(name('appimage'))) throw new Error('AppImage output missing');
+  verifyLayerShellDeployment(stage);
   verifyQtDeployment(stage, licenseDirectory);
   verifyIcuDeployment(icuFiles);
   verifyStage(stage, platform, arch, { smoke });

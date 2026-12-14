@@ -140,6 +140,11 @@ jobs:
         shell: bash
         run: |
           python -c "from scripts.qt_sdk import preferred_prefix; import os; p=preferred_prefix(); open(os.environ['GITHUB_PATH'], 'a').write(str(p / 'bin') + '\n'); open(os.environ['GITHUB_ENV'], 'a').write('QT_PREFIX=' + p.as_posix() + '\n')"
+      - name: Build pinned LayerShellQt against the desktop SDK
+        if: runner.os == 'Linux'
+        run: |
+          cmake -S tools/qt/layer-shell -B build/layer-shell-qt -G Ninja -DCMAKE_PREFIX_PATH="$QT_PREFIX"
+          cmake --build build/layer-shell-qt
       - name: Restore pinned word-only ICU
         id: icu-cache
         uses: actions/cache/restore@v4
@@ -213,6 +218,10 @@ jobs:
             test "$(dpkg-query --show --showformat="\${Status}" echomusicnext)" = "install ok installed"
             test -x /usr/bin/EchoMusicNext
             test -x /usr/bin/pkexec
+            app=/opt/echomusicnext/usr
+            test -s "$app/plugins/wayland-shell-integration/liblayer-shell.so"
+            test -s "$app/lib/libLayerShellQtInterface.so.6"
+            ldd "$app/bin/EchoMusicNext" | grep -F "libLayerShellQtInterface.so.6 => /opt/echomusicnext/"
             apt-get check
           '
   release:

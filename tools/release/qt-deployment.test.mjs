@@ -28,7 +28,22 @@ for (const platform of ['macOS', 'Linux'])
       fs.writeFileSync(path.join(qt, 'plugins/sqldrivers', sqlite), 'sqlite');
       const cmake = path.join(qt, 'lib/cmake/Qt6Sql/driver.cmake');
       fs.writeFileSync(cmake, `target plugins/sqldrivers/${driver}`);
-      const tools = prepareQtDeployment(qt, output, platform);
+      const shell = 'plugins/wayland-shell-integration';
+      const prefix = path.join(root, 'layer');
+      if (platform === 'Linux') {
+        fs.mkdirSync(path.join(qt, shell));
+        fs.writeFileSync(path.join(qt, shell, 'libxdg-shell.so'), 'xdg');
+        fs.mkdirSync(path.join(prefix, shell), { recursive: true });
+        fs.writeFileSync(path.join(prefix, shell, 'liblayer-shell.so'), 'layer');
+      }
+      const tools = prepareQtDeployment(qt, output, platform, prefix);
+      if (platform === 'Linux') {
+        assert.deepEqual(fs.readdirSync(path.join(output, shell)).sort(), [
+          'liblayer-shell.so',
+          'libxdg-shell.so',
+        ]);
+        assert.deepEqual(fs.readdirSync(path.join(qt, shell)), ['libxdg-shell.so']);
+      }
       assert.equal(
         fs.readFileSync(path.join(qt, 'plugins/sqldrivers', driver), 'utf8'),
         'external database client',
@@ -51,6 +66,10 @@ for (const platform of ['macOS', 'Linux'])
       );
       fs.rmSync(output, { recursive: true });
       assert.equal(fs.readFileSync(path.join(qt, 'plugins/sqldrivers', sqlite), 'utf8'), 'sqlite');
+      if (platform === 'Linux') {
+        fs.rmSync(path.join(prefix, shell, 'liblayer-shell.so'));
+        assert.throws(() => prepareQtDeployment(qt, output, platform, prefix), /liblayer-shell/);
+      }
     } finally {
       fs.rmSync(root, { recursive: true, force: true });
     }

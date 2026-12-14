@@ -152,8 +152,20 @@ QML lint 复用已配置的 Release 树，无需额外 Debug 配置。`lint` 预
 
 ## 分发构建
 
+Linux 分发构建先用应用的 Qt 6.12.1 SDK 编译 LayerShellQt 6.8.4。以下命令从仓库根目录运行，CI 对 x64 和 ARM64 执行同一步骤。
+
 ```sh
-python3.12 scripts/build.py --preset release --distribution
+QT_PREFIX="$(python3.12 -c 'from scripts.qt_sdk import preferred_prefix; print(preferred_prefix())')"
+cmake -S tools/qt/layer-shell -B build/layer-shell-qt -G Ninja -DCMAKE_PREFIX_PATH="$QT_PREFIX"
+cmake --build build/layer-shell-qt
+```
+
+构建脚本校验 KDE 源码哈希，安装到独立前缀。Linux 安装包自带接口库、Wayland 插件和对应授权材料。原生 Wayland 的动态歌词壁纸需要桌面支持 `zwlr_layer_shell_v1`。普通开发构建可选用与当前 Qt 兼容的 LayerShellQt 6.5+，X11 使用 XCB。
+
+各平台随后执行以下命令。
+
+```sh
+python3.12 scripts/build.py --preset release --distribution --icu-root build/icu4c-78.3
 ```
 
 此选项启用 `ECHO_DISTRIBUTION_BUILD`，包括诊断重启与应用内安装更新。Release 优化级别本身不启用分发模式。

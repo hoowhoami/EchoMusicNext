@@ -66,7 +66,7 @@ SettingsSection {
             },
             {
                 key: "hint",
-                label: qsTr("播放时提示其他来源的进度")
+                label: qsTr("在歌曲列表页播放时提示续播")
             },
             {
                 key: "autoPlay",

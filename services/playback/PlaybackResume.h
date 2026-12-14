@@ -12,7 +12,6 @@ class PlaybackResume final : public QAbstractListModel
     Q_PROPERTY(QString kind READ kind WRITE setKind NOTIFY kindChanged)
     Q_PROPERTY(int count READ count NOTIFY countChanged)
     Q_PROPERTY(quint64 revision READ revision NOTIFY changed)
-    Q_PROPERTY(QVariantList hints READ hints NOTIFY hintsChanged)
     Q_PROPERTY(QString target READ target NOTIFY targetChanged)
     Q_PROPERTY(QString targetTrack READ targetTrack NOTIFY targetChanged)
 public:
@@ -44,10 +43,6 @@ public:
     {
         return m_revision;
     }
-    QVariantList hints() const
-    {
-        return m_hints;
-    }
     QString target() const
     {
         return m_target;
@@ -60,13 +55,15 @@ public:
     Q_INVOKABLE void forget(const QString &key);
     Q_INVOKABLE void locate(const QString &key);
     Q_INVOKABLE bool located(const QString &key);
-    Q_INVOKABLE void dismiss();
+    Q_INVOKABLE QVariantList playbackCards(const QString &albumId, const QVariantList &artists,
+                                           const QString &queue) const;
     Q_INVOKABLE void cancelLocate();
 signals:
     void changed();
     void kindChanged();
     void countChanged();
-    void hintsChanged();
+    void recordsLoaded();
+    void dismissed();
     void targetChanged();
     void notFound();
 
@@ -79,7 +76,6 @@ private:
     QStringList m_order, m_visible;
     QString m_kind = "album", m_target, m_targetTrack;
     QSet<QString> m_detached;
-    QVariantList m_hints;
     quint64 m_account = 0, m_generation = 0, m_revision = 0, m_ticket = 0;
     bool m_enabled = false;
 };

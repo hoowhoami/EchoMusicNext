@@ -473,6 +473,87 @@ void DesktopPagesTest::mainWindowBackgroundAutoTrackCanChangeQuality()
     }));
 }
 
+void DesktopPagesTest::resumeCardsFollowRouteAndPlayback()
+{
+    Session session;
+    session.api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+        return std::function<void()>([] {});
+    });
+    PlaybackService playback(session.api, session.preferences, nullptr,
+                             session.directory.filePath("cards.sqlite"));
+    playback.setVolume(0);
+    playback.transition()->setMode("none");
+    QSignalSpy closed(&playback, &PlaybackService::closed);
+    const auto cleanup = qScopeGuard([&] {
+        playback.shutdown();
+        if (!QTest::qWaitFor([&] { return !closed.isEmpty(); }, 15000))
+            QTest::qFail("Playback did not drain", __FILE__, __LINE__);
+    });
+    auto *records = playback.resume();
+    QSignalSpy loaded(records, &PlaybackResume::recordsLoaded);
+    playback.preferences()->setRememberProgress(true);
+    QTRY_VERIFY(!loaded.isEmpty());
+    const auto path = session.directory.filePath("cards.wav");
+    QVERIFY(writeShortWave(path, 60));
+    PlaybackTrack track;
+    track.id = track.localPath = path;
+    track.title = "Chapter";
+    track.durationMs = 60000;
+    const QString source = "queue:playlist:8";
+    records->checkpoint(source, "List", track, 7000, 60000);
+    session.theme.attachToEngine(session.engine);
+    for (const auto &name : QStringList{"home", "playlist-detail", "history", "ranking"}) {
+        if (!session.router.available(name))
+            QVERIFY(session.router.registerPage(
+                {name, "/main/" + name, QUrl("qrc:/page.qml"), {}, true, true, false, {}}));
+    }
+    QVERIFY(session.router.navigate("home"));
+    QQuickWindow surface;
+    surface.resize(500, 500);
+    surface.show();
+    QQmlComponent component(&session.engine, QUrl("qrc:/qt/qml/EchoMusic/App/ResumeDeck.qml"));
+    std::unique_ptr<QObject> deck(
+        component.createWithInitialProperties({{"playback", QVariant::fromValue(&playback)},
+                                               {"router", QVariant::fromValue(&session.router)},
+                                               {"availableHeight", 500}}));
+    QVERIFY2(deck, qPrintable(component.errorString()));
+    auto *item = qobject_cast<QQuickItem *>(deck.get());
+    QVERIFY(item);
+    item->setParentItem(surface.contentItem());
+    item->setPosition({60, 200});
+    item->setSize({350, 100});
+    const auto visible = [&] { return item->isVisible(); };
+    QVERIFY(!visible());
+    QVERIFY(session.router.navigate("search", {{"q", "chapter"}}));
+    QTRY_VERIFY(visible());
+    QVERIFY(session.router.navigate("playlist-detail", {}, "8"));
+    QTRY_VERIFY(visible());
+    QCOMPARE(deck->property("remaining").toInt(), 0);
+    playback.playTracks({track}, 0, "List", source);
+    QTRY_VERIFY_WITH_TIMEOUT(playback.playing(), 15000);
+    QTRY_VERIFY(!visible());
+    records->checkpoint(source, "List", track, 12000, 60000);
+    QVERIFY(!visible());
+    QVERIFY(session.router.navigate("home"));
+    QVERIFY(!visible());
+    QVERIFY(session.router.navigate("playlist-detail", {}, "8"));
+    QTRY_VERIFY(visible());
+    QCOMPARE(deck->property("remaining").toInt(), 1500);
+    QTRY_VERIFY_WITH_TIMEOUT(!visible(), 2500);
+    records->checkpoint(source, "List", track, 18000, 60000);
+    QVERIFY(!visible());
+    QVERIFY(session.router.navigate("history"));
+    QTRY_VERIFY(visible());
+    QCOMPARE(deck->property("remaining").toInt(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(!visible(), 11500);
+    records->checkpoint(source, "List", track, 26000, 60000);
+    QVERIFY(!visible());
+    QVERIFY(session.router.navigate("ranking"));
+    QTRY_VERIFY(visible());
+    records->forget(source);
+    QTRY_VERIFY(!visible());
+}
+
 void DesktopPagesTest::mainWindowPausedPlaybackResumesAfterOutputRelease()
 {
     Session session;

@@ -211,8 +211,8 @@ bool WallpaperController::mount(QQuickWindow *window)
         layer->setActivateOnShow(false);
         layer->setLayer(Layer::LayerBackground);
         layer->setKeyboardInteractivity(Layer::KeyboardInteractivityNone);
-        layer->setAnchors(Layer::AnchorTop | Layer::AnchorLeft | Layer::AnchorRight |
-                          Layer::AnchorBottom);
+        layer->setAnchors(Layer::Anchors(Layer::AnchorTop) | Layer::AnchorLeft |
+                          Layer::AnchorRight | Layer::AnchorBottom);
         layer->setExclusiveZone(-1);
         layer->setScope("echomusicnext-wallpaper");
         ok = true;

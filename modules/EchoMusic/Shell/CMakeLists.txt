@@ -192,7 +192,24 @@ if(UNIX AND NOT APPLE)
         target_link_libraries(echo_shell PRIVATE PkgConfig::WALL_XCB)
     endif()
     # Per-window shell selection, leaving regular app windows on xdg-shell.
-    find_package(LayerShellQt 6.5 QUIET)
+    if(ECHO_DISTRIBUTION_BUILD)
+        if(NOT TARGET PkgConfig::WALL_XCB)
+            message(FATAL_ERROR "Linux distribution builds require XCB wallpaper support")
+        endif()
+        set(layer_prefix "${PROJECT_SOURCE_DIR}/build/layer-shell-qt/prefix")
+        set(LayerShellQt_DIR "${layer_prefix}/lib/cmake/LayerShellQt")
+        find_package(LayerShellQt 6.8.4 EXACT REQUIRED CONFIG NO_DEFAULT_PATH)
+        install(
+            FILES "$<TARGET_FILE:LayerShellQt::Interface>"
+            DESTINATION lib
+            RENAME libLayerShellQtInterface.so.6
+        )
+        install(DIRECTORY "${layer_prefix}/licenses/"
+                DESTINATION share/echomusicnext/licenses/LayerShellQt
+        )
+    else()
+        find_package(LayerShellQt 6.5 QUIET)
+    endif()
     if(TARGET LayerShellQt::Interface)
         target_compile_definitions(echo_shell PRIVATE ECHO_WALL_LAYER)
         target_link_libraries(
