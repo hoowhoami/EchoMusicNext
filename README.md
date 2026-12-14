@@ -187,7 +187,7 @@ python3.12 scripts/build.py --preset release --distribution
 - [Qt](https://www.qt.io/)：桌面应用与界面框架。
 - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)：音乐平台请求协议参考。
 - [Apple Music like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics)：歌词视觉参考。
-- 播放页的全屏封面布局和动态背景参考了 [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)。
+- [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)：播放页的部分视觉参考。
 - [ffmpeg-audio](https://github.com/apoint123/ffmpeg-audio)：FFmpeg 音频解码。
 - [soundtouch-rs](https://github.com/apoint123/soundtouch-rs)：音频变速处理。
 - [Tabler Icons](https://github.com/tabler/tabler-icons)：界面图标。
