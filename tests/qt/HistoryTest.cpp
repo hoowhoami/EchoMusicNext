@@ -2315,6 +2315,28 @@ Window {
         QTRY_VERIFY(historyVisual(view, "resumeCard"));
         auto *card = historyVisual(view, "resumeCard");
         QCOMPARE(card->property("kind").toString(), QString("audiobook"));
+        // Grab the shared card alone so an opaque window cannot mask a translucent fill.
+        QTRY_VERIFY(window->isExposed() && card->width() > 100);
+        for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+            theme.setMode(mode);
+            QColor resting;
+            for (const bool hover : {false, true}) {
+                QTest::mouseMove(window,
+                                 hover ? card->mapToScene({80, 40}).toPoint() : QPoint(5, 5));
+                auto grab = card->grabToImage();
+                QVERIFY(grab);
+                QSignalSpy ready(grab.data(), &QQuickItemGrabResult::ready);
+                QTRY_VERIFY(!ready.isEmpty());
+                const auto image = grab->image();
+                QVERIFY(!image.isNull());
+                const auto fill = image.pixelColor(image.width() / 2, image.height() / 12);
+                QCOMPARE(fill.alpha(), 255);
+                if (hover)
+                    QVERIFY(fill != resting);
+                else
+                    resting = fill;
+            }
+        }
         playback.resume()->forget("queue:audiobook:17");
         QTRY_COMPARE(view->property("count").toInt(), 0);
         QVERIFY(errors.isEmpty());

@@ -33,7 +33,9 @@ Item {
     }
     Rectangle {
         anchors.fill: parent
-        color: openButton.hovered ? Theme.floating.hover : Theme.floating.elevated
+        // This card can sit directly over list text without a backdrop layer.
+        readonly property color baseColor: Theme.withAlpha(Theme.floating.elevated, 1)
+        color: openButton.hovered ? Qt.tint(baseColor, Theme.floating.hover) : baseColor
         radius: Theme.mediaRadius
         border.color: Theme.floating.border
     }
