@@ -9,7 +9,6 @@
 #include <QTimer>
 #include <QUuid>
 #include <cmath>
-#include <algorithm>
 #include <utility>
 #ifdef Q_OS_WIN
 #include <winsock2.h>
@@ -359,8 +358,8 @@ EchoPluginOperation *EchoPluginTcp::connect(const QVariantMap &input)
                     for (const auto &address : addresses)
                         values.append(address.toString());
                     options["_addresses"] = values;
-                    options["connectTimeoutMs"] = std::max(
-                        1, options.value("connectTimeoutMs").toInt() - int(elapsed.elapsed()));
+                    options["connectTimeoutMs"] =
+                        qMax(1, options.value("connectTimeoutMs").toInt() - int(elapsed.elapsed()));
                     QMetaObject::invokeMethod(m_worker, [w = m_worker, id, oid = op->id(),
                                                          options] { w->open(id, oid, options); });
                 });
