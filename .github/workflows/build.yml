@@ -221,7 +221,11 @@ jobs:
             app=/opt/echomusicnext/usr
             test -s "$app/plugins/wayland-shell-integration/liblayer-shell.so"
             test -s "$app/lib/libLayerShellQtInterface.so.6"
-            ldd "$app/bin/EchoMusicNext" | grep -F "libLayerShellQtInterface.so.6 => /opt/echomusicnext/"
+            for file in "$app/bin/EchoMusicNext" "$app/plugins/wayland-shell-integration/liblayer-shell.so"; do
+              linked=$(LC_ALL=C ldd "$file")
+              echo "$linked" | grep -F "libLayerShellQtInterface.so.6 => /opt/echomusicnext/"
+              if echo "$linked" | grep -F "not found"; then exit 1; fi
+            done
             apt-get check
           '
   release:

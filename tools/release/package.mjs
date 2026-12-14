@@ -311,6 +311,7 @@ if (platform === 'macOS') {
               'openssl-libs',
               'alsa-lib',
               'pulseaudio-libs',
+              'pipewire-libs',
               'polkit',
             ]
           : [
@@ -325,6 +326,7 @@ if (platform === 'macOS') {
               'openssl',
               'alsa-lib',
               'libpulse',
+              'libpipewire',
               'polkit',
             ];
     run('fpm', [
