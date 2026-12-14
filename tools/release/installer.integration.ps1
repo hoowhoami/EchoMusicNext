@@ -25,6 +25,21 @@ function ShortcutAumid([string]$Path) {
     $shell = New-Object -ComObject Shell.Application
     return $shell.Namespace($folder).ParseName($leaf).ExtendedProperty('System.AppUserModel.ID')
 }
+function CheckShortcut([string]$Path, [string]$Expected) {
+    Assert (Test-Path -LiteralPath $Path -PathType Leaf) "Missing shortcut: $Path"
+    $shell = New-Object -ComObject WScript.Shell
+    $target = $shell.CreateShortcut($Path).TargetPath
+    Write-Output "Shortcut '$Path' targets '$target', expected '$Expected'"
+    Assert (![string]::IsNullOrWhiteSpace($target)) "Empty shortcut target: $Path"
+    $target = [Environment]::ExpandEnvironmentVariables($target)
+    Assert (Test-Path -LiteralPath $target -PathType Leaf) "Missing shortcut target: $target"
+    # TEMP can contain an 8.3 account name. Resolve both existing files through
+    # Windows handles rather than comparing the spelling returned by the shell.
+    $resolve = "const fs = require('node:fs'); for (const file of process.argv.slice(1)) console.log(fs.realpathSync.native(file));"
+    $resolved = & node.exe -e $resolve $target $Expected
+    Assert ($LASTEXITCODE -eq 0 -and $resolved.Count -eq 2 -and $resolved[0] -eq $resolved[1]) "Wrong shortcut target: '$target', expected '$Expected'"
+    Assert ((ShortcutAumid $Path) -eq $AppId) "Shortcut lacks AppUserModelID: $Path"
+}
 function CheckScope([string]$Scope, [string]$Directory) {
     $other = if ($Scope -eq 'all') { 'current' } else { 'all' }
     Assert ((Registry $Scope 'Software\EchoMusicNext' 'InstallLocation') -eq $Directory) "Wrong install location for $Scope"
@@ -36,14 +51,11 @@ function CheckScope([string]$Scope, [string]$Directory) {
     Assert ((Get-Content -LiteralPath (Join-Path $Directory 'bin\EchoMusicNext.exe') -Raw) -eq "installer-payload-fixture`n") 'Payload differs'
     $menu = if ($Scope -eq 'all') { [Environment]::GetFolderPath('CommonPrograms') } else { [Environment]::GetFolderPath('Programs') }
     $shortcut = Join-Path $menu 'EchoMusicNext\EchoMusicNext.lnk'
-    Assert (Test-Path -LiteralPath $shortcut) 'Missing start-menu shortcut'
-    $shell = New-Object -ComObject WScript.Shell
-    Assert ($shell.CreateShortcut($shortcut).TargetPath -eq (Join-Path $Directory 'bin\EchoMusicNext.exe')) 'Wrong shortcut target'
-    Assert ((ShortcutAumid $shortcut) -eq $AppId) 'Start-menu shortcut lacks AppUserModelID'
+    $expected = Join-Path $Directory 'bin\EchoMusicNext.exe'
+    CheckShortcut $shortcut $expected
     $desktop = if ($Scope -eq 'all') { [Environment]::GetFolderPath('CommonDesktopDirectory') } else { [Environment]::GetFolderPath('Desktop') }
     $desktopShortcut = Join-Path $desktop 'EchoMusicNext.lnk'
-    Assert (Test-Path -LiteralPath $desktopShortcut) 'Missing desktop shortcut'
-    Assert ((ShortcutAumid $desktopShortcut) -eq $AppId) 'Desktop shortcut lacks AppUserModelID'
+    CheckShortcut $desktopShortcut $expected
 }
 function Uninstall([string]$Directory) {
     $exe = Join-Path $Directory 'Uninstall.exe'
