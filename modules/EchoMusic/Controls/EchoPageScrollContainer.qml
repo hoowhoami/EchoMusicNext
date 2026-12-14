@@ -92,6 +92,9 @@ EchoWheelForwarder {
     onExtentReadyChanged: if (extentReady)
         scheduleRestore()
     property bool hideScrollbar: false
+    function returnToTop(): void {
+        backToTop.returnToTop();
+    }
     property bool hideBackToTop: false
     property real backToTopThreshold: 300
     // Views in this group represent alternate presentations of the same page.
@@ -423,6 +426,7 @@ EchoWheelForwarder {
             z: 160
         },
         EchoBackToTop {
+            id: backToTop
             objectName: "pageBackToTop"
             anchors.fill: parent
             z: 50

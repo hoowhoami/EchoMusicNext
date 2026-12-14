@@ -20,6 +20,7 @@
 #include "PlaybackQueueModel.h"
 #include "PlaybackQueueCatalog.h"
 #include "PlaybackRepository.h"
+#include "PlaybackResume.h"
 #include <QElapsedTimer>
 #include "LyricModel.h"
 #include "LyricAppearance.h"
@@ -120,6 +121,7 @@ class PlaybackService final : public QObject
     Q_PROPERTY(EchoMusic::LyricTextController *lyricText READ lyricText CONSTANT)
     Q_PROPERTY(EchoMusic::LyricSourceController *lyricSource READ lyricSource CONSTANT)
     Q_PROPERTY(EchoMusic::TrackTransitionController *transition READ transition CONSTANT)
+    Q_PROPERTY(EchoMusic::PlaybackResume *resume READ resume CONSTANT)
     Q_PROPERTY(EchoMusic::PlaybackPreferences *preferences READ preferences CONSTANT)
     Q_PROPERTY(EchoMusic::CastService *cast READ cast CONSTANT)
 public:
@@ -527,6 +529,10 @@ public:
     }
     void acknowledgeRecovery();
     void setStartupHeld(bool held);
+    PlaybackResume *resume()
+    {
+        return &m_resume;
+    }
     void shutdown();
 signals:
     /// Final failure only; source retries never notify the UI independently.
@@ -625,6 +631,9 @@ private:
     ApiClient &m_api;
     EchoMusic::SettingsStore &m_settings;
     PlaybackPreferences m_preferences;
+    PlaybackResume m_resume{m_preferences};
+    void checkpointResume();
+    QString m_resumeSource, m_resumeTitle;
     PlayerEnginePreferences m_enginePreferences;
     QPointer<NetworkPreferences> m_networkPreferences;
     MembershipService m_membership;

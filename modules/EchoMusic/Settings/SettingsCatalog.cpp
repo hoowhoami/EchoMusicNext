@@ -33,7 +33,8 @@ SettingsCatalog::SettingsCatalog(QObject *parent) : QAbstractListModel(parent)
          tr("音质 MV 画质 清晰度 播放 音量 倍速 歌曲 收藏 过渡 淡入 淡出 音量均衡 LUFS "
             "自动跳过错误 "
             "失败后切换延迟 "
-            "最大自动切换次数 防止系统休眠 MV 音频兜底 记住播放进度 恢复位置 启动时自动播放"),
+            "最大自动切换次数 防止系统休眠 MV 音频兜底 记住播放进度 续播卡 续播提示 定位后自动续播 "
+            "恢复位置 启动时自动播放"),
          "PlaybackSettingsSection",
          {}},
         {"player",
@@ -56,11 +57,19 @@ SettingsCatalog::SettingsCatalog(QObject *parent) : QAbstractListModel(parent)
          tr("歌词设置"),
          "typography",
 #ifdef Q_OS_MACOS
-         tr("播放页 桌面歌词 Mini 歌词 菜单栏歌词 双语 滚动 任务栏歌词 翻译 音译 校准 字体 颜色 "
+         tr("动态歌词壁纸 显示器 帧率 播放页 背景样式 背景帧率 FPS 不限制 纯色 封面模糊 封面柔焦 "
+            "背景律动 流沙 极光 "
+            "水光 星河 沙丘 低频脉动 暂停时冻结背景 桌面歌词 Mini 歌词 菜单栏歌词 双语 滚动 "
+            "任务栏歌词 "
+            "翻译 音译 校准 字体 颜色 "
             "副行颜色 "
             "系统默认 跟随全局"),
 #else
-         tr("播放页 桌面歌词 Mini 歌词 任务栏歌词 翻译 音译 校准 字体 颜色 副行颜色 系统默认 "
+         tr("动态歌词壁纸 显示器 帧率 播放页 背景样式 背景帧率 FPS 不限制 纯色 封面模糊 封面柔焦 "
+            "背景律动 流沙 极光 "
+            "水光 星河 沙丘 低频脉动 暂停时冻结背景 桌面歌词 Mini 歌词 任务栏歌词 翻译 音译 校准 "
+            "字体 "
+            "颜色 副行颜色 系统默认 "
             "跟随全局"),
 #endif
          "LyricSettingsSection",

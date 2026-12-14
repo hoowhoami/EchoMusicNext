@@ -85,7 +85,8 @@ public:
         Artist,
         Playlist,
         Lyric,
-        Mv
+        Mv,
+        Audiobook
     };
     Q_ENUM(Kind)
     enum Role
@@ -237,7 +238,7 @@ private:
     void flushSongPage(Kind);
     void clearSongStorage();
     void requestRow(const QString &, std::function<void(PlaybackTrack)>);
-    void requestResultTracks(QObject *, std::function<void(PlaybackTracks)>);
+    void requestResultTracks(QObject *, bool sourceContext, std::function<void(PlaybackTracks)>);
     std::unique_ptr<SearchSongStorage> m_songStorage;
     PlaybackTrack rowTrack(const QString &id) const;
     void requestPlayback(const QString &id, bool selectedSong, bool toggleCurrent = true);
@@ -287,7 +288,7 @@ private:
     SearchResultModel *m_results = nullptr;
     SearchSuggestionModel *m_suggestions = nullptr;
     StorageService *m_historyStore = nullptr;
-    std::array<Bucket, 6> m_buckets;
+    std::array<Bucket, 7> m_buckets;
     Kind m_kind = Kind::Song;
     QString m_keyword, m_hotError;
     quint64 m_hotRequest = 0, m_hotRevision = 0;

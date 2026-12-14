@@ -155,7 +155,7 @@ EchoIconButton {
         count: button.actionBadge
         colors: button.colors
         placement: EchoBadge.Floating
-        tone: ["quality", "effect", "desktop-lyric", "cast"].includes(button.builtinId) ? button.actionBadge === "OFF" ? EchoBadge.Muted : EchoBadge.Accent : EchoBadge.Neutral
+        tone: ["quality", "effect", "desktop-lyric", "taskbar-lyric", "wallpaper", "cast"].includes(button.builtinId) ? button.actionBadge === "OFF" ? EchoBadge.Muted : EchoBadge.Accent : EchoBadge.Neutral
     }
     Rectangle {
         objectName: "taskIndicatorDot"

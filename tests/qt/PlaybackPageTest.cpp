@@ -314,6 +314,36 @@ public:
         emit playback.timelineReset();
         emit playback.positionChanged();
     }
+    static void albumScene(PlaybackService &playback, const QString &state)
+    {
+        playback.m_track.id = QStringLiteral("render-only-album");
+        playback.m_track.title = QStringLiteral("日落以西");
+        playback.m_track.artist = QStringLiteral("林屿");
+        playback.m_track.hash = QString(32, 'a');
+        playback.m_duration = 213000;
+        playback.m_position = 26500;
+        playback.m_lyricState = state;
+        QJsonArray lines;
+        if (state == "ready") {
+            for (const QString &text :
+                 QStringList{"最后一班车开走以后", "沿途的风 经过你衣袖", "城市慢慢退到身后",
+                             "远处有一片海在等候", "影子比我们先到路口", "你说再往前走一走",
+                             "去日落以西等你", "看星光落进潮汐", "让晚风替我写信", "寄往你住的岛屿",
+                             "等到天空泛起晨曦", "我会记得这里"})
+                lines.append(QJsonObject{{"text", text},
+                                         {"words", QJsonArray{}},
+                                         {"start_ms", int(lines.size()) * 4000},
+                                         {"duration_ms", 4000}});
+        }
+        QVERIFY(playback.lyricText()->replace({{"offset_ms", 0}, {"lines", lines}},
+                                              "render-only-album"));
+        QVERIFY(playback.hasTrack());
+        QCOMPARE(playback.lyrics()->rowCount(), lines.size());
+        playback.lyricText()->setPosition(playback.m_position);
+        emit playback.changed();
+        emit playback.timelineReset();
+        emit playback.positionChanged();
+    }
     static void playing(PlaybackService &playback, bool value)
     {
         playback.m_playing = value;
@@ -2776,7 +2806,14 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     QVERIFY(first.textColor().isEmpty());
     first.setTextColor("#123456");
     first.setUnplayedTextColor("#654321");
-    first.setBackgroundBlur(true);
+    first.setBackgroundStyle("mesh");
+    QCOMPARE(first.backgroundFps(), 60);
+    for (const auto fps : {30, 60, 0}) {
+        first.setBackgroundFps(fps);
+        first.setBackgroundFps(45);
+        QCOMPARE(first.backgroundFps(), fps);
+        QCOMPARE(LyricAppearance(settings).backgroundFps(), fps);
+    }
     LyricAppearance reopened(settings);
     QCOMPARE(reopened.textColor(), QString("#123456"));
     QCOMPARE(reopened.unplayedTextColor(), QString("#654321"));
@@ -2785,7 +2822,8 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     QVERIFY(!reopened.customized());
     QVERIFY(reopened.unplayedTextColor().isEmpty());
     QVERIFY(!reopened.unplayedUseCoverColor());
-    QVERIFY(reopened.backgroundBlur());
+    QVERIFY(reopened.backgroundStyle() == "mesh");
+    QCOMPARE(reopened.backgroundFps(), 0);
 }
 void PlaybackPageTest::lyricColorLayersResolvePerSlotInQml()
 {
@@ -3154,7 +3192,7 @@ void PlaybackPageTest::playbackHoverTracksSourceBackgroundPalette()
     for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
         session.theme.setMode(mode);
         for (const bool blur : {false, true}) {
-            appearance->setBackgroundBlur(blur);
+            appearance->setBackgroundStyle(blur ? "mesh" : "solid");
             for (const auto accent : {QColor("#146cbe"), QColor("#bd3157")}) {
                 session.theme.setAccent(accent);
                 const auto base = blur
@@ -5429,12 +5467,10 @@ void PlaybackPageTest::backgroundMemoryAndLifecycle()
         }
     };
     auto *appearance = session.playback.lyricAppearance();
-    appearance->setBackgroundRhythm(true);
-    sample("off-rhythm-saved");
+    sample("solid");
     QVERIFY(!image());
     QCOMPARE(background->property("rhythmActive").toBool(), false);
-    appearance->setBackgroundBlur(true);
-    appearance->setBackgroundRhythm(false);
+    appearance->setBackgroundStyle("mesh");
     QTRY_VERIFY(ready());
     QVERIFY(frame());
     sample("blur");
@@ -5457,20 +5493,19 @@ void PlaybackPageTest::backgroundMemoryAndLifecycle()
     QPointer<QQuickItem> firstTexture =
         background->findChild<QQuickItem *>("playbackBackgroundTexture");
     PlaybackServiceTestAccess::playing(session.playback, true);
-    appearance->setBackgroundRhythm(true);
+    appearance->setBackgroundStyle("flow");
     sample("rhythm");
-    appearance->setBackgroundRhythm(false);
+    appearance->setBackgroundStyle("mesh");
     sample("blur-after-rhythm");
     QCOMPARE(background->findChild<QQuickItem *>("playbackBackgroundTexture"), firstTexture.data());
-    appearance->setBackgroundBlur(false);
+    appearance->setBackgroundStyle("solid");
     sample("off");
     QTRY_VERIFY(!image());
     QTRY_VERIFY(firstTexture.isNull());
     session.window->resize(2048, 1152);
     QVERIFY(frame());
     sample("large-off");
-    appearance->setBackgroundBlur(true);
-    appearance->setBackgroundRhythm(true);
+    appearance->setBackgroundStyle("flow");
     QTRY_VERIFY(ready());
     QVERIFY(frame());
     sample("large-rhythm");
@@ -5487,12 +5522,12 @@ void PlaybackPageTest::backgroundMemoryAndLifecycle()
         QPointer<QQuickItem> liveImage = image();
         QPointer<QQuickItem> liveTexture =
             background->findChild<QQuickItem *>("playbackBackgroundTexture");
-        appearance->setBackgroundBlur(false);
+        appearance->setBackgroundStyle("solid");
         QTRY_VERIFY(liveImage.isNull() && liveTexture.isNull());
         QCOMPARE(background->property("rhythmActive").toBool(), false);
         if (cycle == 0 || cycle == 2 || cycle == 5)
             sample(QStringLiteral("cycle-%1-off").arg(cycle + 1));
-        appearance->setBackgroundBlur(true);
+        appearance->setBackgroundStyle("mesh");
     }
     // A failed replacement must release the previous image's offscreen chain.
     QTRY_VERIFY(ready());
@@ -5524,6 +5559,147 @@ void PlaybackPageTest::backgroundMemoryAndLifecycle()
             QVERIFY2(error.description().contains("Cannot open"), qPrintable(error.toString()));
 }
 
+void PlaybackPageTest::artworkStylesAndFullCover()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QVERIFY(session.create());
+    if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+        QSKIP("Native RHI required for artwork compositing");
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    auto *appearance = session.playback.lyricAppearance();
+    QCOMPARE(appearance->backgroundStyle(), "solid");
+    appearance->setBackgroundStyle("invalid");
+    QCOMPARE(appearance->backgroundStyle(), "solid");
+    auto path = qEnvironmentVariable("ECHO_BACKGROUND_VISUAL_COVER");
+    if (path.isEmpty()) {
+        QImage art(512, 512, QImage::Format_RGB32);
+        art.fill(QColor("#ffc278"));
+        QPainter painter(&art);
+        painter.fillRect(0, 270, 512, 242, QColor("#243664"));
+        painter.end();
+        path = session.directory.filePath("sunset.png");
+        QVERIFY(art.save(path));
+    }
+    const auto directory = qEnvironmentVariable("ECHO_BACKGROUND_CAPTURE_DIR");
+    if (!directory.isEmpty())
+        QVERIFY(QDir().mkpath(directory));
+    session.window->resize(1280, 800);
+    PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    auto *background = session.page()->property("backgroundSurface").value<QQuickItem *>();
+    QVERIFY(background);
+    const auto ready = [&] { return background->property("blurReady").toBool(); };
+    const auto capture = [&](const QString &name) {
+        QTest::qWait(180);
+        const auto image = session.window->grabWindow();
+        if (!directory.isEmpty() && !image.scaledToWidth(1440, Qt::SmoothTransformation)
+                                         .save(directory + "/" + name + ".png"))
+            return QImage();
+        return image;
+    };
+    QImage previous;
+    for (const auto &style : QStringList{"solid", "mesh", "soft", "flow", "sand", "aurora", "water",
+                                         "galaxy", "dunes"}) {
+        appearance->setBackgroundStyle(style);
+        LyricAppearance restored(session.settings);
+        QCOMPARE(restored.backgroundStyle(), style);
+        QTRY_COMPARE(ready(), style != "solid");
+        background->setProperty("phase", appearance->dynamicBackground() ? 1.75 : 0.);
+        auto frame = capture(style);
+        QVERIFY(!frame.isNull());
+        const QRect strip(0, frame.height() / 8, frame.width(), frame.height() / 14);
+        QVERIFY(frame.copy(strip) != previous);
+        previous = frame.copy(strip);
+        if (!appearance->dynamicBackground())
+            continue;
+        if (style != "flow") {
+            auto *texture = background->findChild<QQuickItem *>("playbackLandscapeTexture");
+            QVERIFY(texture);
+            const auto size = texture->property("textureSize").toSize();
+            QVERIFY(size.width() <= 640 && size.height() <= 640);
+            QVERIFY(!texture->property("live").toBool());
+        }
+        const auto frames = qEnvironmentVariable("ECHO_BACKGROUND_FRAMES_DIR");
+        if (!frames.isEmpty()) {
+            QVERIFY(QDir().mkpath(frames + "/" + style));
+            for (int i = 0; i < 96; ++i) {
+                background->setProperty("phase", 1.75 + i / 24.);
+                QTest::qWait(24);
+                const auto still =
+                    session.window->grabWindow().scaledToWidth(1152, Qt::SmoothTransformation);
+                QVERIFY(still.save(frames + "/" + style + "/" + QString::number(i) + ".jpg", "JPG",
+                                   95));
+            }
+        }
+        background->setProperty("phase", 5.);
+        QVERIFY(capture(style + "-later").copy(strip) != previous);
+    }
+    appearance->setBackgroundStyle("soft");
+    QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+    QTRY_VERIFY(ready());
+    QTRY_VERIFY(session.item("fullCoverTitle") && session.item("fullCoverTitle")->isVisible());
+    QVERIFY(!session.item("playbackPageCover")->isVisible());
+    QVERIFY(!capture("full-cover").isNull());
+    appearance->setBackgroundStyle("solid");
+    QTRY_VERIFY(ready());
+    QVERIFY(!capture("full-solid").isNull());
+    session.window->resize(720, 800);
+    QTRY_VERIFY(session.item("playbackPageCover")->isVisible());
+    session.window->resize(1280, 800);
+    QTRY_VERIFY(!session.item("playbackPageCover")->isVisible());
+    appearance->setBackgroundStyle("sand");
+    PlaybackServiceTestAccess::albumScene(session.playback, "loading");
+    QVERIFY(session.item("playbackLyricViewport"));
+    PlaybackServiceTestAccess::albumScene(session.playback, "empty");
+    QTRY_VERIFY(!session.item("playbackLyricViewport"));
+    QTRY_VERIFY(ready());
+    auto *cover = session.item("playbackPageCover");
+    QVERIFY(cover && cover->isVisible());
+    QVERIFY(!capture("center").isNull());
+    QVERIFY(qAbs(cover->mapToScene({cover->width() / 2, 0}).x() - session.window->width() / 2.) <
+            2);
+    PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+    QTRY_VERIFY(session.item("playbackLyricViewport"));
+    QVERIFY(session.theme.extensions()->chooseSkin("cover"));
+    appearance->setBackgroundStyle("flow");
+    appearance->setBassPulse(true);
+    session.theme.setMotionEnabled(true);
+    auto *spectrum = session.playback.spectrum();
+    QCOMPARE(spectrum->subscriberCount(), 0);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    QTRY_COMPARE(spectrum->subscriberCount(), 1);
+    auto *pulse = background->findChild<BackgroundPulse *>();
+    QVERIFY(pulse);
+    SpectrumFrameData bass;
+    bass.bins = QList<double>(16, .75);
+    emit spectrum->frameReady(1, bass);
+    QVERIFY(pulse->strength() > 0.);
+    const double peak = pulse->strength();
+    bass.bins.fill(0);
+    emit spectrum->frameReady(1, bass);
+    QVERIFY(pulse->strength() < peak);
+    appearance->setBackgroundStyle("water");
+    QTRY_COMPARE(spectrum->subscriberCount(), 0);
+    QTRY_VERIFY(ready());
+    QPointer<QQuickItem> scene = background->findChild<QQuickItem *>("playbackLandscapeTexture");
+    QVERIFY(scene);
+    session.theme.setTransparency(100);
+    QTRY_VERIFY(scene.isNull());
+    session.theme.setTransparency(0);
+    session.theme.setMotionEnabled(false);
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
+    QQuickItem *selector = nullptr;
+    QTRY_VERIFY((selector = session.item("playbackBackgroundStyle")));
+    QTRY_COMPARE(selector->property("currentValue").toString(), "water");
+    QVERIFY(QMetaObject::invokeMethod(selector, "choose", Q_ARG(int, 5)));
+    QTRY_COMPARE(appearance->backgroundStyle(), "aurora");
+    QTRY_VERIFY(ready());
+    QVERIFY(!capture("drawer").isNull());
+    QVERIFY(session.theme.extensions()->chooseSkin("portrait"));
+    QTRY_VERIFY(!selector->isVisible());
+    QVERIFY(warnings.isEmpty());
+}
 void PlaybackPageTest::backgroundMeshQualityAndRhythmBudget()
 {
     Session session;
@@ -5544,8 +5720,7 @@ void PlaybackPageTest::backgroundMeshQualityAndRhythmBudget()
     auto *background = session.root->property("backgroundSurface").value<QQuickItem *>();
     QVERIFY(background);
     auto *appearance = session.playback.lyricAppearance();
-    appearance->setBackgroundRhythm(false);
-    appearance->setBackgroundBlur(true);
+    appearance->setBackgroundStyle("mesh");
     QTRY_VERIFY(background->property("blurReady").toBool());
     const auto captureDir = qEnvironmentVariable("ECHO_BACKGROUND_CAPTURE_DIR");
     for (const auto size : {QSize(960, 600), QSize(1600, 1000), QSize(2048, 1152)}) {
@@ -5581,27 +5756,50 @@ void PlaybackPageTest::backgroundMeshQualityAndRhythmBudget()
         if (!captureDir.isEmpty())
             QVERIFY(session.window->grabWindow().save(captureDir + "/cover-static.png"));
     }
-    appearance->setBackgroundRhythm(true);
+    appearance->setBackgroundStyle("flow");
     session.theme.setMotionEnabled(true);
     PlaybackServiceTestAccess::playing(session.playback, true);
     QTest::qWait(300);
     auto *surface = background->findChild<QQuickItem *>("playbackBackgroundSurface");
     QVERIFY(surface);
     const auto submissions = [&] { return surface->property("renderedFrames").toInt(); };
-    const int before = submissions();
-    const double phase = background->property("phase").toReal();
-    const auto cpuStart = std::clock();
-    QElapsedTimer wall;
-    wall.start();
-    QTest::qWait(3000);
-    const double elapsed = wall.elapsed() / 1000.;
-    const double cpu = double(std::clock() - cpuStart) / CLOCKS_PER_SEC;
-    const double rate = (submissions() - before) / elapsed;
-    const double phaseElapsed = background->property("phase").toReal() - phase;
-    qInfo() << "Background isolated timing: wall seconds" << elapsed << "CPU seconds" << cpu
-            << "scheduled offscreen frames/sec" << rate << "phase seconds" << phaseElapsed;
-    QVERIFY(rate >= 24 && rate <= 31);
-    QVERIFY(qAbs(phaseElapsed - elapsed) < .15);
+    // Change pacing on the live graph. The phase clock keeps wall time even
+    // when there are fewer submissions than window frames.
+    QCOMPARE(appearance->backgroundFps(), 60);
+    QPointer<QQuickItem> originalSurface = surface;
+    for (const int fps : {60, 30, 0}) {
+        const auto oldPhase = background->property("phase").toReal();
+        appearance->setBackgroundFps(fps);
+        QCOMPARE(background->property("phase").toReal(), oldPhase);
+        QTest::qWait(150);
+        QVERIFY(originalSurface);
+        Test::FrameSpy swaps(session.window);
+        const int before = submissions();
+        const double phase = background->property("phase").toReal();
+        const auto cpuStart = std::clock();
+        QElapsedTimer wall;
+        QEventLoop loop;
+        QTimer::singleShot(3000, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+        wall.start();
+        loop.exec();
+        const double elapsed = wall.elapsed() / 1000.;
+        const double cpu = double(std::clock() - cpuStart) / CLOCKS_PER_SEC;
+        const double rate = (submissions() - before) / elapsed;
+        const double phaseElapsed = background->property("phase").toReal() - phase;
+        const double swapRate = swaps.count() / elapsed;
+        qInfo() << "Background isolated timing: limit" << fps << "wall seconds" << elapsed
+                << "CPU seconds" << cpu << "window frames/sec" << swapRate
+                << "scheduled offscreen frames/sec" << rate << "phase seconds" << phaseElapsed;
+        QVERIFY(rate >= 24);
+        if (fps > 0) {
+            QVERIFY(rate <= fps + 1);
+            QVERIFY(rate >= .8 * qMin(double(fps), swapRate));
+        } else {
+            QVERIFY(rate >= .9 * swapRate);
+            QVERIFY(rate <= swapRate + 2);
+        }
+        QVERIFY(qAbs(phaseElapsed - elapsed) < .15);
+    }
     if (!captureDir.isEmpty()) {
         QVERIFY(session.window->grabWindow().save(captureDir + "/cover-rhythm.png"));
         background->setProperty("phase", 15.0);
@@ -5609,6 +5807,9 @@ void PlaybackPageTest::backgroundMeshQualityAndRhythmBudget()
         QVERIFY(session.window->grabWindow().save(captureDir + "/cover-rhythm-15.png"));
     }
     PlaybackServiceTestAccess::playing(session.playback, false);
+    const int pauseStart = submissions();
+    QTRY_VERIFY(submissions() > pauseStart + 2);
+    appearance->setFreezeOnPause(true);
     QTest::qWait(100); // Drain the one coalesced request already submitted.
     const int pausedFrames = submissions();
     const double pausedPhase = background->property("phase").toReal();
@@ -5630,7 +5831,7 @@ void PlaybackPageTest::backgroundMeshQualityAndRhythmBudget()
     const auto size = final->property("textureSize").toSize();
     QVERIFY(size.width() <= 192 && size.height() <= 192);
     QVERIFY(!final->property("live").toBool());
-    appearance->setBackgroundBlur(false);
+    appearance->setBackgroundStyle("solid");
     QTRY_VERIFY(mesh.isNull() && grading.isNull() && final.isNull());
     QVERIFY(warnings.isEmpty());
 }
@@ -5653,7 +5854,7 @@ void PlaybackPageTest::backgroundMeshReferenceAndCoverTransitions()
     PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
     auto *background = session.root->property("backgroundSurface").value<QQuickItem *>();
     auto *appearance = session.playback.lyricAppearance();
-    appearance->setBackgroundBlur(true);
+    appearance->setBackgroundStyle("mesh");
     QTRY_VERIFY(background->property("blurReady").toBool());
     QTest::qWait(200);
     const auto captureDir = qEnvironmentVariable("ECHO_BACKGROUND_CAPTURE_DIR");
@@ -5680,25 +5881,35 @@ void PlaybackPageTest::backgroundMeshReferenceAndCoverTransitions()
         QVERIFY(!frame.isNull());
         const auto small = frame.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
         const auto pixels = sample.value("pixels").toArray();
-        double totalError = 0;
-        int maxError = 0;
-        for (const auto &row : pixels) {
-            const auto p = row.toArray();
-            const auto native = small.pixelColor(p[0].toInt(), p[1].toInt());
-            const std::array<int, 3> rgb{native.red(), native.green(), native.blue()};
-            for (int c = 0; c < 3; ++c) {
-                // The upstream fixture describes the raw mesh. EchoMusic adds
-                // its 50% black readability scrim in the final background quad.
-                const int error = qAbs(rgb[c] - qRound(p[c + 2].toInt() * .5));
-                totalError += error;
-                maxError = std::max(maxError, error);
+        const auto compareMesh = [&](const QImage &image, double brightness) {
+            double totalError = 0;
+            int maxError = 0;
+            for (const auto &row : pixels) {
+                const auto p = row.toArray();
+                const auto native = image.pixelColor(p[0].toInt(), p[1].toInt());
+                const std::array<int, 3> rgb{native.red(), native.green(), native.blue()};
+                for (int c = 0; c < 3; ++c) {
+                    const int error = qAbs(rgb[c] - qRound(p[c + 2].toInt() * brightness));
+                    totalError += error;
+                    maxError = std::max(maxError, error);
+                }
             }
-        }
-        const double mae = totalError / (pixels.size() * 3);
-        qInfo() << "AMLL mesh observed pixels" << seconds << "MAE" << mae << "max" << maxError;
-        QVERIFY(mae < 1.5);
-        QVERIFY(maxError <= 6);
-
+            const double mae = totalError / (pixels.size() * 3);
+            qInfo() << "AMLL mesh observed pixels" << appearance->backgroundStyle() << seconds
+                    << "MAE" << mae << "max" << maxError;
+            QVERIFY(mae < 3 * brightness);
+            QVERIFY(maxError <= 12 * brightness);
+        };
+        compareMesh(small, .5);
+        // The raw reference rotates at .2 radians/sec. Flow travels the same
+        // distance in a quarter of that time and keeps the raw luminance.
+        appearance->setBackgroundStyle("flow");
+        background->setProperty("phase", seconds / 4.);
+        QTest::qWait(80);
+        const auto moving = session.window->grabWindow();
+        QVERIFY(!moving.isNull());
+        compareMesh(moving.scaled(target, Qt::IgnoreAspectRatio, Qt::SmoothTransformation), 1.);
+        appearance->setBackgroundStyle("mesh");
         if (!captureDir.isEmpty()) {
             QDir().mkpath(captureDir);
             const auto name = sample.value("file").toString();
@@ -5747,7 +5958,7 @@ void PlaybackPageTest::backgroundMeshReferenceAndCoverTransitions()
     QTest::qWait(650);
     QCOMPARE(background->findChildren<BackgroundMesh *>().size(), 1);
     QPointer<BackgroundMesh> finalMesh = background->findChild<BackgroundMesh *>();
-    appearance->setBackgroundBlur(false);
+    appearance->setBackgroundStyle("solid");
     QTRY_VERIFY(finalMesh.isNull());
     QVERIFY(warnings.isEmpty());
 }
@@ -5781,8 +5992,7 @@ void PlaybackPageTest::transparentBackgroundComposesOnceAndFrostReleasesTextures
     for (const bool blur : {false, true})
         for (const bool rhythm : {false, true}) {
             session.theme.setTransparency(0);
-            appearance->setBackgroundBlur(blur);
-            appearance->setBackgroundRhythm(rhythm);
+            appearance->setBackgroundStyle(!blur ? "solid" : rhythm ? "flow" : "mesh");
             if (blur)
                 QTRY_VERIFY(background->property("blurReady").toBool());
             const auto opaque = pixel(capture());
@@ -5806,8 +6016,7 @@ void PlaybackPageTest::transparentBackgroundComposesOnceAndFrostReleasesTextures
             QVERIFY(!texture());
         }
     session.theme.setTransparency(60);
-    appearance->setBackgroundBlur(true);
-    appearance->setBackgroundRhythm(true);
+    appearance->setBackgroundStyle("flow");
     QTRY_VERIFY(background->property("blurReady").toBool());
     for (int cycle = 0; cycle < 6; ++cycle) {
         QPointer<QQuickItem> previous = texture();
@@ -5815,7 +6024,7 @@ void PlaybackPageTest::transparentBackgroundComposesOnceAndFrostReleasesTextures
         QTRY_VERIFY(previous.isNull());
         QVERIFY(!background->property("blurActive").toBool());
         QVERIFY(!background->property("rhythmActive").toBool());
-        QVERIFY(appearance->backgroundBlur() && appearance->backgroundRhythm());
+        QVERIFY(appearance->backgroundStyle() == "flow");
         for (const int transparency : {0, 60, 100}) {
             session.theme.setTransparency(transparency);
             const auto scrim = pixel(capture());
@@ -5862,8 +6071,7 @@ void PlaybackPageTest::coverBackgroundRendersAndReleasesItsSource()
     auto *background = session.page()->property("backgroundSurface").value<QObject *>();
     QVERIFY(background);
     QVERIFY(!background->findChild<QQuickItem *>("playbackBackgroundCover"));
-    session.playback.lyricAppearance()->setBackgroundBlur(true);
-    session.playback.lyricAppearance()->setBackgroundRhythm(true);
+    session.playback.lyricAppearance()->setBackgroundStyle("flow");
     QPointer<QQuickItem> image;
     QTRY_VERIFY((image = background->findChild<QQuickItem *>("playbackBackgroundCover")));
     QTRY_COMPARE(image->property("status").toInt(), 1); // Image.Ready

@@ -22,6 +22,8 @@ Item {
     readonly property LyricPortraitAppearance settings: playback.lyricAppearance.portrait
     readonly property bool backgroundReady: backdrop.ready
     readonly property bool galleryActive: resourceActive && !Theme.store.windowFrosted && Theme.store.transparency < 100
+    property bool wallpaper: false
+    property bool heldOpen: false
     property bool collapsed: false
     property bool initialized: false
     property bool mouseActive: true
@@ -71,7 +73,7 @@ Item {
     }
     function scheduleCollapse(): void {
         collapseDelay.stop();
-        if (settings.autoCollapse && !collapsed && !viewport.browsing && !popupOpen && playback.lyrics.scrollable)
+        if (!wallpaper && !heldOpen && settings.autoCollapse && !collapsed && !viewport.browsing && !popupOpen && playback.lyrics.scrollable)
             collapseDelay.start();
     }
     function activity(): void {
@@ -80,19 +82,23 @@ Item {
         scheduleCollapse();
     }
     function toggleLyrics(): void {
+        heldOpen = collapsed;
         collapsed = !collapsed;
         viewport.resumeFollow();
         activity();
     }
-    onGalleryActiveChanged: playback.portraits.setActive(galleryActive)
+    onGalleryActiveChanged: if (!wallpaper)
+        playback.portraits.setActive(galleryActive)
     onPopupOpenChanged: scheduleCollapse()
     Component.onCompleted: {
         initialized = true;
-        playback.portraits.setActive(galleryActive);
+        if (!wallpaper)
+            playback.portraits.setActive(galleryActive);
         activity();
         updatePlacement();
     }
-    Component.onDestruction: playback.portraits.setActive(false)
+    Component.onDestruction: if (!wallpaper)
+        playback.portraits.setActive(false)
     Connections {
         target: portrait.settings
         function onChanged(): void {
@@ -152,6 +158,7 @@ Item {
     }
     EchoSoftButton {
         id: collapseButton
+        visible: !portrait.wallpaper
         objectName: "portraitCollapseLyrics"
         x: 20
         y: portrait.lyricToolsTop
@@ -177,7 +184,7 @@ Item {
         anchors.horizontalCenter: parent.horizontalCenter
         y: portrait.lyricToolsTop + (36 - height) / 2
         spacing: 4
-        visible: portrait.playback.portraits.count > 1 && !portrait.collapsed
+        visible: !portrait.wallpaper && portrait.playback.portraits.count > 1 && !portrait.collapsed
         EchoIconButton {
             objectName: "portraitPreviousImage"
             colors: portrait.colors

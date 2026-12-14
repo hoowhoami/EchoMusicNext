@@ -6,6 +6,9 @@ import EchoMusic.Playback
 Item {
     id: surface
     required property url coverSource
+    required property string style
+    required property bool fullCover
+    required property PlaybackService pulseSource
     required property bool rhythm
     required property real phase
     required property color baseColor
@@ -16,9 +19,19 @@ Item {
     readonly property bool ready: activeArtwork !== null && activeArtwork.ready
     readonly property real renderDpr: Math.max(1, Screen.devicePixelRatio)
     readonly property size textureSize: {
-        const ratio = Math.min(1, 192 / Math.max(1, width * renderDpr, height * renderDpr));
+        const limit = style === "mesh" ? 192 : 640;
+        const ratio = Math.min(1, limit / Math.max(1, width * renderDpr, height * renderDpr));
         return Qt.size(Math.max(1, Math.round(width * renderDpr * ratio)), Math.max(1, Math.round(height * renderDpr * ratio)));
     }
+    Loader {
+        id: pulse
+        active: surface.pulseSource !== null
+        sourceComponent: BackgroundPulse {
+            playback: surface.pulseSource
+        }
+    }
+    // Both sides of a cover transition sample the same spectrum subscription.
+    readonly property real bass: pulse.item ? .1 + .24 * (pulse.item as BackgroundPulse).strength : 0
     property int renderedFrames: 0
     property real transition: 0
     property bool initialized: false
@@ -51,11 +64,25 @@ Item {
         transition = 0;
         incomingArtwork = artworkRecipe.createObject(surface, {
             coverSource: surface.coverSource,
-            phase: Qt.binding(() => surface.phase),
+            style: surface.style,
+            fullCover: surface.fullCover,
+            phase: Qt.binding(() => surface.style === "mesh" && surface.rhythm ? surface.phase * 4 : surface.phase),
             targetSize: Qt.binding(() => surface.textureSize),
             renderDpr: Qt.binding(() => surface.renderDpr)
         });
     }
+    function resetArtwork(): void {
+        if (!initialized)
+            return;
+        fade.stop();
+        currentArtwork?.destroy();
+        currentArtwork = null;
+        incomingArtwork?.destroy();
+        incomingArtwork = null;
+        replaceCover();
+    }
+    onStyleChanged: resetArtwork()
+    onFullCoverChanged: resetArtwork()
     onCoverSourceChanged: replaceCover()
     Component.onCompleted: {
         initialized = true;
@@ -65,6 +92,7 @@ Item {
         id: artworkRecipe
         BackgroundArtwork {
             id: artwork
+            pulse: surface.bass
             visible: false
             onRendered: if (surface.activeArtwork === artwork)
                 ++surface.renderedFrames
@@ -107,6 +135,13 @@ Item {
         sourceComponent: ShaderEffect {
             property var source: surface.activeArtwork?.texture ?? null
             property var previous: surface.currentArtwork?.texture ?? surface.activeArtwork?.texture ?? null
+            property var album: surface.activeArtwork?.image ?? null
+            property var oldAlbum: surface.currentArtwork?.image ?? album
+            property real aspect: width / Math.max(1, height)
+            property real albumAspect: album ? album.implicitWidth / Math.max(1, album.implicitHeight) : 1
+            property real oldAspect: oldAlbum ? oldAlbum.implicitWidth / Math.max(1, oldAlbum.implicitHeight) : 1
+            property real full: surface.fullCover ? 1 : 0
+            property real mode: surface.style === "solid" ? 0 : surface.style === "soft" ? 1 : surface.style === "mesh" && !surface.rhythm ? 2 : 3
             property real blend: surface.incomingArtwork?.ready ? surface.transition : 1
             property real hasPrevious: surface.currentArtwork ? 1 : 0
             property color baseColor: surface.baseColor

@@ -18,6 +18,7 @@ constexpr PositionKey kPositionKeys[] = {
     {TaskbarLyricPreferences::Position::AutoRight, QLatin1StringView("right")},
     {TaskbarLyricPreferences::Position::FixedLeft, QLatin1StringView("fixedLeft")},
     {TaskbarLyricPreferences::Position::FixedRight, QLatin1StringView("fixedRight")},
+    {TaskbarLyricPreferences::Position::Center, QLatin1StringView("center")},
     {TaskbarLyricPreferences::Position::Drag, QLatin1StringView("drag")},
 };
 
@@ -33,6 +34,24 @@ TaskbarLyricPreferences::Position positionFromKey(QStringView key)
 }
 } // namespace
 
+void TaskbarLyricPreferences::setPlayingDisplay(int value)
+{
+    if (value < 0 || value > 2 || m_playingDisplay == value)
+        return;
+    m_playingDisplay = value;
+    m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayingDisplay,
+                        value);
+    emit changed();
+}
+void TaskbarLyricPreferences::setPausedDisplay(int value)
+{
+    if (value < 0 || value > 2 || m_pausedDisplay == value)
+        return;
+    m_pausedDisplay = value;
+    m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PausedDisplay,
+                        value);
+    emit changed();
+}
 QString TaskbarLyricPreferences::positionKey(Position value)
 {
     for (const auto &entry : kPositionKeys) {
@@ -57,6 +76,18 @@ TaskbarLyricPreferences::TaskbarLyricPreferences(EchoMusic::SettingsStore &setti
                        SettingsKeys::TaskbarFields::SecondaryFollowCoverColor,
                    false)
             .toBool());
+    m_playingDisplay = qBound(
+        0,
+        settings
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayingDisplay, 2)
+            .toInt(),
+        2);
+    m_pausedDisplay = qBound(
+        0,
+        settings
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PausedDisplay, 2)
+            .toInt(),
+        2);
     m_position = positionFromKey(
         settings.value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::Position)
             .toString());

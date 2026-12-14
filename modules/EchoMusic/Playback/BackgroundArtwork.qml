@@ -3,10 +3,15 @@ import QtQuick
 import EchoMusic.Controls
 import EchoMusic.Playback
 
-// One cover owns a 32x32 preprocessing graph and one cropped mesh render target.
-// The nine input stages only update on image load, never on animation frames.
+// Only the selected renderer is instantiated. Soft focus and mesh share
+// the separable cover filter. Its passes run once per decoded image.
 Item {
     id: artwork
+    required property string style
+    required property bool fullCover
+    required property real pulse
+    readonly property bool soft: style === "soft"
+    readonly property int resolution: soft ? 128 : 32
     required property url coverSource
     required property real phase
     required property size targetSize
@@ -15,12 +20,12 @@ Item {
     readonly property bool imageReady: cover.status === Image.Ready
     readonly property bool ready: imageReady && effects.status === Loader.Ready
     readonly property bool failed: cover.status === Image.Error
-    readonly property var texture: (effects.item as Effects)?.texture ?? null
+    readonly property var texture: style === "solid" ? cover : (effects.item as Stage)?.texture ?? null
     readonly property BackgroundMesh mesh: (effects.item as Effects)?.mesh ?? null
     signal rendered
     signal prepared
     function refresh(): void {
-        (effects.item as Effects)?.requestFrame();
+        (effects.item as Stage)?.requestFrame();
     }
     onPhaseChanged: refresh()
     onTargetSizeChanged: refresh()
@@ -28,13 +33,14 @@ Item {
         id: metrics
         item: cover
         source: artwork.coverSource
-        maximumDecodeSize: 32
+        maximumDecodeSize: artwork.fullCover ? 1600 : artwork.resolution
         deferRequests: true
     }
     Image {
         id: cover
         objectName: "playbackBackgroundCover"
-        width: 32 / artwork.renderDpr
+        width: metrics.maximumDecodeSize / artwork.renderDpr
+        mipmap: artwork.fullCover
         height: width
         source: metrics.resolvedSource
         sourceSize: metrics.decodeSize
@@ -45,8 +51,58 @@ Item {
     Loader {
         id: effects
         active: artwork.imageReady
-        sourceComponent: Effects {}
-        onLoaded: (item as Effects).prepare()
+        sourceComponent: artwork.style === "solid" ? plainRecipe : artwork.soft || artwork.style === "mesh" ? filterRecipe : landscapeRecipe
+        onLoaded: (item as Stage).prepare()
+    }
+    Component {
+        id: plainRecipe
+        Stage {
+            onPrepare: artwork.prepared()
+        }
+    }
+    Component {
+        id: filterRecipe
+        Effects {}
+    }
+    Component {
+        id: landscapeRecipe
+        Landscape {}
+    }
+    component Stage: Item {
+        property var texture: null
+        signal requestFrame
+        signal prepare
+    }
+    component Landscape: Stage {
+        texture: scene
+        onPrepare: {
+            requestFrame();
+            artwork.prepared();
+        }
+        onRequestFrame: {
+            scene.scheduleUpdate();
+            artwork.rendered();
+        }
+        ShaderEffect {
+            id: field
+            visible: false
+            width: artwork.targetSize.width / artwork.renderDpr
+            height: artwork.targetSize.height / artwork.renderDpr
+            property var source: cover
+            property real time: artwork.phase
+            property real aspect: width / Math.max(1, height)
+            property int styleIndex: ["sand", "aurora", "water", "galaxy", "dunes"].indexOf(artwork.style)
+            fragmentShader: "qrc:/qt/qml/EchoMusic/Playback/shaders/background-landscape.frag.qsb"
+        }
+        ShaderEffectSource {
+            id: scene
+            objectName: "playbackLandscapeTexture"
+            sourceItem: field
+            textureSize: artwork.targetSize
+            format: ShaderEffectSource.RGBA16F
+            live: false
+            visible: false
+        }
     }
     component BlurPass: Item {
         id: pass
@@ -59,18 +115,18 @@ Item {
         }
         ShaderEffect {
             id: blur
-            width: 32 / pass.dpr
+            width: artwork.resolution / pass.dpr
             height: width
             visible: false
             property var source: pass.input
-            property vector2d step: pass.index % 2 === 0 ? Qt.vector2d(1 / 32, 0) : Qt.vector2d(0, 1 / 32)
+            property vector2d step: pass.index % 2 === 0 ? Qt.vector2d(1 / artwork.resolution, 0) : Qt.vector2d(0, 1 / artwork.resolution)
             property real grade: 0
             fragmentShader: "qrc:/qt/qml/EchoMusic/Playback/shaders/background-preprocess.frag.qsb"
         }
         ShaderEffectSource {
             id: capture
             sourceItem: blur
-            textureSize: Qt.size(32, 32)
+            textureSize: Qt.size(artwork.resolution, artwork.resolution)
             // Horizontal sums retain precision; each completed 2D iteration
             // quantizes just once, matching the upstream ImageData filter.
             format: pass.index % 2 === 0 ? ShaderEffectSource.RGBA16F : ShaderEffectSource.RGBA8
@@ -78,14 +134,16 @@ Item {
             visible: false
         }
     }
-    component Effects: Item {
+    component Effects: Stage {
         id: stage
-        readonly property alias texture: result
+        texture: artwork.soft ? filtered : result
+        readonly property var filtered: passes.count === 8 ? (passes.itemAt(7) as BlurPass)?.texture ?? null : null
         readonly property alias mesh: mesh
-        function requestFrame(): void {
-            updateFrame.restart();
+        onRequestFrame: {
+            if (!artwork.soft)
+                updateFrame.restart();
         }
-        function prepare(): void {
+        onPrepare: {
             prepareFrame.restart();
         }
         Timer {
@@ -101,19 +159,19 @@ Item {
         }
         ShaderEffect {
             id: grading
-            width: cover.width
-            height: cover.height
+            width: artwork.resolution / artwork.renderDpr
+            height: width
             visible: false
             property var source: cover
             property vector2d step: Qt.vector2d(0, 0)
-            property real grade: 1
+            property real grade: artwork.soft ? 2 : 1
             fragmentShader: "qrc:/qt/qml/EchoMusic/Playback/shaders/background-preprocess.frag.qsb"
         }
         ShaderEffectSource {
             id: gradingTexture
             objectName: "playbackBackgroundGradingTexture"
             sourceItem: grading
-            textureSize: Qt.size(32, 32)
+            textureSize: Qt.size(artwork.resolution, artwork.resolution)
             live: false
             visible: false
         }
@@ -130,7 +188,8 @@ Item {
             objectName: "playbackBackgroundMesh"
             width: artwork.targetSize.width / artwork.renderDpr
             height: artwork.targetSize.height / artwork.renderDpr
-            source: passes.count === 8 ? (passes.itemAt(7) as BlurPass)?.texture ?? null : null
+            source: artwork.soft ? null : stage.filtered
+            pulse: artwork.pulse
             phase: artwork.phase
             visible: false
             // Deterministic per-cover geometry makes resizing/reopening stable.
@@ -145,7 +204,7 @@ Item {
         ShaderEffectSource {
             id: result
             objectName: "playbackBackgroundTexture"
-            sourceItem: mesh
+            sourceItem: artwork.soft ? null : mesh
             textureSize: artwork.targetSize
             format: ShaderEffectSource.RGBA16F
             live: false

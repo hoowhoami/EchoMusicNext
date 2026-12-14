@@ -12,7 +12,8 @@ namespace
 const QList<QPair<QString, QString>> builtinSkins{
     {QStringLiteral("cover"), QString::fromUtf8("封面歌词")},
     {QStringLiteral("portrait"), QString::fromUtf8("写真")},
-    {QStringLiteral("lyric"), QString::fromUtf8("简洁歌词")}};
+    {QStringLiteral("lyric"), QString::fromUtf8("简洁歌词")},
+    {QStringLiteral("fullCover"), QString::fromUtf8("全屏封面")}};
 }
 AppearanceCatalog::AppearanceCatalog(EchoMusic::SettingsStore &s, QObject *p)
     : QObject(p), m_settings(s),
@@ -206,12 +207,15 @@ void AppearanceCatalog::clearTheme()
     m_settings.remove(SettingsKeys::Appearance::ExtensionTheme);
     notify(true);
 }
+bool AppearanceCatalog::isBuiltinSkin(const QString &key)
+{
+    return std::any_of(builtinSkins.begin(), builtinSkins.end(),
+                       [&key](const auto &skin) { return skin.first == key; });
+}
 bool AppearanceCatalog::chooseSkin(const QString &key)
 {
     auto e = find(key);
-    const bool builtin = std::any_of(builtinSkins.begin(), builtinSkins.end(),
-                                     [&key](const auto &skin) { return skin.first == key; });
-    if (!builtin && (!e || e->kind != "skin"))
+    if (!isBuiltinSkin(key) && (!e || e->kind != "skin"))
         return false;
     if (e && !e->error.isEmpty()) {
         e->error.clear();

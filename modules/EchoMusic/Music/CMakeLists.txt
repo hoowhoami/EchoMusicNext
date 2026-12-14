@@ -14,6 +14,7 @@ qt_add_qml_module(
     ArtistDirectorySliceModel.h
     ArtistDirectorySliceModel.cpp
     QML_FILES
+    ResumeCard.qml
     SongDetailHeader.qml
     DetailMetadataRow.qml
     SongDetailSkeleton.qml

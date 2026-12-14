@@ -53,6 +53,13 @@ struct PlayerEnginePreferencesRegistration
     QML_NAMED_ELEMENT(PlayerEnginePreferences)
     QML_UNCREATABLE("Playback-owned engine preferences")
 };
+struct PlaybackResumeRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(PlaybackResume)
+    QML_NAMED_ELEMENT(PlaybackResume)
+    QML_UNCREATABLE("Playback-owned resume history")
+};
 struct PlaybackPreferencesRegistration
 {
     Q_GADGET

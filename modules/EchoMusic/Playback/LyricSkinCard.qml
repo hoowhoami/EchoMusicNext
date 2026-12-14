@@ -12,7 +12,7 @@ EchoActionButton {
     required property bool selected
     property url preview
     signal chosen
-    objectName: entryKey === "cover" ? "coverLyricSkinCard" : entryKey === "portrait" ? "portraitLyricSkinCard" : entryKey === "lyric" ? "simpleLyricSkinCard" : "pluginLyricSkinCard"
+    objectName: entryKey === "cover" ? "coverLyricSkinCard" : entryKey === "portrait" ? "portraitLyricSkinCard" : entryKey === "lyric" ? "simpleLyricSkinCard" : entryKey === "fullCover" ? "fullCoverLyricSkinCard" : "pluginLyricSkinCard"
     implicitHeight: (width - 22) * 9 / 16 + 7 + 19.5 + 22
     padding: 11
     hoverEnabled: true
@@ -40,7 +40,7 @@ EchoActionButton {
                 orientation: Gradient.Horizontal
                 GradientStop {
                     position: 0
-                    color: "#1b1f27"
+                    color: card && card.entryKey === "fullCover" ? "#bf5838" : "#1b1f27"
                 }
                 GradientStop {
                     position: 1
@@ -48,7 +48,7 @@ EchoActionButton {
                 }
             }
             Rectangle {
-                visible: card && card.entryKey !== "portrait" && card.entryKey !== "lyric"
+                visible: card && card.entryKey !== "fullCover" && card.entryKey !== "portrait" && card.entryKey !== "lyric"
                 x: 12
                 y: (parent.height - height) / 2
                 width: 34
@@ -70,9 +70,9 @@ EchoActionButton {
                 }
             }
             Column {
-                x: card && (card.entryKey === "portrait" || card.entryKey === "lyric") ? 16 : 56
+                x: card && (card.entryKey === "portrait" || card.entryKey === "lyric") ? 16 : card && card.entryKey === "fullCover" ? parent.width * .52 : 56
                 y: card && card.entryKey === "portrait" ? parent.height - height - 12 : (parent.height - height) / 2
-                width: parent.width - (card && (card.entryKey === "portrait" || card.entryKey === "lyric") ? 32 : 68)
+                width: parent.width - x - (x === 16 ? 16 : 12)
                 spacing: 5
                 Repeater {
                     model: card && card.entryKey === "lyric" ? [.5, .78, .6, .4] : [.8, .55, .65]

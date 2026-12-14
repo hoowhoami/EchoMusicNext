@@ -172,6 +172,7 @@ RoutePage {
                     Layout.rightMargin: Theme.pageHorizontalInset
                     spacing: 8
                     EchoDetailTabs {
+                        onReturnRequested: viewport.returnToTop()
                         Layout.preferredHeight: 56
                         labels: [qsTr("单曲"), qsTr("专辑")]
                         // Always show both count badges.

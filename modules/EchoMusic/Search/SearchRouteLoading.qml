@@ -10,7 +10,7 @@ import EchoMusic.Search
 Item {
     id: loading
     required property var routeQuery
-    readonly property int kind: Math.max(0, ["song", "album", "author", "special", "lyric", "mv"].indexOf(routeQuery.tab || "song"))
+    readonly property int kind: Math.max(0, ["song", "album", "author", "special", "lyric", "mv", "audiobook"].indexOf(routeQuery.tab || "song"))
     clip: true
     SongListGeometry {
         id: loadingGeometry

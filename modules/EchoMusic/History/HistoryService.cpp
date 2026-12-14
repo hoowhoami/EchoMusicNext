@@ -360,7 +360,10 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
     connect(&router, &RouteController::pageActivated, this, [this](RouteContext *context) {
         if (m_closed)
             return;
-        if (context && context->name() == "history") {
+        const bool resumeTab =
+            context && QStringList{"album", "audiobook", "artist", "playlist"}.contains(
+                           context->query().value("tab").toString());
+        if (!resumeTab && context && context->name() == "history") {
             const bool replaced =
                 !m_routeInstance.isEmpty() && m_routeInstance != context->instanceId();
             m_routeInstance = context->instanceId();
@@ -377,7 +380,7 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
                 }
             }
         }
-        const bool active = context && context->name() == "history" &&
+        const bool active = !resumeTab && context && context->name() == "history" &&
                             context->query().value("tab").toString() != "rank";
         m_recent.setActive(active && context->query().value("tab").toString() != "stats");
         m_songs.setMetadataActive(active && m_network);

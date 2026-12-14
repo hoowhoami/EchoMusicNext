@@ -176,6 +176,7 @@ public:
     }
     Q_INVOKABLE EchoMusic::AppearanceListModel *themeGroup(const QString &type);
     Q_INVOKABLE bool chooseTheme(const QString &key);
+    static bool isBuiltinSkin(const QString &key);
     Q_INVOKABLE bool chooseSkin(const QString &key);
     Q_INVOKABLE bool previewTheme(const QString &key);
     Q_INVOKABLE void cancelPreview();

@@ -117,10 +117,14 @@ Window {
     }
 
     // ---- 内容宽度（对应 lyricWidth.ts：自然宽度受 maxWidth 约束） ----
-    readonly property real naturalWidth: copy.naturalWidth
-    readonly property real chromeWidth: coverWidth + 4 + 8 + 8 + 4
+    readonly property int displayMode: playback.playing ? controller.settings.playingDisplay : controller.settings.pausedDisplay
+    readonly property bool showCover: expanded || displayMode !== 1 || !playback.hasTrack
+    readonly property bool showCopy: playback.hasTrack && displayMode !== 0
+    readonly property bool centered: controller.settings.position === TaskbarLyricPreferences.Center
+    readonly property real naturalWidth: showCopy ? copy.naturalWidth : 0
+    readonly property real chromeWidth: (showCover ? coverWidth + 4 : 0) + (showCopy ? 16 : 4)
     readonly property real controlSize: Math.max(22, Math.min(window.stripHeight - 16, (Math.max(112, controller.currentWidth) - 112) / 5))
-    readonly property real contentWidth: Math.min(maxWidth, Math.max(160, naturalWidth + chromeWidth))
+    readonly property real contentWidth: Math.min(maxWidth, Math.max(showCopy ? 100 : 0, naturalWidth + chromeWidth))
     readonly property real coverWidth: Math.max(24, window.stripHeight - 16)
     readonly property bool secondaryIsPreview: hasLine && hasNextLine && !(showTranslation && lineMap.translation) && !(playback.lyricText.wantRomanization && lineMap.romanization)
     // lyricWidth.resolveContentWidth：换行滚动期间窗口宽度只增不减——变宽立即
@@ -174,7 +178,7 @@ Window {
         // window's own height is stale for an externally sized window.
         height: Math.max(0, window.stripHeight - 8)
         y: 4
-        x: window.anchorRight ? parent.width - width : 0
+        x: window.centered ? (window.controller.currentWidth - width) / 2 : window.anchorRight ? parent.width - width : 0
         radius: Theme.controlRadius
         color: window.expanded ? Qt.rgba(window.fg.r, window.fg.g, window.fg.b, 0.05) : "transparent"
         Behavior on color {
@@ -195,10 +199,7 @@ Window {
             EchoCover {
                 id: cover
                 objectName: "taskbarCover"
-                // The reference keeps the cover in the collapsed state and only
-                // drops it on narrow strips while expanded.
-                // The cover and the control buttons always stay; a narrow
-                // strip compresses the song info and the progress area instead.
+                visible: window.showCover
                 // The cover keeps its size when expanded: growing it would
                 // shift the control buttons on every hover.
                 Layout.preferredWidth: window.coverWidth
@@ -255,6 +256,7 @@ Window {
             // 控制条与详情横向排列（参考实现：controls 在左，details 填充）
             RowLayout {
                 id: body
+                visible: window.expanded || window.showCopy
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 spacing: 0
@@ -297,11 +299,11 @@ Window {
                                 index: window.lineIndex,
                                 nextIndex: window.playback.lyrics.nextVisible(window.lineIndex),
                                 nextStartMs: window.hasNextLine ? window.nextMap.startMs + window.lyricOffset : 0,
-                                hasLine: window.hasLine,
-                                primary: window.primaryText,
-                                secondary: window.secondaryText,
+                                hasLine: window.playback.playing && window.hasLine,
+                                primary: window.playback.playing ? window.primaryText : window.songTitle + " · " + window.artist,
+                                secondary: window.playback.playing ? window.secondaryText : "",
                                 preview: window.secondaryIsPreview,
-                                wordByWord: window.wordByWord,
+                                wordByWord: window.playback.playing && window.wordByWord,
                                 units: window.units,
                                 startMs: window.lineStartMs,
                                 endTimeMs: window.lineEndTimeMs,

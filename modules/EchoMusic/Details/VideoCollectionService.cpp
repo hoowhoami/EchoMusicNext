@@ -66,6 +66,17 @@ void VideoCollectionService::read()
         m_error = tr("收藏状态加载失败");
     emit changed();
 }
+quint64 VideoCollectionService::uncollect(const QString &id)
+{
+    if (m_closed || !m_network || !m_api.currentAccountUserId() || !id.toULongLong() || pending(id))
+        return 0;
+    const auto request = m_api.collectVideo(id.toULongLong(), false);
+    if (request) {
+        m_writes.insert(request, {id, false});
+        emit changed();
+    }
+    return request;
+}
 void VideoCollectionService::toggle(const QString &id)
 {
     if (m_closed || pending(id) || id.toULongLong() == 0)

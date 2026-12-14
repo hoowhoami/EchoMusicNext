@@ -233,7 +233,14 @@ void AppearanceHost::finish(quint64 generation)
         return;
     m_context = new QObject(this);
     m_context->setProperty("active", true);
-    auto properties = m_entry->factory ? m_entry->factory(m_placement, m_context) : QVariantMap();
+    auto properties =
+        m_entry->factory
+            ? m_entry->factory(window() && window()->property("lyricWallpaperSurface").toBool() &&
+                                       m_placement == "playback"
+                                   ? QStringLiteral("wallpaper")
+                                   : m_placement,
+                               m_context)
+            : QVariantMap();
     m_context->setProperty("resourceRoot", properties.take("$resourceRoot"));
     properties.insert("parent", QVariant::fromValue<QQuickItem *>(this));
     properties.insert("width", width());

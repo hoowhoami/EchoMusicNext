@@ -13,6 +13,7 @@ pub mod login;
 pub mod login_qr_check;
 pub mod login_qr_key;
 pub mod login_token;
+pub mod longaudio_album_detail;
 pub mod lyric;
 pub mod playlist_add;
 pub mod playlist_del;

@@ -1,3 +1,4 @@
+#include "PlaybackDuration.h"
 #include "SearchModel.h"
 #include "SearchSongStorage_p.h"
 #include "PlaybackLibraryActions.h"
@@ -48,7 +49,7 @@ QString artistNames(const QJsonObject &object)
 QString durationText(const QJsonObject &object)
 {
     const auto seconds = quint64(object.value("duration_ms").toDouble()) / 1000;
-    return QStringLiteral("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+    return playbackDuration(seconds);
 }
 QString identifier(const QJsonValue &value)
 {
@@ -59,6 +60,7 @@ QString domainKind(SearchModel::Kind kind)
     switch (kind) {
     case SearchModel::Kind::Song:
         return QStringLiteral("songs");
+    case SearchModel::Kind::Audiobook:
     case SearchModel::Kind::Album:
         return QStringLiteral("albums");
     case SearchModel::Kind::Artist:
@@ -77,6 +79,8 @@ ApiClient::SearchKind apiKind(SearchModel::Kind kind)
     switch (kind) {
     case SearchModel::Kind::Song:
         return ApiClient::SearchKind::Song;
+    case SearchModel::Kind::Audiobook:
+        return ApiClient::SearchKind::Audiobook;
     case SearchModel::Kind::Album:
         return ApiClient::SearchKind::Album;
     case SearchModel::Kind::Artist:
@@ -488,7 +492,7 @@ void SearchModel::setKind(Kind kind)
         QMetaObject::invokeMethod(this, [this, kind] { setKind(kind); }, Qt::QueuedConnection);
         return;
     }
-    // One query owns six buckets, including in-flight requests. A late result
+    // One query owns seven buckets, including in-flight requests. A late result
     // fills its original bucket without resetting or repainting the active tab.
     {
         QScopedValueRollback<bool> changing(m_changingRows, true);
@@ -628,13 +632,19 @@ void SearchModel::succeeded(quint64 id, const QByteArray &payload)
             row.quality = songQualityLabel(row.track);
             break;
         }
+        case Kind::Audiobook:
         case Kind::Album:
             row = {item.value("title").toString(),
                    artistNames(item),
                    item.value("published_at").toString(),
                    item.value("cover_url").toString(),
                    {},
-                   QStringList{artistNames(item), item.value("published_at").toString()}
+                   QStringList{artistNames(item),
+                               requestKind == Kind::Audiobook
+                                   ? (item.value("song_count").toInt() > 0
+                                          ? tr("%1 集").arg(item.value("song_count").toInt())
+                                          : QString())
+                                   : item.value("published_at").toString()}
                        .filter(QRegularExpression(".+"))
                        .join(" • "),
                    identifier(item.value("id"))};
@@ -785,23 +795,27 @@ void SearchModel::requestPlayback(const QString &id, bool selectedSong, bool tog
     auto *reader = new QObject(this);
     m_songStorage->playRead = reader;
     const auto keyword = m_keyword;
-    requestResultTracks(reader, [this, reader, id, selectedSong, keyword](auto tracks) {
-        reader->deleteLater();
-        int selected = -1;
-        if (selectedSong) {
-            for (int i = 0; i < tracks.size(); ++i)
-                if (tracks[i].id == id) {
-                    selected = i;
-                    break;
-                }
-        } else if (!tracks.isEmpty())
-            selected = m_playback && m_playback->playMode() == PlaybackService::PlayMode::Shuffle
-                           ? QRandomGenerator::global()->bounded(int(tracks.size()))
-                           : 0;
-        if (selected >= 0)
-            emit tracksPlayRequested(tracks, selected, tr("搜索：%1").arg(keyword),
-                                     "search/" + keyword, selectedSong);
-    });
+    const bool sourceContext =
+        selectedSong && (!m_playback || m_playback->preferences()->queueMode() == "context");
+    requestResultTracks(
+        reader, sourceContext, [this, reader, id, selectedSong, keyword](auto tracks) {
+            reader->deleteLater();
+            int selected = -1;
+            if (selectedSong) {
+                for (int i = 0; i < tracks.size(); ++i)
+                    if (tracks[i].id == id) {
+                        selected = i;
+                        break;
+                    }
+            } else if (!tracks.isEmpty())
+                selected =
+                    m_playback && m_playback->playMode() == PlaybackService::PlayMode::Shuffle
+                        ? QRandomGenerator::global()->bounded(int(tracks.size()))
+                        : 0;
+            if (selected >= 0)
+                emit tracksPlayRequested(tracks, selected, tr("搜索：%1").arg(keyword),
+                                         "search/" + keyword, selectedSong);
+        });
 }
 void SearchModel::playAll()
 {
@@ -814,7 +828,7 @@ void SearchModel::appendAll(bool next)
 {
     if (m_kind != Kind::Song && m_kind != Kind::Lyric)
         return;
-    requestResultTracks(this,
+    requestResultTracks(this, false,
                         [this, next](auto tracks) { emit tracksAppendRequested(tracks, next); });
 }
 PlaybackTrack SearchModel::rowTrack(const QString &id) const

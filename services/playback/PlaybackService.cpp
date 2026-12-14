@@ -590,6 +590,10 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                 emit changed();
             });
     m_listenTick.start();
+    connect(&m_resume, &PlaybackResume::notFound, this, [this] {
+        if (!m_closing)
+            emit notice(tr("未能在当前列表中找到上次播放的曲目"), 2);
+    });
     m_positionSaveTimer.setInterval(10000);
     connect(&m_positionSaveTimer, &QTimer::timeout, this, &PlaybackService::savePosition);
     m_checkpointTimer.setSingleShot(true);
@@ -654,6 +658,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
     if (!storagePath.isEmpty()) {
         m_repository =
             std::make_unique<PlaybackRepository>(storagePath, nullptr, std::move(recovery));
+        m_resume.attach(m_repository.get(), m_account);
         connect(m_repository.get(), &PlaybackRepository::preparationProgress, this,
                 [this](const QString &message) {
                     if (!m_closing && !m_storageReady) {
@@ -808,6 +813,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         publishMedia();
         m_revision = m_api.sessionRevision();
         m_account = m_api.currentAccountUserId();
+        m_resume.switchAccount(m_account);
         m_catalog.setAccount(m_account);
         m_restoreSequence = m_sequence;
         m_queueRestorePending = restorePending;
@@ -1040,7 +1046,7 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     }
     // An unloaded selection has no native decoder to seek yet. Carry its
     // latest selected position through hydration and the first source load.
-    const auto initialPosition =
+    auto initialPosition =
         !m_loaded && m_resumePosition >= 0 && snapshot.stableKey() == m_track.stableKey()
             ? m_resumePosition
             : -1;
@@ -1048,6 +1054,9 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     adoptCloudIdentity(resolved);
     m_failure->started(preserveFailureChain);
     finishHistory();
+    const auto saved = m_resume.start(m_sourceKey, resolved);
+    if (initialPosition < 0)
+        initialPosition = saved;
     if (resolved.stableKey() != m_track.stableKey()) {
         m_qualityOverridden = false;
         m_quality = m_preferences.defaultQuality();
@@ -1075,6 +1084,8 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     m_timelineKind = "unknown";
     m_seekable = true;
     m_track = resolved;
+    m_resumeSource = m_sourceKey;
+    m_resumeTitle = m_queueTitle;
     queue()->consumePlayedPriority(resolved.id.isEmpty() ? resolved.key() : resolved.id);
     m_pendingLoudness = {};
     m_audioControls.setTrackLoudness({});
@@ -1843,10 +1854,17 @@ void PlaybackService::schedulePositionSave()
     if (!m_closing && !m_restoring && !m_queueRestorePending && m_repository)
         m_checkpointTimer.start();
 }
+void PlaybackService::checkpointResume()
+{
+    if (m_preferences.rememberProgress() && m_loaded && seekable() && !live() && hasTrack())
+        m_resume.checkpoint(m_resumeSource, m_resumeTitle, m_track, checkpointPosition(),
+                            m_duration);
+}
 void PlaybackService::savePosition()
 {
     if (m_closing || m_restoring || m_queueRestorePending || !m_repository)
         return;
+    checkpointResume();
     if (m_saveTimer.isActive()) {
         m_saveTimer.stop();
         persist();

@@ -47,6 +47,13 @@ void TaskbarLyricPreferencesTest::defaultsMatchTheShippedStrip()
     QCOMPARE(preferences.showTranslation(), true);
     QCOMPARE(preferences.wordByWord(), true);
     QCOMPARE(preferences.dragOffsetX(), 0);
+    QCOMPARE(preferences.playingDisplay(), 2);
+    QCOMPARE(preferences.pausedDisplay(), 2);
+    preferences.setPlayingDisplay(1);
+    preferences.setPausedDisplay(0);
+    TaskbarLyricPreferences restored(settings);
+    QCOMPARE(restored.playingDisplay(), 1);
+    QCOMPARE(restored.pausedDisplay(), 0);
 }
 
 void TaskbarLyricPreferencesTest::positionOrderIsThePickerOrder()
@@ -59,6 +66,7 @@ void TaskbarLyricPreferencesTest::positionOrderIsThePickerOrder()
     QCOMPARE(int(Position::FixedLeft), 2);
     QCOMPARE(int(Position::FixedRight), 3);
     QCOMPARE(int(Position::Drag), 4);
+    QCOMPARE(int(Position::Center), 5);
 }
 
 void TaskbarLyricPreferencesTest::positionRoundTripsThroughItsStorageKey()
@@ -72,6 +80,7 @@ void TaskbarLyricPreferencesTest::positionRoundTripsThroughItsStorageKey()
         {Position::FixedLeft, QStringLiteral("fixedLeft")},
         {Position::FixedRight, QStringLiteral("fixedRight")},
         {Position::Drag, QStringLiteral("drag")},
+        {Position::Center, QStringLiteral("center")},
     };
     for (const auto &entry : accepted) {
         TaskbarLyricPreferences preferences(settings);

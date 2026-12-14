@@ -355,7 +355,12 @@ void PlaybackStorageWorker::initialize(const QString &path)
           "INTEGER NOT NULL,playlists TEXT NOT NULL)",
           "CREATE TABLE IF NOT EXISTS playback_fm_garbage(account_id TEXT NOT NULL,hash TEXT NOT "
           "NULL,mixsong_id TEXT NOT NULL,removed_at INTEGER NOT NULL,PRIMARY KEY(account_id,hash))",
-          "PRAGMA user_version=9"}) {
+          "CREATE TABLE IF NOT EXISTS playback_resume(account_id TEXT NOT NULL,scope TEXT NOT NULL,"
+          "kind TEXT NOT NULL,updated INTEGER NOT NULL,record TEXT NOT NULL,PRIMARY "
+          "KEY(account_id,scope))",
+          "CREATE INDEX IF NOT EXISTS resume_recency ON playback_resume(account_id,kind,updated "
+          "DESC)",
+          "PRAGMA user_version=10"}) {
         if (!q.exec(QString::fromLatin1(sql))) {
             const auto message =
                 SqlDiagnostics::failure(m_database, "initialize.fm_profile", q.lastError());
@@ -1190,6 +1195,68 @@ void PlaybackStorageWorker::close()
     m_database.close();
     emit drained();
 }
+void PlaybackStorageWorker::loadResume(quint64 account, quint64 generation)
+{
+    if (!m_valid)
+        return;
+    QSqlQuery q(m_database);
+    q.prepare(
+        "SELECT record FROM playback_resume WHERE account_id=? ORDER BY updated DESC,rowid DESC");
+    q.addBindValue(QString::number(account));
+    if (!q.exec()) {
+        emit failed(SqlDiagnostics::failure(m_database, "resume.read", q.lastError()));
+        return;
+    }
+    QJsonArray rows;
+    while (q.next()) {
+        auto row = QJsonDocument::fromJson(q.value(0).toByteArray()).object();
+        if (!row.isEmpty())
+            rows.append(row);
+    }
+    emit resumeLoaded(account, generation, rows);
+}
+void PlaybackStorageWorker::updateResume(quint64 account, const QString &key,
+                                         const QJsonObject &record)
+{
+    if (!m_valid || key.isEmpty())
+        return;
+    QSqlQuery q(m_database);
+    const auto user = QString::number(account);
+    if (record.isEmpty()) {
+        q.prepare("DELETE FROM playback_resume WHERE account_id=? AND scope=?");
+        q.addBindValue(user);
+        q.addBindValue(key);
+        if (!q.exec())
+            emit failed(SqlDiagnostics::failure(m_database, "resume.remove", q.lastError()));
+        return;
+    }
+    const auto kind = record["kind"].toString();
+    if (!m_database.transaction()) {
+        emit failed(SqlDiagnostics::failure(m_database, "resume.begin", m_database.lastError()));
+        return;
+    }
+    q.prepare("INSERT OR REPLACE INTO playback_resume(account_id,scope,kind,updated,record) "
+              "VALUES(?,?,?,?,?)");
+    q.addBindValue(user);
+    q.addBindValue(key);
+    q.addBindValue(kind);
+    q.addBindValue(record["updated"].toInteger());
+    q.addBindValue(QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Compact)));
+    bool ok = q.exec();
+    if (ok) {
+        q.prepare(
+            "DELETE FROM playback_resume WHERE rowid IN (SELECT rowid FROM playback_resume "
+            "WHERE account_id=? AND kind=? ORDER BY updated DESC,rowid DESC LIMIT -1 OFFSET 1000)");
+        q.addBindValue(user);
+        q.addBindValue(kind);
+        ok = q.exec();
+    }
+    if (!ok || !m_database.commit()) {
+        const auto error = ok ? m_database.lastError() : q.lastError();
+        m_database.rollback();
+        emit failed(SqlDiagnostics::failure(m_database, "resume.update", error));
+    }
+}
 void PlaybackStorageWorker::loadRooms(quint64 account, quint64 revision)
 {
     if (!m_valid)
@@ -1319,6 +1386,8 @@ PlaybackRepository::PlaybackRepository(const QString &path, QObject *parent,
             Qt::DirectConnection);
     connect(&m_thread, &QThread::finished, this, &PlaybackRepository::closed);
     m_thread.start();
+    connect(m_worker, &PlaybackStorageWorker::resumeLoaded, this,
+            &PlaybackRepository::resumeLoaded);
     QMetaObject::invokeMethod(m_worker, [worker = m_worker, path] { worker->initialize(path); });
 }
 PlaybackRepository::~PlaybackRepository()
@@ -1438,6 +1507,21 @@ void PlaybackRepository::clearHistory(quint64 a)
 {
     if (!m_closing)
         QMetaObject::invokeMethod(m_worker, [worker = m_worker, a] { worker->clearHistory(a); });
+}
+void PlaybackRepository::loadResume(quint64 account, quint64 generation)
+{
+    if (!m_closing)
+        QMetaObject::invokeMethod(m_worker, [worker = m_worker, account, generation] {
+            worker->loadResume(account, generation);
+        });
+}
+void PlaybackRepository::updateResume(quint64 account, const QString &key,
+                                      const QJsonObject &record)
+{
+    if (!m_closing)
+        QMetaObject::invokeMethod(m_worker, [worker = m_worker, account, key, record] {
+            worker->updateResume(account, key, record);
+        });
 }
 void PlaybackRepository::loadRooms(quint64 account, quint64 revision)
 {

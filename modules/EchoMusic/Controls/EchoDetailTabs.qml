@@ -7,8 +7,25 @@ import EchoMusic.Theme
 // Detail-page underline tabs. Pages own routes and content; this control
 // renders labels, badges and native interaction. The 36px tab box is centered
 // in a 56px row; the 2px underline sits at the tab-box bottom.
-Item {
+Flickable {
     id: root
+    contentWidth: tabRow.implicitWidth
+    contentHeight: height
+    interactive: contentWidth > width
+    clip: interactive
+    boundsBehavior: Flickable.StopAtBounds
+    flickableDirection: Flickable.HorizontalFlick
+    acceptedButtons: Qt.LeftButton
+    function revealSelection(): void {
+        const tab = activeTabItem;
+        if (!tab || width <= 0)
+            return;
+        const left = Math.min(contentX, tab.x);
+        contentX = Math.max(0, Math.min(contentWidth - width, Math.max(left, tab.x + tab.width - width)));
+    }
+    onActiveTabItemChanged: Qt.callLater(revealSelection)
+    onWidthChanged: Qt.callLater(revealSelection)
+    onContentWidthChanged: Qt.callLater(revealSelection)
     property string objectNamePrefix: ""
     readonly property string _echoUiModelKind: "tabs"
     property QtObject _echoUiModelAdapter: null
@@ -54,6 +71,7 @@ Item {
     implicitHeight: 56
     implicitWidth: tabRow.implicitWidth
     signal picked(int index)
+    signal returnRequested
     Accessible.role: Accessible.PageTabList
     Accessible.name: root.accessibleName
     readonly property real tabBoxHeight: 36
@@ -136,6 +154,20 @@ Item {
                 Accessible.role: Accessible.PageTab
                 Accessible.name: tab.modelData
                 Accessible.selected: tab.index === root.shownIndex
+                property bool selectedAtFirstPress: false
+                property double firstPress: 0
+                onPressed: {
+                    const now = Date.now();
+                    if (now - firstPress > Application.styleHints.mouseDoubleClickInterval) {
+                        selectedAtFirstPress = index === root.shownIndex && root.nativeIndex(index) >= 0;
+                        firstPress = now;
+                    }
+                }
+                onDoubleClicked: {
+                    if (selectedAtFirstPress && index === root.shownIndex)
+                        root.returnRequested();
+                    firstPress = 0;
+                }
                 onClicked: root.selectTab(tab.index)
                 function select(next: int): void {
                     const item = tabs.itemAt(next);

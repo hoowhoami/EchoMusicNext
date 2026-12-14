@@ -33,7 +33,8 @@ SearchRouteCoordinator::SearchRouteCoordinator(SearchModel &search, RouteControl
                 if (!active || !networkEnabled)
                     return;
                 const auto keyword = page->query().value("q").toString();
-                const QStringList tabs{"song", "album", "author", "special", "lyric", "mv"};
+                const QStringList tabs{"song",  "album", "author",   "special",
+                                       "lyric", "mv",    "audiobook"};
                 const auto kind = SearchModel::Kind(
                     qMax(0, tabs.indexOf(page->query().value("tab", "song").toString())));
                 if (keyword.isEmpty()) {

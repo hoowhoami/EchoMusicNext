@@ -46,6 +46,8 @@ public:
     Q_INVOKABLE void toggleSort(SortField field);
     /// Row in the current filtered/sorted presentation, or -1 when absent.
     Q_INVOKABLE int indexOf(const QString &id) const;
+    /// In-memory results only. SQL catalogs snapshot their own order on the worker.
+    QList<int> sortedSourceRows() const;
     void resetPresentation();
 signals:
     void changed();
@@ -64,7 +66,7 @@ private:
     void apply();
     SearchModel &m_search;
     QCollator m_collator;
-    std::array<Presentation, 6> m_categories;
+    std::array<Presentation, 7> m_categories;
     int m_category = 0;
     QString m_needle;
 };

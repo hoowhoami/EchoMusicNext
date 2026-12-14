@@ -963,6 +963,83 @@ private slots:
         }
         close(database);
     }
+    void filteredRowPlaybackUsesSortedSource_data()
+    {
+        QTest::addColumn<bool>("cached");
+        QTest::newRow("memory") << false;
+        QTest::newRow("session-sql") << true;
+    }
+    void filteredRowPlaybackUsesSortedSource()
+    {
+        QFETCH(bool, cached);
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        {
+            SettingsStore settings(directory.filePath("prefs.ini"));
+            settings.setValue("playback/transitionMode", "none");
+            ApiClient api(DeviceIdentity::temporary());
+            api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+                return std::function<void()>([] {});
+            });
+            PlaybackService playback(api, settings, nullptr, directory.filePath("playback.sqlite"));
+            playback.setPlayMode(PlaybackService::Sequential);
+            SongCatalogModel model;
+            SongCatalogActions actions(model, playback);
+            actions.setQueueContext("Playlist", "playlist/1");
+            if (cached)
+                model.enableSessionStorage(database);
+            QJsonArray songs;
+            for (int i = 1; i <= 4; ++i) {
+                auto row = song(i);
+                row.insert("hash", QString(32, QChar('a' + i)));
+                if (i % 2)
+                    row.insert("title", QString("Match %1").arg(i));
+                songs.append(row);
+            }
+            model.replaceSongs(songs);
+            model.setQuery("Match");
+            model.setSort(1, 2);
+            QTRY_VERIFY(!model.querying());
+            QCOMPARE(model.count(), 2);
+            const auto ids = [&] {
+                QStringList result;
+                for (const auto &track : playback.queue()->tracks())
+                    result.append(track.id);
+                return result;
+            };
+            const QStringList source{"4", "3", "2", "1"};
+            actions.playOrToggle("3");
+            QTRY_COMPARE(playback.trackId(), QString("3"));
+            QCOMPARE(ids(), source);
+            QCOMPARE(playback.queue()->currentIndex(), 1);
+            QCOMPARE(model.query(), QString("Match"));
+            QCOMPARE(model.count(), 2);
+            playback.next();
+            QTRY_COMPARE(playback.trackId(), QString("2"));
+
+            actions.play();
+            QTRY_COMPARE(ids(), (QStringList{"3", "1"}));
+            actions.play("1", false);
+            model.setQuery({});
+            model.clearSort();
+            QTRY_COMPARE(playback.trackId(), QString("1"));
+            QCOMPARE(ids(), source);
+            QCOMPARE(playback.queue()->currentIndex(), 3);
+            QTRY_VERIFY(!model.querying());
+            QCOMPARE(model.count(), 4);
+            QCOMPARE(ids(), source);
+
+            model.setQuery("Match");
+            model.toggleSelected("3");
+            actions.play({}, true, true);
+            QTRY_COMPARE(ids(), QStringList{"3"});
+            playback.preferences()->setQueueMode("single");
+            actions.playOrToggle("1");
+            QTRY_COMPARE(playback.trackId(), QString("1"));
+            QCOMPARE(ids(), (QStringList{"3", "1"}));
+        }
+        close(database);
+    }
     void aNewPlaybackIntentRetiresTheEarlierFullRead()
     {
         QTemporaryDir directory;

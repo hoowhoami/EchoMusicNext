@@ -54,6 +54,8 @@ struct NetworkConfiguration
     static QString normalizedDohUrl(const QString &value);
     static QString normalizedDohProvider(const QString &value);
     QUrl dohEndpoint() const;
+    QList<QUrl> dohEndpoints() const;
+    bool isDohHost(const QString &host) const;
     NetworkConfiguration normalized() const;
     QString validationError() const;
 };

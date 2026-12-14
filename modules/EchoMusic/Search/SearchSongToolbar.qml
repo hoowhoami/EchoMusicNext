@@ -16,7 +16,8 @@ Rectangle {
     property bool showAlbum: true
     property bool showSongHeader: true
     readonly property bool songs: kind === SearchModel.Song || kind === SearchModel.Lyric
-    readonly property list<int> kinds: [SearchModel.Song, SearchModel.Playlist, SearchModel.Album, SearchModel.Artist, SearchModel.Mv]
+    readonly property list<int> kinds: [SearchModel.Song, SearchModel.Playlist, SearchModel.Album, SearchModel.Audiobook, SearchModel.Artist, SearchModel.Mv]
+    signal returnRequested
     signal kindPicked(int kind)
     signal locateRequested
     implicitHeight: 56 + (showSongHeader && songs ? 44 : 0)
@@ -37,21 +38,19 @@ Rectangle {
             spacing: 8
             EchoDetailTabs {
                 id: typeTabs
+                onReturnRequested: toolbar.returnRequested()
                 objectNamePrefix: toolbar.objectNamePrefix
                 objectName: toolbar.objectNamePrefix + "searchTypeTabs"
-                Layout.preferredWidth: implicitWidth
-                Layout.minimumWidth: implicitWidth
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
                 Layout.preferredHeight: 56
-                labels: [qsTr("单曲"), qsTr("歌单"), qsTr("专辑"), qsTr("歌手"), qsTr("MV")]
+                labels: [qsTr("单曲"), qsTr("歌单"), qsTr("专辑"), qsTr("有声"), qsTr("歌手"), qsTr("MV")]
                 counts: toolbar.service ? toolbar.kinds.map(kind => kind === toolbar.kind && (toolbar.service.count > 0 || toolbar.service.state === SearchModel.Ready) ? String(toolbar.service.count) : "") : []
                 currentIndex: toolbar.kinds.indexOf(toolbar.kind)
                 // Keep the full category set beside the actions at narrow desktop widths.
                 spacing: toolbar.width < 680 ? 16 : 32
                 accessibleName: qsTr("搜索类型")
                 onPicked: index => toolbar.kindPicked(toolbar.kinds[index])
-            }
-            Item {
-                Layout.fillWidth: true
             }
             EchoSoftButton {
                 id: playButton

@@ -16,6 +16,7 @@ class PlaybackPreferences final : public QObject
     Q_PROPERTY(QString defaultMvQuality READ defaultMvQuality WRITE setDefaultMvQuality NOTIFY
                    defaultMvQualityChanged)
     Q_PROPERTY(bool autoPlayOnLaunch READ autoPlayOnLaunch WRITE setAutoPlayOnLaunch NOTIFY changed)
+    Q_PROPERTY(QVariantMap resumeOptions READ resumeOptions NOTIFY changed)
     Q_PROPERTY(bool rememberProgress READ rememberProgress WRITE setRememberProgress NOTIFY changed)
     Q_PROPERTY(bool compatibilityMode READ compatibilityMode CONSTANT)
     Q_PROPERTY(bool volumeFade READ volumeFade WRITE setVolumeFade NOTIFY changed)
@@ -52,6 +53,11 @@ public:
     {
         return m_autoPlay;
     }
+    QVariantMap resumeOptions() const
+    {
+        return m_resumeOptions;
+    }
+    Q_INVOKABLE void setResumeOption(const QString &key, int value);
     bool rememberProgress() const
     {
         return m_rememberProgress;
@@ -111,6 +117,7 @@ private:
     QString m_queueMode = "context", m_quality = "hi_res", m_mvQuality = "fhd";
     bool m_autoPlay = false, m_fade = false, m_viper = false;
     bool m_mvFallback = false;
+    QVariantMap m_resumeOptions;
     bool m_rememberProgress = false;
     int m_fadeMs = 400;
     bool m_autoNext = true;

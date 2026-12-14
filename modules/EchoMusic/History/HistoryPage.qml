@@ -10,7 +10,14 @@ import EchoMusic.Theme
 RoutePage {
     id: page
     required property HistoryService service
-    readonly property string activeTab: context.query.tab === "stats" ? "stats" : context.query.tab === "rank" ? "rank" : "songs"
+    readonly property list<string> tabKeys: ["songs", "rank", "stats", "album", "audiobook", "artist", "playlist"]
+    readonly property string activeTab: tabKeys.includes(context.query.tab) ? context.query.tab : "songs"
+    readonly property bool resumeTab: tabKeys.indexOf(activeTab) >= 3
+    readonly property var resume: service.actions.resume
+    function activateResume(): void {
+        if (resumeTab && pageActive && resume)
+            resume.kind = activeTab;
+    }
     readonly property bool allTimeSelected: context.query.period === "all"
     readonly property bool onlineSelected: activeTab === "rank"
     readonly property HistoryOnlineSource onlineSource: allTimeSelected ? service.allRank : service.weekRank
@@ -18,7 +25,7 @@ RoutePage {
     readonly property SongCatalogActions currentActions: onlineSelected ? onlineSource.actions : activeTab === "stats" ? service.actions : service.recent.actions
     readonly property CatalogSongList activeSongList: activeTab === "rank" ? allTimeSelected ? allRankList : weekRankList : songList
     readonly property real expandedHeaderHeight: 176
-    readonly property real toolbarHeight: 56 + (page.activeTab !== "stats" ? 44 : 0)
+    readonly property real toolbarHeight: 56 + (page.activeTab !== "stats" && !page.resumeTab ? 44 : 0)
     readonly property var stats: service.stats
     // The window width is also supplied to image export; chart columns adapt
     // to their actual available width, including sidebar and application zoom.
@@ -46,9 +53,13 @@ RoutePage {
             y: sceneY
         });
     }
-    Component.onCompleted: if (page.activeTab === "stats")
-        statsRequested = true
+    Component.onCompleted: {
+        if (page.activeTab === "stats")
+            statsRequested = true;
+        activateResume();
+    }
     onPageActiveChanged: {
+        activateResume();
         if (!page.pageActive) {
             page.service.statsShare.cancel();
             removeOwner.close();
@@ -56,6 +67,7 @@ RoutePage {
         }
     }
     onActiveTabChanged: {
+        activateResume();
         if (page.activeTab === "stats")
             statsRequested = true;
         songMenuOwner.close();
@@ -77,8 +89,8 @@ RoutePage {
         id: viewport
         anchors.fill: parent
         pageActive: page.pageActive
-        scrollView: page.activeTab === "stats" ? statsView : page.activeSongList.listView
-        coordinatedViews: [songList.listView, weekRankList.listView, allRankList.listView, statsView]
+        scrollView: page.resumeTab ? resumeView : page.activeTab === "stats" ? statsView : page.activeSongList.listView
+        coordinatedViews: [songList.listView, weekRankList.listView, allRankList.listView, statsView, resumeView]
         stickyHeaders: [header, toolbar]
         CatalogSongList {
             id: songList
@@ -126,6 +138,39 @@ RoutePage {
         EchoEnter {
             target: statsView
             active: page.pageActive && page.activeTab === "stats"
+        }
+        ListView {
+            id: resumeView
+            objectName: "historyResumeView"
+            x: Theme.pageHorizontalInset
+            width: Math.max(0, parent.width - Theme.pageHorizontalInset * 2)
+            height: parent.height
+            visible: page.resumeTab
+            topMargin: page.expandedHeaderHeight + 76
+            bottomMargin: 48
+            spacing: 8
+            boundsBehavior: Flickable.StopAtBounds
+            model: visible ? page.resume : null
+            reuseItems: true
+            delegate: ResumeCard {
+                width: resumeView.width
+                resume: page.resume
+                router: page.router
+            }
+            footer: Text {
+                width: resumeView.width
+                height: resumeView.count ? 0 : 180
+                visible: !resumeView.count
+                text: qsTr("暂无续播记录，可在播放设置中开启「记住播放进度」")
+                color: Theme.secondaryText
+                horizontalAlignment: Text.AlignHCenter
+                verticalAlignment: Text.AlignVCenter
+            }
+            ScrollBar.vertical: EchoPageScrollBar {
+                view: resumeView
+                container: viewport
+                viewActive: page.pageActive && page.resumeTab
+            }
         }
         ListView {
             id: statsView
@@ -177,10 +222,10 @@ RoutePage {
                         resourceActive: page.pageActive
                         collection: page.currentSongs
                         countLoading: page.currentSongs.totalCount === 0 && (page.onlineSelected ? page.onlineSource.loading : page.service.loading || page.service.cloudHistory.loading)
-                        showPlaybackActions: page.activeTab !== "stats"
+                        showPlaybackActions: page.activeTab !== "stats" && !page.resumeTab
                         showStatsShare: page.activeTab === "stats"
                         heading: page.activeTab === "rank" ? qsTr("听歌排行") : qsTr("播放历史")
-                        descriptionText: page.activeTab === "rank" ? (page.onlineSource.summary.listen_total !== undefined && page.onlineSource.summary.listen_total !== null ? qsTr("云端累计听歌 %1 次").arg(page.onlineSource.summary.listen_total) : qsTr("酷狗云端听歌排行")) : page.activeTab === "stats" ? qsTr("统计仅包含本机记录的播放次数与收听时长。") : page.service.recent.deleting ? qsTr("正在移除播放历史…") : page.service.cloudHistory.loading ? qsTr("正在合并云端记录 · 本机播放会即时显示") : qsTr("本机与云端记录合并，按最近播放时间展示。")
+                        descriptionText: page.resumeTab ? qsTr("点击记录定位到上次播放的曲目。") : page.activeTab === "rank" ? (page.onlineSource.summary.listen_total !== undefined && page.onlineSource.summary.listen_total !== null ? qsTr("云端累计听歌 %1 次").arg(page.onlineSource.summary.listen_total) : qsTr("酷狗云端听歌排行")) : page.activeTab === "stats" ? qsTr("统计仅包含本机记录的播放次数与收听时长。") : page.service.recent.deleting ? qsTr("正在移除播放历史…") : page.service.cloudHistory.loading ? qsTr("正在合并云端记录 · 本机播放会即时显示") : qsTr("本机与云端记录合并，按最近播放时间展示。")
                         countHint: page.activeTab === "rank" ? qsTr("最多展示 120 首歌曲") : ""
                         onShareRequested: page.service.statsShare.share(page, statsView)
                         onPlayRequested: page.currentActions.play()
@@ -216,15 +261,15 @@ RoutePage {
                     Layout.rightMargin: Theme.pageHorizontalInset
                     spacing: 8
                     EchoDetailTabs {
-                        Layout.preferredHeight: 56
-                        labels: [qsTr("最近播放"), qsTr("听歌排行"), qsTr("本机统计")]
-                        counts: [page.service.recent.songs.totalCount === 0 && (page.service.loading || page.service.cloudHistory.loading) ? "" : String(page.service.recent.songs.totalCount), page.onlineSource.loaded || page.onlineSource.songs.totalCount > 0 ? String(page.onlineSource.songs.totalCount) : "", ""]
-                        objectNames: ["historyTabSongs", "historyTabRank", "historyTabStats"]
-                        currentIndex: page.activeTab === "songs" ? 0 : page.activeTab === "rank" ? 1 : 2
-                        onPicked: index => page.selectTab(index === 0 ? "songs" : index === 1 ? "rank" : "stats")
-                    }
-                    Item {
+                        onReturnRequested: viewport.returnToTop()
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredHeight: 56
+                        labels: [qsTr("最近播放"), qsTr("听歌排行"), qsTr("本机统计"), qsTr("专辑"), qsTr("有声"), qsTr("歌手"), qsTr("歌单")]
+                        counts: [page.service.recent.songs.totalCount === 0 && (page.service.loading || page.service.cloudHistory.loading) ? "" : String(page.service.recent.songs.totalCount), page.onlineSource.loaded || page.onlineSource.songs.totalCount > 0 ? String(page.onlineSource.songs.totalCount) : "", ""]
+                        objectNames: ["historyTabSongs", "historyTabRank", "historyTabStats", "historyTabAlbum", "historyTabAudiobook", "historyTabArtist", "historyTabPlaylist"]
+                        currentIndex: page.tabKeys.indexOf(page.activeTab)
+                        onPicked: index => page.selectTab(page.tabKeys[index])
                     }
                     EchoSelect {
                         objectName: "historySourceFilter"
@@ -237,7 +282,7 @@ RoutePage {
                     }
                     EchoTextField {
                         objectName: "historySongFilter"
-                        visible: page.activeTab !== "stats"
+                        visible: page.activeTab !== "stats" && !page.resumeTab
                         Layout.preferredWidth: 160
                         Layout.minimumWidth: 80
                         placeholderText: qsTr("搜索歌曲...")
@@ -247,7 +292,7 @@ RoutePage {
                     }
                     SongLocateButton {
                         objectName: "historyLocate"
-                        visible: page.activeTab !== "stats"
+                        visible: page.activeTab !== "stats" && !page.resumeTab
                         onClicked: {
                             const index = page.currentSongs.indexOf(page.currentActions.currentTrackId);
                             if (index >= 0)
@@ -272,7 +317,7 @@ RoutePage {
                     }
                 }
                 SongListHeader {
-                    visible: page.activeTab !== "stats"
+                    visible: page.activeTab !== "stats" && !page.resumeTab
                     Layout.fillWidth: true
                     Layout.leftMargin: Theme.pageHorizontalInset
                     Layout.rightMargin: Theme.pageHorizontalInset

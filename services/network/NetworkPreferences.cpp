@@ -15,6 +15,11 @@
 #include <QPointer>
 #include <QLoggingCategory>
 #include <QNetworkInformation>
+#include <QNetworkAccessManager>
+#include <QNetworkReply>
+#include <QFutureWatcher>
+#include <QtConcurrentRun>
+#include "ProxyResolver.h"
 #include <QTcpSocket>
 #include <QTimer>
 
@@ -393,14 +398,124 @@ void NetworkPreferences::checkStartupConnectivity()
         emit notice(tr("当前网络未连接，请恢复网络后重试。"));
         return;
     }
-    if (m_configuration.dohEndpoint().isEmpty())
+    if (!m_transport->isReady())
         return;
     const auto revision = m_dnsRevision;
-    lookupHost(
-        "www.kugou.com", this,
-        [this, revision](const QList<QHostAddress> &addresses, const QString &) {
-            if (revision != m_dnsRevision || !addresses.isEmpty())
+    // Probe the same CONNECT bridge as API traffic. A valid HTTP response,
+    // including a gateway rejection, proves that the route works.
+    auto *manager = new QNetworkAccessManager(this);
+    manager->setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1",
+                                    quint16(m_transport->endpoint().port())));
+    const QUrl gateway("https://gateway.kugou.com/");
+    QNetworkRequest request(gateway);
+    request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
+                         QNetworkRequest::ManualRedirectPolicy);
+    auto *reply = manager->head(request);
+    QTimer::singleShot(5000, reply, [reply] {
+        if (!reply->isFinished())
+            reply->abort();
+    });
+    connect(reply, &QNetworkReply::finished, this, [this, manager, reply, revision, gateway] {
+        manager->deleteLater();
+        if (revision != m_dnsRevision ||
+            reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() > 0)
+            return;
+        if (reply->error() == QNetworkReply::TemporaryNetworkFailureError &&
+            !m_connectivityRetried) {
+            m_connectivityRetried = true;
+            QTimer::singleShot(1000, this, [this, revision] {
+                if (revision != m_dnsRevision)
+                    return;
+                m_connectivityChecked = false;
+                checkStartupConnectivity();
+            });
+            return;
+        }
+        if (m_configuration.mode == NetworkConfiguration::Mode::Direct) {
+            diagnoseDirect();
+            return;
+        }
+        // Resolve PAC/bypass rules off the GUI thread. Never connect to a public
+        // IP outside the proxy just because fetching the proxy rules failed.
+        auto *watcher = new QFutureWatcher<ProxyResolution>(this);
+        auto cancel = std::make_shared<std::atomic_bool>(false);
+        connect(watcher, &QObject::destroyed, [cancel] { cancel->store(true); });
+        QTimer::singleShot(5000, watcher, [this, watcher, cancel, revision] {
+            if (cancel->exchange(true))
                 return;
+            watcher->deleteLater();
+            if (revision == m_dnsRevision)
+                emit notice(tr("获取代理规则超时，请检查网络设置。"));
+        });
+        connect(
+            watcher, &QFutureWatcher<ProxyResolution>::finished, this,
+            [this, watcher, cancel, revision] {
+                if (cancel->exchange(true))
+                    return;
+                watcher->deleteLater();
+                if (revision != m_dnsRevision)
+                    return;
+                const auto routes = watcher->result();
+                if (routes.endpoints.isEmpty()) {
+                    emit notice(tr("无法获取代理规则，请检查网络设置。"));
+                    return;
+                }
+                const auto first = routes.endpoints.first();
+                if (first.kind == NetworkProxyEndpoint::Kind::Direct) {
+                    diagnoseDirect();
+                    return;
+                }
+                const auto host = first.address.host();
+                lookupHost(
+                    host, this,
+                    [this, revision, first](const QList<QHostAddress> &addresses, const QString &) {
+                        if (revision != m_dnsRevision)
+                            return;
+                        if (addresses.isEmpty()) {
+                            emit notice(tr("无法解析代理服务器地址，请检查代理和 DNS 设置。"));
+                            return;
+                        }
+                        auto *socket = new QTcpSocket(this);
+                        socket->setProxy(QNetworkProxy::NoProxy);
+                        const auto finish = [this, socket, revision](bool connected) {
+                            if (socket->property("finished").toBool())
+                                return;
+                            socket->setProperty("finished", true);
+                            socket->deleteLater();
+                            if (revision == m_dnsRevision)
+                                emit notice(connected
+                                                ? tr("已连接代理，但无法访问酷狗，请检查代理节点和"
+                                                     "分流规则。")
+                                                : tr("无法连接代理服务器，请检查代理地址和端口。"));
+                        };
+                        connect(socket, &QTcpSocket::connected, this, [finish] { finish(true); });
+                        connect(socket, &QTcpSocket::errorOccurred, this,
+                                [finish] { finish(false); });
+                        QTimer::singleShot(1500, socket, [finish] { finish(false); });
+                        socket->connectToHost(addresses.first(), quint16(first.address.port()));
+                    });
+            });
+        watcher->setFuture(QtConcurrent::run([config = m_configuration, gateway, cancel] {
+            return ProxyResolver::resolve(config, gateway, cancel);
+        }));
+    });
+}
+void NetworkPreferences::diagnoseDirect()
+{
+    const auto revision = m_dnsRevision;
+    if (m_configuration.dohEndpoint().isEmpty()) {
+        emit notice(tr("当前无法访问酷狗服务，请检查网络连接。"));
+        return;
+    }
+    lookupHost(
+        "gateway.kugou.com", this,
+        [this, revision](const QList<QHostAddress> &addresses, const QString &) {
+            if (revision != m_dnsRevision)
+                return;
+            if (!addresses.isEmpty()) {
+                emit notice(tr("当前无法访问酷狗服务，请检查网络连接。"));
+                return;
+            }
             const auto report = [this, revision](bool reachable) {
                 if (revision != m_dnsRevision)
                     return;
@@ -410,10 +525,6 @@ void NetworkPreferences::checkStartupConnectivity()
                 else
                     emit notice(tr("当前网络无法连接外部服务，请检查网络连接后重试。"));
             };
-            if (m_configuration.mode != NetworkConfiguration::Mode::Direct) {
-                report(true);
-                return;
-            }
             // IP-only TCP probes distinguish a general link failure from a resolver
             // failure. They never query DNS, bypass a configured proxy, or change policy.
             auto *probe = new QObject(this);

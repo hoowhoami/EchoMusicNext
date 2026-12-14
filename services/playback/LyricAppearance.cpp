@@ -4,6 +4,17 @@
 #include <cmath>
 namespace EchoMusic
 {
+static bool isBackgroundFps(double fps)
+{
+    // Zero lets the window drive each update without an application cap.
+    return fps == 0 || fps == 30 || fps == 60;
+}
+static bool isBackgroundStyle(const QString &style)
+{
+    return style == "solid" || style == "flow" || style == "mesh" || style == "soft" ||
+           style == "sand" || style == "aurora" || style == "water" || style == "galaxy" ||
+           style == "dunes";
+}
 LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *parent)
     : QObject(parent), m_settings(settings), m_portrait(settings, this), m_simple(settings, this)
 {
@@ -54,11 +65,15 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
         settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceFontScale, 1.).toDouble());
     setFontWeight(
         settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceFontWeight, 900).toInt());
-    setBackgroundBlur(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceBackgroundBlur, false).toBool());
-    setBackgroundRhythm(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceBackgroundRhythm, false)
-            .toBool());
+    const auto style = settings.value(SettingsKeys::Lyrics::AppearanceBackgroundStyle).toString();
+    if (isBackgroundStyle(style))
+        m_backgroundStyle = style;
+    bool ok = false;
+    const double fps = settings.value(SettingsKeys::Lyrics::AppearanceBackgroundFps).toDouble(&ok);
+    if (ok && isBackgroundFps(fps))
+        m_backgroundFps = int(fps);
+    m_freezeOnPause = settings.value(SettingsKeys::Lyrics::AppearanceFreezeOnPause, false).toBool();
+    m_bassPulse = settings.value(SettingsKeys::Lyrics::AppearanceBassPulse, false).toBool();
 }
 void LyricAppearance::setPlayedColor(const QString &value)
 {
@@ -271,25 +286,38 @@ void LyricAppearance::setFontWeight(int value)
     m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceFontWeight, normalized);
     emit changed();
 }
-void LyricAppearance::setBackgroundBlur(bool value)
+void LyricAppearance::setBackgroundStyle(const QString &style)
 {
-    const auto normalized = value;
-    if (m_backgroundBlur == normalized)
+    if (!isBackgroundStyle(style) || style == m_backgroundStyle)
         return;
-    m_backgroundBlur = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceBackgroundBlur, normalized);
+    m_backgroundStyle = style;
+    m_settings.setValue(SettingsKeys::Lyrics::AppearanceBackgroundStyle, style);
     emit changed();
 }
-void LyricAppearance::setBackgroundRhythm(bool value)
+void LyricAppearance::setBackgroundFps(int fps)
 {
-    const auto normalized = value;
-    if (m_backgroundRhythm == normalized)
+    if (!isBackgroundFps(fps) || m_backgroundFps == fps)
         return;
-    m_backgroundRhythm = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceBackgroundRhythm, normalized);
+    m_backgroundFps = fps;
+    m_settings.setValue(SettingsKeys::Lyrics::AppearanceBackgroundFps, fps);
     emit changed();
 }
-
+void LyricAppearance::setFreezeOnPause(bool enabled)
+{
+    if (m_freezeOnPause == enabled)
+        return;
+    m_freezeOnPause = enabled;
+    m_settings.setValue(SettingsKeys::Lyrics::AppearanceFreezeOnPause, enabled);
+    emit changed();
+}
+void LyricAppearance::setBassPulse(bool enabled)
+{
+    if (m_bassPulse == enabled)
+        return;
+    m_bassPulse = enabled;
+    m_settings.setValue(SettingsKeys::Lyrics::AppearanceBassPulse, enabled);
+    emit changed();
+}
 void LyricAppearance::setSecondaryColor(const QString &value)
 {
     if ((!value.isEmpty() && !QColor(value).isValid()) || m_secondaryColor == value)

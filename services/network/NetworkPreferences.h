@@ -171,6 +171,8 @@ private:
     std::unique_ptr<QmlImageNetworkFactory> m_imageNetwork;
     QString m_password, m_passwordId, m_githubProxy;
     bool m_busy = false, m_secretAvailable = true;
+    void diagnoseDirect();
+    bool m_connectivityRetried = false;
     bool m_connectivityChecked = false;
     quint64 m_dnsRevision = 0;
     LocalCredentialStore *m_store;

@@ -17,6 +17,6 @@ void main()
     uv = 1.0 - abs(mod(uv, 2.0) - 1.0);
     vec4 art = texture(source, uv);
     float vignette = 1.0 - smoothstep(0.3, 0.8, distance(texCoord, vec2(0.5)));
-    art.rgb *= 0.6 + 0.4 * vignette;
+    art.rgb *= (0.6 + 0.4 * vignette) * pose.z;
     fragColor = art * opacity;
 }

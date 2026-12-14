@@ -72,7 +72,8 @@ public:
         Artist,
         Playlist,
         Lyric,
-        Mv
+        Mv,
+        Audiobook
     };
     /// Refresh uses the current immutable userid/token/t1/device snapshot.
     quint64 refreshLogin();
@@ -229,6 +230,7 @@ public:
     quint64 sendSongBarrage(const QString &hash, const QString &name, const QString &content);
     quint64 videoBarrage(const QString &hash, quint32 pageSize = 100);
     quint64 sendVideoBarrage(const QString &hash, const QString &name, const QString &content);
+    quint64 albumCategories(const QStringList &ids);
     quint64 albumDetail(quint64 albumId,
                         RequestOptions options = {AuthenticationMode::CurrentAccount, false});
     quint64 albumSongs(quint64 albumId, quint32 page = 1, quint32 pageSize = 30,

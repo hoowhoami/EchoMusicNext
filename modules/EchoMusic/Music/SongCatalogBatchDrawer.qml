@@ -16,6 +16,9 @@ EchoDrawer {
     /// Optional page-owned destructive action (Cloud or History: batch delete). The
     /// confirmation dialog is created on demand inside the drawer; the owning
     /// page drives removeBusy and closes the drawer when the service settles.
+    // View reads can complete after the filtered model stops publishing rows.
+    property int presentationRevision: 0
+    property bool cardsOnly: false
     property bool enableRemove: false
     property string removeLabel: qsTr("删除")
     property string removeDialogTitle: qsTr("删除云盘歌曲")
@@ -42,6 +45,9 @@ EchoDrawer {
     Component.onDestruction: collection.clearPresentationWindow(drawer)
     Connections {
         target: drawer.collection
+        function onPresentationProgress(): void {
+            ++drawer.presentationRevision;
+        }
         function onChanged(): void {
             presentationUpdate.restart();
         }
@@ -98,7 +104,7 @@ EchoDrawer {
                         objectName: "batchSelectAll"
                         colors: Theme.floating
                         enabled: drawer.collection.totalCount > 0 && !drawer.removeBusy
-                        Accessible.name: qsTr("全选歌曲")
+                        Accessible.name: drawer.cardsOnly ? qsTr("全选") : qsTr("全选歌曲")
                         checkState: drawer.collection.selectedCount === 0 ? Qt.Unchecked : drawer.collection.selectedCount === drawer.collection.totalCount ? Qt.Checked : Qt.PartiallyChecked
                         onToggled: drawer.collection.selectAll(checkState !== Qt.Unchecked)
                     }
@@ -149,7 +155,8 @@ EchoDrawer {
                     id: rowSlot
                     required property int index
                     readonly property var entry: {
-                        return drawer.collection.count >= 0 && drawer.collection.selectedCount >= 0 ? drawer.collection.sourceItem(index) : ({});
+                        // Source order is independent of the filtered list model.
+                        return !pooled && drawer.presentationRevision >= 0 && drawer.collection.count >= 0 && drawer.collection.selectedCount >= 0 ? drawer.collection.sourceItem(index) : ({});
                     }
                     property bool pooled: false
                     width: songs.width
@@ -167,7 +174,7 @@ EchoDrawer {
                         rightPadding: 8
                         enabled: !drawer.removeBusy
                         hoverEnabled: true
-                        Accessible.name: qsTr("选择歌曲：%1").arg(entry.title || "")
+                        Accessible.name: drawer.cardsOnly ? qsTr("选择 %1").arg(entry.title || "") : qsTr("选择歌曲：%1").arg(entry.title || "")
                         onClicked: drawer.collection.toggleSelected(entry.resourceId)
                         background: Rectangle {
                             radius: Theme.itemRadius
@@ -246,6 +253,7 @@ EchoDrawer {
                 spacing: 8
                 Flow {
                     objectName: "batchActions"
+                    visible: !drawer.cardsOnly
                     Layout.fillWidth: true
                     Layout.minimumWidth: 0
                     Layout.fillHeight: false

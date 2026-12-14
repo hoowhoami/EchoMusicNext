@@ -18,6 +18,24 @@ Item {
         property: "miniScale"
         value: owner.shellSettings.uiScale
     }
+    Repeater {
+        model: owner.ready && owner.windowService.wallpaper.enabled ? Application.screens : []
+        delegate: Loader {
+            id: display
+            required property var modelData
+            readonly property WallpaperController controller: owner.windowService.wallpaper
+            readonly property string key: controller.displayKey(modelData.name, modelData.serialNumber || "", modelData.manufacturer, modelData.model)
+            readonly property var config: controller.displays[key] || ({})
+            active: config.enabled !== false && (owner.playbackService.playing || !controller.options.hidePaused)
+            sourceComponent: LyricWallpaper {
+                controller: display.controller
+                surfaceKey: "wallpaper:" + display.key
+                playback: owner.playbackService
+                screen: display.modelData
+                fps: display.config.fps ?? 60
+            }
+        }
+    }
     Loader {
         active: owner.ready && owner.windowService.floating.desktopEnabled
         sourceComponent: DesktopLyricWindow {

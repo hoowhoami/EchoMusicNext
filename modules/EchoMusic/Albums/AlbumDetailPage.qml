@@ -11,6 +11,7 @@ RoutePage {
     id: page
     required property AlbumDetailService service
     readonly property AlbumDetailContext detail: service.contextFor(context)
+    readonly property bool audiobook: String(context.query.category || "") === "2"
     readonly property bool commentsActive: String(context.query.tab || "songs") === "comments"
     objectName: "albumDetailPage"
     onPageActiveChanged: if (!page.pageActive) {
@@ -33,6 +34,7 @@ RoutePage {
         id: catalog
         anchors.fill: parent
         visible: !initialSkeleton.active
+        songTabLabel: page.audiobook ? qsTr("节目") : qsTr("歌曲")
         collection: page.detail.songs
         actions: page.detail.actions
         resourceActive: page.pageActive && visible
@@ -63,6 +65,7 @@ RoutePage {
         onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
         headerComponent: Component {
             AlbumDetailHeader {
+                audiobook: page.audiobook
                 detailContext: page.detail
                 shareId: String(page.detail.detail.id || page.context.resourceId)
                 router: page.router
@@ -86,9 +89,9 @@ RoutePage {
         sourceComponent: SongDetailSkeleton {
             routeQuery: page.context.query
             textTabs: ["comments"]
-            tabLabels: [qsTr("歌曲"), qsTr("评论")]
+            tabLabels: [page.audiobook ? qsTr("节目") : qsTr("歌曲"), qsTr("评论")]
             currentTab: page.commentsActive ? 1 : 0
-            typeLabel: "ALBUM"
+            typeLabel: page.audiobook ? "AUDIOBOOK" : "ALBUM"
             expandedHeight: catalog.expandedHeaderHeight
             resourceActive: page.pageActive
         }
@@ -113,7 +116,7 @@ RoutePage {
         sourceComponent: Component {
             EchoTextDialog {
                 id: intro
-                heading: qsTr("专辑介绍")
+                heading: page.audiobook ? qsTr("有声介绍") : qsTr("专辑介绍")
                 text: page.detail.detail.description || ""
                 preferredWidth: 520
                 uiScale: page.settings.uiScale

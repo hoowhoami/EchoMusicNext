@@ -308,6 +308,7 @@ EchoPageScrollContainer {
             anchors.fill: parent
             service: page.service
             showSongHeader: page.showResults
+            onReturnRequested: page.returnToTop()
             onKindPicked: kind => page.kindPicked(kind)
             onLocateRequested: {
                 const index = page.service.results.indexOf(page.service.currentTrackId);

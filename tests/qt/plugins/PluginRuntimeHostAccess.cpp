@@ -123,9 +123,17 @@ void PluginRuntimeTest::hostSettingsPersistenceSubscriptionsAndRevocation()
     QTRY_COMPARE(mini->state(), EchoPluginOperation::Succeeded);
     QVERIFY(host.floating.mini()->alwaysOnTop());
     QCOMPARE(host.floating.mini()->fontSize(), 20);
-    auto *lyrics = settings->update("lyrics", {{"fontScale", 1.2}, {"enableSpring", false}});
+    auto *lyrics = settings->update("lyrics", {{"fontScale", 1.2},
+                                               {"enableSpring", false},
+                                               {"backgroundStyle", "galaxy"},
+                                               {"backgroundFps", 0}});
     auto lyricsRoot = host.engine.newQObject(lyrics);
     QTRY_COMPARE(lyrics->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(settings->update("lyrics", {{"backgroundStyle", "invalid"}})->errorCode(),
+             "InvalidArgument");
+    QCOMPARE(host.playback.lyricAppearance()->backgroundStyle(), QString("galaxy"));
+    QCOMPARE(settings->update("lyrics", {{"backgroundFps", 45}})->errorCode(), "InvalidArgument");
+    QCOMPARE(host.playback.lyricAppearance()->backgroundFps(), 0);
     QCOMPARE(host.playback.lyricAppearance()->fontScale(), 1.2);
     QVERIFY(!host.playback.lyricAppearance()->enableSpring());
     auto *appearance = settings->update("appearance", {{"mode", 2}, {"panelOpacity", 68}});

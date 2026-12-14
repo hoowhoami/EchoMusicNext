@@ -25,7 +25,7 @@ struct SearchSongStorage
         QPointer<QObject> consumer;
         QVariantMap context;
     };
-    std::array<Bucket, 6> buckets;
+    std::array<Bucket, 7> buckets;
     QHash<QString, Menu> menus;
     quint64 ticket = 0, playIntent = 0;
     QPointer<QObject> playRead;

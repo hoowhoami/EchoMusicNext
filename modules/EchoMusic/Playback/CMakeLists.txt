@@ -31,6 +31,8 @@ qt_add_qml_module(
     PortraitBackdrop.qml
     PlaybackPageMotion.qml
     PlaybackBackground.qml
+    PlaybackFrameClock.qml
+    PlaybackBackgroundSelect.qml
     PlaybackBlurredBackground.qml
     BackgroundArtwork.qml
     PlaybackAlbumCover.qml
@@ -102,6 +104,7 @@ qt_add_shaders(
     PREFIX
     /qt/qml/EchoMusic/Playback
     FILES
+    shaders/background-landscape.frag
     shaders/background-preprocess.frag
     shaders/portrait-background.frag
     shaders/background-mesh.vert

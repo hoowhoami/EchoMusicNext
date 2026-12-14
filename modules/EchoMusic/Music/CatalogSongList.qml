@@ -64,6 +64,32 @@ Item {
     }
     property string errorMessage: ""
     property bool resourceActive: true
+    // Only the visible owner of this exact source may claim a locate request.
+    Timer {
+        interval: 150
+        repeat: true
+        triggeredOnStart: true
+        running: root.resourceActive && root.visible && !!root.actions.resume && !!root.actions.resume.target && root.actions.sourceKey === root.actions.resume.target
+        onTriggered: {
+            const resume = root.actions.resume;
+            if (!resume || !resume.target || resume.target !== root.actions.sourceKey || root.loading || root.loadingMore || root.collection.querying)
+                return;
+            if (root.collection.query.length) {
+                root.collection.query = "";
+                return;
+            }
+            const track = resume.targetTrack;
+            const row = root.collection.indexOf(track);
+            if (row < 0) {
+                if (root.hasMore && !root.errorMessage.length)
+                    root.loadMoreRequested();
+                return;
+            }
+            EchoListPositioning.positionIfNeeded(root.listView, row, ListView.Center, root.pageContainer);
+            if (resume.located(root.actions.sourceKey))
+                root.actions.play(track);
+        }
+    }
     /// The row with an open context menu retains its context-target fill.
     property string menuSongId: ""
     /// Optional page-specific empty placeholder; null keeps the shared footer.

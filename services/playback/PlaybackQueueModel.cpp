@@ -1,3 +1,4 @@
+#include "PlaybackDuration.h"
 #include "PlaybackQueueModel.h"
 #include "PlaybackRepository.h"
 #include <QUuid>
@@ -207,9 +208,7 @@ QVariant PlaybackQueueModel::data(const QModelIndex &i, int role) const
     case ResourceId:
         return t->key();
     case DurationText:
-        return QString("%1:%2")
-            .arg(t->durationMs / 60000)
-            .arg(t->durationMs / 1000 % 60, 2, 10, QChar('0'));
+        return playbackDuration(t->durationMs / 1000);
     case Current:
         return i.row() == m_current;
     case QueuedNext:

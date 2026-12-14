@@ -504,6 +504,10 @@ pub enum Request {
         query: module::video_barrage_send::Query,
         identity: Identity,
     },
+    LongaudioAlbumDetail {
+        ids: Vec<u64>,
+        identity: Identity,
+    },
     AlbumDetail {
         id: u64,
         identity: Identity,
@@ -934,6 +938,9 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         }
         Request::VideoBarrageSend { query, identity } => {
             module::video_barrage_send::execute(client, &identity, query).await
+        }
+        Request::LongaudioAlbumDetail { ids, identity } => {
+            module::longaudio_album_detail::execute(client, &identity, ids).await
         }
         Request::AlbumDetail { id, identity } => {
             module::album_detail::execute(client, &identity, id).await

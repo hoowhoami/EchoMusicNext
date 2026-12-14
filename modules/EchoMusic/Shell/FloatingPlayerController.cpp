@@ -294,12 +294,26 @@ void FloatingPlayerController::attachDesktop(QQuickWindow *window)
             &FloatingPlayerController::syncUnlockMonitoring);
     connect(window, &QObject::destroyed, this, &FloatingPlayerController::syncUnlockMonitoring);
     m_restoring = true;
-    const auto saved =
-        m_persist ? m_settings.value(EchoMusic::SettingsKeys::Floating::DesktopGeometry).toRect()
-                  : QRect{};
+    auto saved = m_persist
+                     ? m_settings.value(EchoMusic::SettingsKeys::Floating::DesktopGeometry).toRect()
+                     : QRect{};
     if (wayland())
         window->resize(saved.isValid() ? saved.size() : QSize(720, 200));
     else {
+        if (saved.isValid()) {
+            const auto placement =
+                m_settings.value(SettingsKeys::Floating::DesktopPlacement).toMap();
+            for (auto *screen : QGuiApplication::screens()) {
+                if (placement.value("screen").toString() != screen->name() ||
+                    !placement.contains("center"))
+                    continue;
+                const auto area = screen->availableGeometry();
+                const auto center = placement.value("center").toPointF();
+                saved.moveCenter(area.topLeft() + QPoint(qRound(area.width() * center.x()),
+                                                         qRound(area.height() * center.y())));
+                break;
+            }
+        }
         auto fallback = primaryArea();
         auto initial = QRect(fallback.center().x() - 360, fallback.bottom() - 240, 720, 200);
         window->setGeometry(
@@ -514,6 +528,18 @@ void FloatingPlayerController::saveDesktop()
         bounds.moveTopLeft(m_settings.value(EchoMusic::SettingsKeys::Floating::DesktopGeometry)
                                .toRect()
                                .topLeft());
+    if (!wayland()) {
+        if (auto *screen = QGuiApplication::screenAt(bounds.center())) {
+            const auto area = screen->availableGeometry();
+            const auto offset = bounds.center() - area.topLeft();
+            if (!area.isEmpty())
+                m_settings.setValue(
+                    SettingsKeys::Floating::DesktopPlacement,
+                    QVariantMap{{"screen", screen->name()},
+                                {"center", QPointF(qreal(offset.x()) / area.width(),
+                                                   qreal(offset.y()) / area.height())}});
+        }
+    }
     m_settings.setValue(EchoMusic::SettingsKeys::Floating::DesktopGeometry, bounds);
 }
 void FloatingPlayerController::saveMini()

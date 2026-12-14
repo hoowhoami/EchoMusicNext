@@ -155,6 +155,9 @@ public:
     }
     void requestTrack(const QString &id, QObject *consumer,
                       std::function<void(PlaybackTrack)> done);
+    /// Row playback keeps the source ordering and ignores the local text filter.
+    void requestSourceTracks(QObject *consumer, std::function<void(PlaybackTracks)> done);
+    /// Bulk commands use the filtered view or the explicit selection.
     void requestTracks(bool selectedOnly, QObject *consumer,
                        std::function<void(PlaybackTracks)> done);
     void requestRows(const QStringList &ids, QObject *consumer,
@@ -238,7 +241,7 @@ private:
                    (view == other.view || (view && other.view && *view == *other.view));
         }
     };
-    QList<int> orderedRows(const QList<Entry> &entries) const;
+    QList<int> orderedRows(const QList<Entry> &entries, const QString &query) const;
     void replaceEntries(QList<Entry> entries, bool cards, bool preserveSelection,
                         bool shared = false, bool preserveCommands = false);
     SongDatasetStore::Snapshot snapshot(const QList<Entry> &) const;
@@ -284,7 +287,7 @@ private:
     bool m_loadingViews = false, m_metadataLoading = false, m_metadataWatching = false;
     void flushQuery();
     void applyOrder(QList<int>);
-    void requestQueryTracks(QObject *, std::function<void(PlaybackTracks)>);
+    void requestQueryTracks(const QString &query, QObject *, std::function<void(PlaybackTracks)>);
     void readEntries(QList<Entry>, QObject *, std::function<void(PlaybackTracks)>);
     friend class SongCatalogStorageTestAccess;
     friend class SongCatalogActions;

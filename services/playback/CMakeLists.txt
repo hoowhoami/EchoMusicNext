@@ -108,6 +108,8 @@ add_library(
     PlaybackFailureController.cpp
     PlayerEnginePreferences.h
     PlayerEnginePreferences.cpp
+    PlaybackResume.h
+    PlaybackResume.cpp
     PlaybackPreferences.h
     PlaybackPreferences.cpp
     cast/SsdpDiscovery.h

@@ -28,10 +28,15 @@ class FavoritesService final : public QObject
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
     Q_PROPERTY(EchoMusic::SocialUserModel *singers READ singers CONSTANT)
     Q_PROPERTY(EchoMusic::SocialUserModel *users READ users CONSTANT)
+    Q_PROPERTY(EchoMusic::SongCatalogModel *audiobooks READ audiobooks CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogModel *albums READ albums CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogModel *videos READ videos CONSTANT)
     Q_PROPERTY(EchoMusic::PlaybackService *playback READ playback CONSTANT)
     Q_PROPERTY(EchoMusic::PlaylistOrderModel *order READ order CONSTANT)
+    Q_PROPERTY(int cardSort READ cardSort WRITE setCardSort NOTIFY changed)
+    Q_PROPERTY(QString userQuery READ userQuery WRITE setUserQuery NOTIFY changed)
+    Q_PROPERTY(bool cardBusy READ cardBusy NOTIFY changed)
+    Q_PROPERTY(EchoMusic::SongCatalogModel *batchCards READ batchCards CONSTANT)
     Q_PROPERTY(int tab READ tab NOTIFY changed)
     Q_PROPERTY(bool canAdjustSongOrder READ canAdjustSongOrder NOTIFY changed)
     Q_PROPERTY(bool canRemoveSongs READ canRemoveSongs NOTIFY changed)
@@ -90,6 +95,10 @@ public:
     QString likedTitle() const;
     /// Same manual/automatic account playlist cover as the sidebar and details.
     QString coverUrl() const;
+    SongCatalogModel *audiobooks()
+    {
+        return &m_audiobooks;
+    }
     SongCatalogModel *albums()
     {
         return &m_albums;
@@ -116,12 +125,38 @@ public:
     {
         return m_api.currentAccountUserId() != 0;
     }
-    /// Route query tabs are songs, singers, users, albums and videos.
+    /// Route query tabs are songs, singers, users, albums, videos and audiobooks.
     /// Tab selection is reflected in the route.
     Q_INVOKABLE void selectTab(int tab);
     Q_INVOKABLE void refresh();
     Q_INVOKABLE void loadMore();
-    /// Nickname search filters only the singers model; the users tab has no search box.
+    using CardWriter = std::function<quint64(int, quint64, const QJsonObject &)>;
+    void setCardWriter(CardWriter writer)
+    {
+        m_cardWriter = std::move(writer);
+    }
+    int cardSort() const
+    {
+        return m_sorts.value(m_tab);
+    }
+    void setCardSort(int sort);
+    QString userQuery() const
+    {
+        return m_userQuery;
+    }
+    void setUserQuery(const QString &query);
+    SongCatalogModel *batchCards()
+    {
+        return &m_batchCards;
+    }
+    bool cardBusy() const
+    {
+        return m_batchTab != 0;
+    }
+    Q_INVOKABLE bool prepareCards();
+    Q_INVOKABLE void discardCards();
+    Q_INVOKABLE bool removeCards(const QStringList &ids);
+    Q_INVOKABLE int playingCard() const;
     Q_INVOKABLE void setSingerQuery(const QString &query);
     void invalidateVideos(const QString &id = {}, bool collected = false);
     void invalidateFollow();
@@ -163,6 +198,22 @@ private:
     quint64 m_removeSession = 0;
     void requestVideos();
     void projectAlbums();
+    void projectVideos();
+    QJsonArray sortedCards(const QJsonArray &rows, int tab) const;
+    QJsonArray cardRows() const;
+    void continueBatch();
+    void finishCard(bool success);
+    void resetCards();
+    QHash<int, int> m_sorts;
+    QString m_userQuery;
+    SongCatalogModel m_batchCards;
+    CardWriter m_cardWriter;
+    QHash<QString, QJsonObject> m_followFacts;
+    QHash<QString, ApiClient::CloudPlaylistId> m_albumTargets;
+    QStringList m_batchRemaining;
+    int m_batchTab = 0, m_batchErrors = 0, m_batchTotal = 0, m_preparedTab = 0;
+    quint64 m_batchSession = 0, m_cardRequest = 0;
+    bool m_waitAlbum = false;
     void projectFollow(const QJsonArray &warmRows = {});
     bool hasPending(PendingKind kind) const;
     void cancelAll();
@@ -175,7 +226,11 @@ private:
     PlaylistOrderModel &m_order;
     SongMetadataService &m_metadata;
     RouteController &m_router;
-    SongCatalogModel m_songs, m_albums, m_videos;
+    SongCatalogModel m_songs, m_albums, m_audiobooks, m_videos;
+    QHash<QString, int> m_categories;
+    QStringList m_categoryBatch;
+    quint64 m_categoryRequest = 0;
+    void cancelCategories();
     SongCatalogActions m_actions;
     std::unique_ptr<JsonRecordStore> m_followStore;
     JsonRecordStore::Snapshot m_followSource;

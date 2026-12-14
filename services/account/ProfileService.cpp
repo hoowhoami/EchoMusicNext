@@ -177,6 +177,17 @@ void ProfileService::ensureArtistFollows()
 {
     loadSocial(SocialTab::Follow, false);
 }
+quint64 ProfileService::unfollowCard(quint64 id, bool artist, const QJsonObject &user)
+{
+    if (!current() || !id || (artist ? artistPending(id) : socialPending(id)))
+        return 0;
+    const auto request = artist ? m_api.followArtist(id, false) : m_api.followUser(id, false);
+    if (request) {
+        m_followWrites.insert(request, {id, false, artist, user});
+        emit changed();
+    }
+    return request;
+}
 void ProfileService::toggleArtistFollow(quint64 id)
 {
     if (!current() || !id || artistPending(id))

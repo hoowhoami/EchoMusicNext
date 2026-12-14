@@ -1,4 +1,5 @@
 #include "BackgroundMesh.h"
+#include "PlaybackService.h"
 #include <QSGGeometryNode>
 #include <QSGMaterialShader>
 #include <QSGMaterial>
@@ -208,6 +209,57 @@ public:
     }
 };
 } // namespace
+PlaybackService *BackgroundPulse::playback() const
+{
+    return m_playback;
+}
+void BackgroundPulse::setPlayback(PlaybackService *playback)
+{
+    if (m_playback == playback)
+        return;
+    disconnect(m_connection);
+    if (m_playback)
+        m_playback->spectrum()->remove(m_subscription);
+    m_playback = playback;
+    m_strength = 0;
+    emit playbackChanged();
+    emit strengthChanged();
+    if (!playback)
+        return;
+    auto *spectrum = playback->spectrum();
+    m_subscription = spectrum->subscribe(this, {{"minFrequency", 80},
+                                                {"maxFrequency", 180},
+                                                {"fps", 30},
+                                                {"binCount", 16},
+                                                {"smoothing", 0}});
+    m_connection = connect(spectrum, &PlayerSpectrum::frameReady, this,
+                           [this](quint64 id, const SpectrumFrameData &frame) {
+                               if (id != m_subscription || frame.bins.isEmpty())
+                                   return;
+                               double sum = 0, peak = 0;
+                               for (const auto bin : frame.bins) {
+                                   sum += bin * bin;
+                                   peak = qMax(peak, bin);
+                               }
+                               const double energy =
+                                   .7 * std::sqrt(sum / frame.bins.size()) + .3 * peak;
+                               const double target = qBound(0., (energy - .16) * 2.2, 1.);
+                               const double value =
+                                   std::lerp(m_strength, target, target > m_strength ? .45 : .14);
+                               if (target == m_strength)
+                                   return;
+                               m_strength = std::abs(target - value) < .0001 ? target : value;
+                               emit strengthChanged();
+                           });
+}
+void BackgroundMesh::setPulse(qreal value)
+{
+    if (m_pulse == value)
+        return;
+    m_pulse = value;
+    emit pulseChanged();
+    update();
+}
 BackgroundMesh::BackgroundMesh(QQuickItem *parent) : QQuickItem(parent)
 {
     setFlag(ItemHasContents);
@@ -271,8 +323,10 @@ QSGNode *BackgroundMesh::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
     if (node->seed != m_seed || node->size != size())
         node->rebuild(m_seed, size());
     node->material.texture = provider->texture();
-    const float angle = m_phase * .2;
-    node->material.pose = QVector4D(std::cos(angle), std::sin(angle), 0, 0);
+    const float angle = m_phase * .2 + 2 * m_pulse;
+    const float scale = 1 - 2 * m_pulse;
+    node->material.pose =
+        QVector4D(std::cos(angle) * scale, std::sin(angle) * scale, 1 - m_pulse * .5, 0);
     node->markDirty(QSGNode::DirtyMaterial);
     return node;
 }

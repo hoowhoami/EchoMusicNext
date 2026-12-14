@@ -83,6 +83,8 @@ public:
     }
     bool artistFollowed(quint64 id) const;
     bool artistPending(quint64 id) const;
+    /// Explicit removal from the favorites snapshot must never toggle a stale row back on.
+    quint64 unfollowCard(quint64 id, bool artist, const QJsonObject &user);
     void toggleArtistFollow(quint64 id);
     enum class SocialTab
     {

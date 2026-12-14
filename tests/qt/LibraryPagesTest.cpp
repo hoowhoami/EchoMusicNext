@@ -313,6 +313,12 @@ public:
                                                {"revision", 1}})
                          .toJson(QJsonDocument::Compact));
     }
+    static void classify(FavoritesService &s)
+    {
+        s.m_categoryBatch = {"555"};
+        s.m_categoryRequest = 98765;
+        s.accept(98765, R"({"555":2})");
+    }
     static void projectAlbums(FavoritesService &s)
     {
         s.projectAlbums();
@@ -4528,6 +4534,10 @@ Window {
         FavoritesServiceTestAccess::projectAlbums(favorites);
         QCOMPARE(favorites.albums()->count(), 1);
         QCOMPARE(favorites.albums()->item(0).value("resourceId").toString(), QString("555"));
+        FavoritesServiceTestAccess::classify(favorites);
+        QCOMPARE(favorites.albums()->count(), 0);
+        QCOMPARE(favorites.audiobooks()->count(), 1);
+        QCOMPARE(favorites.audiobooks()->item(0).value("resourceId").toString(), QString("555"));
         UserPlaylistModelTestAccess::seed(library, api, QStringLiteral("自建歌单"), 1, 556);
         FavoritesServiceTestAccess::projectAlbums(favorites);
         QCOMPARE(favorites.albums()->count(), 0);
@@ -4562,6 +4572,12 @@ Window {
                      ->data(favorites.users()->index(0), EchoMusic::SocialUserModel::UserId)
                      .toLongLong(),
                  900001);
+
+        favorites.setUserQuery("missing");
+        QCOMPARE(favorites.users()->count(), 0);
+        QCOMPARE(favorites.singers()->count(), 2);
+        favorites.setUserQuery("用户");
+        QCOMPARE(favorites.users()->count(), 1);
 
         // Collected videos project into the shared card model, duration included.
         const QJsonArray videos{

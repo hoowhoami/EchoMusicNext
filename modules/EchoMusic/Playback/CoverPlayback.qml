@@ -20,11 +20,15 @@ EchoUiGrid {
     property real overlayRightReserve: 0
     readonly property alias cover: albumCover
     readonly property bool narrow: body.pageWidth <= 768
-    columns: narrow ? 1 : 2
+    property bool fullCover: false
+    readonly property bool centered: playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
+    columns: narrow || centered ? 1 : 2
     columnSpacing: 32
     rowSpacing: 16
     EchoUiColumn {
         id: coverSide
+        visible: !body.fullCover
+        Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
         partRole: "layout.playback"
         partKey: "coverSide"
         objectName: "playbackPageCoverSide"
@@ -50,7 +54,7 @@ EchoUiGrid {
             playback: body.playback
             colors: body.colors
             placeholderColor: body.colors.mutedSurface
-            resourceActive: body.resourceActive
+            resourceActive: body.resourceActive && !body.fullCover
             EchoSurfaceShadow {
                 objectName: "playbackCoverShadow"
                 // One shadow follows the flight and remains in place
@@ -121,12 +125,54 @@ EchoUiGrid {
         }
     }
     Item {
+        visible: body.fullCover
+        Layout.preferredWidth: body.width * .46
+        Layout.fillHeight: true
+    }
+    Item {
+        id: lyricSide
+        visible: !body.centered
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0
         Layout.minimumHeight: 0
+        readonly property real textInset: Math.max(12, body.pageHeight * .045, body.pageWidth * .0225) * body.playback.lyricAppearance.fontScale
+        EchoUiColumn {
+            id: heading
+            partRole: "layout.playback"
+            partKey: "fullCoverHeading"
+            visible: body.fullCover
+            anchors.left: parent.left
+            anchors.leftMargin: parent.textInset
+            anchors.right: parent.right
+            anchors.rightMargin: body.overlayRightReserve
+            spacing: 4
+            opacity: body.pageMotion.hostOpacity * body.pageMotion.contentOpacity
+            EchoTextTagRow {
+                objectName: "fullCoverTitle"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: lineHeight
+                fillTextWidth: true
+                text: body.playback.title
+                color: body.colors.text
+                lineHeight: 38
+                font: Theme.font(28, Theme.boldWeight)
+            }
+            EchoTextTagRow {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: lineHeight
+                fillTextWidth: true
+                text: body.playback.artist
+                color: body.colors.secondaryText
+                lineHeight: 24
+                font: Theme.font(16, Theme.mediumWeight)
+            }
+        }
         Loader {
             anchors.fill: parent
+            anchors.topMargin: body.fullCover ? heading.height + 24 : 0
             // Keep the lower page clear without letting the reserve
             // alter the GridLayout row or the cover's geometry.
             anchors.bottomMargin: Math.max(96, body.controlsTopReserve + 16)
@@ -135,9 +181,11 @@ EchoUiGrid {
                 y: body.pageMotion.contentOffset
             }
             // Destroy the native delegate pool on close/minimize.
-            active: body.resourceActive
+            active: body.resourceActive && !body.centered
             sourceComponent: PlaybackLyricViewport {
                 objectName: "playbackLyricViewport"
+                edgeFade: body.fullCover ? 36 : 0
+                fontSize: body.fullCover ? lyricSide.textInset : defaultFontSize
                 playback: body.playback
                 colors: body.colors
                 renderTime: body.renderTime

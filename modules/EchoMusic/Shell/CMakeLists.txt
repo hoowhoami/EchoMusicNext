@@ -40,6 +40,8 @@ qt_add_qml_module(
     FloatingPlayerController.cpp
     FloatingLyricPreferences.h
     FloatingLyricPreferences.cpp
+    WallpaperController.h
+    WallpaperController.cpp
     TaskbarLyricPreferences.h
     TaskbarLyricPreferences.cpp
     MenuBarLyricPreferences.h
@@ -84,6 +86,7 @@ qt_add_qml_module(
     WindowActions.qml
     DesktopLyricButton.qml
     DesktopLyricTextToggles.qml
+    LyricWallpaper.qml
     DesktopLyricWindow.qml
     TaskbarLyricWindow.qml
     TaskbarLyricViewport.qml
@@ -148,8 +151,8 @@ target_link_libraries(
 if(APPLE)
     enable_language(OBJCXX)
     target_sources(
-        echo_shell PRIVATE MacWindowCaption.mm MacFloatingWindow.mm MacApplicationMenu.mm
-                           MacDockMenu.mm
+        echo_shell PRIVATE MacWallpaper.mm MacWindowCaption.mm MacFloatingWindow.mm
+                           MacApplicationMenu.mm MacDockMenu.mm
     )
     target_link_libraries(echo_shell PRIVATE "-framework Cocoa")
 endif()
@@ -181,3 +184,19 @@ qt_add_shaders(
 target_link_libraries(echo_shell PRIVATE echo_settings_keys)
 
 target_link_libraries(echo_window_resize PUBLIC echo_settings_keys)
+if(UNIX AND NOT APPLE)
+    find_package(PkgConfig REQUIRED)
+    pkg_check_modules(WALL_XCB IMPORTED_TARGET xcb)
+    if(TARGET PkgConfig::WALL_XCB)
+        target_compile_definitions(echo_shell PRIVATE ECHO_WALL_XCB)
+        target_link_libraries(echo_shell PRIVATE PkgConfig::WALL_XCB)
+    endif()
+    # Per-window shell selection, leaving regular app windows on xdg-shell.
+    find_package(LayerShellQt 6.5 QUIET)
+    if(TARGET LayerShellQt::Interface)
+        target_compile_definitions(echo_shell PRIVATE ECHO_WALL_LAYER)
+        target_link_libraries(
+            echo_shell PRIVATE LayerShellQt::Interface PkgConfig::ECHO_WAYLAND_CLIENT
+        )
+    endif()
+endif()

@@ -32,6 +32,9 @@ quint64 ApiClient::CatalogClient::search(SearchKind kind, const QString &keyword
     case SearchKind::Song:
         wireKind = QStringLiteral("song");
         break;
+    case SearchKind::Audiobook:
+        wireKind = QStringLiteral("audiobook");
+        break;
     case SearchKind::Album:
         wireKind = QStringLiteral("album");
         break;

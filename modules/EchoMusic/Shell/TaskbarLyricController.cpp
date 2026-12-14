@@ -250,6 +250,18 @@ void TaskbarLyricController::present()
     case TaskbarLyricPreferences::Position::FixedRight:
         region = TaskbarLyricGeometry::resolveFixed(m_layout, Side::Right, maxWidth);
         break;
+    case TaskbarLyricPreferences::Position::Center: {
+        const auto side =
+            m_layout.left.width() >= m_layout.right.width() ? Side::Left : Side::Right;
+        region = TaskbarLyricGeometry::resolveAuto(m_layout, side, maxWidth);
+        if (region) {
+            const auto &freeArea = region->side == Side::Left ? m_layout.left : m_layout.right;
+            region->bounds.moveLeft((freeArea.x() + freeArea.width() * .5) / m_layout.scaleFactor -
+                                    region->bounds.width() * .5);
+            region->side = Side::Left;
+        }
+        break;
+    }
     case TaskbarLyricPreferences::Position::AutoLeft:
         region = TaskbarLyricGeometry::resolveAuto(m_layout, Side::Left, maxWidth);
         break;
@@ -416,7 +428,9 @@ void TaskbarLyricController::applyContentWidth()
         contentPhysical = windowWidth;
     contentPhysical = qBound(0, qMin(contentPhysical, windowWidth), windowWidth);
     RECT clip{0, 0, contentPhysical, windowHeight};
-    if (m_anchor == TaskbarLyricGeometry::Side::Right)
+    if (m_settingsStore.position() == TaskbarLyricPreferences::Position::Center)
+        OffsetRect(&clip, (windowWidth - contentPhysical) / 2, 0);
+    else if (m_anchor == TaskbarLyricGeometry::Side::Right)
         clip = RECT{windowWidth - contentPhysical, 0, windowWidth, windowHeight};
     // SetWindowRgn takes ownership of the region.
     SetWindowRgn(hwnd, CreateRectRgn(clip.left, clip.top, clip.right, clip.bottom), TRUE);

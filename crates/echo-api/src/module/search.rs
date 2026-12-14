@@ -14,6 +14,7 @@ use std::collections::BTreeMap;
 pub enum SearchKind {
     Song,
     Album,
+    Audiobook,
     Author,
     Special,
     Lyric,
@@ -616,16 +617,18 @@ pub fn convert(kind: SearchKind, bytes: &[u8]) -> Result<SearchResults, ApiError
                 metadata,
             })
         })?),
-        SearchKind::Album => SearchResults::Albums(page::<Album>(bytes)?.map(|a| {
-            Ok(AlbumSummary {
-                id: a.albumid,
-                title: a.albumname,
-                artists: artists(a.singers),
-                cover_url: cover_url(a.img),
-                song_count: a.songcount,
-                published_at: a.publish_time,
-            })
-        })?),
+        SearchKind::Album | SearchKind::Audiobook => {
+            SearchResults::Albums(page::<Album>(bytes)?.map(|a| {
+                Ok(AlbumSummary {
+                    id: a.albumid,
+                    title: a.albumname,
+                    artists: artists(a.singers),
+                    cover_url: cover_url(a.img),
+                    song_count: a.songcount,
+                    published_at: a.publish_time,
+                })
+            })?)
+        }
         SearchKind::Author => SearchResults::Artists(page::<Author>(bytes)?.map(|a| {
             Ok(ArtistSummary {
                 id: a.id,
@@ -717,10 +720,18 @@ pub async fn execute(
             ]);
             "/v2/search/song"
         }
-        SearchKind::Album => {
+        SearchKind::Album | SearchKind::Audiobook => {
             params.extend([
                 ("clientver".into(), "201".into()),
-                ("category".into(), "1".into()),
+                (
+                    "category".into(),
+                    if matches!(q.kind, SearchKind::Audiobook) {
+                        "2"
+                    } else {
+                        "1"
+                    }
+                    .into(),
+                ),
                 ("sorttype".into(), "0".into()),
                 ("searchsong".into(), "0".into()),
             ]);

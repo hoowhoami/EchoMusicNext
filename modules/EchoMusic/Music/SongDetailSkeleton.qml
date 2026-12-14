@@ -141,13 +141,12 @@ Item {
                         spacing: 8
                         EchoDetailTabs {
                             objectName: "loadingCatalogTabs"
+                            Layout.fillWidth: true
+                            Layout.minimumWidth: 0
                             objectNamePrefix: "loading-"
                             Layout.preferredHeight: 56
                             labels: skeleton.tabLabels
                             currentIndex: skeleton.currentTab
-                        }
-                        Item {
-                            Layout.fillWidth: true
                         }
                         EchoSelect {
                             visible: skeleton.rankPeriod

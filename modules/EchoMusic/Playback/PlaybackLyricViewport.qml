@@ -63,7 +63,8 @@ EchoUiPartHost {
     property font baseFont: Theme.store.lyricBaseFont
     property int textWeight: appearance.fontWeight
     readonly property LyricAppearance appearance: playback.lyricAppearance
-    property real fontSize: (pageWidth <= 768 ? Math.max(12, pageWidth * .08) : Math.max(12, pageHeight * .05, pageWidth * .025)) * appearance.fontScale
+    property real fontSize: defaultFontSize
+    readonly property real defaultFontSize: (pageWidth <= 768 ? Math.max(12, pageWidth * .08) : Math.max(12, pageHeight * .05, pageWidth * .025)) * appearance.fontScale
     readonly property color coverAccent: Theme.store.lyricAccent(playback.coverColor)
     property color textColor: LyricColors.played(appearance, coverAccent)
     property color secondaryColor: LyricColors.pageSecondary(appearance, appearance, coverAccent, Theme.withAlpha(textColor, .3))

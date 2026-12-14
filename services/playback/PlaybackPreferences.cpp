@@ -30,6 +30,10 @@ PlaybackPreferences::PlaybackPreferences(EchoMusic::SettingsStore &settings, QOb
         m_mvQuality = mvQuality;
     m_autoPlay =
         settings.value(EchoMusic::SettingsKeys::Playback::AutoPlayOnLaunch, false).toBool();
+    const auto options = settings.value(SettingsKeys::Playback::ResumeCards).toMap();
+    for (const auto *key : {"enabled", "search", "detail", "hint", "autoPlay"})
+        m_resumeOptions[key] = options.value(key, qstrcmp(key, "autoPlay") != 0).toBool();
+    m_resumeOptions["seconds"] = qBound(3, options.value("seconds", 10).toInt(), 60);
     m_rememberProgress = settings.value(SettingsKeys::Playback::RememberProgress, false).toBool();
     m_fade = settings.value(EchoMusic::SettingsKeys::Playback::VolumeFade, false).toBool();
     m_fadeMs = qBound(
@@ -84,6 +88,17 @@ void PlaybackPreferences::setAutoPlayOnLaunch(bool enabled)
         return;
     m_autoPlay = enabled;
     m_settings.setValue(EchoMusic::SettingsKeys::Playback::AutoPlayOnLaunch, enabled);
+    emit changed();
+}
+void PlaybackPreferences::setResumeOption(const QString &key, int value)
+{
+    if (!m_resumeOptions.contains(key))
+        return;
+    const QVariant next = key == "seconds" ? QVariant(qBound(3, value, 60)) : QVariant(bool(value));
+    if (m_resumeOptions.value(key) == next)
+        return;
+    m_resumeOptions.insert(key, next);
+    m_settings.setValue(SettingsKeys::Playback::ResumeCards, m_resumeOptions);
     emit changed();
 }
 void PlaybackPreferences::setRememberProgress(bool enabled)

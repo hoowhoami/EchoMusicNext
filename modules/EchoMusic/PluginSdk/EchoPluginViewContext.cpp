@@ -49,6 +49,8 @@ EchoPluginOperation *EchoPluginViewContext::command(const QString &action, const
 {
     if (!m_scope)
         return nullptr;
+    if (m_scope->isWallpaper())
+        return m_scope->rejected("ReadOnly", "Wallpaper playback is read-only");
     if (!active())
         return m_scope->rejected("Unavailable", "Presentation has expired");
     if (args.contains("revision") && args.value("revision").toString() !=

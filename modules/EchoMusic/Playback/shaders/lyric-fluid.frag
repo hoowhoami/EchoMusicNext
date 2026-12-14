@@ -5,6 +5,11 @@ layout(std140, binding = 0) uniform buf
 {
     mat4 qt_Matrix;
     float qt_Opacity;
+    float aspect;
+    float albumAspect;
+    float oldAspect;
+    float full;
+    float mode;
     float blend;
     float hasPrevious;
     vec4 baseColor;
@@ -12,24 +17,40 @@ layout(std140, binding = 0) uniform buf
 };
 layout(binding = 1) uniform sampler2D source;
 layout(binding = 2) uniform sampler2D previous;
+layout(binding = 3) uniform sampler2D album;
+layout(binding = 4) uniform sampler2D oldAlbum;
+vec2 crop(vec2 uv, float ratio)
+{
+    return (uv - 0.5) * min(vec2(1), vec2(ratio, 1.0 / ratio)) + 0.5;
+}
+vec4 compose(sampler2D scene, sampler2D image, float ratio)
+{
+    vec2 uv = qt_TexCoord0;
+    vec2 coord = mode == 1.0 ? crop((uv - 0.5) / 1.5 + 0.5, aspect / ratio) : uv;
+    vec4 art = mode == 0.0 ? baseColor : texture(scene, coord);
+    if (mode == 1.0 || mode == 2.0)
+        art.rgb *= 0.5;
+    if (full > 0.5 && uv.x < 0.6) {
+        vec4 cover = texture(image, crop(vec2(uv.x / 0.6, uv.y), aspect * 0.6 / ratio));
+        cover.rgb *=
+            1.0 - 0.56 * smoothstep(0.69, 1.0, uv.y) - 0.26 * (1.0 - smoothstep(0.0, 0.18, uv.y));
+        cover *= 1.0 - smoothstep(0.08, 0.60, uv.x);
+        art = cover + art * (1.0 - cover.a);
+    }
+    return art;
+}
 void main()
 {
-    vec4 art = texture(source, qt_TexCoord0);
-    // EchoMusic's lyric-blur-bg-overlay dims artwork by 50%. Keep the scrim
-    // inside the existing final quad, below lyrics, controls and plugin spectra.
-    art.rgb *= 0.5;
-    vec4 background = art;
+    vec4 background = compose(source, album, albumAspect);
     if (blend < 1.0) {
-        vec4 old = hasPrevious > 0.5 ? texture(previous, qt_TexCoord0) * vec4(0.5, 0.5, 0.5, 1.0)
-                                     : baseColor;
-        background = mix(old, art, blend);
+        vec4 old = hasPrevious > 0.5 ? compose(previous, oldAlbum, oldAspect) : baseColor;
+        background = mix(old, background, blend);
     }
     background += baseColor * (1.0 - background.a);
-    // Stable sub-LSB triangular dither at final SDR quantization. No moving
-    // grain, no extra FBO, and exactly one application of window transparency.
     vec2 pixel = floor(gl_FragCoord.xy);
     float a = fract(52.9829189 * fract(dot(pixel, vec2(0.06711056, 0.00583715))));
     float b = fract(52.9829189 * fract(dot(pixel + 17.0, vec2(0.06711056, 0.00583715))));
+    // Fixed sub-LSB dither only, independent of scene brightness and time.
     background.rgb += (a - b) / 255.0 * background.a;
     fragColor = background * backgroundOpacity * qt_Opacity;
 }

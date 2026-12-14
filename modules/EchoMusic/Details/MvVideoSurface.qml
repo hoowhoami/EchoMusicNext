@@ -19,7 +19,7 @@ Rectangle {
     signal fullscreenRequested
     function timeText(ms: real): string {
         const seconds = Math.floor(ms / 1000);
-        return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+        return Theme.duration(seconds, false);
     }
     layer.enabled: !fullScreen && outputActive && presented && visible
     layer.effect: MultiEffect {

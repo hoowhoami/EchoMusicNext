@@ -152,6 +152,32 @@ private slots:
         QTRY_COMPARE(completed, 11);
         QCOMPARE(server.requests, 16);
     }
+    void redundantAddressesAndLocalNames()
+    {
+        const auto saved = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(saved); });
+        trustTestAuthority();
+        LocalDoh slow, fast;
+        QVERIFY(slow.start() && fast.start());
+        slow.hold = true;
+        QNetworkAccessManager manager;
+        manager.setProxy(QNetworkProxy::NoProxy);
+        DohResolver resolver(manager);
+        resolver.configureEndpoints({slow.url(), fast.url()});
+        int count = 0;
+        resolver.lookup("racing.invalid", this, [&](const auto &answer) {
+            QCOMPARE(answer.addresses.size(), 2);
+            ++count;
+        });
+        QTRY_COMPARE_WITH_TIMEOUT(count, 1, 3000);
+        QCOMPARE(slow.requests, 2);
+        QCOMPARE(fast.requests, 2);
+        for (auto name : {"printer", "nas.lan", "router.home.arpa", "test.local", "in.corp"})
+            QVERIFY(DohResolver::privateHost(name));
+        QVERIFY(!DohResolver::privateHost("notlocal.example"));
+        QVERIFY(!DohResolver::privateHost("nas.lan.example"));
+    }
     void resolverEnforcesBodyBudgetAndTotalDeadline()
     {
         const auto original = QSslConfiguration::defaultConfiguration();

@@ -39,8 +39,11 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(bool useCoverColor READ useCoverColor WRITE setUseCoverColor NOTIFY changed)
     Q_PROPERTY(double fontScale READ fontScale WRITE setFontScale NOTIFY changed)
     Q_PROPERTY(int fontWeight READ fontWeight WRITE setFontWeight NOTIFY changed)
-    Q_PROPERTY(bool backgroundBlur READ backgroundBlur WRITE setBackgroundBlur NOTIFY changed)
-    Q_PROPERTY(bool backgroundRhythm READ backgroundRhythm WRITE setBackgroundRhythm NOTIFY changed)
+    Q_PROPERTY(QString backgroundStyle READ backgroundStyle WRITE setBackgroundStyle NOTIFY changed)
+    Q_PROPERTY(int backgroundFps READ backgroundFps WRITE setBackgroundFps NOTIFY changed)
+    Q_PROPERTY(bool freezeOnPause READ freezeOnPause WRITE setFreezeOnPause NOTIFY changed)
+    Q_PROPERTY(bool bassPulse READ bassPulse WRITE setBassPulse NOTIFY changed)
+    Q_PROPERTY(bool dynamicBackground READ dynamicBackground NOTIFY changed)
     Q_PROPERTY(QString playedColor READ playedColor WRITE setPlayedColor NOTIFY changed)
     Q_PROPERTY(QString unplayedColor READ unplayedColor WRITE setUnplayedColor NOTIFY changed)
     Q_PROPERTY(bool followCoverColor READ followCoverColor WRITE setFollowCoverColor NOTIFY changed)
@@ -178,16 +181,31 @@ public:
         return m_fontWeight;
     }
     void setFontWeight(int value);
-    bool backgroundBlur() const
+    QString backgroundStyle() const
     {
-        return m_backgroundBlur;
+        return m_backgroundStyle;
     }
-    void setBackgroundBlur(bool value);
-    bool backgroundRhythm() const
+    void setBackgroundStyle(const QString &style);
+    int backgroundFps() const
     {
-        return m_backgroundRhythm;
+        return m_backgroundFps;
     }
-    void setBackgroundRhythm(bool value);
+    void setBackgroundFps(int fps);
+    bool freezeOnPause() const
+    {
+        return m_freezeOnPause;
+    }
+    void setFreezeOnPause(bool enabled);
+    bool bassPulse() const
+    {
+        return m_bassPulse;
+    }
+    void setBassPulse(bool enabled);
+    bool dynamicBackground() const
+    {
+        return m_backgroundStyle != "solid" && m_backgroundStyle != "mesh" &&
+               m_backgroundStyle != "soft";
+    }
 signals:
     void changed();
 
@@ -215,7 +233,9 @@ private:
     bool m_useCoverColor = false;
     double m_fontScale = 1.;
     int m_fontWeight = 900;
-    bool m_backgroundBlur = false;
-    bool m_backgroundRhythm = false;
+    QString m_backgroundStyle = QStringLiteral("solid");
+    int m_backgroundFps = 60;
+    bool m_freezeOnPause = false;
+    bool m_bassPulse = false;
 };
 } // namespace EchoMusic

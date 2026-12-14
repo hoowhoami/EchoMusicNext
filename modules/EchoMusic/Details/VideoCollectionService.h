@@ -34,6 +34,7 @@ public:
     }
     Q_INVOKABLE bool pending(const QString &id) const;
     Q_INVOKABLE void ensureLoaded();
+    quint64 uncollect(const QString &id);
     Q_INVOKABLE void toggle(const QString &id);
     void shutdown();
 signals:

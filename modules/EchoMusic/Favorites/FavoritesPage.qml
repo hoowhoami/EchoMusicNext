@@ -8,7 +8,7 @@ import EchoMusic.Music
 import EchoMusic.Theme
 import EchoMusic.Library
 
-// Five-tab favorites hub backed by the service route query. Songs use the
+// Six-tab favorites hub backed by the service route query. Songs use the
 // shared catalog, singers and users use the followed-user grid, and albums
 // and videos use shared cards. Liked songs load automatically in global playlist order.
 RoutePage {
@@ -19,7 +19,10 @@ RoutePage {
     readonly property bool songsTab: page.activeTab === 0
     readonly property bool singersTab: page.activeTab === 1
     readonly property bool usersTab: page.activeTab === 2
-    readonly property bool albumsTab: page.activeTab === 3
+    readonly property bool audioTab: page.activeTab === 5
+    readonly property bool albumsTab: page.activeTab === 3 || audioTab
+    readonly property var albumSource: audioTab ? service.audiobooks : service.albums
+    readonly property list<int> tabOrder: [0, 1, 2, 3, 5, 4]
     readonly property bool videosTab: page.activeTab === 4
     readonly property real expandedHeaderHeight: 176
     readonly property real toolbarRowHeight: 56
@@ -34,7 +37,10 @@ RoutePage {
             y: sceneY
         });
     }
+    onActiveTabChanged: if (cardBatch)
+        cardBatch.close()
     onPageActiveChanged: if (!pageActive) {
+        cardBatch.close();
         batchOwner.close();
         songMenuOwner.close();
         orderDialogOwner.close();
@@ -64,7 +70,7 @@ RoutePage {
                         id: favoritesHeader
                         heading: qsTr("我最喜爱")
                         typeLabel: "FAVORITES"
-                        subtitle: qsTr("集中管理收藏的歌曲、歌手、用户、专辑与视频。")
+                        subtitle: qsTr("集中管理收藏的歌曲、歌手、用户、专辑、有声与视频。")
                         playable: page.service.songs.count > 0
                         showPlaybackActions: page.songsTab
                         resourceActive: page.pageActive
@@ -143,16 +149,16 @@ RoutePage {
                     Layout.rightMargin: Theme.pageHorizontalInset
                     spacing: 8
                     EchoDetailTabs {
-                        Layout.preferredHeight: 56
-                        labels: [qsTr("歌曲"), qsTr("歌手"), qsTr("用户"), qsTr("专辑"), qsTr("视频")]
-                        // Always show the song count; other badges appear once their models have rows.
-                        counts: [String(page.service.songs.totalCount), page.service.singers.count > 0 ? String(page.service.singers.count) : "", page.service.users.count > 0 ? String(page.service.users.count) : "", page.service.albums.count > 0 ? String(page.service.albums.count) : "", page.service.videos.count > 0 ? String(page.service.videos.count) : ""]
-                        objectNames: ["favoritesTabSongs", "favoritesTabSingers", "favoritesTabUsers", "favoritesTabAlbums", "favoritesTabVideos"]
-                        currentIndex: page.activeTab
-                        onPicked: index => page.service.selectTab(index)
-                    }
-                    Item {
+                        onReturnRequested: viewport.returnToTop()
                         Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        Layout.preferredHeight: 56
+                        labels: [qsTr("歌曲"), qsTr("歌手"), qsTr("用户"), qsTr("专辑"), qsTr("有声"), qsTr("视频")]
+                        // Always show the song count; other badges appear once their models have rows.
+                        counts: [String(page.service.songs.totalCount), page.service.singers.count > 0 ? String(page.service.singers.count) : "", page.service.users.count > 0 ? String(page.service.users.count) : "", page.service.albums.count > 0 ? String(page.service.albums.count) : "", page.service.audiobooks.count > 0 ? String(page.service.audiobooks.count) : "", page.service.videos.count > 0 ? String(page.service.videos.count) : ""]
+                        objectNames: ["favoritesTabSongs", "favoritesTabSingers", "favoritesTabUsers", "favoritesTabAlbums", "favoritesTabAudiobooks", "favoritesTabVideos"]
+                        currentIndex: page.tabOrder.indexOf(page.activeTab)
+                        onPicked: index => page.service.selectTab(page.tabOrder[index])
                     }
                     SongSortButton {
                         objectName: "favoritesSongSort"
@@ -185,6 +191,40 @@ RoutePage {
                                 EchoListPositioning.positionIfNeeded(songList.listView, index, ListView.Center, songList.pageContainer);
                         }
                     }
+                    EchoSelect {
+                        objectName: "favoritesCardSort"
+                        visible: !page.songsTab
+                        Layout.preferredWidth: 110
+                        Layout.minimumWidth: 84
+                        model: page.albumsTab ? [qsTr("默认排序"), qsTr("名称升序"), qsTr("名称降序"), qsTr("最近更新"), qsTr("最早更新")] : [qsTr("默认排序"), qsTr("名称升序"), qsTr("名称降序")]
+                        currentIndex: page.service.cardSort
+                        Accessible.name: qsTr("排序")
+                        onActivated: i => page.service.cardSort = i
+                    }
+                    EchoIconButton {
+                        visible: !page.songsTab
+                        objectName: "favoritesCardBatch"
+                        glyph: "list"
+                        text: qsTr("批量操作")
+                        tooltipText: text
+                        enabled: !page.service.cardBusy && !page.service.loading
+                        onClicked: if (page.service.prepareCards())
+                            cardBatch.open()
+                    }
+                    EchoTextField {
+                        visible: page.usersTab || page.videosTab
+                        Layout.preferredWidth: 140
+                        Layout.minimumWidth: 70
+                        placeholderText: page.usersTab ? qsTr("搜索用户...") : qsTr("搜索视频...")
+                        text: page.usersTab ? page.service.userQuery : page.service.videos.query
+                        clearable: true
+                        onTextEdited: {
+                            if (page.usersTab)
+                                page.service.userQuery = text;
+                            else if (page.videosTab)
+                                page.service.videos.query = text;
+                        }
+                    }
                     EchoTextField {
                         objectName: "favoritesSingerFilter"
                         visible: page.singersTab
@@ -200,10 +240,19 @@ RoutePage {
                         visible: page.albumsTab
                         Layout.preferredWidth: 160
                         Layout.minimumWidth: 80
-                        placeholderText: qsTr("搜索专辑...")
-                        text: page.service.albums.query
+                        placeholderText: page.audioTab ? qsTr("搜索有声...") : qsTr("搜索专辑...")
+                        text: page.albumSource.query
                         clearable: true
-                        onTextEdited: page.service.albums.query = text
+                        onTextEdited: page.albumSource.query = text
+                    }
+                    SongLocateButton {
+                        objectName: "favoritesCardLocate"
+                        visible: !page.songsTab
+                        onClicked: {
+                            const row = page.service.playingCard();
+                            if (row >= 0)
+                                viewport.scrollView.positionViewAtIndex(row, GridView.Center);
+                        }
                     }
                 }
                 SongListHeader {
@@ -303,19 +352,21 @@ RoutePage {
             bottomMargin: 48
             pageActive: page.pageActive
             pageContainer: viewport
-            sourceModel: page.service.albums
-            loading: page.service.loading && page.service.albums.totalCount === 0
+            sourceModel: page.albumSource
+            loading: page.service.loading && page.albumSource.totalCount === 0
             navigationAvailable: page.router.available("album-detail")
-            onOpenRequested: id => page.router.navigate("album-detail", {}, id)
+            onOpenRequested: id => page.router.navigate("album-detail", page.audioTab ? {
+                    category: "2"
+                } : {}, id)
             footer: Item {
                 width: albumsGrid.width - 20
-                height: albumsGrid.count === 0 && albumsGrid.visible && !page.service.loading && !page.service.albums.querying ? 320 : 0
+                height: albumsGrid.count === 0 && albumsGrid.visible && !page.service.loading && !page.albumSource.querying ? 320 : 0
                 Text {
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 150
                     objectName: "favoritesAlbumEmptyText"
                     visible: parent.height > 0
-                    text: page.service.albums.totalCount > 0 && page.service.albums.query.trim().length ? qsTr("未找到匹配专辑") : qsTr("暂无收藏专辑")
+                    text: page.albumSource.totalCount > 0 && page.albumSource.query.trim().length ? (page.audioTab ? qsTr("未找到匹配有声") : qsTr("未找到匹配专辑")) : (page.audioTab ? qsTr("暂无收藏有声") : qsTr("暂无收藏专辑"))
                     textFormat: Text.PlainText
                     color: Theme.secondaryText
                     font: Theme.font(14, Theme.mediumWeight)
@@ -406,6 +457,28 @@ RoutePage {
             text: qsTr("登录后查看我最喜爱")
             color: Theme.text
             font: Theme.font(22, Theme.semiboldWeight)
+        }
+    }
+    EchoPopupLoader {
+        id: cardBatch
+        hostItem: page
+        sourceComponent: SongCatalogBatchDrawer {
+            id: drawer
+            actions: page.service.actions
+            collection: page.service.batchCards
+            uiScale: page.settings.uiScale
+            cardsOnly: true
+            enableRemove: true
+            removeBusy: page.service.cardBusy
+            removeLabel: page.singersTab || page.usersTab ? qsTr("取消关注") : qsTr("取消收藏")
+            removeDialogTitle: removeLabel
+            removeDialogDescription: qsTr("确认对选中的 %1 项执行“%2”？").arg(collection.selectedCount).arg(removeLabel)
+            removeConfirmLabel: removeLabel
+            onRemoveConfirmed: ids => {
+                if (page.service.removeCards(ids))
+                    drawer.close();
+            }
+            onClosed: page.service.discardCards()
         }
     }
     EchoPopupLoader {

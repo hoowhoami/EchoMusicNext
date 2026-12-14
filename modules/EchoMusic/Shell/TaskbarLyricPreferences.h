@@ -8,8 +8,7 @@ namespace EchoMusic
 /// Taskbar lyric presentation preferences (EchoMusic::SettingsStore-backed). The reference
 /// EchoMusic clamps: maxWidth 160-800, fontSize 11-22 (shared/taskbar.ts).
 ///
-/// The cover is always shown and always opens the main window on a click;
-/// neither is a preference.
+/// The expanded strip always exposes the cover to open the main window.
 class TaskbarLyricPreferences final : public QObject
 {
     Q_OBJECT
@@ -41,9 +40,22 @@ public:
         FixedLeft,  ///< pin to the left edge of the whole taskbar
         FixedRight, ///< pin to the right edge of the whole taskbar
         Drag,       ///< wherever the user dropped the strip (dragOffsetX)
+        Center,
     };
     Q_ENUM(Position)
     Q_PROPERTY(Position position READ position WRITE setPosition NOTIFY changed)
+    Q_PROPERTY(int playingDisplay READ playingDisplay WRITE setPlayingDisplay NOTIFY changed)
+    Q_PROPERTY(int pausedDisplay READ pausedDisplay WRITE setPausedDisplay NOTIFY changed)
+    int playingDisplay() const
+    {
+        return m_playingDisplay;
+    }
+    int pausedDisplay() const
+    {
+        return m_pausedDisplay;
+    }
+    void setPlayingDisplay(int value);
+    void setPausedDisplay(int value);
     Q_PROPERTY(int maxWidth READ maxWidth WRITE setMaxWidth NOTIFY changed)
     Q_PROPERTY(int infoOffset READ infoOffset WRITE setInfoOffset NOTIFY changed)
     Q_PROPERTY(int infoOffsetMax READ infoOffsetMax CONSTANT)
@@ -111,6 +123,7 @@ private:
     bool m_secondaryFollowCoverColor = false;
     EchoMusic::SettingsStore &m_settings;
     Position m_position = Position::AutoRight;
+    int m_playingDisplay = 2, m_pausedDisplay = 2;
     int m_maxWidth = 400;
     /// Defaults to InfoOffsetMax: keeps the shift the strip shipped with
     /// before this preference existed.

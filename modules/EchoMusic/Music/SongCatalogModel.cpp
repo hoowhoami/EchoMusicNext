@@ -1,3 +1,4 @@
+#include "PlaybackDuration.h"
 #include <QQmlEngine>
 #include "SongCatalogModel.h"
 #include "SongMetadataService.h"
@@ -331,7 +332,7 @@ QVariant SongCatalogModel::sourceData(int source, int role) const
             !view->domainSong.value("duration_ms").isDouble())
             return QString();
         const auto seconds = view->durationMs / 1000;
-        return QString("%1:%2").arg(seconds / 60).arg(seconds % 60, 2, 10, QLatin1Char('0'));
+        return playbackDuration(seconds);
     }
     case Selected:
         return m_selected.contains(entry.id);
@@ -640,7 +641,7 @@ void SongCatalogModel::replaceEntries(QList<Entry> entries, bool cards, bool pre
     m_sharedSource = shared;
     QList<int> order;
     if (!shared)
-        order = orderedRows(entries);
+        order = orderedRows(entries, m_query);
     else if (m_query.trimmed().isEmpty() && !m_sortField)
         for (int i = 0; i < entries.size(); ++i)
             order.append(i);
@@ -841,10 +842,10 @@ void SongCatalogModel::clearSort()
     m_sortDirection = 0;
     rebuild();
 }
-QList<int> SongCatalogModel::orderedRows(const QList<Entry> &entries) const
+QList<int> SongCatalogModel::orderedRows(const QList<Entry> &entries, const QString &query) const
 {
     QList<int> order;
-    const auto needle = m_query.trimmed();
+    const auto needle = query.trimmed();
     for (int i = 0; i < entries.size(); ++i) {
         const auto &e = entries[i];
         if (needle.isEmpty() || (e.view->title.contains(needle, Qt::CaseInsensitive) ||
@@ -898,7 +899,7 @@ void SongCatalogModel::rebuild(bool resetStarted)
     }
     if (!resetStarted)
         beginResetModel();
-    m_order = orderedRows(m_entries);
+    m_order = orderedRows(m_entries, m_query);
     m_viewRows.fill(-1, m_entries.size());
     for (int row = 0; row < m_order.size(); ++row)
         m_viewRows[m_order[row]] = row;

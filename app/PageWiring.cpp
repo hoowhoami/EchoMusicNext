@@ -159,6 +159,12 @@ void AppContext::createPages()
     bind(&albumDetails, &EchoMusic::AlbumDetailService::notice, &shellController, detailNotice);
     bind(&playlistDetails, &EchoMusic::PlaylistDetailService::notice, &shellController,
          detailNotice);
+    favorites.setCardWriter([&profile, video = details.videoCollection()](int tab, quint64 id,
+                                                                          const QJsonObject &user) {
+        if (tab == 4)
+            return video->uncollect(QString::number(id));
+        return profile.unfollowCard(id, tab == 1, user);
+    });
     bind(details.videoCollection(), &EchoMusic::VideoCollectionService::mutated, &favorites,
          [&](const QString &id, bool collected) { favorites.invalidateVideos(id, collected); });
     m_artistDetails = std::make_unique<ArtistDetailService>(api, playback, router, shell, !smoke);

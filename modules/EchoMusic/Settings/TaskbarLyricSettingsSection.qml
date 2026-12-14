@@ -34,11 +34,33 @@ SettingsSection {
         EchoSelect {
             colors: Theme.floating
             implicitWidth: 180
-            model: [qsTr("自动靠左"), qsTr("自动靠右"), qsTr("固定靠左"), qsTr("固定靠右"), qsTr("手动拖拽")]
+            model: [qsTr("自动靠左"), qsTr("自动靠右"), qsTr("固定靠左"), qsTr("固定靠右"), qsTr("手动拖拽"), qsTr("空闲区居中")]
             // The picker order is TaskbarLyricPreferences::Position's declaration
             // order, so the index is the preference value itself.
             currentIndex: section.style.position
             onActivated: section.style.position = currentIndex
+        }
+    }
+    SettingsDivider {}
+    SettingsRow {
+        heading: qsTr("播放时显示")
+        EchoSelect {
+            colors: Theme.floating
+            implicitWidth: 180
+            model: [qsTr("封面"), qsTr("歌词"), qsTr("两者")]
+            currentIndex: section.style.playingDisplay
+            onActivated: section.style.playingDisplay = currentIndex
+        }
+    }
+    SettingsDivider {}
+    SettingsRow {
+        heading: qsTr("暂停时显示")
+        EchoSelect {
+            colors: Theme.floating
+            implicitWidth: 180
+            model: [qsTr("封面"), qsTr("歌名 · 歌手"), qsTr("两者")]
+            currentIndex: section.style.pausedDisplay
+            onActivated: section.style.pausedDisplay = currentIndex
         }
     }
     SettingsDivider {}

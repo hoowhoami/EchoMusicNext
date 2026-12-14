@@ -245,6 +245,7 @@ RoutePage {
                     Layout.rightMargin: Theme.pageHorizontalInset
                     spacing: 8
                     EchoDetailTabs {
+                        onReturnRequested: viewport.returnToTop()
                         Layout.preferredHeight: 56
                         labels: [qsTr("歌曲"), qsTr("专辑")]
                         counts: [page.detail.songs.totalCount > 0 ? String(page.detail.songs.totalCount) : "", page.detail.albums.totalCount > 0 ? String(page.detail.albums.totalCount) : ""]

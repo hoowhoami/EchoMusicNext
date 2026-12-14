@@ -21,6 +21,8 @@ public:
     explicit DohResolver(QNetworkAccessManager &network, QObject *parent = nullptr);
     ~DohResolver() override;
     void configure(const QUrl &endpoint);
+    void configureEndpoints(const QList<QUrl> &endpoints);
+    static bool privateHost(const QString &normalized);
     void clear();
     /// Caller and context belong to this thread. Destroying the returned ticket
     /// withdraws the consumer and aborts a query when its last consumer leaves.
@@ -37,6 +39,7 @@ private:
     void finished(const QString &host, const std::shared_ptr<Pending> &pending);
     QNetworkAccessManager &m_network;
     QUrl m_endpoint;
+    QList<QUrl> m_endpoints;
     ValueCache<QString, DohProtocol::Answer> m_cache{512, 512 * 1024};
     QHash<QString, std::shared_ptr<Pending>> m_pending;
     quint64 m_generation = 0;

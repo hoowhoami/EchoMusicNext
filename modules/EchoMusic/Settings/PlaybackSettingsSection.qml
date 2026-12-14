@@ -43,11 +43,57 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("记住播放进度")
-        description: qsTr("下次启动时恢复上次歌曲的播放位置")
+        description: qsTr("恢复上次歌曲的位置，分别记住专辑、有声、歌手和歌单的进度")
         EchoSwitch {
             objectName: "settingsRememberProgress"
             checked: section.preferences.rememberProgress
             onToggled: section.preferences.rememberProgress = checked
+        }
+    }
+    Repeater {
+        model: section.preferences.rememberProgress ? [
+            {
+                key: "enabled",
+                label: qsTr("续播卡")
+            },
+            {
+                key: "search",
+                label: qsTr("搜索时显示匹配的续播卡")
+            },
+            {
+                key: "detail",
+                label: qsTr("详情页显示续播卡")
+            },
+            {
+                key: "hint",
+                label: qsTr("播放时提示其他来源的进度")
+            },
+            {
+                key: "autoPlay",
+                label: qsTr("定位后自动续播")
+            }
+        ] : []
+        delegate: SettingsRow {
+            id: option
+            required property var modelData
+            heading: modelData.label
+            visible: modelData.key === "enabled" || modelData.key === "autoPlay" || section.preferences.resumeOptions.enabled
+            EchoSwitch {
+                checked: section.preferences.resumeOptions[option.modelData.key]
+                Accessible.name: option.heading
+                onToggled: section.preferences.setResumeOption(option.modelData.key, checked ? 1 : 0)
+            }
+        }
+    }
+    SettingsRow {
+        visible: section.preferences.rememberProgress && section.preferences.resumeOptions.enabled && section.preferences.resumeOptions.hint
+        heading: qsTr("提示卡停留时间（秒）")
+        EchoSpinBox {
+            from: 3
+            to: 60
+            implicitWidth: 130
+            value: section.preferences.resumeOptions.seconds
+            onValueModified: section.preferences.setResumeOption("seconds", Math.round(value))
         }
     }
     SettingsDivider {}

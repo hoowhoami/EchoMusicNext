@@ -370,25 +370,22 @@ void SongCatalogModel::requestTrack(const QString &id, QObject *consumer,
             done(std::move(tracks.first()));
     });
 }
+void SongCatalogModel::requestSourceTracks(QObject *consumer,
+                                           std::function<void(PlaybackTracks)> done)
+{
+    requestQueryTracks({}, consumer, std::move(done));
+}
 void SongCatalogModel::requestTracks(bool selectedOnly, QObject *consumer,
                                      std::function<void(PlaybackTracks)> done)
 {
-    if (m_store && !selectedOnly && !m_cards) {
-        requestQueryTracks(consumer, std::move(done));
+    if (!selectedOnly) {
+        requestQueryTracks(m_query, consumer, std::move(done));
         return;
     }
     QList<Entry> rows;
-    if (selectedOnly) {
-        for (const auto &entry : m_entries)
-            if (entry.playable && entry.trackPlayable && m_selected.contains(entry.id))
-                rows.append(entry);
-    } else
-        for (const auto source : m_order) {
-            const auto &entry = m_entries[source];
-            if (m_queryStyle != SongDatasetStore::QueryStyle::Catalog ||
-                (entry.playable && entry.trackPlayable))
-                rows.append(entry);
-        }
+    for (const auto &entry : m_entries)
+        if (entry.playable && entry.trackPlayable && m_selected.contains(entry.id))
+            rows.append(entry);
     readEntries(std::move(rows), consumer, std::move(done));
 }
 void SongCatalogModel::requestRows(const QStringList &ids, QObject *consumer,
@@ -439,11 +436,23 @@ void SongCatalogModel::flushQuery()
         m_queryNeeded = true;
     }
 }
-void SongCatalogModel::requestQueryTracks(QObject *consumer,
+void SongCatalogModel::requestQueryTracks(const QString &query, QObject *consumer,
                                           std::function<void(PlaybackTracks)> done)
 {
     if (!consumer)
         return;
+    if (!m_store || m_cards) {
+        const auto order = query == m_query ? m_order : orderedRows(m_entries, query);
+        QList<Entry> rows;
+        for (const auto source : order) {
+            const auto &entry = m_entries[source];
+            if (m_queryStyle != SongDatasetStore::QueryStyle::Catalog ||
+                (entry.playable && entry.trackPlayable))
+                rows.append(entry);
+        }
+        readEntries(std::move(rows), consumer, std::move(done));
+        return;
+    }
     // Freeze inputs at the command boundary, even if a different query still
     // occupies the view. New pages cannot enter this accepted membership range.
     struct Request
@@ -462,7 +471,7 @@ void SongCatalogModel::requestQueryTracks(QObject *consumer,
     state->generation = m_generation;
     state->shared = m_sharedSource;
     state->style = m_queryStyle;
-    state->text = m_query;
+    state->text = query;
     state->field = m_sortField;
     state->direction = m_sortDirection;
     state->done = std::move(done);

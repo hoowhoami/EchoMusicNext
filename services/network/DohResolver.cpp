@@ -1,4 +1,5 @@
 #include "DohResolver.h"
+#include <QDeadlineTimer>
 #include <QHostInfo>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
@@ -15,6 +16,14 @@ struct DohResolver::Pending
     QHash<QObject *, Completion> consumers;
     QList<QPointer<QNetworkReply>> replies;
     QList<DohProtocol::Answer> answers;
+    struct Race
+    {
+        QDeadlineTimer deadline{5000};
+        QList<QPointer<QNetworkReply>> attempts;
+        int active = 0;
+        bool settled = false;
+    };
+    Race ipv4, ipv6;
     quint64 generation;
 };
 DohResolver::DohResolver(QNetworkAccessManager &network, QObject *parent)
@@ -34,10 +43,25 @@ DohResolver::~DohResolver()
 }
 void DohResolver::configure(const QUrl &endpoint)
 {
-    if (m_endpoint == endpoint)
+    configureEndpoints(endpoint.isEmpty() ? QList<QUrl>{} : QList<QUrl>{endpoint});
+}
+void DohResolver::configureEndpoints(const QList<QUrl> &endpoints)
+{
+    if (m_endpoints == endpoints)
         return;
     clear();
-    m_endpoint = endpoint;
+    m_endpoints = endpoints;
+    m_endpoint = endpoints.value(0);
+}
+bool DohResolver::privateHost(const QString &host)
+{
+    if (!host.contains('.'))
+        return true;
+    for (const auto suffix : {".local", ".localdomain", ".lan", ".home.arpa", ".internal", ".home",
+                              ".corp", ".intranet", ".private"})
+        if (host.endsWith(QLatin1StringView(suffix)))
+            return true;
+    return false;
 }
 void DohResolver::clear()
 {
@@ -89,7 +113,7 @@ QObject *DohResolver::lookup(const QString &raw, QObject *context, Completion co
         deliver({{}, 0, QStringLiteral("DNS 域名无效")});
         return ticket;
     }
-    if (m_endpoint.isEmpty() || bootstrap) {
+    if (m_endpoint.isEmpty() || bootstrap || privateHost(host)) {
         const auto id = QHostInfo::lookupHost(host, ticket, [deliver](const QHostInfo &result) {
             deliver({result.addresses(), 0,
                      result.error() == QHostInfo::NoError ? QString() : result.errorString()});
@@ -141,7 +165,12 @@ void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr
         finished(host, pending);
         return;
     }
-    QNetworkRequest request(m_endpoint);
+    auto &race = type == 1 ? pending->ipv4 : pending->ipv6;
+    if (race.settled || race.attempts.size() >= m_endpoints.size() ||
+        m_pending.value(host) != pending)
+        return;
+    const int index = race.attempts.size();
+    QNetworkRequest request(m_endpoints.at(index));
     request.setRawHeader("Accept", "application/dns-message");
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
@@ -153,6 +182,16 @@ void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr
     auto *reply = m_network.post(request, question);
     reply->setReadBufferSize(65537);
     pending->replies.append(reply);
+    race.attempts.append(reply);
+    ++race.active;
+    // A slow address must not consume the full deadline before its siblings start.
+    if (index + 1 < m_endpoints.size())
+        QTimer::singleShot(250, this, [this, host, type, pending, index] {
+            const auto &current = type == 1 ? pending->ipv4 : pending->ipv6;
+            if (current.attempts.size() == index + 1 && !current.settled &&
+                !current.deadline.hasExpired())
+                query(host, type, pending);
+        });
     auto bytes = std::make_shared<QByteArray>();
     auto failed = std::make_shared<QString>();
     auto *deadline = new QTimer(reply);
@@ -169,12 +208,17 @@ void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr
         }
     });
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, bytes, failed, question, host, pending, deadline] {
+            [this, reply, bytes, failed, question, host, pending, deadline, type] {
                 deadline->stop();
                 reply->deleteLater();
                 if (pending->generation != m_generation || m_pending.value(host) != pending)
                     return;
-                bytes->append(reply->read(65537 - bytes->size()));
+                auto &current = type == 1 ? pending->ipv4 : pending->ipv6;
+                if (current.settled)
+                    return;
+                --current.active;
+                if (reply->isOpen())
+                    bytes->append(reply->read(65537 - bytes->size()));
                 DohProtocol::Answer answer;
                 const auto status =
                     reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
@@ -198,10 +242,23 @@ void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr
                     answer.error = QStringLiteral("DoH 响应类型无效");
                 else
                     answer = DohProtocol::parse(*bytes, question);
+                if (!answer.error.isEmpty()) {
+                    if (current.attempts.size() < m_endpoints.size() &&
+                        !current.deadline.hasExpired()) {
+                        query(host, type, pending);
+                        return;
+                    }
+                    if (current.active > 0)
+                        return;
+                }
+                current.settled = true;
+                for (const auto &other : std::as_const(current.attempts))
+                    if (other && other != reply && !other->isFinished())
+                        other->abort();
                 pending->answers.append(answer);
                 finished(host, pending);
             });
-    deadline->start(5000);
+    deadline->start(int(race.deadline.remainingTime()));
 }
 void DohResolver::finished(const QString &host, const std::shared_ptr<Pending> &pending)
 {

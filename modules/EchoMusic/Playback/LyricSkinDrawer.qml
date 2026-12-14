@@ -27,7 +27,7 @@ EchoDrawer {
             EchoDrawerHeader {
                 Layout.fillWidth: true
                 heading: drawer.showSettings ? qsTr("皮肤设置") : qsTr("换肤")
-                description: drawer.showSettings ? (Theme.store.extensions.skin ? Theme.store.extensions.skin.title : drawer.portraitSelected ? qsTr("写真") : drawer.simpleSelected ? qsTr("简洁歌词") : qsTr("封面歌词")) : ""
+                description: drawer.showSettings ? (Theme.store.extensions.skin ? Theme.store.extensions.skin.title : drawer.portraitSelected ? qsTr("写真") : drawer.simpleSelected ? qsTr("简洁歌词") : Theme.store.extensions.selectedSkin === "fullCover" ? qsTr("全屏封面") : qsTr("封面歌词")) : ""
                 headingFont: Theme.font(16, 800)
                 closeLabel: qsTr("关闭皮肤设置")
                 onCloseRequested: drawer.close()
@@ -77,6 +77,17 @@ EchoDrawer {
                             (builtinSettings.item as PortraitSkinSettings).closePopups();
                         else
                             (builtinSettings.item as LyricSkinSettings).closePopups();
+                    }
+                }
+            }
+            LyricSkinSettingRow {
+                visible: !drawer.showSettings && !drawer.portraitSelected && !Theme.store.extensions.skin
+                Layout.leftMargin: 4
+                Layout.rightMargin: 4
+                heading: qsTr("背景样式")
+                action: Component {
+                    PlaybackBackgroundSelect {
+                        appearance: drawer.playback.lyricAppearance
                     }
                 }
             }
@@ -148,6 +159,7 @@ EchoDrawer {
                         id: coverRecipe
                         LyricSkinSettings {
                             appearance: drawer.playback.lyricAppearance
+                            fullCover: Theme.store.extensions.selectedSkin === "fullCover"
                             coverColor: Theme.store.lyricAccent(drawer.playback.coverColor)
                             uiScale: drawer.uiScale
                         }

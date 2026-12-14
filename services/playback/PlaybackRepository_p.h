@@ -12,7 +12,7 @@ class PlaybackStorageWorker final : public QObject
 {
     Q_OBJECT
 public:
-    static constexpr int CurrentSchemaVersion = 9;
+    static constexpr int CurrentSchemaVersion = 10;
     explicit PlaybackStorageWorker(QObject *parent = nullptr,
                                    std::shared_ptr<DatabaseRecovery> recovery = {});
     static DatabaseSchema schema(const QString &path);
@@ -45,6 +45,8 @@ public:
     void removeHistory(quint64 account, const QStringList &keys);
     void clearHistory(quint64 account);
     QString removeHistoryRecords(quint64 account, const QHash<QString, qint64> &);
+    void loadResume(quint64 account, quint64 generation);
+    void updateResume(quint64 account, const QString &key, const QJsonObject &record);
     void loadRooms(quint64 account, quint64 revision);
     void saveRooms(quint64 account, const QJsonArray &rooms, const QStringList &dissolved);
     void close();
@@ -59,6 +61,7 @@ signals:
     void historyFailed(const QString &message);
     void historyChanged(quint64 account);
     void fmProfileChanged(quint64 account);
+    void resumeLoaded(quint64 account, quint64 generation, const QJsonArray &rows);
     void roomsLoaded(quint64 account, quint64 revision, const QJsonArray &rooms,
                      const QStringList &dissolved);
     void failed(const QString &message);

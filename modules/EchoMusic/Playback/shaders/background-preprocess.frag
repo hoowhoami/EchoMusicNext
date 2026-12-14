@@ -14,6 +14,11 @@ void main()
     if (grade > 0.5) {
         vec4 art = texture(source, qt_TexCoord0);
         vec3 color = art.a > 0.0 ? art.rgb / art.a : vec3(0);
+        if (grade > 1.5) {
+            float luminance = dot(color, vec3(.2126, .7152, .0722));
+            fragColor = vec4(clamp(mix(vec3(luminance), color, 1.2), 0.0, 1.0) * art.a, art.a);
+            return;
+        }
         // AMLL's contrast .4 -> saturation 3 -> contrast 1.7 -> brightness .75,
         // with one 8-bit clamp before the four radius-two box blur iterations.
         color = (color - 128.0 / 255.0) * 0.4 + 128.0 / 255.0;

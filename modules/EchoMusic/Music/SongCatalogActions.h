@@ -11,6 +11,8 @@ class SongCatalogActions final : public QObject
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Owned by an application page service")
+    Q_PROPERTY(EchoMusic::PlaybackResume *resume READ resume CONSTANT)
+    Q_PROPERTY(QString sourceKey READ sourceKey NOTIFY sourceChanged)
     Q_PROPERTY(QString currentTrackId READ currentTrackId NOTIFY playbackChanged)
     Q_PROPERTY(bool playing READ playing NOTIFY playbackChanged)
     Q_PROPERTY(bool playbackLoading READ playbackLoading NOTIFY playbackChanged)
@@ -19,6 +21,14 @@ class SongCatalogActions final : public QObject
     Q_PROPERTY(quint64 blacklistRevision READ blacklistRevision NOTIFY blacklistChanged)
 public:
     SongCatalogActions(SongCatalogModel &, PlaybackService &, QObject *parent = nullptr);
+    PlaybackResume *resume() const
+    {
+        return m_playback.resume();
+    }
+    QString sourceKey() const
+    {
+        return m_key;
+    }
     void setQueueContext(const QString &title, const QString &key);
     /// A source-order view keeps the original catalog's playback identity.
     void copyQueueContext(const SongCatalogActions &source)
@@ -77,6 +87,7 @@ public:
     Q_INVOKABLE bool blacklistBusy() const;
     quint64 blacklistRevision() const;
 signals:
+    void sourceChanged();
     void sharingChanged();
     void favoritesChanged();
     void blacklistChanged();

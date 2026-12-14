@@ -8,6 +8,7 @@ Item {
     required property PlaybackService playback
     property bool resourceActive: visible
     property color baseColor: "#1a1d22"
+    property PlaybackFrameClock externalClock: null
     property real phase: 0
     property color displayedBaseColor: baseColor
     Behavior on displayedBaseColor {
@@ -17,10 +18,16 @@ Item {
     }
     readonly property bool frosted: Theme.store.windowFrosted
     readonly property real materialOpacity: 1 - Theme.store.transparency / 100
-    readonly property bool blurActive: resourceActive && !frosted && materialOpacity > 0 && playback.lyricAppearance.backgroundBlur && playback.cover.toString().length > 0
+    readonly property string style: playback.lyricAppearance.backgroundStyle
+    readonly property bool fullCover: Theme.store.extensions.selectedSkin === "fullCover" && width > 768 && !frosted && materialOpacity > 0 && GraphicsInfo.api !== GraphicsInfo.Software && playback.cover.toString().length > 0 && !(playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0)
+    readonly property bool failed: (effect.item as PlaybackBlurredBackground)?.incomingArtwork?.failed ?? false
+    readonly property bool blurActive: resourceActive && !frosted && materialOpacity > 0 && (fullCover || style !== "solid") && playback.cover.toString().length > 0
     readonly property bool blurReady: effect.item !== null && (effect.item as PlaybackBlurredBackground).ready
-    // Keep the preference, but never render/animate rhythm without blur.
-    readonly property bool rhythmActive: blurActive && playback.lyricAppearance.backgroundRhythm
+    readonly property bool rhythmActive: blurActive && playback.lyricAppearance.dynamicBackground
+    property bool pauseWithPlayer: false
+    readonly property bool animating: rhythmActive && blurReady && (playback.playing || (!pauseWithPlayer && !playback.lyricAppearance.freezeOnPause)) && Theme.store.motionEnabled
+    onRhythmActiveChanged: if (!rhythmActive)
+        phase = 0
     clip: true
     Rectangle {
         anchors.fill: parent
@@ -37,22 +44,24 @@ Item {
             objectName: "playbackBackgroundSurface"
             coverSource: background.playback.cover
             rhythm: background.rhythmActive
+            fullCover: background.fullCover
+            style: background.style === "flow" ? "mesh" : background.style
+            pulseSource: background.animating && background.style === "flow" && background.playback.playing && background.playback.lyricAppearance.bassPulse ? background.playback : null
             phase: background.phase
             baseColor: background.displayedBaseColor
             backgroundOpacity: background.materialOpacity
         }
     }
-    FrameAnimation {
-        running: background.rhythmActive && effect.item && (effect.item as PlaybackBlurredBackground).ready && background.playback.playing && Theme.store.motionEnabled
-        property real accumulated: 0
-        onRunningChanged: accumulated = 0
-        onTriggered: {
-            accumulated += Math.min(frameTime, .1);
-            if (accumulated >= 1 / 30) {
-                const remainder = accumulated % (1 / 30);
-                background.phase += accumulated - remainder;
-                accumulated = remainder;
-            }
+    PlaybackFrameClock {
+        id: pageClock
+        running: background.animating && !background.externalClock
+        fps: background.playback.lyricAppearance.backgroundFps
+    }
+    Connections {
+        target: background.externalClock ?? pageClock
+        enabled: background.animating
+        function onTick(elapsed: real): void {
+            background.phase += elapsed;
         }
     }
 }

@@ -588,6 +588,14 @@ quint64 ApiClient::sendVideoBarrage(const QString &hash, const QString &name,
 {
     return m_social->sendVideoBarrage(hash, name, content);
 }
+quint64 ApiClient::albumCategories(const QStringList &ids)
+{
+    QJsonArray values;
+    for (const auto &id : ids)
+        values.append(id.toLongLong());
+    return submit({{"operation", "longaudio_album_detail"}, {"ids", values}}, true,
+                  {AuthenticationMode::CurrentAccount, false});
+}
 quint64 ApiClient::albumDetail(quint64 albumId, RequestOptions options)
 {
     return m_catalog->albumDetail(albumId, options);

@@ -1793,6 +1793,14 @@ Window {
             QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, point);
             return true;
         };
+        if (searchMode) {
+            search.results()->setQuery("中文 Song");
+            QTRY_COMPARE(search.results()->rowCount(), 1);
+        } else {
+            catalog.setQuery("中文 Song");
+            QTRY_COMPARE(catalog.count(), 1);
+        }
+        QTRY_VERIFY((row = find(window->contentItem(), "songDelegate", "1")));
         QSignalSpy activated(row, SIGNAL(activateRequested(QString)));
         QSignalSpy toggled(row, SIGNAL(playRequested(QString)));
         QVERIFY(activated.isValid() && toggled.isValid());

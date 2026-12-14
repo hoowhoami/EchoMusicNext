@@ -338,6 +338,10 @@ public:
     {
         return m_host;
     }
+    bool isWallpaper() const
+    {
+        return m_contextId.startsWith("presentation.wallpaper.");
+    }
     bool storageFrozen() const
     {
         return activationContext()->m_storageFrozen;

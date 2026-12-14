@@ -184,6 +184,10 @@ private slots:
         SearchModel search(api);
         search.attachPlayback(playback);
         SearchModelTestAccess::populate(search, readCatalogTracks(&catalog));
+        catalog.setQuery("Song B");
+        search.results()->setQuery("Song B");
+        QCOMPARE(catalog.count(), 1);
+        QCOMPARE(search.results()->rowCount(), 1);
         connect(&search, &SearchModel::tracksPlayRequested, &playback,
                 &PlaybackService::playFromSelection);
         ThemeStore theme(settings);
@@ -257,6 +261,8 @@ Window {
             click(button);
             QTRY_VERIFY(playback.loading());
             QCOMPARE(playback.trackId(), QString("2"));
+            QCOMPARE(playback.queue()->rowCount(), 2);
+            QCOMPARE(playback.queue()->currentIndex(), 1);
             QTRY_VERIFY(find(button, "playbackButtonSpinner"));
             QVERIFY(!button->isEnabled());
             const auto sequence = PlaybackServiceTestAccess::sequence(playback);

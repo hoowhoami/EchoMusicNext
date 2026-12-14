@@ -89,6 +89,7 @@ private slots:
     void manualScrollRecoversAndLargeSeeksRemainVirtualized();
     void renderThemesScaleAndNarrowViewport();
     void coverBackgroundRendersAndReleasesItsSource();
+    void artworkStylesAndFullCover();
     void backgroundMemoryAndLifecycle();
     void backgroundMeshQualityAndRhythmBudget();
     void backgroundMeshReferenceAndCoverTransitions();

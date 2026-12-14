@@ -150,6 +150,8 @@ double EchoPluginPlayer::speed() const
 }
 EchoPluginOperation *EchoPluginPlayer::command(std::function<void()> invoke)
 {
+    if (m_scope.isWallpaper())
+        return m_scope.rejected("ReadOnly", "Wallpaper playback is read-only");
     return m_scope.execute(std::move(invoke));
 }
 EchoPluginOperation *EchoPluginPlayer::play()
@@ -178,6 +180,8 @@ EchoPluginOperation *EchoPluginPlayer::next()
 }
 EchoPluginOperation *EchoPluginPlayer::seek(qint64 position)
 {
+    if (m_scope.isWallpaper())
+        return m_scope.rejected("ReadOnly", "Wallpaper playback is read-only");
     return m_scope.execute([this, position] { m_host.seek(position); }, true);
 }
 EchoPluginOperation *EchoPluginPlayer::setVolume(double value)

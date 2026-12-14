@@ -203,9 +203,7 @@ private:
         const auto attempt = ++m_attempt;
         // The resolver's own HTTPS request still follows the selected proxy,
         // but bootstraps both its endpoint and proxy hostname through the OS.
-        const bool bootstrap =
-            !m_config.dohEndpoint().isEmpty() &&
-            m_target.host().compare(m_config.dohEndpoint().host(), Qt::CaseInsensitive) == 0;
+        const bool bootstrap = m_config.isDohHost(m_target.host());
         m_connectHost = host;
         m_addresses.clear();
         m_address = 0;
@@ -344,9 +342,7 @@ private:
                     }
                     tryNext();
                 },
-                !m_config.dohEndpoint().isEmpty() &&
-                    m_target.host().compare(m_config.dohEndpoint().host(), Qt::CaseInsensitive) ==
-                        0);
+                m_config.isDohHost(m_target.host()));
         }
     }
     QByteArray proxyAuthorization() const
@@ -749,7 +745,7 @@ public:
             for (auto *connection : std::as_const(m_connections))
                 connection->dnsChanged();
         }
-        m_dns.configure(configuration.dohEndpoint());
+        m_dns.configureEndpoints(configuration.dohEndpoints());
         m_enabled = true;
         const auto waiting = std::exchange(m_waiting, {});
         for (auto *socket : waiting) {

@@ -35,7 +35,10 @@ AlbumDetailContext::AlbumDetailContext(ApiClient &api, PlaybackService &playback
             m_songs.finishCacheRecovery();
     });
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
-    m_actions.setQueueContext(tr("专辑"), "queue:album:" + route.resourceId());
+    m_actions.setQueueContext(tr("专辑"), (route.query().value("category").toString() == "2"
+                                               ? QStringLiteral("queue:audiobook:")
+                                               : QStringLiteral("queue:album:")) +
+                                              route.resourceId());
     connect(&api, &ApiClient::succeeded, this, &AlbumDetailContext::accept);
     connect(&api, &ApiClient::failed, this,
             [this](quint64 id, int, const QByteArray &bytes) { fail(id, bytes); });
@@ -282,7 +285,10 @@ void AlbumDetailContext::accept(quint64 id, const QByteArray &bytes)
             m_detail = doc.object();
             m_detailError.clear();
             m_actions.setQueueContext(m_detail["title"].toString(),
-                                      "queue:album:" + m_route.resourceId());
+                                      (m_route.query().value("category").toString() == "2"
+                                           ? QStringLiteral("queue:audiobook:")
+                                           : QStringLiteral("queue:album:")) +
+                                          m_route.resourceId());
             ensureArtistAvatar();
         }
     } else

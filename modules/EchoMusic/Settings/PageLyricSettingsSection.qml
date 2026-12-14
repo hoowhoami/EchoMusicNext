@@ -52,24 +52,68 @@ SettingsSection {
         }
     }
     SettingsDivider {}
+    readonly property LyricAppearance appearance: playback.lyricAppearance
     SettingsRow {
-        heading: qsTr("封面模糊背景")
-        description: qsTr("使用模糊封面作为背景，关闭后使用主题色")
-        EchoSwitch {
-            colors: Theme.floating
-            checked: section.playback.lyricAppearance.backgroundBlur
-            onToggled: section.playback.lyricAppearance.backgroundBlur = checked
+        heading: qsTr("背景样式")
+        description: qsTr("选择纯色、封面效果或随专辑配色变化的动态背景")
+        PlaybackBackgroundSelect {
+            appearance: section.appearance
+            implicitWidth: 180
         }
     }
-    SettingsDivider {}
+    SettingsDivider {
+        visible: section.appearance.dynamicBackground
+    }
     SettingsRow {
-        heading: qsTr("背景律动")
-        description: qsTr("让模糊背景色块流动，会增加性能消耗")
+        visible: section.appearance.dynamicBackground
+        heading: qsTr("背景帧率")
+        description: qsTr("选择“不限制”时，动态背景跟随屏幕刷新率，可能增加耗电")
+        EchoSelect {
+            objectName: "playbackBackgroundFps"
+            Accessible.name: qsTr("背景帧率")
+            colors: Theme.floating
+            implicitWidth: 180
+            options: [
+                {
+                    label: qsTr("30 FPS"),
+                    value: 30
+                },
+                {
+                    label: qsTr("60 FPS"),
+                    value: 60
+                },
+                {
+                    label: qsTr("不限制"),
+                    value: 0
+                }
+            ]
+            value: section.appearance.backgroundFps
+            onValueEdited: nextValue => section.appearance.backgroundFps = nextValue
+        }
+    }
+    SettingsDivider {
+        visible: section.appearance.backgroundStyle === "flow"
+    }
+    SettingsRow {
+        visible: section.appearance.backgroundStyle === "flow"
+        heading: qsTr("低频脉动")
+        description: qsTr("让背景随音乐低频轻微缩放")
         EchoSwitch {
             colors: Theme.floating
-            enabled: section.playback.lyricAppearance.backgroundBlur
-            checked: section.playback.lyricAppearance.backgroundRhythm
-            onToggled: section.playback.lyricAppearance.backgroundRhythm = checked
+            checked: section.appearance.bassPulse
+            onToggled: section.appearance.bassPulse = checked
+        }
+    }
+    SettingsDivider {
+        visible: section.appearance.dynamicBackground
+    }
+    SettingsRow {
+        visible: section.appearance.dynamicBackground
+        heading: qsTr("暂停时冻结背景")
+        EchoSwitch {
+            colors: Theme.floating
+            checked: section.appearance.freezeOnPause
+            onToggled: section.appearance.freezeOnPause = checked
         }
     }
 }

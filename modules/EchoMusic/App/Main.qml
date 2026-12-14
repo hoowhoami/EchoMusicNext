@@ -12,6 +12,7 @@ import EchoMusic.Library
 import EchoMusic.Plugins
 import EchoMusic.Playback
 import EchoMusic.Details
+import EchoMusic.Music
 
 ApplicationWindow {
     id: mainWindow
@@ -735,6 +736,21 @@ ApplicationWindow {
                 playback: mainWindow.playbackService
                 anchorItem: playerBar.lastActionAnchor
                 uiScale: mainWindow.shellSettings.uiScale
+            }
+        }
+        Loader {
+            id: resumeOwner
+            anchors.right: parent.right
+            anchors.rightMargin: 24
+            anchors.bottom: parent.bottom
+            anchors.bottomMargin: 105
+            z: 12
+            active: !!mainWindow.playbackService && mainWindow.playbackService.preferences.rememberProgress && mainWindow.playbackService.preferences.resumeOptions.enabled
+            visible: !frame.playbackPagePresent && !startupLoader.active
+            sourceComponent: ResumeDeck {
+                playback: mainWindow.playbackService
+                router: mainWindow.router
+                availableHeight: frame.height - 200
             }
         }
         ToastViewport {

@@ -51,6 +51,7 @@ Popup {
     readonly property bool presentationActive: hostPresented && !playbackPart.replaced && !playbackPart.contentReplaced
     readonly property bool resourceActive: presentationActive && !skinHost.loaded
     readonly property bool portraitSelected: Theme.store.extensions.selectedSkin === "portrait"
+    readonly property bool fullCoverSelected: Theme.store.extensions.selectedSkin === "fullCover"
     readonly property bool simpleSelected: Theme.store.extensions.selectedSkin === "lyric"
     readonly property real portraitControlsOpacity: portraitBody.item ? (portraitBody.item as PortraitPlayback).controlsOpacity : 1
     readonly property bool portraitControlsShown: !portraitBody.item || (portraitBody.item as PortraitPlayback).controlsShown
@@ -75,7 +76,7 @@ Popup {
     // Match EchoMusic's LyricPage backgroundStyle -> lyricPageColorVariables:
     // artwork uses a black base; the solid mode uses the cover-derived color.
     // Hover ink still follows the current accent and its readability adjustment.
-    readonly property color paletteBackground: (portraitSelected || playback.lyricAppearance.backgroundBlur && playback.cover.toString().length > 0) ? "#000000" : backgroundColor
+    readonly property color paletteBackground: (portraitSelected || (playback.lyricAppearance.backgroundStyle !== "solid" || fullCoverSelected) && playback.cover.toString().length > 0) ? "#000000" : backgroundColor
     // Explicit inputs keep both background and accent changes observable to QML.
     readonly property var lyricPalette: Theme.store.lyricPalette(paletteBackground, Theme.accent)
     readonly property ThemeColors colors: ThemeColors {
@@ -291,7 +292,7 @@ Popup {
             }
             PauseAnimation {
                 // The transition job captures this before ScriptAction runs.
-                duration: page.restoringPresentation || !Theme.store.motionEnabled ? 0 : !page.portraitSelected && !page.simpleSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 460 : 400
+                duration: page.restoringPresentation || !Theme.store.motionEnabled ? 0 : !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 460 : 400
             }
         }
     }
@@ -306,7 +307,7 @@ Popup {
                 }
             }
             PauseAnimation {
-                duration: !Theme.store.motionEnabled ? 0 : !page.portraitSelected && !page.simpleSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 360 : 400
+                duration: !Theme.store.motionEnabled ? 0 : !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 360 : 400
             }
         }
     }
@@ -366,8 +367,8 @@ Popup {
                     objectName: "playbackPageMotion"
                     anchors.fill: parent
                     z: 10
-                    sourceCover: page.portraitSelected || page.simpleSelected ? null : page.sourceCover
-                    targetCover: coverBody.item ? (coverBody.item as CoverPlayback).cover : null
+                    sourceCover: page.portraitSelected || page.simpleSelected || page.fullCoverSelected ? null : page.sourceCover
+                    targetCover: !page.fullCoverSelected && coverBody.item ? (coverBody.item as CoverPlayback).cover : null
                 }
                 // AppKit owns the native traffic lights outside this subtree. Every
                 // application control follows the same zoom as the playback content.
@@ -414,12 +415,13 @@ Popup {
                     objectName: "coverPlaybackOwner"
                     anchors.horizontalCenter: parent.horizontalCenter
                     y: 96
-                    width: Math.min(1400, parent.width) - 64
+                    width: (pageBackground.fullCover ? parent.width : Math.min(1400, parent.width)) - 64
                     height: Math.max(0, transport.y - y)
                     // An existing cover survives a foreground exit flight; a
                     // hidden/retiring popup never bootstraps a fallback body.
                     active: page.hostWindowPresented && page.coverBodyAllowed && !page.portraitSelected && !page.simpleSelected && !skinHost.loaded
                     sourceComponent: CoverPlayback {
+                        fullCover: pageBackground.fullCover && !pageBackground.failed
                         playback: page.playback
                         colors: page.colors
                         pageMotion: motion

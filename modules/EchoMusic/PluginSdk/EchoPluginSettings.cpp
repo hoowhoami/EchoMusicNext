@@ -34,16 +34,13 @@ const QMap<QString, QStringList> fields{
      {"mode", "coverAtmosphere", "atmosphereHeight", "atmosphereStrength", "transparency",
       "windowFrosted", "floatingFrosted", "panelOpacity", "globalFont", "lyricFont",
       "desktopLyricFont", "miniLyricFont", "taskbarLyricFont"}},
-    {"lyrics", {"alignPosition",     "enableSpring",
-                "highRefreshRate",   "enableBlur",
-                "enableScale",       "hidePassedLines",
-                "wordFadeWidth",     "dynamicAlbumCover",
-                "textColor",         "useCoverColor",
-                "fontScale",         "fontWeight",
-                "backgroundBlur",    "backgroundRhythm",
-                "playedColor",       "unplayedColor",
-                "followCoverColor",  "unplayedFollowCoverColor",
-                "unplayedTextColor", "unplayedUseCoverColor"}},
+    {"lyrics",
+     {"alignPosition",     "enableSpring",         "highRefreshRate",  "enableBlur",
+      "enableScale",       "hidePassedLines",      "wordFadeWidth",    "dynamicAlbumCover",
+      "textColor",         "useCoverColor",        "fontScale",        "fontWeight",
+      "backgroundStyle",   "backgroundFps",        "freezeOnPause",    "bassPulse",
+      "playedColor",       "unplayedColor",        "followCoverColor", "unplayedFollowCoverColor",
+      "unplayedTextColor", "unplayedUseCoverColor"}},
     {"mini",
      {"alwaysOnTop", "layout", "alignment", "shadowStrength", "bold", "showNextLinePreview",
       "playedColor", "unplayedColor", "followCoverColor", "unplayedFollowCoverColor", "fontSize",
@@ -87,6 +84,8 @@ QVariantMap descriptor(const QString &domain, const QString &key, const QMetaPro
         out["integer"] = property.metaType().id() != QMetaType::Double;
     QMap<QString, QStringList> choices{
         {"queueMode", {"single", "context"}},
+        {"backgroundStyle",
+         {"solid", "mesh", "soft", "flow", "sand", "aurora", "water", "galaxy", "dunes"}},
         {"defaultMvQuality", {"fhd", "hd", "qhd", "sd", "ld"}},
         {"defaultQuality",
          {"standard", "higher", "flac", "hi_res", "viper_tape", "viper_clear", "viper_atmos"}},
@@ -97,6 +96,8 @@ QVariantMap descriptor(const QString &domain, const QString &key, const QMetaPro
         choices["alignment"].append("both");
     if (choices.contains(key))
         out["choices"] = choices.value(key);
+    if (key == "backgroundFps")
+        out["choices"] = QVariantList{30, 60, 0};
     if (key == "fontWeight")
         out["choices"] = domain == "lyrics"
                              ? QVariantList{100, 200, 300, 400, 500, 600, 700, 800, 900}
@@ -145,7 +146,7 @@ bool validate(const QVariantMap &d, const QVariant &v, const QString &domain)
         (d.contains("minimum") && n < d.value("minimum").toDouble()) ||
         (d.contains("maximum") && n > d.value("maximum").toDouble()))
         return false;
-    if (d.value("key") == "fontWeight") {
+    if (d.contains("choices")) {
         bool found = false;
         for (const auto &choice : d.value("choices").toList())
             found |= choice.toDouble() == n;

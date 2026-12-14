@@ -489,6 +489,9 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
         consumeNext(index, true);
     p.m_qualityOverridden = p.m_qualityOverridden && track.stableKey() == p.m_track.stableKey();
     p.m_track = track;
+    p.m_resumeSource = p.m_sourceKey;
+    p.m_resumeTitle = p.m_queueTitle;
+    p.m_resume.start(p.m_sourceKey, track);
     p.m_quality = m_nextQuality;
     p.m_sourceKind = source.value("source_kind").toString("catalog");
     p.m_sourceEffect = source.value("effect").toString(fallback ? "none" : p.m_songEffect);

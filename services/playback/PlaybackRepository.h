@@ -49,6 +49,8 @@ public:
     /// Delete only the occurrences captured by the command; later plays survive.
     void removeHistoryRecords(quint64 account, QHash<QString, qint64>, QObject *,
                               std::function<void(QString)>);
+    void loadResume(quint64 account, quint64 generation);
+    void updateResume(quint64 account, const QString &key, const QJsonObject &record);
     void loadRooms(quint64 account, quint64 revision);
     void saveRooms(quint64 account, const QJsonArray &rooms, const QStringList &dissolved);
     void shutdown();
@@ -63,6 +65,7 @@ signals:
     void historyFailed(const QString &message);
     void historyChanged(quint64 account);
     void fmProfileChanged(quint64 account);
+    void resumeLoaded(quint64 account, quint64 generation, const QJsonArray &rows);
     void roomsLoaded(quint64 account, quint64 revision, const QJsonArray &rooms,
                      const QStringList &dissolved);
     void failed(const QString &message);

@@ -9,6 +9,7 @@
 #include <QtQml/qqmlregistration.h>
 #include "StartupIntegration.h"
 #include "FloatingPlayerController.h"
+#include "WallpaperController.h"
 #include "TaskbarButtonController.h"
 #include "TaskbarLyricController.h"
 #include "MenuBarLyricController.h"
@@ -28,6 +29,7 @@ class WindowController final : public QObject
     QML_ELEMENT
     QML_UNCREATABLE("Owned by the application")
     Q_PROPERTY(EchoMusic::FloatingPlayerController *floating READ floating CONSTANT)
+    Q_PROPERTY(EchoMusic::WallpaperController *wallpaper READ wallpaper CONSTANT)
     Q_PROPERTY(EchoMusic::TaskbarLyricController *taskbar READ taskbar CONSTANT)
     Q_PROPERTY(EchoMusic::MenuBarLyricController *menuBarLyrics READ menuBarLyrics CONSTANT)
     Q_PROPERTY(EchoMusic::TaskbarButtonController *taskbarButton READ taskbarButton CONSTANT)
@@ -91,6 +93,10 @@ public:
     FloatingPlayerController *floating()
     {
         return &m_floating;
+    }
+    WallpaperController *wallpaper()
+    {
+        return &m_wallpaper;
     }
     TaskbarLyricController *taskbar()
     {
@@ -231,6 +237,7 @@ private:
     void addLyricsMenuActions(QMenu *menu);
     EchoMusic::SettingsStore &m_settings;
     FloatingPlayerController m_floating;
+    WallpaperController m_wallpaper;
     TaskbarLyricController m_taskbar;
     MenuBarLyricController m_menuBarLyrics;
     TaskbarButtonController m_taskbarButton;

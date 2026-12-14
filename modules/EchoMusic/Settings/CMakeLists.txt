@@ -25,6 +25,7 @@ qt_add_qml_module(
     LyricSettingsSection.qml
     CommonLyricSettingsSection.qml
     PageLyricSettingsSection.qml
+    WallpaperSettingsSection.qml
     DesktopLyricSettingsSection.qml
     TaskbarLyricSettingsSection.qml
     MenuBarLyricSettingsSection.qml

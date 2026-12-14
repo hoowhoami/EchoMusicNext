@@ -9,6 +9,7 @@ import EchoMusic.Music
 SongDetailHeader {
     id: header
     required property AlbumDetailContext detailContext
+    property bool audiobook: false
     property var router: null
     property string shareId: ""
     readonly property var info: detailContext.detail
@@ -82,8 +83,8 @@ SongDetailHeader {
             }
         }
     }
-    heading: header.info.title || qsTr("专辑")
-    typeLabel: "ALBUM"
+    heading: header.info.title || (header.audiobook ? qsTr("有声") : qsTr("专辑"))
+    typeLabel: header.audiobook ? "AUDIOBOOK" : "ALBUM"
     description: header.info.description || ""
     playable: header.detailContext.songs.count > 0
     loading: header.detailContext.detailLoading && !header.info.id
@@ -122,7 +123,7 @@ SongDetailHeader {
         EchoTextTagRow {
             objectName: "albumSongCount"
             alignFontBaseline: true
-            text: qsTr("%1 首歌曲").arg(header.songCount)
+            text: header.audiobook ? qsTr("%1 集").arg(header.songCount) : qsTr("%1 首歌曲").arg(header.songCount)
             color: Theme.secondaryText
             font: Theme.font(11, Theme.semiboldWeight)
             lineHeight: 20

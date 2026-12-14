@@ -1,5 +1,6 @@
 #include "PlaybackQueueCatalog.h"
 #include "PlaybackRepository.h"
+#include "PlaybackDuration.h"
 #include "AudioEngine.h"
 #include "PlaybackService.h"
 #include "PlaybackOutputController.h"
@@ -423,6 +424,71 @@ class PlaybackTest : public QObject
         return -1;
     }
 private slots:
+    void durationIncludesHours()
+    {
+        QCOMPARE(playbackDuration(59), QString("0:59"));
+        QCOMPARE(playbackDuration(3599), QString("59:59"));
+        QCOMPARE(playbackDuration(3600), QString("1:00:00"));
+        QCOMPARE(playbackDuration(3671), QString("1:01:11"));
+        QCOMPARE(playbackDuration(90000), QString("25:00:00"));
+    }
+    void scopedResumeStorage()
+    {
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        PlaybackPreferences prefs(settings);
+        PlaybackRepository repo(dir.filePath("resume.sqlite"));
+        PlaybackResume resume(prefs);
+        QSignalSpy failures(&repo, &PlaybackRepository::failed);
+        QSignalSpy loaded(&repo, &PlaybackRepository::resumeLoaded);
+        resume.attach(&repo, 42);
+        PlaybackTrack song;
+        song.id = "track";
+        song.albumId = 17;
+        song.durationMs = 90000;
+        song.title = "Chapter";
+        const QString album = "queue:album:17", other = "queue:playlist:8",
+                      audio = "queue:audiobook:17";
+        resume.checkpoint(album, "Album", song, 10000, 90000);
+        QCOMPARE(resume.count(), 0);
+        prefs.setRememberProgress(true);
+        QTRY_COMPARE(loaded.size(), 1);
+        resume.checkpoint(album, "Album", song, 10000, 29000);
+        QCOMPARE(resume.count(), 0);
+        resume.checkpoint(album, "Album", song, 10000, 90000);
+        resume.checkpoint(other, "List", song, 45000, 90000);
+        QCOMPARE(resume.count(), 1);
+        QCOMPARE(resume.start(album, song), 7000);
+        QCOMPARE(resume.start(other, song), 42000);
+        QCOMPARE(resume.start("queue:search", song), -1);
+        QCOMPARE(resume.cards({}, "chapter").size(), 2);
+        resume.locate(album);
+        QVERIFY(!resume.located(album));
+        prefs.setResumeOption("autoPlay", 1);
+        resume.locate(other);
+        QVERIFY(resume.located(other));
+        resume.switchAccount(99);
+        QTRY_COMPARE(loaded.size(), 2);
+        QCOMPARE(resume.count(), 0);
+        QCOMPARE(resume.start(album, song), -1);
+        resume.switchAccount(42);
+        QTRY_COMPARE(loaded.size(), 3);
+        QCOMPARE(resume.start(album, song), 7000);
+        resume.checkpoint(audio, "Book", song, 89800, 90000);
+        QCOMPARE(resume.count(), 0);
+        QCOMPARE(resume.start(audio, song), -1);
+        resume.setKind("audiobook");
+        QCOMPARE(resume.count(), 1);
+        resume.forget(audio);
+        resume.checkpoint(audio, "Book", song, 8000, 90000);
+        QCOMPARE(resume.count(), 0);
+        resume.start(audio, song);
+        resume.checkpoint(audio, "Book", song, 9000, 90000);
+        QCOMPARE(resume.count(), 1);
+        prefs.setRememberProgress(false);
+        QCOMPARE(resume.count(), 0);
+        QVERIFY(failures.isEmpty());
+    }
     void startupProgressAndUnloadedSeek_data()
     {
         QTest::addColumn<bool>("remember");

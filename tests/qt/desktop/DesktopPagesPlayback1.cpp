@@ -1,6 +1,7 @@
 #include "DesktopPagesTest.h"
 #include "DesktopPagesTestFixture.h"
 #include "FloatingWindowTest.h"
+#include "WallpaperController.h"
 #include "LyricLine.h"
 #include <QFontInfo>
 #include <QQmlIncubationController>
@@ -2014,6 +2015,9 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
         session.commands.shutdown();
         session.windows.shutdown();
         session.root.reset();
+        session.auxiliary.reset();
+        // Let unloaded auxiliary windows release QML bindings before the local player dies.
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
         session.window = nullptr;
     });
     QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
@@ -2035,6 +2039,164 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
     QTRY_VERIFY(findWindow("desktopLyricWindow"));
     QTRY_VERIFY(findWindow("desktopLyricWindow")->isVisible());
     QVERIFY(!findWindow("desktopLyricWindow")->transientParent());
+    auto *wallpaper = session.windows.wallpaper();
+    QVERIFY(!wallpaper->enabled());
+    QCOMPARE(wallpaper->options()["dim"].toInt(), 0);
+    {
+        WallpaperController prefs(session.preferences, true);
+        prefs.configureDisplay("test-a", true, 0);
+        prefs.configureDisplay("test-b", false, 24);
+        prefs.setOption("dim", 35);
+        WallpaperController restored(session.preferences, true);
+        QCOMPARE(restored.displays(), prefs.displays());
+        QCOMPARE(restored.displays()["test-a"].toMap()["fps"], QVariant(0));
+        QCOMPARE(restored.options()["dim"].toInt(), 35);
+        if (restored.available()) {
+            QQmlComponent settings(
+                &session.engine,
+                QUrl("qrc:/qt/qml/EchoMusic/Settings/WallpaperSettingsSection.qml"));
+            QScopedPointer<QObject> panel(settings.createWithInitialProperties(
+                {{"controller", QVariant::fromValue(&restored)}, {"width", 720}}));
+            QVERIFY2(panel, qPrintable(settings.errorString()));
+            auto *section = qobject_cast<QQuickItem *>(panel.data());
+            QVERIFY(section);
+            restored.setEnabled(true);
+            QPointer<QQuickItem> output;
+            QTRY_VERIFY((output = visual(section, "wallpaperFps")));
+            QTRY_COMPARE(output->property("currentText").toString(), QStringLiteral("60 FPS"));
+            QVERIFY(QMetaObject::invokeMethod(output, "choose", Q_ARG(int, 6)));
+            QTRY_COMPARE(output->property("currentText").toString(), QStringLiteral("不限制"));
+            restored.setEnabled(false);
+            QTRY_VERIFY(!visual(section, "wallpaperFps"));
+            restored.setEnabled(true);
+            QTRY_VERIFY((output = visual(section, "wallpaperFps")));
+            QTRY_COMPARE(output->property("currentText").toString(), QStringLiteral("不限制"));
+            QVERIFY(QMetaObject::invokeMethod(output, "choose", Q_ARG(int, 2)));
+            QTRY_COMPARE(output->property("currentText").toString(), QStringLiteral("30 FPS"));
+            QCOMPARE(playback.lyricAppearance()->backgroundFps(), 60);
+            const auto dimLabel = QStringLiteral("背景压暗（%）");
+            QTRY_VERIFY(visualText(section, dimLabel));
+            restored.setOption("follow", 1);
+            QTRY_VERIFY(!visualText(section, dimLabel));
+            QVERIFY(!visualText(section, QStringLiteral("浮尘数量")));
+            restored.setOption("follow", 0);
+            QTRY_VERIFY(visualText(section, dimLabel));
+        }
+    }
+    if (wallpaper->available() && QGuiApplication::platformName() == "cocoa") {
+        wallpaper->setEnabled(true);
+        QTRY_VERIFY(findWindow("lyricWallpaper"));
+        QPointer<QQuickWindow> wall = findWindow("lyricWallpaper");
+        QTRY_VERIFY(wall->isVisible());
+        QVERIFY(!wall->transientParent());
+        QVERIFY(wall->flags().testFlag(Qt::WindowTransparentForInput));
+        QCOMPARE(wall->geometry(), wall->screen()->geometry());
+#ifdef Q_OS_MACOS
+        const auto native = nativeFloatingAppearance(wall);
+        QVERIFY(native["ignoresMouseEvents"].toBool());
+        QVERIFY(native["allSpaces"].toBool());
+        QVERIFY(native["level"].toLongLong() < 0);
+        QVERIFY(!native["hidesOnDeactivate"].toBool());
+#endif
+        QVERIFY(findWindow("desktopLyricWindow")->isVisible());
+        QCOMPARE(wall->property("fps").toInt(), 60);
+        const auto key =
+            wall->property("surfaceKey").toString().sliced(QString("wallpaper:").size());
+        QPointer<QQuickItem> dim = visual(wall->contentItem(), "wallpaperDim");
+        QVERIFY(dim);
+        QCOMPARE(dim->opacity(), 0.);
+        QTRY_VERIFY(wall && wall->isExposed());
+        const auto cornerAlpha = [&wall] {
+            const auto image = wall->grabWindow();
+            return image.isNull() ? -1 : image.pixelColor(4, 4).alpha();
+        };
+        QCOMPARE(cornerAlpha(), 0);
+        wallpaper->setOption("dim", 35);
+        QCOMPARE(dim->opacity(), .35);
+        QVERIFY(qAbs(cornerAlpha() - 89) <= 2);
+        const auto path = session.directory.filePath("wall-motion.wav");
+        QVERIFY(writeFloatingTestWave(path));
+        PlaybackTrack song;
+        song.id = path;
+        song.localPath = path;
+        song.durationMs = 16000;
+        song.title = QStringLiteral("壁纸时钟验证");
+        QImage art(128, 128, QImage::Format_RGB32);
+        art.fill(Qt::darkCyan);
+        const auto cover = session.directory.filePath("wall-motion.png");
+        QVERIFY(art.save(cover));
+        song.cover = QUrl::fromLocalFile(cover).toString();
+        playback.setVolume(0);
+        playback.playTracks({song}, 0, "Wallpaper", "wall-clock");
+        QTRY_VERIFY_WITH_TIMEOUT(playback.playing(), 15000);
+        QTRY_VERIFY(playback.lyricState() != "loading");
+        const QJsonArray lines{QJsonObject{{"text", "晚风轻轻吹过"},
+                                           {"start_ms", 0},
+                                           {"duration_ms", 6000},
+                                           {"words", QJsonArray{}}},
+                               QJsonObject{{"text", "让音乐留在身边"},
+                                           {"start_ms", 6000},
+                                           {"duration_ms", 6000},
+                                           {"words", QJsonArray{}}}};
+        QVERIFY(playback.lyricText()->replace({{"offset_ms", 0}, {"lines", lines}}, song.id));
+        QVERIFY(wall);
+        QTRY_VERIFY_WITH_TIMEOUT(wall && wall->property("renderTime").toDouble() > 100, 5000);
+        const auto start = wall->property("renderTime").toDouble();
+        QTRY_VERIFY(wall->property("renderTime").toDouble() > start + 100);
+        playback.lyricAppearance()->setBackgroundStyle("sand");
+        playback.lyricAppearance()->setBackgroundFps(30);
+        session.theme.setMotionEnabled(true);
+        wallpaper->setOption("dust", 5);
+        wallpaper->setOption("follow", 1);
+        const auto dustTime = wall->property("elapsed");
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        QVERIFY(wall && dim);
+        QCOMPARE(dim->opacity(), 0.);
+        QPointer<QQuickItem> surface;
+        QTRY_VERIFY((surface = visual(wall->contentItem(), "playbackBackgroundSurface")));
+        QTRY_VERIFY(surface->property("phase").toReal() > 0);
+        for (const int fps : {60, 30, 0}) {
+            wallpaper->configureDisplay(key, true, fps);
+            QCOMPARE(wall->property("fps").toInt(), fps);
+            QCOMPARE(playback.lyricAppearance()->backgroundFps(), 30);
+            QSignalSpy updates(wall, SIGNAL(renderTimeChanged()));
+            QSignalSpy frames(surface, SIGNAL(phaseChanged()));
+            QElapsedTimer timer;
+            QEventLoop loop;
+            QTimer::singleShot(1200, Qt::PreciseTimer, &loop, &QEventLoop::quit);
+            timer.start();
+            loop.exec();
+            QVERIFY(wall && surface);
+            const auto rate = updates.count() * 1000. / timer.elapsed();
+            qInfo() << "Wallpaper limit" << fps << "updates/sec" << rate << "phase changes"
+                    << frames.count();
+            QVERIFY(rate > 0);
+            QVERIFY(!fps || rate <= fps + 2);
+            QCOMPARE(frames.count(), updates.count());
+        }
+        QCOMPARE(wall->property("elapsed"), dustTime);
+        wallpaper->setOption("follow", 0);
+        QCOMPARE(dim->opacity(), .35);
+        QTRY_VERIFY(wall->property("elapsed").toDouble() > dustTime.toDouble());
+        playback.pause();
+        QTRY_VERIFY(!playback.playing());
+        QTRY_VERIFY(!wall->property("running").toBool());
+        const auto paused = wall->property("renderTime").toDouble();
+        QTest::qWait(400);
+        QCOMPARE(wall->property("renderTime").toDouble(), paused);
+        playback.seek(6200);
+        QTRY_VERIFY(qAbs(wall->property("renderTime").toDouble() - 6200) < 200);
+        wallpaper->setOption("follow", 1);
+        QTest::qWait(100);
+        wallpaper->setOption("hidePaused", 1);
+        QTRY_VERIFY(!findWindow("lyricWallpaper"));
+        wallpaper->setOption("hidePaused", 0);
+        QTRY_VERIFY(findWindow("lyricWallpaper"));
+        wallpaper->setEnabled(false);
+        QTRY_VERIFY(!findWindow("lyricWallpaper"));
+        wallpaper->setEnabled(true);
+        QTRY_VERIFY(findWindow("lyricWallpaper"));
+    }
     floating->setDesktopEnabled(false);
     QTRY_VERIFY(!findWindow("desktopLyricWindow"));
     session.window->show();

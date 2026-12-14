@@ -9,6 +9,7 @@ ColumnLayout {
     id: settings
     required property LyricAppearance appearance
     property bool simpleMode: false
+    property bool fullCover: false
     readonly property var textStyle: simpleMode ? appearance.simple : appearance
     property color coverColor: "#0071e3"
     readonly property color resolvedPlayedColor: simpleMode ? LyricColors.simplePlayed(appearance, coverColor) : LyricColors.played(appearance, coverColor)
@@ -137,7 +138,7 @@ ColumnLayout {
         }
     }
     LyricSkinSection {
-        visible: !settings.simpleMode
+        visible: !settings.simpleMode && !settings.fullCover
         heading: qsTr("封面显示")
         LyricSkinToggleRow {
             heading: qsTr("动态专辑封面")

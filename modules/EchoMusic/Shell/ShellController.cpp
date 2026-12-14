@@ -64,8 +64,8 @@ ShellController::ShellController(EchoMusic::SettingsStore &settings, RouteContro
         contribution.defaultZone = zone;
         contribution.order = order;
         contribution.visible = visible;
-        contribution.supportsBadge =
-            id == "quality" || id == "effect" || id == "desktop-lyric" || id == "queue";
+        contribution.supportsBadge = id == "quality" || id == "effect" || id == "desktop-lyric" ||
+                                     id == "wallpaper" || id == "taskbar-lyric" || id == "queue";
         contribution.invoke = [] {};
         m_playerDefinitions.insert(command, contribution);
         m_playerHandles.insert(command, m_playerbar.registerAction(*this, std::move(contribution)));
@@ -86,6 +86,10 @@ ShellController::ShellController(EchoMusic::SettingsStore &settings, RouteContro
     playerbar(Quality, "quality", tr("音质"), "wave-sine", M::Right, 42);
     playerbar(Effect, "effect", tr("音效"), "adjustments-horizontal", M::Right, 44);
     playerbar(DesktopLyric, "desktop-lyric", tr("桌面歌词"), "typography", M::Right, 50);
+    playerbar(Wallpaper, "wallpaper", tr("动态歌词壁纸"), "photo", M::More, 51);
+#ifdef Q_OS_WIN
+    playerbar(TaskbarLyrics, "taskbar-lyric", tr("任务栏歌词"), "layout-bottombar", M::More, 52);
+#endif
     playerbar(Cast, "cast", tr("投放"), "cast", M::More, 55);
     playerbar(Queue, "queue", tr("播放队列"), "list", M::Right, 60);
 }
@@ -212,6 +216,28 @@ void ShellController::attachWindows(WindowController &window)
             [&window] { window.setPlaybackPageOpen(false); });
     connect(this, &ShellController::mvPageOpened, &window,
             [&window] { window.setPlaybackPageOpen(false); });
+    auto *wall = window.wallpaper();
+    const auto wallpaper =
+        bindPlayerAction(*wall, Wallpaper, [wall] { wall->setEnabled(!wall->enabled()); });
+    const auto syncWallpaper = [this, wall, wallpaper] {
+        m_playerbar.setState(wallpaper, wall->available(), wall->available(), false,
+                             wall->enabled() ? "ON" : "OFF", wall->enabled());
+    };
+    connect(wall, &WallpaperController::enabledChanged, this, syncWallpaper);
+    connect(wall, &WallpaperController::mountFailed, this,
+            [this](const QString &message) { m_toasts.show(message, ToastService::Danger); });
+    syncWallpaper();
+#ifdef Q_OS_WIN
+    auto *task = window.taskbar();
+    const auto toggle =
+        bindPlayerAction(*task, TaskbarLyrics, [task] { task->setEnabled(!task->enabled()); });
+    const auto syncTask = [this, task, toggle] {
+        m_playerbar.setState(toggle, true, true, false, task->enabled() ? "ON" : "OFF",
+                             task->enabled());
+    };
+    connect(task, &TaskbarLyricController::enabledChanged, this, syncTask);
+    syncTask();
+#endif
     auto *floating = window.floating();
     const auto handle =
         bindPlayerAction(*floating, DesktopLyric, [floating] { floating->toggleDesktop(); });

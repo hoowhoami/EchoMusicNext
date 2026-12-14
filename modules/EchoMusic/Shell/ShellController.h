@@ -44,7 +44,9 @@ public:
         DesktopLyric,
         Cast,
         Queue,
-        SongDetails
+        SongDetails,
+        Wallpaper,
+        TaskbarLyrics
     };
     Q_ENUM(PlayerCommand)
     explicit ShellController(EchoMusic::SettingsStore &settings, RouteController &router,

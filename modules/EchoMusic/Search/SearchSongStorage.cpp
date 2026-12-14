@@ -288,23 +288,33 @@ void SearchModel::requestRow(const QString &id, std::function<void(PlaybackTrack
     } else
         done(rowTrack(id));
 }
-void SearchModel::requestResultTracks(QObject *consumer, std::function<void(PlaybackTracks)> done)
+void SearchModel::requestResultTracks(QObject *consumer, bool sourceContext,
+                                      std::function<void(PlaybackTracks)> done)
 {
     if (auto *model = catalog()) {
         const auto keyword = m_keyword;
         const auto kind = m_kind;
         const auto revision = m_api.sessionRevision();
-        model->requestTracks(false, consumer,
-                             [this, keyword, kind, revision, done = std::move(done)](auto tracks) {
-                                 if (!m_closing && m_pageActive && keyword == m_keyword &&
-                                     kind == m_kind && revision == m_api.sessionRevision())
-                                     done(std::move(tracks));
-                             });
+        auto deliver = [this, keyword, kind, revision, done = std::move(done)](auto tracks) {
+            if (!m_closing && m_pageActive && keyword == m_keyword && kind == m_kind &&
+                revision == m_api.sessionRevision())
+                done(std::move(tracks));
+        };
+        if (sourceContext)
+            model->requestSourceTracks(consumer, std::move(deliver));
+        else
+            model->requestTracks(false, consumer, std::move(deliver));
         return;
     }
     PlaybackTracks tracks;
-    for (int row = 0; row < m_results->rowCount(); ++row)
-        tracks.append(active().rows[m_results->mapToSource(m_results->index(row, 0)).row()].track);
+    if (sourceContext && !m_results->query().trimmed().isEmpty()) {
+        for (const auto row : m_results->sortedSourceRows())
+            tracks.append(active().rows[row].track);
+    } else {
+        for (int row = 0; row < m_results->rowCount(); ++row)
+            tracks.append(
+                active().rows[m_results->mapToSource(m_results->index(row, 0)).row()].track);
+    }
     done(std::move(tracks));
 }
 QString SearchModel::requestPluginMenuContext(const QString &id, QObject *consumer)

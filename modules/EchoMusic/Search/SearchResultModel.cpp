@@ -1,6 +1,8 @@
 #include "SearchResultModel.h"
 #include "SearchModel.h"
 #include "SongCatalogModel.h"
+#include <algorithm>
+#include <numeric>
 
 namespace EchoMusic
 {
@@ -79,6 +81,19 @@ int SearchResultModel::indexOf(const QString &id) const
     }
     const auto matches = match(index(0, 0), SearchModel::ResourceId, id, 1, Qt::MatchExactly);
     return matches.isEmpty() ? -1 : matches.first().row();
+}
+QList<int> SearchResultModel::sortedSourceRows() const
+{
+    QList<int> rows(sourceModel()->rowCount());
+    std::iota(rows.begin(), rows.end(), 0);
+    if (sortField() != Unsorted) {
+        const bool descending = sortDirection() == Descending;
+        std::stable_sort(rows.begin(), rows.end(), [this, descending](int a, int b) {
+            const auto left = sourceModel()->index(a, 0), right = sourceModel()->index(b, 0);
+            return descending ? lessThan(right, left) : lessThan(left, right);
+        });
+    }
+    return rows;
 }
 void SearchResultModel::resetPresentation()
 {

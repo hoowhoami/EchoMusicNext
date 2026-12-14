@@ -76,7 +76,8 @@ WindowController::WindowController(EchoMusic::SettingsStore &settings, bool pers
     : QObject(parent),
       m_appIcons(this, persist ? QString()
                                : QFileInfo(settings.fileName()).absolutePath() + "/app-icons"),
-      m_settings(settings), m_floating(settings, persist, this), m_taskbar(settings, this),
+      m_settings(settings), m_floating(settings, persist, this),
+      m_wallpaper(settings, persist, this), m_taskbar(settings, this),
       m_menuBarLyrics(settings, this), m_taskbarButton(settings, this), m_persist(persist),
       m_startup(persist), m_backdrop(persist)
 {
@@ -1086,6 +1087,7 @@ void WindowController::shutdown()
         m_trayMenu->close();
         m_trayMenu->deleteLater();
     }
+    m_wallpaper.shutdown();
     m_floating.shutdown();
     updateNormalGeometry();
     m_saveTimer.stop();

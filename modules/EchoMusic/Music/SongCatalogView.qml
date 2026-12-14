@@ -182,6 +182,7 @@ Item {
                         }
                     }
                     EchoDetailTabs {
+                        onReturnRequested: viewport.returnToTop()
                         visible: page.secondaryBody !== null
                         Layout.fillHeight: true
                         labels: [page.songTabLabel, page.secondaryTabLabel]

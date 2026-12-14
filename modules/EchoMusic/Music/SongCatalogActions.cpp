@@ -99,7 +99,10 @@ SongCatalogActions::SongCatalogActions(SongCatalogModel &model, PlaybackService 
 void SongCatalogActions::setQueueContext(const QString &title, const QString &key)
 {
     m_title = title;
-    m_key = key;
+    if (m_key != key) {
+        m_key = key;
+        emit sourceChanged();
+    }
 }
 QObject *SongCatalogActions::beginPlayRead()
 {
@@ -113,35 +116,39 @@ void SongCatalogActions::play(const QString &id, bool replaceContext, bool selec
     const auto sequence = m_playback.clock().value("trackSeq");
     const auto title = m_title, key = m_key;
     const auto inCurrentQueue = m_playInCurrentQueue;
-    m_model.requestTracks(selectedOnly, beginPlayRead(),
-                          [this, request, sequence, id, replaceContext, title, key,
-                           inCurrentQueue](PlaybackTracks tracks) {
-                              if (request != m_playRequest)
-                                  return;
-                              m_playRead->deleteLater();
-                              if (sequence != m_playback.clock().value("trackSeq") ||
-                                  tracks.isEmpty())
-                                  return;
-                              int index = 0;
-                              if (!id.isEmpty()) {
-                                  index = -1;
-                                  for (int i = 0; i < tracks.size(); ++i)
-                                      if (tracks[i].id == id) {
-                                          index = i;
-                                          break;
-                                      }
-                                  if (index < 0)
-                                      return;
-                              } else if (replaceContext && !inCurrentQueue &&
-                                         m_playback.playMode() == PlaybackService::Shuffle)
-                                  index = QRandomGenerator::global()->bounded(int(tracks.size()));
-                              if (inCurrentQueue)
-                                  m_playback.playInCurrentQueue(tracks[index]);
-                              else if (replaceContext)
-                                  m_playback.playTracks(tracks, index, title, key);
-                              else
-                                  m_playback.playFromSelection(tracks, index, title, key, true);
-                          });
+    auto playTracks = [this, request, sequence, id, replaceContext, title, key,
+                       inCurrentQueue](PlaybackTracks tracks) {
+        if (request != m_playRequest)
+            return;
+        m_playRead->deleteLater();
+        if (sequence != m_playback.clock().value("trackSeq") || tracks.isEmpty())
+            return;
+        int index = 0;
+        if (!id.isEmpty()) {
+            index = -1;
+            for (int i = 0; i < tracks.size(); ++i)
+                if (tracks[i].id == id) {
+                    index = i;
+                    break;
+                }
+            if (index < 0)
+                return;
+        } else if (replaceContext && !inCurrentQueue &&
+                   m_playback.playMode() == PlaybackService::Shuffle)
+            index = QRandomGenerator::global()->bounded(int(tracks.size()));
+        if (inCurrentQueue)
+            m_playback.playInCurrentQueue(tracks[index]);
+        else if (replaceContext)
+            m_playback.playTracks(tracks, index, title, key);
+        else
+            m_playback.playFromSelection(tracks, index, title, key, true);
+    };
+    // A row picks a starting point. Only bulk commands take their scope from the view.
+    if (!id.isEmpty() && !selectedOnly && !inCurrentQueue &&
+        (replaceContext || m_playback.preferences()->queueMode() == "context"))
+        m_model.requestSourceTracks(beginPlayRead(), std::move(playTracks));
+    else
+        m_model.requestTracks(selectedOnly, beginPlayRead(), std::move(playTracks));
 }
 void SongCatalogActions::playOrToggle(const QString &id)
 {

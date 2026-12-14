@@ -47,4 +47,8 @@ ColumnLayout {
         playback: section.playback
         uiScale: section.settings.uiScale
     }
+    WallpaperSettingsSection {
+        Layout.fillWidth: true
+        controller: section.windowService.wallpaper
+    }
 }

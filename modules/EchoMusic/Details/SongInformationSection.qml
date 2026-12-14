@@ -31,7 +31,7 @@ ColumnLayout {
             if (!Number.isFinite(milliseconds) || milliseconds <= 0)
                 return "";
             const seconds = Math.floor(milliseconds / 1000);
-            return Math.floor(seconds / 60) + ":" + String(seconds % 60).padStart(2, "0");
+            return Theme.duration(seconds, false);
         }
         if (key === "tempo") {
             const description = text(information.tempo_description);

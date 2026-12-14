@@ -1840,8 +1840,13 @@ Window {
                 const auto bounds = item->mapRectToItem(body, item->boundingRect());
                 if (bounds.bottom() <= 0 || bounds.top() >= body->height())
                     continue;
+                // The bounded delegate pool retains its cold placeholder for reuse.
+                // Check the rendered state as well as the SQL presentation flag.
+                auto *skeleton = historyVisual(item, "songSkeletonRow");
+                auto *content = item->property("contentItem").value<QQuickItem *>();
                 if (!item->property("presentationReady").toBool() ||
-                    historyVisualCount(item, "songSkeletonRow") > 0)
+                    !item->property("contentReady").toBool() || !content || !content->isVisible() ||
+                    (skeleton && (skeleton->isVisible() || skeleton->property("animate").toBool())))
                     return false;
                 ++ready;
             }
@@ -2263,6 +2268,57 @@ Window {
         playback.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
+    }
+    void scopedHistoryRendersAndRetiresCards()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("resume.sqlite"));
+        RouteController router;
+        SongMetadataService metadata(api);
+        HistoryService service(api, playback, metadata, router, false);
+        service.registerRoutes(router);
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        ShellSettings shell(prefs);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy errors(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Shell
+import EchoMusic.History
+Window {
+ id: host
+ required property RouteController router
+ required property ShellSettings settings
+ visible:true; width:1040; height:740
+ RouteHost {anchors.fill:parent; router:host.router; settings:host.settings}
+})",
+                          QUrl("qrc:/scoped-history.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"router", QVariant::fromValue(&router)}, {"settings", QVariant::fromValue(&shell)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        playback.preferences()->setRememberProgress(true);
+        auto book = historyTrack("episode", "上次听到这里", 7200000);
+        book.albumId = 17;
+        playback.resume()->checkpoint("queue:audiobook:17", "有声作品", book, 3601000, 7200000);
+        QVERIFY(router.navigate("history", {{"tab", "audiobook"}}));
+        QTRY_VERIFY(historyVisual(window->contentItem(), "historyResumeView"));
+        auto *view = historyVisual(window->contentItem(), "historyResumeView");
+        QTRY_VERIFY(view->isVisible());
+        QTRY_COMPARE(view->property("count").toInt(), 1);
+        QTRY_VERIFY(historyVisual(view, "resumeCard"));
+        auto *card = historyVisual(view, "resumeCard");
+        QCOMPARE(card->property("kind").toString(), QString("audiobook"));
+        playback.resume()->forget("queue:audiobook:17");
+        QTRY_COMPARE(view->property("count").toInt(), 0);
+        QVERIFY(errors.isEmpty());
+        router.shutdown();
     }
     void nativeHistoryPageAndRemovalDialogs()
     {

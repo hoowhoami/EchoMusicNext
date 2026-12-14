@@ -5,28 +5,12 @@
 #include <QQmlEngine>
 #include <QJsonObject>
 #include <QUrl>
+#include <QCollator>
+#include <QTimer>
 #include <algorithm>
 #include <utility>
 namespace EchoMusic
 {
-namespace
-{
-QJsonArray splitFollow(const QJsonArray &rows, bool singers)
-{
-    QJsonArray output;
-    for (const auto &value : rows) {
-        const auto row = value.toObject();
-        const auto artistId = row.value("artist_id");
-        // Singer entries require singerid with iden_type == 1.
-        const bool artist =
-            artistId.isDouble() && artistId.toInteger() > 0 &&
-            row.value("identity_facts").toObject().value("identity_type").toInteger() == 1;
-        if (artist == singers)
-            output.append(row);
-    }
-    return output;
-}
-} // namespace
 FavoritesService::FavoritesService(ApiClient &api, PlaybackService &playback,
                                    UserPlaylistModel &library, PlaylistOrderModel &order,
                                    SongMetadataService &metadata, RouteController &router,
@@ -105,6 +89,10 @@ void FavoritesService::attachPlaylistMutations(PlaylistMutationService &mutation
     m_library.favoriteSongs()->attachMutations(mutations);
     m_mutationStateConnection =
         connect(&mutations, &PlaylistMutationService::changed, this, [this] {
+            if (m_waitAlbum && m_mutations->state() == PlaylistMutationService::State::Ready) {
+                m_waitAlbum = false;
+                finishCard(m_mutations->errorMessage().isEmpty());
+            }
             if (m_removeSession && m_removeSession != m_api.sessionRevision())
                 m_removeSession = 0;
             if (m_removeSession && m_mutations->state() == PlaylistMutationService::State::Ready) {
@@ -154,7 +142,7 @@ bool FavoritesService::removeSongs(const QStringList &ids)
 }
 const QStringList &FavoritesService::tabs()
 {
-    static const QStringList value{"songs", "singers", "users", "albums", "videos"};
+    static const QStringList value{"songs", "singers", "users", "albums", "videos", "audiobooks"};
     return value;
 }
 bool FavoritesService::hasPending(PendingKind kind) const
@@ -168,7 +156,8 @@ bool FavoritesService::loading() const
 {
     if (!m_pending.isEmpty() || (m_active && m_tab == 0 && m_library.favoriteSongs()->loading()))
         return true;
-    return m_active && m_tab == 3 && m_library.state() == UserPlaylistModel::State::Loading;
+    return m_active && (m_tab == 3 || m_tab == 5) &&
+           (m_categoryRequest || m_library.state() == UserPlaylistModel::State::Loading);
 }
 bool FavoritesService::hasMore() const
 {
@@ -223,6 +212,7 @@ void FavoritesService::loadTab()
             requestFollow();
         break;
     case 3:
+    case 5:
         if (m_library.state() == UserPlaylistModel::State::Idle)
             m_library.reload();
         projectAlbums();
@@ -244,7 +234,7 @@ void FavoritesService::invalidateFollow()
             m_api.cancel(id);
         }
     m_followLoaded = false;
-    if (m_active && (m_tab == 1 || m_tab == 2))
+    if (!cardBusy() && m_active && (m_tab == 1 || m_tab == 2))
         loadTab();
     emit changed();
 }
@@ -354,6 +344,9 @@ void FavoritesService::refresh()
             loadTab();
         break;
     case 3:
+    case 5:
+        cancelCategories();
+        m_categories.clear();
         projectAlbums();
         m_library.reload();
         break;
@@ -383,7 +376,8 @@ void FavoritesService::loadMore()
 }
 void FavoritesService::projectAlbums()
 {
-    QJsonArray cards;
+    QJsonArray cards, audio;
+    QStringList missing;
     for (int row = 0; row < m_library.rowCount(); ++row) {
         const auto i = m_library.index(row);
         if (m_library.data(i, UserPlaylistModel::SourceCodeRole).toUInt() != 2)
@@ -396,57 +390,291 @@ void FavoritesService::projectAlbums()
         const auto id = creatorList ? creatorList : cloud;
         if (!id)
             continue;
-        cards.append(QJsonObject{
-            {"id", QString::number(id)},
-            {"title", m_library.data(i, UserPlaylistModel::TitleRole).toString()},
-            {"cover_url", m_library.data(i, UserPlaylistModel::CoverUrlRole).toString()},
-            {"creator", m_library.data(i, UserPlaylistModel::CreatorNameRole).toString()},
-        });
+        const auto key = QString::number(id);
+        if (missing.size() < 50 && !m_categories.contains(key) && !missing.contains(key))
+            missing.append(key);
+        (m_categories.value(key) == 2 ? audio : cards)
+            .append(QJsonObject{
+                {"id", key},
+                {"time", m_library.data(i, UserPlaylistModel::UpdatedAtRole).toLongLong()},
+                {"title", m_library.data(i, UserPlaylistModel::TitleRole).toString()},
+                {"cover_url", m_library.data(i, UserPlaylistModel::CoverUrlRole).toString()},
+                {"creator", m_library.data(i, UserPlaylistModel::CreatorNameRole).toString()},
+            });
     }
-    m_albums.replaceCards(cards);
+    m_albums.replaceCards(sortedCards(cards, 3));
+    m_audiobooks.replaceCards(sortedCards(audio, 5));
+    if (!m_categoryRequest && !missing.isEmpty() && m_active && !m_closed && m_network &&
+        signedIn() && (m_tab == 3 || m_tab == 5)) {
+        m_categoryBatch = missing;
+        m_categoryRequest = m_api.albumCategories(missing);
+    }
+}
+void FavoritesService::cancelCategories()
+{
+    m_categoryBatch.clear();
+    if (const auto request = std::exchange(m_categoryRequest, 0))
+        m_api.cancel(request);
 }
 void FavoritesService::projectFollow(const QJsonArray &warmRows)
 {
-    if (m_followStore) {
-        QList<int> singers, users;
-        m_singerTotal = 0;
-        const auto query = m_singerQuery.trimmed();
-        for (int row = 0; row < m_followRows.size(); ++row) {
-            const auto value = m_followRows[row].toObject();
-            const bool singer =
-                value.value("artist_id").toInteger() > 0 &&
-                value.value("identity_facts").toObject().value("identity_type").toInteger() == 1;
-            if (singer) {
-                ++m_singerTotal;
-                if (query.isEmpty() ||
-                    value.value("nickname").toString().contains(query, Qt::CaseInsensitive))
-                    singers.append(row);
-            } else
-                users.append(row);
+    QList<int> singers, users;
+    m_singerTotal = 0;
+    const auto query = m_singerQuery.trimmed(), other = m_userQuery.trimmed();
+    for (int i = 0; i < m_followRows.size(); ++i) {
+        const auto row = m_followRows[i].toObject();
+        const bool singer = row["artist_id"].toInteger() > 0 &&
+                            row["identity_facts"].toObject()["identity_type"].toInteger() == 1;
+        if (singer)
+            ++m_singerTotal;
+        if (row["nickname"].toString().contains(singer ? query : other, Qt::CaseInsensitive))
+            (singer ? singers : users).append(i);
+    }
+    QCollator collator(QLocale(QLocale::Chinese, QLocale::China));
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    auto apply = [&](QList<int> &indices, SocialUserModel &model, int tab) {
+        const auto direction = m_sorts.value(tab);
+        if (direction)
+            std::stable_sort(indices.begin(), indices.end(), [&](int a, int b) {
+                const int order =
+                    collator.compare(m_followRows[a].toObject()["nickname"].toString(),
+                                     m_followRows[b].toObject()["nickname"].toString());
+                return direction == 1 ? order < 0 : order > 0;
+            });
+        if (m_followStore)
+            model.borrowSource(*m_followStore, m_followSource, indices, m_followRows, warmRows);
+        else {
+            QJsonArray rows;
+            for (int i : std::as_const(indices))
+                rows.append(m_followRows.at(i));
+            model.replace(rows);
         }
-        const QPointer<FavoritesService> owner(this);
-        const auto session = m_api.sessionRevision();
-        const auto source = m_followSource;
-        m_singers.borrowSource(*m_followStore, source, singers, m_followRows, warmRows);
-        if (!owner || session != m_api.sessionRevision() || source != m_followSource ||
-            query != m_singerQuery.trimmed())
-            return;
-        m_users.borrowSource(*m_followStore, m_followSource, users, m_followRows, warmRows);
+    };
+    QPointer<FavoritesService> owner(this);
+    const auto session = m_api.sessionRevision();
+    const auto source = m_followSource;
+    apply(singers, m_singers, 1);
+    if (!owner || session != m_api.sessionRevision() || source != m_followSource ||
+        query != m_singerQuery.trimmed() || other != m_userQuery.trimmed())
+        return;
+    apply(users, m_users, 2);
+}
+void FavoritesService::setUserQuery(const QString &query)
+{
+    if (m_userQuery == query)
+        return;
+    m_userQuery = query;
+    projectFollow();
+    emit changed();
+}
+void FavoritesService::setCardSort(int sort)
+{
+    if (!m_tab || sort < 0 || sort > ((m_tab == 3 || m_tab == 5) ? 4 : 2) || cardSort() == sort)
+        return;
+    m_sorts[m_tab] = sort;
+    if (m_tab < 3)
+        projectFollow();
+    else if (m_tab == 4)
+        projectVideos();
+    else
+        projectAlbums();
+    emit changed();
+}
+QJsonArray FavoritesService::sortedCards(const QJsonArray &rows, int tab) const
+{
+    const int sort = m_sorts.value(tab);
+    if (!sort)
+        return rows;
+    QList<QJsonObject> list;
+    for (const auto &row : rows)
+        list.append(row.toObject());
+    QCollator collator(QLocale(QLocale::Chinese, QLocale::China));
+    collator.setCaseSensitivity(Qt::CaseInsensitive);
+    std::stable_sort(list.begin(), list.end(), [&](const auto &a, const auto &b) {
+        if (sort > 2)
+            return sort == 3 ? a["time"].toInteger() > b["time"].toInteger()
+                             : a["time"].toInteger() < b["time"].toInteger();
+        const int order = collator.compare(a["title"].toString(), b["title"].toString());
+        return sort == 1 ? order < 0 : order > 0;
+    });
+    QJsonArray result;
+    for (const auto &row : std::as_const(list))
+        result.append(row);
+    return result;
+}
+void FavoritesService::projectVideos()
+{
+    m_videos.replaceCards(sortedCards(m_videoRows, 4));
+}
+QJsonArray FavoritesService::cardRows() const
+{
+    QJsonArray rows;
+    if (m_tab == 1 || m_tab == 2) {
+        const auto &model = m_tab == 1 ? m_singers : m_users;
+        QHash<quint64, QString> names;
+        for (const auto &value : m_followRows) {
+            const auto row = value.toObject();
+            names.insert(row[m_tab == 1 ? "artist_id" : "user_id"].toInteger(),
+                         row["nickname"].toString());
+        }
+        for (int i = 0; i < model.count(); ++i) {
+            const auto id = model
+                                .data(model.index(i), m_tab == 1 ? SocialUserModel::ArtistId
+                                                                 : SocialUserModel::UserId)
+                                .toULongLong();
+            rows.append(QJsonObject{{"id", QString::number(id)}, {"title", names.value(id)}});
+        }
+    } else {
+        const auto &model = m_tab == 3 ? m_albums : m_tab == 5 ? m_audiobooks : m_videos;
+        for (int i = 0; i < model.rowCount(); ++i) {
+            const auto idx = model.index(i);
+            rows.append(
+                QJsonObject{{"id", model.data(idx, SongCatalogModel::ResourceId).toString()},
+                            {"title", model.data(idx, SongCatalogModel::Title).toString()},
+                            {"cover_url", model.data(idx, SongCatalogModel::CoverUrl).toString()}});
+        }
+    }
+    return rows;
+}
+int FavoritesService::playingCard() const
+{
+    const auto rows = cardRows();
+    const bool album = m_tab == 3 || m_tab == 5;
+    const QStringList names = album        ? QStringList{m_playback.album()}
+                              : m_tab == 4 ? QStringList{m_playback.title(), m_playback.artist()}
+                                           : QStringList{m_playback.artist()};
+    int partial = -1, exact = -1;
+    for (int i = 0; i < rows.size(); ++i) {
+        const auto card = rows[i].toObject();
+        if (album && card["id"].toString() == m_playback.albumId())
+            return i;
+        const auto title = card["title"].toString().trimmed();
+        if (title.isEmpty())
+            continue;
+        for (const auto &name : names) {
+            if (name.isEmpty())
+                continue;
+            if (exact < 0 && !title.compare(name, Qt::CaseInsensitive))
+                exact = i;
+            if (partial < 0 && (title.contains(name, Qt::CaseInsensitive) ||
+                                name.contains(title, Qt::CaseInsensitive)))
+                partial = i;
+        }
+    }
+    return exact >= 0 ? exact : partial;
+}
+bool FavoritesService::prepareCards()
+{
+    if (m_closed || !m_active || !m_tab || cardBusy() || !signedIn())
+        return false;
+    discardCards();
+    const auto rows = cardRows();
+    if (rows.isEmpty())
+        return false;
+    m_preparedTab = m_tab;
+    m_batchSession = m_api.sessionRevision();
+    if (m_tab == 1 || m_tab == 2) {
+        for (const auto &value : std::as_const(m_followRows)) {
+            auto row = value.toObject();
+            m_followFacts.insert(
+                QString::number(row[m_tab == 1 ? "artist_id" : "user_id"].toInteger()), row);
+        }
+    } else if (m_tab == 3 || m_tab == 5) {
+        for (int i = 0; i < m_library.rowCount(); ++i) {
+            const auto index = m_library.index(i);
+            if (m_library.data(index, UserPlaylistModel::SourceCodeRole).toInt() != 2)
+                continue;
+            if (auto cloud = m_library.libraryIdAt(i)) {
+                const auto album =
+                    m_library.data(index, UserPlaylistModel::CreatorListIdRole).toULongLong();
+                m_albumTargets.insert(QString::number(album ? album : cloud->value), *cloud);
+            }
+        }
+    }
+    m_batchCards.replaceCards(rows);
+    return true;
+}
+void FavoritesService::discardCards()
+{
+    m_batchCards.replaceCards({});
+    if (cardBusy())
+        return;
+    m_preparedTab = 0;
+    m_batchSession = 0;
+    m_albumTargets.clear();
+    m_followFacts.clear();
+}
+bool FavoritesService::removeCards(const QStringList &ids)
+{
+    if (!m_active || m_closed || !m_network || !signedIn() || !m_tab || m_tab != m_preparedTab ||
+        m_batchSession != m_api.sessionRevision() || ids.isEmpty() || cardBusy())
+        return false;
+    for (const auto &id : ids)
+        if (!id.toULongLong() || m_batchCards.indexOf(id) < 0)
+            return false;
+    m_batchTab = m_tab;
+    m_batchRemaining = ids;
+    m_batchRemaining.removeDuplicates();
+    m_batchTotal = m_batchRemaining.size();
+    m_batchErrors = 0;
+    emit changed();
+    continueBatch();
+    return true;
+}
+void FavoritesService::resetCards()
+{
+    m_batchTab = 0;
+    m_cardRequest = 0;
+    m_waitAlbum = false;
+    m_batchRemaining.clear();
+    discardCards();
+}
+void FavoritesService::finishCard(bool success)
+{
+    if (!cardBusy())
+        return;
+    m_cardRequest = 0;
+    if (!success)
+        ++m_batchErrors;
+    QTimer::singleShot(0, this, &FavoritesService::continueBatch);
+}
+void FavoritesService::continueBatch()
+{
+    if (!cardBusy() || m_cardRequest || m_waitAlbum)
+        return;
+    if (m_closed || m_batchSession != m_api.sessionRevision()) {
+        resetCards();
         return;
     }
-    const auto singers = splitFollow(m_followRows, true);
-    m_singerTotal = singers.size();
-    const auto query = m_singerQuery.trimmed();
-    if (query.isEmpty())
-        m_singers.replace(singers);
-    else {
-        QJsonArray filtered;
-        for (const auto &value : singers)
-            if (value.toObject().value("nickname").toString().contains(query, Qt::CaseInsensitive))
-                filtered.append(value);
-        m_singers.replace(filtered);
+    if (m_batchRemaining.isEmpty()) {
+        const auto tab = m_batchTab;
+        resetCards();
+        if (tab < 3)
+            invalidateFollow();
+        else if (tab == 4)
+            invalidateVideos();
+        else
+            m_library.reload();
+        emit notice(m_batchErrors ? tr("共 %1 项，%2 项未完成").arg(m_batchTotal).arg(m_batchErrors)
+                                  : tr("已处理 %1 项").arg(m_batchTotal),
+                    m_batchErrors > 0);
+        emit changed();
+        return;
     }
-    m_users.replace(splitFollow(m_followRows, false));
+    const auto key = m_batchRemaining.takeFirst();
+    if (m_batchTab == 3 || m_batchTab == 5) {
+        if (m_mutations && m_albumTargets.contains(key)) {
+            m_waitAlbum = true;
+            if (m_mutations->remove(m_albumTargets.value(key)))
+                return;
+            m_waitAlbum = false;
+        }
+    } else if (m_cardWriter) {
+        m_cardRequest = m_cardWriter(m_batchTab, key.toULongLong(), m_followFacts.value(key));
+        if (m_cardRequest)
+            return;
+    }
+    finishCard(false);
 }
 bool FavoritesService::canAdjustSongOrder() const
 {
@@ -493,7 +721,7 @@ void FavoritesService::invalidateVideos(const QString &id, bool collected)
                 if (m_videoRows.at(i).toObject().value("id").toVariant().toString() == id)
                     m_videoRows.removeAt(i);
             }
-            m_videos.replaceCards(m_videoRows);
+            projectVideos();
         }
     }
     m_videoRefresh.cancel();
@@ -505,7 +733,7 @@ void FavoritesService::invalidateVideos(const QString &id, bool collected)
         }
     m_videosLoaded = m_videoExhausted = false;
     m_videoReceived = m_videoTotal = 0;
-    if (m_active && m_tab == 4)
+    if (m_active && m_tab == 4 && !cardBusy())
         loadTab();
     emit changed();
 }
@@ -633,6 +861,7 @@ void FavoritesService::publishCover()
 }
 void FavoritesService::cancelAll()
 {
+    cancelCategories();
     cancelMetadata();
     m_followRefresh.cancel();
     for (const auto id : m_pending.keys()) {
@@ -642,6 +871,13 @@ void FavoritesService::cancelAll()
 }
 void FavoritesService::reset()
 {
+    resetCards();
+    m_userQuery.clear();
+    m_sorts.clear();
+    cancelCategories();
+    m_categories.clear();
+    m_audiobooks.replaceCards({});
+    m_albums.replaceCards({});
     m_songs.finishCacheRecovery();
     if (m_pending.isEmpty() && !m_likedLoaded && !m_followLoaded && !m_videosLoaded &&
         m_songRows.isEmpty() && !m_songs.totalCount() && m_metadataRequests.isEmpty() &&
@@ -673,6 +909,20 @@ void FavoritesService::reset()
 }
 void FavoritesService::accept(quint64 id, const QByteArray &bytes)
 {
+    if (id && id == m_cardRequest) {
+        finishCard(true);
+        return;
+    }
+    if (id && id == m_categoryRequest) {
+        m_categoryRequest = 0;
+        const auto values = QJsonDocument::fromJson(bytes).object();
+        for (const auto &key : std::as_const(m_categoryBatch))
+            m_categories.insert(key, values.value(key).toInt());
+        m_categoryBatch.clear();
+        projectAlbums();
+        emit changed();
+        return;
+    }
     if (!m_pending.contains(id))
         return;
     const auto pending = m_pending.take(id);
@@ -763,7 +1013,7 @@ void FavoritesService::accept(quint64 id, const QByteArray &bytes)
             [](const auto &row) { return row.toObject().value("id").toVariant().toString(); },
             [this](auto rows) {
                 m_videoRows = rows;
-                m_videos.replaceCards(rows);
+                projectVideos();
             },
             m_videoExhausted);
         m_videosLoaded = true;
@@ -775,6 +1025,17 @@ void FavoritesService::accept(quint64 id, const QByteArray &bytes)
 }
 void FavoritesService::fail(quint64 id, const QByteArray &bytes)
 {
+    if (id && id == m_cardRequest) {
+        finishCard(false);
+        return;
+    }
+    if (id && id == m_categoryRequest) {
+        // Keep unclassified rows accessible in Albums. Retry on a later visit.
+        m_categoryRequest = 0;
+        m_categoryBatch.clear();
+        emit changed();
+        return;
+    }
     if (!m_pending.contains(id))
         return;
     const auto pending = m_pending.take(id);
@@ -790,6 +1051,7 @@ void FavoritesService::fail(quint64 id, const QByteArray &bytes)
 }
 void FavoritesService::shutdown()
 {
+    resetCards();
     m_removeSession = 0;
     m_songs.setMetadataActive(false);
     if (m_closed)

@@ -42,6 +42,33 @@ QUrl NetworkConfiguration::dohEndpoint() const
                                                      : "doh.pub";
     return QUrl("https://" + host + "/dns-query");
 }
+QList<QUrl> NetworkConfiguration::dohEndpoints() const
+{
+    const auto endpoint = dohEndpoint();
+    if (endpoint.isEmpty())
+        return {};
+    if (dohProvider == "custom")
+        return {endpoint};
+    static const QHash<QString, QStringList> hosts{{"alidns", {"223.5.5.5", "223.6.6.6"}},
+                                                   {"dnspod", {"1.12.12.12", "120.53.53.53"}},
+                                                   {"cloudflare", {"1.1.1.1", "1.0.0.1"}},
+                                                   {"google", {"8.8.8.8", "8.8.4.4"}},
+                                                   {"quad9", {"9.9.9.9", "149.112.112.112"}}};
+    const auto addresses = hosts.value(dohProvider);
+    if (addresses.isEmpty())
+        return {endpoint};
+    auto first = endpoint, last = endpoint;
+    first.setHost(addresses.first());
+    last.setHost(addresses.last());
+    return {first, endpoint, last};
+}
+bool NetworkConfiguration::isDohHost(const QString &host) const
+{
+    for (const auto &url : dohEndpoints())
+        if (host.compare(url.host(), Qt::CaseInsensitive) == 0)
+            return true;
+    return false;
+}
 QString NetworkConfiguration::modeKey(Mode mode)
 {
     switch (mode) {

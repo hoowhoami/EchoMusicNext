@@ -256,6 +256,7 @@ RoutePage {
                     Layout.rightMargin: Theme.pageHorizontalInset
                     spacing: 8
                     EchoDetailTabs {
+                        onReturnRequested: viewport.returnToTop()
                         objectName: "cloudTabs"
                         Layout.preferredHeight: 56
                         labels: [qsTr("歌曲")]

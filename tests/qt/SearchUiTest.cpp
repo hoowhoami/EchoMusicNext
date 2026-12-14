@@ -483,7 +483,7 @@ Window {
     void searchConstructionShowsSharedSkeletons_data()
     {
         QTest::addColumn<QString>("tab");
-        for (const auto *tab : {"song", "album", "author", "special", "lyric", "mv"})
+        for (const auto *tab : {"song", "album", "author", "special", "lyric", "mv", "audiobook"})
             QTest::newRow(tab) << QString(tab);
     }
     void searchConstructionShowsSharedSkeletons()
@@ -537,9 +537,10 @@ Window {
         auto *tabs = findVisual(surface, "loading-searchTypeTabs");
         QVERIFY(tabs);
         QCOMPARE(tabs->property("labels").toStringList(),
-                 (QStringList{"单曲", "歌单", "专辑", "歌手", "MV"}));
-        QCOMPARE(tabs->property("currentIndex").toInt(),
-                 (QStringList{"song", "special", "album", "author", "mv"}.indexOf(tab)));
+                 (QStringList{"单曲", "歌单", "专辑", "有声", "歌手", "MV"}));
+        QCOMPARE(
+            tabs->property("currentIndex").toInt(),
+            (QStringList{"song", "special", "album", "audiobook", "author", "mv"}.indexOf(tab)));
         QCOMPARE(body->property("songs").toBool(), tab == "song" || tab == "lyric");
         QCOMPARE(body->property("video").toBool(), tab == "mv");
         Test::FrameSpy painted(window);

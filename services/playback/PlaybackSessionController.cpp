@@ -186,6 +186,7 @@ void PlaybackSessionController::beginHistory()
 
 void PlaybackSessionController::finishHistory()
 {
+    m_playback.checkpointResume();
     m_playback.m_listening.flush();
     if (m_playback.m_repository && m_playback.m_historyRecorded && m_playback.m_listenedMs > 0)
         m_playback.m_repository->addHistoryTime(m_playback.m_account, m_playback.m_track,

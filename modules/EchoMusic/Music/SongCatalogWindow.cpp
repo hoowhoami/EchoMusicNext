@@ -405,6 +405,16 @@ void SongCatalogModel::notifyViewRows(const QSet<int> &sources)
             last = rows[i];
         emit dataChanged(index(first), index(last), roles);
     }
+    // A source-order drawer can display rows outside the filtered model.
+    // Notify its live window even if there was no model index for dataChanged.
+    for (const auto &window : m_presentationWindows) {
+        if (window.sourceOrder && std::any_of(sources.cbegin(), sources.cend(), [&](int source) {
+                return source >= window.first && source <= window.last;
+            })) {
+            emit presentationProgress();
+            break;
+        }
+    }
     // Count/query/sort did not change. Publishing their aggregate signal here
     // also makes recommendation borrowers copy their entire source on scroll.
 }

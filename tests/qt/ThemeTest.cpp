@@ -2048,8 +2048,7 @@ elif sys.argv[1] == 'dispatch':
                                  frost || transparency > 0 ? 0. : 1.);
                         QCOMPARE(native.value("backdropCount").toInt(), frost ? 1 : 0);
 #endif
-                        playback.lyricAppearance()->setBackgroundBlur(true);
-                        playback.lyricAppearance()->setBackgroundRhythm(true);
+                        playback.lyricAppearance()->setBackgroundStyle("flow");
                         QVERIFY(openPage());
                         QTRY_VERIFY(page->property("opened").toBool());
                         QVERIFY(Test::prepareNativeInput(session.window));

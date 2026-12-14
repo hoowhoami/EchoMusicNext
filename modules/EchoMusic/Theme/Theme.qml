@@ -16,6 +16,11 @@ QtObject {
     readonly property font bodyFont: store.applicationFont
     // 全局字号/字重：读取 store 属性使依赖注册进绑定，设置变更时全部
     // 字体绑定随 fontChanged 重新求值。
+    function duration(seconds: int, padMinutes: bool): string {
+        const time = Math.max(0, seconds);
+        const hours = Math.floor(time / 3600);
+        return (hours ? hours + ":" : "") + String(Math.floor(time / 60) % 60).padStart(hours || padMinutes ? 2 : 1, "0") + ":" + String(time % 60).padStart(2, "0");
+    }
     function font(pixelSize: real, weight: int): font {
         return store.styledFont(bodyFont, pixelSize * store.globalFontSizeScale / 100, Math.min(1000, Math.max(1, weight + store.globalFontWeightOffset)), 0, false, false);
     }

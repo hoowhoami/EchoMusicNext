@@ -333,6 +333,57 @@ private slots:
         }
         drain(api);
     }
+    void rowPlaybackKeepsKeywordResultsWhilePlayAllUsesLocalFilter()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        ApiClient api(DeviceIdentity::temporary());
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        {
+            SearchModel cached(api), dense(api);
+            cached.attachMetadata(metadata, false);
+            for (auto *model : {&cached, &dense}) {
+                SearchModelTestAccess::succeed(
+                    *model, SearchModelTestAccess::prepare(*model, api, 1), songs(1, 4, 4));
+                QTRY_COMPARE(model->count(), 4);
+                auto *results = model->results();
+                results->toggleSort(SearchResultModel::Index);
+                results->toggleSort(SearchResultModel::Index);
+                results->setQuery("歌曲 2");
+                QTRY_COMPARE(results->rowCount(), 1);
+                QSignalSpy play(model, &SearchModel::tracksPlayRequested);
+                for (bool activate : {false, true}) {
+                    if (activate)
+                        model->activateSong("102");
+                    else
+                        model->playSong("102");
+                    QTRY_COMPARE(play.size(), 1);
+                    const auto args = play.takeFirst();
+                    const auto tracks = args[0].value<PlaybackTracks>();
+                    QCOMPARE(tracks.size(), 4);
+                    for (int i = 0; i < 4; ++i)
+                        QCOMPARE(tracks[i].id, QString::number(103 - i));
+                    QCOMPARE(args[1].toInt(), 1);
+                    QCOMPARE(args[3].toString(), QString("search/测试"));
+                    QVERIFY(args[4].toBool());
+                    QCOMPARE(results->rowCount(), 1);
+                }
+                model->playAll();
+                QTRY_COMPARE(play.size(), 1);
+                const auto args = play.takeFirst();
+                const auto tracks = args[0].value<PlaybackTracks>();
+                QCOMPARE(tracks.size(), 1);
+                QCOMPARE(tracks.first().id, QString("102"));
+                QVERIFY(!args[4].toBool());
+            }
+        }
+        metadata.shutdown();
+        QSignalSpy closed(&database, &SessionDatabase::closed);
+        database.shutdown();
+        QTRY_COMPARE(closed.size(), 1);
+        drain(api);
+    }
     void cachedSongAndLyricWindowsMatchDenseQueriesAndReadCompleteSources()
     {
         QTemporaryDir directory;
@@ -696,6 +747,14 @@ private slots:
                                                                   {"cover_url", ""}}}}}}})
                 .toJson();
         SearchModelTestAccess::succeed(model, albumRequest, payload);
+        QCOMPARE(model.count(), 1);
+        const auto audioRequest =
+            SearchModelTestAccess::pending(model, api, SearchModel::Kind::Audiobook);
+        model.setKind(SearchModel::Kind::Audiobook);
+        SearchModelTestAccess::succeed(model, audioRequest,
+                                       QByteArray(payload).replace("专辑", "有声"));
+        QCOMPARE(model.data(model.index(0), SearchModel::Title).toString(), QStringLiteral("有声"));
+        model.setKind(SearchModel::Kind::Album);
         QCOMPARE(model.count(), 1);
         QSignalSpy inserts(&model, &QAbstractItemModel::rowsInserted);
         SearchModelTestAccess::succeed(model, songRequest, songs(1, 30, 30));

@@ -1126,6 +1126,10 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
     QPointer<QObject> dialog = session.root->findChild<QObject *>("settingsDialog");
     QVERIFY(dialog);
     QTRY_VERIFY(dialog->property("opened").toBool());
+    auto *catalog = dialog->property("catalog").value<SettingsCatalog *>();
+    QVERIFY(catalog);
+    catalog->setFilter(QStringLiteral("动态歌词壁纸"));
+    QCOMPARE(catalog->current(), QStringLiteral("lyric"));
     QVERIFY(QMetaObject::invokeMethod(dialog, "openSection", Q_ARG(QVariant, QString("lyric"))));
     auto *loader = visual(session.window->contentItem(), "settingsSectionLoader");
     QVERIFY(loader);
@@ -1142,6 +1146,12 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
             self(self, child);
     };
     inspect(inspect, section);
+    QQuickItem *lastSection = nullptr;
+    for (auto *child : section->childItems())
+        if (child->isVisible() && (!lastSection || child->y() > lastSection->y()))
+            lastSection = child;
+    QVERIFY(lastSection);
+    QCOMPARE(lastSection->property("heading").toString(), QStringLiteral("动态歌词壁纸"));
     for (const auto &title : {"通用", "播放页", "桌面歌词", "Mini 歌词", "显示翻译", "显示音译",
                               "歌词过滤", "下一行预览", "主歌词字号"})
         QVERIFY2(headings.contains(QString::fromUtf8(title)), title);
@@ -1157,6 +1167,24 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
     auto fields = visualAll(section, "lyricPlayedColor");
     QCOMPARE(fields.size(), 3);
     auto *appearance = playback.lyricAppearance();
+    auto *fps = visual(section, "playbackBackgroundFps");
+    QVERIFY(fps && !fps->isVisible());
+    const bool lyricRefresh = appearance->highRefreshRate();
+    appearance->setBackgroundStyle("flow");
+    QTRY_VERIFY(fps->isVisible());
+    QTRY_COMPARE(fps->property("currentText").toString(), QStringLiteral("60 FPS"));
+    const QList<int> rates{30, 60, 0};
+    for (int index = 0; index < rates.size(); ++index) {
+        QVERIFY(QMetaObject::invokeMethod(fps, "choose", Q_ARG(int, index)));
+        QCOMPARE(appearance->backgroundFps(), rates.at(index));
+        QCOMPARE(appearance->highRefreshRate(), lyricRefresh);
+    }
+    appearance->setBackgroundStyle("soft");
+    QTRY_VERIFY(!fps->isVisible());
+    appearance->setBackgroundStyle("sand");
+    QTRY_VERIFY(fps->isVisible());
+    QTRY_COMPARE(fps->property("currentText").toString(), QStringLiteral("不限制"));
+    appearance->setBackgroundStyle("solid");
     appearance->setPlayedColor("#ef476f");
     appearance->setUnplayedColor("#22c55e");
     appearance->setTextColor("#0071e3");

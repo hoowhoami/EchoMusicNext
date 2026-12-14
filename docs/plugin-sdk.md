@@ -84,6 +84,8 @@
 
 ## 主题、完整皮肤与浮窗上下文
 
+启用动态歌词壁纸并选择跟随播放页时，每个启用的显示器独立创建皮肤实例。通过 `page.surface === "wallpaper"` 识别壁纸。该窗口不接收输入，建议隐藏按钮和拖动区域。歌词与播放快照仍可读取，通过该实例的播放器或页面发起播放控制、定位命令会返回 `ReadOnly`。
+
 `ctx.theme.registerTheme`与`ctx.ui.lyricsPage.registerSkin`将候选加入正式主题中心和换肤抽屉，注册不会自动选中。主题支持分类、默认显示模式、深浅配色、独立浮层/Mini配色、包内背景媒体和QML装饰、区域透明度、强调色渐变及页面过渡；整页皮肤可分别关闭宿主标题栏和歌词工具，完整接管正文与播放控制布局。Mini跟随同一主题，可使用专属背景或完整组件。
 
 注入组件的`plugin/page/configuration`均有明确作用域。可见实例独立撤销注册、样式、订阅、任务和异步命令；共享`ui.state`与宿主唯一的播放器、歌词、ThemeStore。隐藏、最小化、替换或账号变化释放呈现树。配置代理共用安装私有数据中的单一持久化队列，验证整个JSON后原子写入，更新/停用先排空已接受写入。
@@ -223,7 +225,9 @@ TTML 来源信息，时间与预算见[TTML 文档](lyrics-ttml.md)。两项均�
 
 `graphics.resources` / `graphics.submissions` 补充有界一次性命令、资源快照和 GPU 完成 operation；支持区域上传、GPU 缓冲/纹理复制、mipmap、区域/mip 回读、uniform 范围和 viewport/scissor/base vertex/instance。非 uniform 更新使用 GPU 暂存，缓冲回读经过独立 GPU 快照和实际完成确认，不在 GUI 等待。普通窗口和 HDR 输出边界不变。
 
-`ctx.appearance.useSkin(id)` 支持内置播放页皮肤 ID：`cover`（封面）、`portrait`（写真）和 `lyric`（简洁歌词）；皮肤目录及当前选择使用同一宿主状态。主题目录、内置选择、调用者拥有的预览、Mini 配色和模式快照已公开；material、浮层/对话框透明和 Bezier 过渡复用现有宿主实现。浮层背景与主界面 elevated 独立。浮窗统一走可撤销 windows 授权，提供合并快照订阅、原生状态和窗口控制；全局偏好动作与插件窗口资源生命周期分开。
+歌词设置域 `lyrics` 的播放页背景字段为 `backgroundStyle`（solid、mesh、soft、flow、sand、aurora、water、galaxy、dunes）、`backgroundFps`、`freezeOnPause` 和 `bassPulse`。 `backgroundFps` 为整数，默认 60，支持 30、60、0。0 表示按 Qt 帧回调更新。播放页歌词刷新率和壁纸各屏帧率均独立设置。
+
+`ctx.appearance.useSkin(id)` 支持内置播放页皮肤 ID：`cover`（封面）、`fullCover`（全屏封面）、`portrait`（写真）和 `lyric`（简洁歌词）；皮肤目录及当前选择使用同一宿主状态。主题目录、内置选择、调用者拥有的预览、Mini 配色和模式快照已公开；material、浮层/对话框透明和 Bezier 过渡复用现有宿主实现。浮层背景与主界面 elevated 独立。浮窗统一走可撤销 windows 授权，提供合并快照订阅、原生状态和窗口控制；全局偏好动作与插件窗口资源生命周期分开。
 
 作者契约见 EchoMusicNextPlugins 的 `docs/gpu-submissions.md` 与 `docs/presentation-services.md`。已接入 MRT、逐附件混合、mip 视图、二维纹理数组的分层传输/渲染/读回，立方体/三维纹理的面与切片，以及 GPU 参数间接绘制。同插件/账号的跨画布资源分享、多顶点流与实例属性已接入，包含实际GPU对象复用和代际回收。共享限同RHI设备/线程，跨不兼容设备互操作和真正局部HDR仍未提供；平台验收另行记录。
 
