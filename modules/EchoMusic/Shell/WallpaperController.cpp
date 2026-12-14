@@ -136,8 +136,10 @@ WallpaperController::WallpaperController(SettingsStore &settings, bool persist, 
 {
     const auto saved =
         persist ? settings.value(SettingsKeys::Wallpaper::Preferences).toMap() : QVariantMap{};
-    for (auto it = limits.cbegin(); it != limits.cend(); ++it)
-        m_options[it.key()] = qBound(0, saved.value(it.key()).toInt(), it.value());
+    for (auto it = limits.cbegin(); it != limits.cend(); ++it) {
+        const int fallback = it.key() == "follow" ? 1 : 0;
+        m_options[it.key()] = qBound(0, saved.value(it.key(), fallback).toInt(), it.value());
+    }
     if (persist)
         m_displays = settings.value(SettingsKeys::Wallpaper::Displays).toMap();
     if (!m_available)

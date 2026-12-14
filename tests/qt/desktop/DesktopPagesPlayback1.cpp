@@ -2041,16 +2041,20 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
     QVERIFY(!findWindow("desktopLyricWindow")->transientParent());
     auto *wallpaper = session.windows.wallpaper();
     QVERIFY(!wallpaper->enabled());
+    QCOMPARE(wallpaper->options()["follow"], QVariant(1));
     QCOMPARE(wallpaper->options()["dim"].toInt(), 0);
     {
         WallpaperController prefs(session.preferences, true);
         prefs.configureDisplay("test-a", true, 0);
         prefs.configureDisplay("test-b", false, 24);
         prefs.setOption("dim", 35);
+        QCOMPARE(prefs.options()["follow"], QVariant(1));
+        prefs.setOption("follow", 0);
         WallpaperController restored(session.preferences, true);
         QCOMPARE(restored.displays(), prefs.displays());
         QCOMPARE(restored.displays()["test-a"].toMap()["fps"], QVariant(0));
         QCOMPARE(restored.options()["dim"].toInt(), 35);
+        QCOMPARE(restored.options()["follow"], QVariant(0));
         if (restored.available()) {
             QQmlComponent settings(
                 &session.engine,
@@ -2100,6 +2104,8 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
 #endif
         QVERIFY(findWindow("desktopLyricWindow")->isVisible());
         QCOMPARE(wall->property("fps").toInt(), 60);
+        QCOMPARE(wall->property("follow"), QVariant(true));
+        wallpaper->setOption("follow", 0);
         const auto key =
             wall->property("surfaceKey").toString().sliced(QString("wallpaper:").size());
         QPointer<QQuickItem> dim = visual(wall->contentItem(), "wallpaperDim");
