@@ -164,7 +164,7 @@ private:
     void publishTask();
     void cancelPending();
     static QStringList keywords(const File &);
-    static double score(const File &, const QJsonObject &, bool *acceptable);
+    static QJsonObject bestMatch(const File &, const QJsonArray &candidates);
     ApiClient &m_api;
     QList<File> m_files;
     QFutureWatcher<QList<File>> m_scan;
@@ -177,8 +177,7 @@ private:
     qint64 m_lastLookup = -2000, m_resumeAt = 0;
     quint64 m_request = 0, m_run = 0, m_scanRun = 0, m_session = 0;
     int m_index = 0, m_keyword = 0, m_part = 0;
-    double m_bestScore = -1;
-    QJsonObject m_best, m_transfer;
+    QJsonObject m_transfer;
     QString m_authorization, m_storedHash;
     ValueCache<QString, QJsonObject> m_cache{512, 8 * 1024 * 1024};
     Lookup m_lookupKind = None;

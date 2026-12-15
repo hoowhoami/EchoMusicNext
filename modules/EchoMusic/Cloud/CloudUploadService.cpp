@@ -13,6 +13,9 @@
 #include <QtConcurrentRun>
 #include <algorithm>
 #include <cmath>
+#include <limits>
+#include <optional>
+#include <tuple>
 namespace EchoMusic
 {
 namespace
@@ -428,9 +431,15 @@ QStringList CloudUploadService::keywords(const File &f)
     }
     return result;
 }
-double CloudUploadService::score(const File &f, const QJsonObject &candidate, bool *acceptable)
+namespace
 {
-    const auto a = normalized(f.title), b = normalized(candidate.value("title").toString());
+using MatchRank = std::tuple<double, double, qint64>;
+std::optional<MatchRank> matchRank(const QString &a, const QString &artist, qint64 durationMs,
+                                   const QJsonObject &candidate)
+{
+    if (candidate.value("hash").toString().isEmpty())
+        return std::nullopt;
+    const auto b = normalized(candidate.value("title").toString());
     double title = 0, extra = 0;
     if (!a.isEmpty() && !b.isEmpty()) {
         if (a == b)
@@ -445,7 +454,7 @@ double CloudUploadService::score(const File &f, const QJsonObject &candidate, bo
             title = double((x & y).size()) / std::max<qsizetype>(1, (n | y).size());
         }
     }
-    const auto artist = normalized(f.artist), other = normalized(artists(candidate));
+    const auto other = normalized(artists(candidate));
     double artistScore = artist.isEmpty() ? .5 : 0;
     if (!artist.isEmpty() && !other.isEmpty()) {
         if (artist == other)
@@ -454,15 +463,36 @@ double CloudUploadService::score(const File &f, const QJsonObject &candidate, bo
             artistScore = .9;
     }
     double duration = .5;
+    qint64 delta = std::numeric_limits<qint64>::max();
     const auto ms = candidate.value("duration_ms").toInteger();
-    if (f.duration > 0 && ms > 0) {
-        const auto delta = std::abs(f.duration - ms);
+    if (durationMs > 0 && ms > 0) {
+        delta = std::abs(durationMs - ms);
         duration = delta <= 5000 ? 1 : delta <= 15000 ? .5 : 0;
     }
     const double total = .55 * title + .3 * artistScore + .15 * duration;
-    *acceptable =
+    const bool acceptable =
         title >= .85 && extra <= .5 && (total >= .72 || (total >= .65 && artistScore >= .9));
-    return total;
+    if (!acceptable)
+        return std::nullopt;
+    // The coarse duration bands only govern eligibility. For equally good title and artist
+    // matches, prefer the smallest measured difference, with unknown durations last.
+    return MatchRank{title, artistScore, -delta};
+}
+} // namespace
+QJsonObject CloudUploadService::bestMatch(const File &file, const QJsonArray &candidates)
+{
+    const auto title = normalized(file.title), artist = normalized(file.artist);
+    std::optional<MatchRank> best;
+    QJsonObject result;
+    for (const auto &value : candidates) {
+        const auto candidate = value.toObject();
+        const auto rank = matchRank(title, artist, file.duration, candidate);
+        if (rank > best) {
+            best = rank;
+            result = candidate;
+        }
+    }
+    return result;
 }
 void CloudUploadService::matchNext()
 {
@@ -480,13 +510,10 @@ void CloudUploadService::matchNext()
     auto &f = m_files[m_index];
     f.state = "matching";
     const auto keys = keywords(f);
-    if (m_keyword >= keys.size()) {
-        f.match = m_best;
+    if (!f.match.isEmpty() || m_keyword >= keys.size()) {
         f.state = "pending";
         ++m_index;
         m_keyword = 0;
-        m_best = {};
-        m_bestScore = -1;
         notify();
         QTimer::singleShot(0, this, &CloudUploadService::matchNext);
         return;
@@ -554,27 +581,8 @@ void CloudUploadService::applyLookup(const QJsonObject &response)
         return;
     auto &f = m_files[m_index];
     if (kind == Automatic) {
-        bool found = false;
-        for (const auto &v : response.value("page").toObject().value("items").toArray()) {
-            const auto c = v.toObject();
-            if (c.value("hash").toString().isEmpty())
-                continue;
-            bool ok = false;
-            const double value = score(f, c, &ok);
-            if (value > m_bestScore) {
-                m_bestScore = value;
-                m_best = ok ? c : QJsonObject{};
-            }
-            if (ok) {
-                m_best = c;
-                found = true;
-                break;
-            }
-        }
-        if (found)
-            m_keyword = keywords(f).size();
-        else
-            ++m_keyword;
+        f.match = bestMatch(f, response.value("page").toObject().value("items").toArray());
+        ++m_keyword;
         matchNext();
         return;
     }
@@ -920,8 +928,6 @@ void CloudUploadService::reset()
     m_candidates = {};
     m_index = 0;
     m_keyword = 0;
-    m_best = {};
-    m_bestScore = -1;
     m_step = "pick";
     m_phase = "idle";
     m_error.clear();
