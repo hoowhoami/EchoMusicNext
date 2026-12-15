@@ -236,7 +236,7 @@ void PluginRuntime::applyMutation(Entry &entry)
                             target->state = Failed;
                             target->error = result.second;
                             target->applying = false;
-                            changed(*target);
+                            changed(*target, Change::Package);
                             emit managementFinished(target->package.installationId, false,
                                                     result.second);
                         }
@@ -263,7 +263,7 @@ void PluginRuntime::applyMutation(Entry &entry)
     entry.package = entry.pendingPackage;
     entry.error.clear();
     entry.state = Disabled;
-    changed(entry);
+    changed(entry, Change::Package);
     if (entry.newInstall && entry.mutation == Entry::Rollback) {
         entry.state = Failed;
         finishMutation(entry);

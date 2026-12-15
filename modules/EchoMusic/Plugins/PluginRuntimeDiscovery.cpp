@@ -142,7 +142,7 @@ void PluginRuntime::load(Entry &entry, const QString &directory)
                 }
                 if (target->error.isEmpty())
                     cleanImages(target->package.id);
-                changed(*target);
+                changed(*target, Change::Package);
                 queueReconcile();
                 checkClosed();
             });

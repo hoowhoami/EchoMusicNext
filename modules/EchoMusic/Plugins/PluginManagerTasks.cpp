@@ -82,6 +82,7 @@ void PluginManager::publishUpdates()
 {
     if (!m_tasks || m_closing)
         return;
+    m_taskLoading = m_runtime.loading();
     QSet<QString> publications;
     for (const auto &value : m_entries)
         publications.insert(updateIdentity(value.toMap()));

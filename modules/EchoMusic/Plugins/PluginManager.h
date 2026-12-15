@@ -246,6 +246,7 @@ private:
     EchoMusic::SettingsStore &m_preferences;
     PluginListModel m_catalog, m_sourceModel;
     PluginInstalledModel m_installed;
+    int m_catalogCount = 0;
     QNetworkAccessManager m_network;
     QSet<QNetworkReply *> m_replies;
     QVariantList m_sources, m_entries;
@@ -261,6 +262,7 @@ private:
     QHash<QString, UpdateJob> m_updateJobs;
     QSet<QString> m_dismissedUpdates;
     QString m_activeUpdate, m_taskFingerprint;
+    bool m_taskLoading = false;
     QPointer<TaskCenterModel> m_tasks;
     TaskCenterModel::Handle m_updateTask;
     TaskCenterModel::Status m_updateTaskStatus = TaskCenterModel::Pending;

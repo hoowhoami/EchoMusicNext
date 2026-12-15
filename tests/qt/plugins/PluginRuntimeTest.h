@@ -5,6 +5,7 @@ class PluginRuntimeTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void safeModeSwitch();
     void pluginCardStateChangesPreserveDelegateAndScroll();
     void pluginCatalogRecyclingRetainsScrollGeometry_data();
     void pluginCatalogRecyclingRetainsScrollGeometry();

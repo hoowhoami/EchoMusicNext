@@ -4,6 +4,130 @@
 #include "../DelegateInstances.h"
 #include <QImage>
 
+void PluginRuntimeTest::safeModeSwitch()
+{
+    Host host;
+    host.shell.attachPlayback(host.playback);
+    host.shell.attachTheme(host.theme);
+    connect(host.runtime.permissions(), &PluginPermissionStore::confirmationRequested,
+            host.runtime.permissions(), [&host](const QString &id, const QVariantMap &) {
+                host.runtime.permissions()->decide(id, false);
+            });
+    // Opt in to profiling trusted packages without importing the original
+    // profile, permissions, preferences or plugin data.
+    auto ids = qEnvironmentVariable("ECHO_SAFE_MODE_PACKAGES").split(',', Qt::SkipEmptyParts);
+    const bool profile = !ids.isEmpty();
+    const auto base = qEnvironmentVariable("ECHO_UI_DISCOVERY_PACKAGES");
+    if (profile)
+        QVERIFY(!base.isEmpty());
+    else
+        for (int i = 0; i < 11; ++i)
+            ids.append("switch-" + QString::number(i));
+    for (const auto &id : ids) {
+        QVERIFY(PluginPaths::validId(id));
+        const auto path =
+            profile ? base + "/" + id
+                    : pluginPackage(host.temporary.path(), id, "export function activate(c){}");
+        host.runtime.importDirectory(path);
+        QTRY_VERIFY(!host.runtime.loading());
+        QTRY_COMPARE(host.runtime.state(host.runtime.installationForId(id)), PluginRuntime::Active);
+    }
+    TaskCenterModel tasks;
+    PluginManager manager(host.runtime, host.settings);
+    manager.m_loaded = manager.m_catalogComplete = true;
+    manager.attachTasks(tasks);
+    const auto sourceId = manager.m_sources.first().toMap().value("id");
+    for (const auto &id : ids)
+        manager.m_entries.append(QVariantMap{{"key", id},
+                                             {"id", id},
+                                             {"sourceId", sourceId},
+                                             {"name", id},
+                                             {"version", "1.0.0"},
+                                             {"compatible", true}});
+    manager.rebuild();
+    host.router.registerPage({"plugin-management",
+                              "/main/settings/plugins",
+                              QUrl("qrc:/plugins.qml"),
+                              {"view"},
+                              true,
+                              false,
+                              false,
+                              {}});
+    QVERIFY(host.router.navigate("plugin-management"));
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import EchoMusic.Plugins
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window { id:win; required property PluginManager manager; required property RouteController router
+ required property ShellSettings settings; width:960; height:820; visible:true; color:Theme.main
+ PluginManagementPage { anchors.fill:parent; manager:win.manager; router:win.router; context:win.router.current; settings:win.settings }
+})",
+                      QUrl());
+    std::unique_ptr<QObject> root(component.createWithInitialProperties(
+        {{"manager", QVariant::fromValue(&manager)},
+         {"router", QVariant::fromValue(&host.router)},
+         {"settings", QVariant::fromValue(&host.shellSettings)}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && QTest::qWaitForWindowExposed(window));
+    QPointer<QQuickItem> toggle = visual(window->contentItem(), "pluginSafeMode");
+    QVERIFY(toggle);
+    const auto cardName = "pluginCard-" + ids.last();
+    QTRY_VERIFY(visual(window->contentItem(), cardName));
+    QPointer<QQuickItem> card = visual(window->contentItem(), cardName);
+    QSignalSpy rebuilds(&manager, &PluginManager::changed);
+    QSignalSpy counts(&host.runtime, &PluginRuntime::countsChanged);
+    QSignalSpy resets(manager.installed(), &QAbstractItemModel::modelReset);
+    if (profile)
+        QTest::qWait(120);
+    for (int i = 0; i < (profile ? 8 : 2); ++i) {
+        const bool enabled = i % 2 == 0;
+        QTRY_VERIFY(toggle && toggle->isEnabled());
+        const auto center = toggle->mapToScene(toggle->boundingRect().center()).toPoint();
+        QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, center);
+        QElapsedTimer timer;
+        qint64 last = 0, worst = 0;
+        auto tick = [&] {
+            const auto now = timer.nsecsElapsed();
+            worst = qMax(worst, now - last);
+            last = now;
+        };
+        QTimer pulse;
+        connect(&pulse, &QTimer::timeout, &pulse, tick);
+        timer.start();
+        if (profile)
+            pulse.start(1);
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, center);
+        const auto click = timer.nsecsElapsed();
+        tick();
+        QCOMPARE(host.runtime.safeMode(), enabled);
+        if (profile) {
+            while (host.runtime.loading() && timer.elapsed() < 5000)
+                QTest::qWait(1);
+            tick();
+            const auto settled = timer.nsecsElapsed();
+            QTest::qWait(80);
+            qInfo() << "SWITCH" << enabled << "click" << click / 1e6 << "settled" << settled / 1e6
+                    << "max gap" << worst / 1e6 << "rebuilds" << rebuilds.count();
+        }
+        QTRY_VERIFY(!host.runtime.loading());
+        QCOMPARE(rebuilds.count(), 0);
+        QCOMPARE(counts.count(), 0);
+        QCOMPARE(resets.count(), 0);
+        QVERIFY(card && card == visual(window->contentItem(), cardName));
+        QCOMPARE(card->property("record").toMap().value("active").toBool(), !enabled);
+        for (const auto &id : ids) {
+            const auto key = host.runtime.installationForId(id);
+            QCOMPARE(host.runtime.state(key),
+                     enabled ? PluginRuntime::Disabled : PluginRuntime::Active);
+            QVERIFY(host.runtime.record(key).value("enabled").toBool());
+        }
+    }
+    root.reset();
+    manager.shutdown();
+}
+
 void PluginRuntimeTest::pluginCatalogRecyclingRetainsScrollGeometry_data()
 {
     QTest::addColumn<int>("width");

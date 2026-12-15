@@ -697,7 +697,7 @@ QVariantList PluginManager::catalogOffers(const QString &manualSource) const
 }
 int PluginManager::catalogCount() const
 {
-    return int(catalogOffers().size());
+    return m_catalogCount;
 }
 int PluginManager::updateCount() const
 {
@@ -721,6 +721,7 @@ void PluginManager::rebuild()
     auto offers = catalogOffers(m_sourceFilter);
     QHash<QString, QVariantMap> installedStats;
     const auto statisticsOffers = m_sourceFilter.isEmpty() ? offers : catalogOffers();
+    m_catalogCount = int(statisticsOffers.size());
     for (const auto &value : statisticsOffers) {
         const auto offer = value.toMap();
         const auto installation = m_runtime.installationForId(offer.value("id").toString());

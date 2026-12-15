@@ -58,9 +58,18 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
             m_statsRetryAt = qint64(doc.value("statisticsRetryAt").toDouble());
         }
     }
-    connect(&runtime, &PluginRuntime::catalogChanged, this, &PluginManager::rebuild);
+    // Installed cards already follow the runtime through the proxy. Only a
+    // package change can affect marketplace identity, version or publisher.
+    connect(&runtime, &PluginRuntime::dataChanged, this,
+            [this](const QModelIndex &, const QModelIndex &, const QList<int> &roles) {
+                if (roles.isEmpty() || roles.contains(PluginRuntime::IdRole) ||
+                    roles.contains(PluginRuntime::VersionRole))
+                    rebuild();
+            });
+    connect(&runtime, &PluginRuntime::rowsRemoved, this, &PluginManager::rebuild);
     connect(&runtime, &PluginRuntime::loadingChanged, this, [this] {
-        publishUpdates();
+        if (m_updateTask.generation && m_taskLoading != m_runtime.loading())
+            publishUpdates();
         tryStartupUpdateCheck();
     });
     connect(&runtime, &PluginRuntime::managementStarted, this,

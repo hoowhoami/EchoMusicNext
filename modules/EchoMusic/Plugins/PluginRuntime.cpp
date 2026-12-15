@@ -57,6 +57,10 @@ PluginRuntime::PluginRuntime(QQmlEngine &engine, EchoMusic::SettingsStore &prefe
       m_safeMode(safeMode ||
                  preferences.value(EchoMusic::SettingsKeys::Plugins::SafeMode, false).toBool())
 {
+    // Header counts describe installations and user preferences, independent
+    // of intermediate activation, retirement and callback notifications.
+    connect(this, &PluginRuntime::rowsInserted, this, &PluginRuntime::countsChanged);
+    connect(this, &PluginRuntime::rowsRemoved, this, &PluginRuntime::countsChanged);
     auto *uiRegistry = EchoUiPartRegistry::forEngine(engine);
     m_uiAccount = QString::number(m_host.account.userId());
     const auto restoreUi = [this, uiRegistry] {
@@ -252,7 +256,7 @@ bool PluginRuntime::loading() const
             return true;
     return false;
 }
-void PluginRuntime::changed(Entry &entry)
+void PluginRuntime::changed(Entry &entry, Change change)
 {
     const auto diagnostic =
         QStringLiteral(
@@ -288,7 +292,11 @@ void PluginRuntime::changed(Entry &entry)
     }
     for (size_t i = 0; i < m_entries.size(); ++i)
         if (m_entries[i].get() == &entry) {
-            emit dataChanged(index(int(i)), index(int(i)));
+            const auto row = index(int(i));
+            if (change == Change::Package)
+                emit dataChanged(row, row);
+            else
+                emit dataChanged(row, row, {StateRole, EnabledRole, ErrorRole, RecordRole});
             break;
         }
 }
@@ -327,6 +335,7 @@ bool PluginRuntime::setEnabled(const QString &installation, bool enabled)
     if (entry && !enabled && entry->newInstall && entry->mutation == Entry::Updating &&
         entry->state == Activating && !m_closing && !m_maintenance) {
         entry->enabled = false;
+        emit countsChanged();
         entry->transactionError = tr("插件安装已取消");
         entry->mutation = Entry::Rollback;
         entry->applying = false;
@@ -354,6 +363,8 @@ bool PluginRuntime::setEnabled(const QString &installation, bool enabled)
         emit notice(m_storeError, true);
         return false;
     }
+    if (previousEnabled != enabled)
+        emit countsChanged();
     changed(*entry);
     if (!enabled && entry->context)
         retire(*entry, Disabled);
@@ -489,12 +500,22 @@ bool PluginRuntime::setSafeMode(bool enabled)
     qCInfo(pluginRuntimeLog) << "safe mode enabled=" << enabled;
     m_preferences.setValue(EchoMusic::SettingsKeys::Plugins::SafeMode, enabled);
     m_preferences.sync();
-    for (const auto &entry : m_entries) {
-        if (enabled && entry->context)
-            retire(*entry, Disabled);
-        changed(*entry);
+    // Mode changes the displayed status, not the installed packages or their
+    // enabled preferences. Retirement already notifies each affected row.
+    if (enabled) {
+        for (int i = 0; i < rowCount(); ++i) {
+            auto &entry = *m_entries[size_t(i)];
+            if (entry.context)
+                retire(entry, Disabled);
+            else if (entry.enabled)
+                emit dataChanged(index(i), index(i), {RecordRole});
+        }
+    } else if (rowCount()) {
+        queueReconcile();
+        emit dataChanged(index(0), index(rowCount() - 1), {RecordRole});
     }
     emit safeModeChanged();
+    emit loadingChanged();
     emit notice(enabled ? tr("插件安全模式已开启") : tr("插件安全模式已关闭"), false);
     return true;
 }

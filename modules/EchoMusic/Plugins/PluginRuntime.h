@@ -36,8 +36,8 @@ class PluginRuntime final : public QAbstractListModel
     Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
     Q_PROPERTY(bool safeMode READ safeMode NOTIFY safeModeChanged)
     Q_PROPERTY(QString directory READ directory CONSTANT)
-    Q_PROPERTY(int count READ rowCount NOTIFY catalogChanged)
-    Q_PROPERTY(int enabledCount READ enabledCount NOTIFY catalogChanged)
+    Q_PROPERTY(int count READ rowCount NOTIFY countsChanged)
+    Q_PROPERTY(int enabledCount READ enabledCount NOTIFY countsChanged)
     Q_PROPERTY(QVariantList dataEntries READ dataEntries NOTIFY catalogChanged)
     Q_PROPERTY(QStringList supportedFeatures READ supportedFeatures CONSTANT)
 public:
@@ -143,6 +143,7 @@ public:
 signals:
     void closed();
     void safeModeChanged();
+    void countsChanged();
     void catalogChanged();
     void managementStarted(const QString &installation, const QString &pluginId);
     void managementFinished(const QString &installation, bool success, const QString &error);
@@ -186,7 +187,12 @@ private:
                         const QString &installation, bool enabled);
     void load(Entry &entry, const QString &directory);
     Entry *find(const QString &installation) const;
-    void changed(Entry &entry);
+    enum class Change
+    {
+        Runtime,
+        Package
+    };
+    void changed(Entry &entry, Change change = Change::Runtime);
     bool persist();
     QVariantMap installationRecord(const Entry &entry) const;
     void cleanImages(const QString &id, std::function<void()> completed = {});

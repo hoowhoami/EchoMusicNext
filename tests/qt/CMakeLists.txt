@@ -1360,7 +1360,7 @@ add_test(
         marketplaceFreshContentAndValidationFallback sourceCatalogNetworkCacheAndOfficialProtection
         managementHeaderAndLoadingContentStayAligned marketplaceNetworkFailureClassification
         marketplaceNetworkFailureDetailsUi managementPageUsesProductionModelsAndDialogs
-        marketplaceInstallsActualPackageAndRejectsTampering
+        marketplaceInstallsActualPackageAndRejectsTampering safeModeSwitch
         pluginCardStateChangesPreserveDelegateAndScroll pluginCardPresentationStates
         pluginCatalogRecyclingRetainsScrollGeometry taskProgressPreservesExpandedDialogGeometry
 )
