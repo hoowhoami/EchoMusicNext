@@ -3215,6 +3215,42 @@ ApplicationWindow {
         QCOMPARE(CloudUploadServiceTestAccess::request(upload), quint64(0));
         QVERIFY(!sink.hasPendingConnections());
     }
+    void cloudUploadInstantKeepsOriginalFileName()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const QString name = "歌手 - Song.v2.FLAC";
+        QFile file(directory.filePath(name));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QVERIFY(file.write("audio without tags") > 0);
+        file.close();
+        QTcpServer sink;
+        QVERIFY(sink.listen(QHostAddress::LocalHost));
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(sink.serverPort()));
+        QVERIFY(api.setAccount(123, "local-fixture-token"));
+        CloudUploadService upload(api, true);
+        upload.selectFiles({QUrl::fromLocalFile(file.fileName())}, true);
+        QTRY_COMPARE(upload.step(), QString("manual"));
+        QCOMPARE(upload.manualFile().value("title").toString(), QString("Song.v2"));
+        CloudUploadServiceTestAccess::candidates(upload);
+        upload.uploadMatch(0);
+        CloudUploadServiceTestAccess::complete(upload, {{"matches", QJsonArray{}}});
+        CloudUploadServiceTestAccess::complete(upload, {{"authorization", "test-proof"}});
+        CloudUploadServiceTestAccess::complete(
+            upload, {{"x-bss-hash", "0123456789abcdef0123456789abcdef"}});
+        const auto query =
+            ApiClientTestAccess::request(api, CloudUploadServiceTestAccess::request(upload))
+                .value("query")
+                .toObject();
+        QCOMPARE(query.value("stage").toString(), QString("add"));
+        const auto entry = query.value("file").toObject();
+        QCOMPARE(entry.value("name").toString(), name);
+        QCOMPARE(entry.value("ext").toString(), QString("flac"));
+        QCOMPARE(entry.value("author_name").toString(), QString("歌手"));
+        QCOMPARE(entry.value("album_audio_id").toInteger(), 32100650);
+        upload.stop();
+    }
     void cloudUploadLookupLimiterAndAccountIsolation()
     {
         QTcpServer sink;
@@ -3289,6 +3325,13 @@ ApplicationWindow {
                                                {{"partnumber", 2}, {"total_length", 1152044}});
         CloudUploadServiceTestAccess::complete(
             upload, {{"x-bss-filename", "0123456789abcdef0123456789abcdef"}});
+        const auto query =
+            ApiClientTestAccess::request(api, CloudUploadServiceTestAccess::request(upload))
+                .value("query")
+                .toObject();
+        QCOMPARE(query.value("stage").toString(), QString("add"));
+        QCOMPARE(query.value("file").toObject().value("name").toString(),
+                 QString("Artist - Song.wav"));
         CloudUploadServiceTestAccess::fail(upload, {{"kind", "transport"}, {"message", "timeout"}});
         QVERIFY(upload.paused());
         QCOMPARE(upload.failed(), 1);
@@ -3800,13 +3843,22 @@ ApplicationWindow {
         const QString hash =
             QString::fromLatin1(QCryptographicHash::hash(wav, QCryptographicHash::Md5).toHex());
         const QString title = "EchoMusicNextUpload " + hash.left(8);
-        const auto path = dir.filePath(title + ".wav");
+        const QString fileName = title + ".wav";
+        const auto path = dir.filePath(fileName);
         QFile file(path);
         QVERIFY(file.open(QIODevice::WriteOnly));
         QCOMPARE(file.write(wav), wav.size());
         file.close();
         wav.clear();
+        const auto generated = [&](const QJsonObject &row) {
+            // Also clean up the old title-only spelling if the regression returns.
+            const auto name = row.value("source_file_name").toString();
+            return (name == fileName || name == title) &&
+                   row.value("song").toObject().value("hash").toString().compare(
+                       hash, Qt::CaseInsensitive) == 0;
+        };
         bool cleaned = false;
+        bool instantNameConfirmed = false;
         auto cleanup = [&] {
             QTest::qWait(2100);
             const auto list = request([&] { return api.userCloud(1, 100); });
@@ -3816,12 +3868,12 @@ ApplicationWindow {
             for (const auto &v : list.value("page").toObject().value("items").toArray()) {
                 const auto row = v.toObject();
 
-                if (row.value("source_file_name").toString() == title &&
-                    row.value("song").toObject().value("hash").toString().compare(
-                        hash, Qt::CaseInsensitive) == 0)
+                if (generated(row)) {
+                    instantNameConfirmed |= row.value("source_file_name").toString() == fileName;
                     targets.append(
                         {quint64(row.value("file_id").toInteger()),
                          row.value("song").toObject().value("id").toVariant().toULongLong()});
+                }
             }
             if (!targets.isEmpty()) {
                 QTest::qWait(2100);
@@ -3834,9 +3886,7 @@ ApplicationWindow {
                 return false;
             for (const auto &v : final.value("page").toObject().value("items").toArray()) {
                 const auto row = v.toObject();
-                if (row.value("source_file_name").toString() == title &&
-                    row.value("song").toObject().value("hash").toString().compare(
-                        hash, Qt::CaseInsensitive) == 0)
+                if (generated(row))
                     return false;
             }
             return true;
@@ -3845,9 +3895,9 @@ ApplicationWindow {
             if (!cleaned && !cleanup())
                 QTest::qFail("Generated upload cleanup could not be confirmed", __FILE__, __LINE__);
         });
-        CloudUploadService upload(api, true);
         QList<qint64> lookups;
-        connect(&upload, &CloudUploadService::changed, this, [&] {
+        CloudUploadService upload(api, true);
+        connect(&upload, &CloudUploadService::changed, &upload, [&] {
             const auto t = CloudUploadServiceTestAccess::lastLookup(upload);
             if (t >= 0 && (lookups.isEmpty() || lookups.last() != t))
                 lookups << t;
@@ -3867,10 +3917,11 @@ ApplicationWindow {
         bool found = false;
         for (const auto &v : listed.value("page").toObject().value("items").toArray()) {
             const auto row = v.toObject();
-            if (row.value("source_file_name").toString() == title &&
-                row.value("song").toObject().value("hash").toString().compare(
-                    hash, Qt::CaseInsensitive) == 0)
+            if (generated(row)) {
+                QCOMPARE(row.value("source_file_name").toString(), fileName);
+                QCOMPARE(row.value("extension").toString(), QString("wav"));
                 found = true;
+            }
         }
         QVERIFY(found);
         upload.selectFiles({QUrl::fromLocalFile(path)});
@@ -3880,6 +3931,7 @@ ApplicationWindow {
         QCOMPARE(upload.instant(), 1);
         cleaned = cleanup();
         QVERIFY(cleaned);
+        QVERIFY(instantNameConfirmed);
         qInfo() << "LIVE cloud upload two_parts=true instant=true lookup_interval_ms>=2000 "
                    "cleanup=true";
     }

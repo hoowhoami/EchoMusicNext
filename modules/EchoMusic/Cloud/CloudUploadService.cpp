@@ -714,9 +714,11 @@ void CloudUploadService::accept(quint64 id, const QByteArray &bytes)
         readUploadPart();
     };
     auto add = [this, &f] {
+        // add_files.name is the download filename, including its original suffix.
+        // The separate ext field does not restore a suffix removed from the title.
         uploadStage(
             ApiClient::CloudUploadStage::Add,
-            {{"file", QJsonObject{{"name", f.title},
+            {{"file", QJsonObject{{"name", f.name},
                                   {"ext", f.ext},
                                   {"author_name", f.artist},
                                   {"hash", m_storedHash},
