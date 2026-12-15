@@ -12,6 +12,10 @@ SettingsSection {
     required property WindowController windowService
     readonly property TaskbarLyricController taskbar: windowService.taskbar
     readonly property TaskbarLyricPreferences style: taskbar.settings
+    // 未指定字色时的推导值（与任务栏条自身一致）：已播 = 主题强调色，
+    // 未播 = 任务栏前景色，随系统深浅色切换。
+    readonly property color defaultPlayedInk: Theme.store.lyricAccent(Theme.accent)
+    readonly property color defaultUnplayedInk: taskbar.dark ? "#ffffff" : "#000000"
     heading: qsTr("任务栏歌词")
     glyph: "layout-bottombar"
     visible: taskbar.available
@@ -47,7 +51,7 @@ SettingsSection {
         EchoSelect {
             colors: Theme.floating
             implicitWidth: 180
-            model: [qsTr("封面"), qsTr("歌词"), qsTr("两者")]
+            model: [qsTr("封面"), qsTr("歌词"), qsTr("封面+歌词")]
             currentIndex: section.style.playingDisplay
             onActivated: section.style.playingDisplay = currentIndex
         }
@@ -59,7 +63,7 @@ SettingsSection {
             objectName: "taskbarPausedDisplay"
             colors: Theme.floating
             implicitWidth: 180
-            model: [qsTr("封面"), qsTr("歌名 · 歌手"), qsTr("两者"), qsTr("歌词")]
+            model: [qsTr("封面"), qsTr("歌曲"), qsTr("封面+歌曲"), qsTr("封面+歌词")]
             currentIndex: section.style.pausedDisplay
             onActivated: section.style.pausedDisplay = currentIndex
         }
@@ -108,7 +112,7 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("歌词字号")
-        description: qsTr("任务栏内歌词文字大小（11 - 22 像素）")
+        description: qsTr("任务栏内歌词文字大小（11 - 22 像素，字号超出两行高度时自动只显示单行）")
         EchoSpinBox {
             implicitWidth: 130
             // Same split as the width picker above.
@@ -130,6 +134,31 @@ SettingsSection {
             Accessible.name: qsTr("显示翻译")
             onToggled: section.style.showTranslation = checked
         }
+    }
+    SettingsDivider {}
+    LyricColorSettingsRow {
+        objectName: "taskbarLyricColors"
+        uiScale: section.uiScale
+        heading: qsTr("文字颜色")
+        description: qsTr("分别设置已播与未播字色，也可跟随封面取色")
+        customized: section.style.playedColor.length > 0 || section.style.unplayedColor.length > 0 || section.style.followCoverColor || section.style.unplayedFollowCoverColor
+        coverColor: section.playback.coverColor
+        playedColor: LyricColors.playedText(section.style, Theme.store.lyricAccent(section.playback.coverColor), section.defaultPlayedInk)
+        unplayedColor: LyricColors.unplayedText(section.style, Theme.store.lyricAccent(section.playback.coverColor), section.defaultUnplayedInk)
+        followsCover: section.style.followCoverColor
+        unplayedFollowsCover: section.style.unplayedFollowCoverColor
+        onColorChosen: (unplayed, value, follow) => {
+            if (unplayed) {
+                section.style.unplayedFollowCoverColor = follow;
+                if (!follow)
+                    section.style.unplayedColor = value;
+            } else {
+                section.style.followCoverColor = follow;
+                if (!follow)
+                    section.style.playedColor = value;
+            }
+        }
+        onResetRequested: section.style.resetColors()
     }
     SettingsDivider {}
     SettingsRow {

@@ -3209,6 +3209,27 @@ void PlaybackPageTest::secondaryColorsResolveAcrossPageSkins()
     taskbar.settings()->setSecondaryColor("");
     QTRY_COMPARE(strip->property("secondaryInk").value<QColor>(),
                  strip->property("muted").value<QColor>());
+    // 文字颜色：显式字色优先，跟随封面时取封面强调色，未设置时回到任务栏条
+    // 自身的推导值（已播 = 主题强调色，未播 = 前景色）。
+    taskbar.settings()->setPlayedColor("#ffd166");
+    QTRY_COMPARE(strip->property("lyricPlayed").value<QColor>(), QColor("#ffd166"));
+    taskbar.settings()->setFollowCoverColor(true);
+    QTRY_COMPARE(strip->property("lyricPlayed").value<QColor>(),
+                 session.theme.lyricAccent(session.playback.coverColor()));
+    taskbar.settings()->setUnplayedColor("#118ab2");
+    QTRY_COMPARE(strip->property("lyricUnplayed").value<QColor>(), QColor("#118ab2"));
+    taskbar.settings()->setUnplayedFollowCoverColor(true);
+    QTRY_COMPARE(strip->property("lyricUnplayed").value<QColor>(),
+                 session.theme.lyricAccent(session.playback.coverColor()));
+    taskbar.settings()->setSecondaryColor("#3dbb74");
+    taskbar.settings()->resetColors();
+    QTRY_COMPARE(strip->property("lyricPlayed").value<QColor>(),
+                 session.theme.lyricAccent(session.theme.accent()));
+    QTRY_COMPARE(strip->property("lyricUnplayed").value<QColor>(),
+                 strip->property("fg").value<QColor>());
+    QTRY_COMPARE(strip->property("secondaryInk").value<QColor>(), QColor("#3dbb74"));
+    taskbar.settings()->resetColors();
+    taskbar.settings()->setSecondaryColor("");
     QCOMPARE(warnings.size(), 0);
 }
 void PlaybackPageTest::taskbarPausedLyricsFollowSeek()
@@ -3235,12 +3256,17 @@ void PlaybackPageTest::taskbarPausedLyricsFollowSeek()
         auto *row = viewport->property("primaryRow").value<QQuickItem *>();
         return row ? row->property("text").toString() : QString();
     };
+    const auto secondaryText = [viewport] {
+        auto *row = viewport->property("secondaryRow").value<QQuickItem *>();
+        return row ? row->property("text").toString() : QString();
+    };
     QVERIFY(!playback.playing());
-    QTRY_COMPARE(text(), QStringLiteral("日落以西 · 林屿"));
+    QTRY_COMPARE(text(), QStringLiteral("日落以西"));
+    QTRY_COMPARE(secondaryText(), QStringLiteral("林屿"));
     QVERIFY(window->property("showCover").toBool());
     taskbar.settings()->setPausedDisplay(3);
     QTRY_COMPARE(text(), QStringLiteral("去日落以西等你"));
-    QVERIFY(!window->property("showCover").toBool());
+    QVERIFY(window->property("showCover").toBool());
     QVERIFY(window->property("showCopy").toBool());
     PlaybackServiceTestAccess::position(playback, 29000);
     QTRY_COMPARE(text(), QStringLiteral("看星光落进潮汐"));
@@ -3249,13 +3275,14 @@ void PlaybackPageTest::taskbarPausedLyricsFollowSeek()
     PlaybackServiceTestAccess::playing(playback, true);
     QVERIFY(window->property("showCover").toBool());
     PlaybackServiceTestAccess::playing(playback, false);
-    QVERIFY(!window->property("showCover").toBool());
+    QVERIFY(window->property("showCover").toBool());
     PlaybackServiceTestAccess::albumScene(playback, "empty");
     QTRY_COMPARE(text(), QStringLiteral("日落以西"));
     PlaybackServiceTestAccess::albumScene(playback, "ready");
     QTRY_COMPARE(text(), QStringLiteral("去日落以西等你"));
     taskbar.settings()->setPausedDisplay(1);
-    QTRY_COMPARE(text(), QStringLiteral("日落以西 · 林屿"));
+    QTRY_COMPARE(text(), QStringLiteral("日落以西"));
+    QTRY_COMPARE(secondaryText(), QStringLiteral("林屿"));
     QVERIFY(!window->property("showCover").toBool());
 }
 

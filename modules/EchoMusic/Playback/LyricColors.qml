@@ -89,6 +89,19 @@ QtObject {
             return accent;
         return preferences.secondaryColor.length > 0 ? preferences.secondaryColor : fallback;
     }
+    // Taskbar strip ink: an explicit colour wins, then the cover accent, and
+    // otherwise the strip's own derived default (the theme accent for the sung
+    // part, the taskbar foreground for the unsung one).
+    function playedText(preferences: var, accent: color, fallback: color): color {
+        if (preferences.followCoverColor)
+            return accent;
+        return preferences.playedColor.length > 0 ? preferences.playedColor : fallback;
+    }
+    function unplayedText(preferences: var, accent: color, fallback: color): color {
+        if (preferences.unplayedFollowCoverColor)
+            return accent;
+        return preferences.unplayedColor.length > 0 ? preferences.unplayedColor : fallback;
+    }
     function pageSecondary(appearance: var, skin: var, accent: color, fallback: color): color {
         if (skin.secondaryUseCoverColor)
             return accent;

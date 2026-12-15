@@ -36,7 +36,7 @@ private slots:
     void autoHugsTheAreaItLandedIn();
     void fixedPinsToTheTaskbarEdges();
     void draggedClampsInsideTheTaskbar();
-    void lyricFontSizeCapFollowsTheLineCount();
+    void lyricFontSizeFollowsTheLineCount();
     void physicalLayoutConvertsToDip();
 };
 
@@ -187,24 +187,38 @@ void TaskbarLyricGeometryTest::draggedClampsInsideTheTaskbar()
     QVERIFY(rightAnchored->side == geometry::Side::Right);
 }
 
-void TaskbarLyricGeometryTest::lyricFontSizeCapFollowsTheLineCount()
+void TaskbarLyricGeometryTest::lyricFontSizeFollowsTheLineCount()
 {
     // A small taskbar (Windows small buttons land near 30px) drops the second
     // line, and the lone line owns the whole lyric area: the default 14 must
     // survive instead of clamping onto the 11px floor of the two-line split.
-    QVERIFY(geometry::lyricFontSizeCap(30) >= 14);
-    QCOMPARE(geometry::lyricFontSizeCap(30), 22.0 / 1.4);
-    QCOMPARE(geometry::lyricFontSizeCap(28), 20.0 / 1.4);
+    QVERIFY(!geometry::lyricHasTwoLines(30));
+    QCOMPARE(geometry::lyricSingleLineFontSizeCap(30), 22.0 / 1.4);
+    QCOMPARE(geometry::lyricSingleLineFontSizeCap(28), 20.0 / 1.4);
 
     // The boundary is the pair's second-line gate: from a 26px lyric area up
-    // both lines show and the strip splits between them again, so the cap
-    // drops there on purpose - the reappearing second line takes its share.
-    QCOMPARE(geometry::lyricFontSizeCap(33), 25.0 / 1.4);
-    QCOMPARE(geometry::lyricFontSizeCap(34), 11.0);
-    QCOMPARE(geometry::lyricFontSizeCap(44), 34.0 / 2.3);
+    // both lines show and the strip splits between them again.
+    QVERIFY(geometry::lyricHasTwoLines(34));
+    QCOMPARE(geometry::lyricSingleLineFontSizeCap(33), 25.0 / 1.4);
+    QCOMPARE(geometry::lyricTwoLineFontSizeCap(34), 11.0);
+    QCOMPARE(geometry::lyricTwoLineFontSizeCap(44), 34.0 / 2.3);
+
+    // A size the pair still carries keeps both lines untouched...
+    QVERIFY(geometry::lyricFitsTwoLines(49, 16));
+    QCOMPARE(geometry::lyricFontSizeFor(49, 16), 16.0);
+    // ...and one past the pair's cap drops the second line instead of being
+    // clamped onto it, so the setting keeps growing.
+    QVERIFY(!geometry::lyricFitsTwoLines(49, 18));
+    QCOMPARE(geometry::lyricFontSizeFor(49, 18), 18.0);
+    // The lone line stops at its own cap, not at the taskbar height.
+    QCOMPARE(geometry::lyricFontSizeFor(49, 40), 41.0 / 1.4);
+    // Without room for the pair a small taskbar renders one line at the lone
+    // line's cap.
+    QCOMPARE(geometry::lyricFontSizeFor(30, 20), 22.0 / 1.4);
 
     // Degenerate heights stay on the 11px floor instead of going negative.
-    QCOMPARE(geometry::lyricFontSizeCap(0), 11.0);
+    QCOMPARE(geometry::lyricSingleLineFontSizeCap(0), 11.0);
+    QCOMPARE(geometry::lyricFontSizeFor(0, 14), 11.0);
 }
 
 void TaskbarLyricGeometryTest::physicalLayoutConvertsToDip()

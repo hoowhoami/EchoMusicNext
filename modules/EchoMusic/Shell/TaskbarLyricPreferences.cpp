@@ -32,6 +32,18 @@ TaskbarLyricPreferences::Position positionFromKey(QStringView key)
     }
     return TaskbarLyricPreferences::Position::AutoRight;
 }
+
+/// Empty stays empty (meaning "derived default"); a real colour is stored in the
+/// same #rrggbb form the picker produces. A null QString means "not a colour",
+/// so the caller keeps its previous state (an empty QString is valid input).
+QString normalizedInk(const QString &value)
+{
+    if (value.isEmpty())
+        return QStringLiteral("");
+    if (!QColor(value).isValid())
+        return QString();
+    return QColor(value).name(QColor::HexRgb);
+}
 } // namespace
 
 void TaskbarLyricPreferences::setPlayingDisplay(int value)
@@ -45,7 +57,7 @@ void TaskbarLyricPreferences::setPlayingDisplay(int value)
 }
 void TaskbarLyricPreferences::setPausedDisplay(int value)
 {
-    if (value < CoverOnly || value > PausedLyrics || m_pausedDisplay == value)
+    if (value < CoverOnly || value > CoverAndLyrics || m_pausedDisplay == value)
         return;
     m_pausedDisplay = value;
     m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PausedDisplay,
@@ -76,6 +88,25 @@ TaskbarLyricPreferences::TaskbarLyricPreferences(EchoMusic::SettingsStore &setti
                        SettingsKeys::TaskbarFields::SecondaryFollowCoverColor,
                    false)
             .toBool());
+    setPlayedColor(
+        settings.value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayedColor,
+                       QString())
+            .toString());
+    setUnplayedColor(
+        settings.value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::UnplayedColor,
+                       QString())
+            .toString());
+    setFollowCoverColor(
+        settings
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::FollowCoverColor,
+                   false)
+            .toBool());
+    setUnplayedFollowCoverColor(
+        settings
+            .value(SettingsKeys::Taskbar::Prefix +
+                       SettingsKeys::TaskbarFields::UnplayedFollowCoverColor,
+                   false)
+            .toBool());
     m_playingDisplay = qBound<int>(
         CoverOnly,
         settings
@@ -89,7 +120,7 @@ TaskbarLyricPreferences::TaskbarLyricPreferences(EchoMusic::SettingsStore &setti
             .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PausedDisplay,
                    int(CoverAndText))
             .toInt(),
-        PausedLyrics);
+        CoverAndLyrics);
     m_position = positionFromKey(
         settings.value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::Position)
             .toString());
@@ -227,5 +258,58 @@ void TaskbarLyricPreferences::setSecondaryFollowCoverColor(bool value)
                             SettingsKeys::TaskbarFields::SecondaryFollowCoverColor,
                         value);
     emit changed();
+}
+
+void TaskbarLyricPreferences::setPlayedColor(const QString &value)
+{
+    const QString normalized = normalizedInk(value);
+    if (normalized.isNull() || m_playedColor == normalized)
+        return;
+    m_playedColor = normalized;
+    m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayedColor,
+                        normalized);
+    emit changed();
+}
+
+void TaskbarLyricPreferences::setUnplayedColor(const QString &value)
+{
+    const QString normalized = normalizedInk(value);
+    if (normalized.isNull() || m_unplayedColor == normalized)
+        return;
+    m_unplayedColor = normalized;
+    m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::UnplayedColor,
+                        normalized);
+    emit changed();
+}
+
+void TaskbarLyricPreferences::setFollowCoverColor(bool value)
+{
+    if (m_followCoverColor == value)
+        return;
+    m_followCoverColor = value;
+    m_settings.setValue(
+        SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::FollowCoverColor, value);
+    emit changed();
+}
+
+void TaskbarLyricPreferences::setUnplayedFollowCoverColor(bool value)
+{
+    if (m_unplayedFollowCoverColor == value)
+        return;
+    m_unplayedFollowCoverColor = value;
+    m_settings.setValue(SettingsKeys::Taskbar::Prefix +
+                            SettingsKeys::TaskbarFields::UnplayedFollowCoverColor,
+                        value);
+    emit changed();
+}
+
+void TaskbarLyricPreferences::resetColors()
+{
+    // Only the 文字颜色 row's own pair: the 副行颜色 row has its own reset and
+    // must keep whatever the user picked there.
+    setPlayedColor(QString());
+    setUnplayedColor(QString());
+    setFollowCoverColor(false);
+    setUnplayedFollowCoverColor(false);
 }
 } // namespace EchoMusic

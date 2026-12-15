@@ -22,13 +22,21 @@ Window {
     readonly property color fg: dark ? "#ffffff" : "#000000"
     readonly property color muted: dark ? "#bcbcbc" : "#666666"
     readonly property color accentText: Theme.store.lyricAccent(Theme.accent)
+    // 歌词墨色：已播/未播可分别指定，或跟随封面取色（「任务栏歌词 › 文字颜色」）。
+    // 未设置时沿用任务栏条自身的推导值：已播 = 主题强调色，未播 = 前景色。
+    readonly property color coverAccent: Theme.store.lyricAccent(playback.coverColor)
+    readonly property color lyricPlayed: LyricColors.playedText(controller.settings, coverAccent, accentText)
+    readonly property color lyricUnplayed: LyricColors.unplayedText(controller.settings, coverAccent, fg)
     readonly property int maxWidth: controller.maxWidth
     readonly property int infoOffset: controller.infoOffset
     readonly property int fontSize: controller.fontSize
     // 字号上限由几何层按行数计算：歌词区放不下副行时整条单行，上限用整块
     // 高度而不是仍按两行分摊——否则用户字号会被钳在 11px 地板，字号设置
-    // 在小任务栏上失效。
-    readonly property real lyricFontSize: Math.min(fontSize, controller.lyricFontSizeCap)
+    // 在小任务栏上失效。两行装得下时保持两行；装不下就改为只显示单行，
+    // 而不是把用户字号压回两行的上限。
+    readonly property bool lyricTwoLineRoom: controller.lyricTwoLineRoom
+    readonly property bool lyricSecondaryFits: lyricTwoLineRoom && fontSize <= controller.lyricTwoLineFontSizeCap
+    readonly property real lyricFontSize: lyricSecondaryFits ? fontSize : Math.min(fontSize, controller.lyricSingleLineFontSizeCap)
     readonly property bool showTranslation: controller.showTranslation
     readonly property bool wordByWord: controller.wordByWord
     // A narrow strip keeps the cover and the control buttons; the song info
@@ -98,7 +106,7 @@ Window {
     // 恒为「未在播放」，与占位封面（软件图标）、品牌名标题配套。
     readonly property string artist: playback.hasTrack ? (playback.artist || "") : qsTr("未在播放")
     readonly property string primaryText: hasLine ? lineMap.lineText : songTitle
-    readonly property bool secondaryIsLyric: hasLine && ((showTranslation && !!lineMap.translation) || (playback.lyricText.wantRomanization && !!lineMap.romanization) || hasNextLine)
+    readonly property bool secondaryIsLyric: showLyrics && hasLine && ((showTranslation && !!lineMap.translation) || (playback.lyricText.wantRomanization && !!lineMap.romanization) || hasNextLine)
     readonly property color secondaryInk: LyricColors.secondary(controller.settings, Theme.store.lyricAccent(playback.coverColor), muted)
     readonly property string secondaryText: {
         if (!hasLine)
@@ -119,16 +127,16 @@ Window {
 
     // ---- 内容宽度（对应 lyricWidth.ts：自然宽度受 maxWidth 约束） ----
     readonly property int displayMode: playback.playing ? controller.settings.playingDisplay : controller.settings.pausedDisplay
-    readonly property bool showCover: expanded || !playback.hasTrack || displayMode === TaskbarLyricPreferences.CoverOnly || displayMode === TaskbarLyricPreferences.CoverAndText
+    readonly property bool showCover: expanded || !playback.hasTrack || displayMode !== TaskbarLyricPreferences.TextOnly
     readonly property bool showCopy: playback.hasTrack && displayMode !== TaskbarLyricPreferences.CoverOnly
-    readonly property bool showLyrics: playback.playing || displayMode === TaskbarLyricPreferences.PausedLyrics
+    readonly property bool showLyrics: playback.playing || displayMode === TaskbarLyricPreferences.CoverAndLyrics
     readonly property bool centered: controller.settings.position === TaskbarLyricPreferences.Center
     readonly property real naturalWidth: showCopy ? copy.naturalWidth : 0
     readonly property real chromeWidth: (showCover ? coverWidth + 4 : 0) + (showCopy ? 16 : 4)
     readonly property real controlSize: Math.max(22, Math.min(window.stripHeight - 16, (Math.max(112, controller.currentWidth) - 112) / 5))
     readonly property real contentWidth: Math.min(maxWidth, Math.max(showCopy ? 100 : 0, naturalWidth + chromeWidth))
     readonly property real coverWidth: Math.max(24, window.stripHeight - 16)
-    readonly property bool secondaryIsPreview: hasLine && hasNextLine && !(showTranslation && lineMap.translation) && !(playback.lyricText.wantRomanization && lineMap.romanization)
+    readonly property bool secondaryIsPreview: showLyrics && hasLine && hasNextLine && !(showTranslation && lineMap.translation) && !(playback.lyricText.wantRomanization && lineMap.romanization)
     // lyricWidth.resolveContentWidth：换行滚动期间窗口宽度只增不减——变宽立即
     // 放行（新行升入途中不被裁），收窄等旧行滑出结束；否则当前行长于下一行
     // 时，换行处会先被截掉一截旧行的尾巴。
@@ -292,23 +300,25 @@ Window {
                         animate: window.playback.playing && !window.expanded && window.visible && window.visibility !== Window.Minimized
                         timeMs: window.playback.playing ? window.renderTime : window.playback.positionMs
                         fontSize: window.lyricFontSize
+                        // 字号大到两行装不下时由主行独占整块，副行让位。
+                        secondaryAllowed: window.lyricSecondaryFits
                         anchorRight: window.anchorRight
-                        foreground: window.fg
+                        foreground: window.showLyrics ? window.lyricUnplayed : window.fg
                         secondaryColor: window.secondaryIsLyric ? window.secondaryInk : window.muted
-                        accent: window.accentText
+                        accent: window.lyricPlayed
                         source: ({
                                 trackId: window.playback.trackId,
                                 index: window.lineIndex,
                                 nextIndex: window.playback.lyrics.nextVisible(window.lineIndex),
                                 nextStartMs: window.hasNextLine ? window.nextMap.startMs + window.lyricOffset : 0,
-                                hasLine: window.showLyrics && window.hasLine,
-                                primary: window.showLyrics ? window.primaryText : window.songTitle + " · " + window.artist,
-                                secondary: window.showLyrics ? window.secondaryText : "",
-                                preview: window.secondaryIsPreview,
+                                hasLine: window.showLyrics ? window.hasLine : window.playback.hasTrack,
+                                primary: window.showLyrics ? window.primaryText : window.songTitle,
+                                secondary: window.showLyrics ? window.secondaryText : window.artist,
+                                preview: window.showLyrics ? window.secondaryIsPreview : false,
                                 wordByWord: window.showLyrics && window.wordByWord,
-                                units: window.units,
-                                startMs: window.lineStartMs,
-                                endTimeMs: window.lineEndTimeMs,
+                                units: window.showLyrics ? window.units : [],
+                                startMs: window.showLyrics ? window.lineStartMs : 0,
+                                endTimeMs: window.showLyrics ? window.lineEndTimeMs : 0,
                                 offsetMs: window.lyricOffset
                             })
                         onRollingChanged: window.syncWidth()
