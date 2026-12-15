@@ -1154,9 +1154,9 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
     QCOMPARE(lastSection->property("heading").toString(), QStringLiteral("动态歌词壁纸"));
     auto *pausedDisplay = visual(section, "taskbarPausedDisplay");
     QVERIFY(pausedDisplay);
-    QCOMPARE(pausedDisplay->property("currentText").toString(), QStringLiteral("两者"));
+    QCOMPARE(pausedDisplay->property("currentText").toString(), QStringLiteral("封面+歌曲"));
     QVERIFY(QMetaObject::invokeMethod(pausedDisplay, "choose", Q_ARG(int, 3)));
-    QCOMPARE(pausedDisplay->property("currentText").toString(), QStringLiteral("歌词"));
+    QCOMPARE(pausedDisplay->property("currentText").toString(), QStringLiteral("封面+歌词"));
     QCOMPARE(session.windows.taskbar()->settings()->pausedDisplay(), 3);
     QCOMPARE(session.windows.taskbar()->settings()->playingDisplay(), 2);
     for (const auto &title : {"通用", "播放页", "桌面歌词", "Mini 歌词", "显示翻译", "显示音译",
@@ -1172,7 +1172,8 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
         return nullptr;
     };
     auto fields = visualAll(section, "lyricPlayedColor");
-    QCOMPARE(fields.size(), 3);
+    // 播放页 / 桌面歌词 / 任务栏歌词 / Mini 歌词各有一组已播-未播字色。
+    QCOMPARE(fields.size(), 4);
     auto *appearance = playback.lyricAppearance();
     auto *barLyrics = visual(section, "playerBarLyricsSwitch");
     auto *snap = visual(section, "snapToLyricSwitch");
@@ -1260,6 +1261,7 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
         owner->setProperty("secondaryColor", "");
     }
     QList<QObject *> owners{playback.lyricAppearance(), session.windows.floating()->desktop(),
+                            session.windows.taskbar()->settings(),
                             session.windows.floating()->mini()};
     const auto capture = qEnvironmentVariable("ECHO_FLOATING_CAPTURE_DIR");
     for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
@@ -1269,6 +1271,8 @@ void DesktopPagesTest::lyricSettingsShareCoverPickerAndExcludeTaskbar()
             while (session.shell.uiScale() < scale - .001)
                 session.shell.zoomIn();
             for (int i = 0; i < fields.size(); ++i) {
+                if (!fields[i]->isVisible())
+                    continue;
                 owners[i]->setProperty("followCoverColor", false);
                 QVERIFY(QMetaObject::invokeMethod(fields[i], "clicked"));
                 QPointer<QQuickItem> dynamic;

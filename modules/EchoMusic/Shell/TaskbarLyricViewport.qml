@@ -8,6 +8,10 @@ Item {
     property var source: null
     property real timeMs: 0
     property real fontSize: 14
+    // The caller drops the second line when the requested size cannot share the
+    // strip with it: the pair gate below only knows the area, the size budget
+    // belongs to whoever owns the preference.
+    property bool secondaryAllowed: true
     property bool anchorRight: false
     property color foreground: Theme.text
     property color secondaryColor: Theme.secondaryText
@@ -16,7 +20,7 @@ Item {
     readonly property bool motionAllowed: animate && visible && Theme.store.motionEnabled
     property bool rolling: false
     readonly property real naturalWidth: Math.max(primaryRow ? primaryRow.contentWidth : 0, secondaryShown && secondaryRow ? secondaryRow.contentWidth * 0.82 : 0)
-    readonly property bool secondaryShown: !!(presented && presented.secondary) && height >= 26
+    readonly property bool secondaryShown: secondaryAllowed && !!(presented && presented.secondary) && height >= 26
     readonly property real primaryY: (height - primaryMetrics.height - (secondaryShown ? primaryMetrics.height * 0.82 + 1 : 0)) / 2
     readonly property real secondaryY: primaryY + primaryMetrics.height + 1
     property var presented: null

@@ -31,6 +31,7 @@ private slots:
     void positionRoundTripsThroughItsStorageKey();
     void unknownPositionFallsBackToAutoRight();
     void numericValuesAreClamped();
+    void textColorsFollowCoverAndReset();
     void valuesPersistUnderTheTaskbarKeys();
 };
 
@@ -50,6 +51,12 @@ void TaskbarLyricPreferencesTest::defaultsMatchTheShippedStrip()
     QCOMPARE(preferences.dragOffsetX(), 0);
     QCOMPARE(preferences.playingDisplay(), 2);
     QCOMPARE(preferences.pausedDisplay(), 2);
+    // Empty inks mean "use the strip's derived default" until the user picks
+    // a colour in the settings row.
+    QCOMPARE(preferences.playedColor(), QString());
+    QCOMPARE(preferences.unplayedColor(), QString());
+    QCOMPARE(preferences.followCoverColor(), false);
+    QCOMPARE(preferences.unplayedFollowCoverColor(), false);
     preferences.setPlayingDisplay(1);
     preferences.setPausedDisplay(0);
     TaskbarLyricPreferences restored(settings);
@@ -155,6 +162,46 @@ void TaskbarLyricPreferencesTest::numericValuesAreClamped()
     QCOMPARE(preferences.dragOffsetX(), 0);
     preferences.setDragOffsetX(300);
     QCOMPARE(preferences.dragOffsetX(), 300);
+}
+
+void TaskbarLyricPreferencesTest::textColorsFollowCoverAndReset()
+{
+    QTemporaryDir directory;
+    EchoMusic::SettingsStore settings(directory.filePath("taskbar.ini"));
+    TaskbarLyricPreferences preferences(settings);
+
+    // The pickers emit QColor hexes; anything unparseable must not overwrite a
+    // good value or reach the settings file.
+    preferences.setPlayedColor("#FFD166");
+    QCOMPARE(preferences.playedColor(), QString("#ffd166"));
+    preferences.setPlayedColor("not a colour");
+    QCOMPARE(preferences.playedColor(), QString("#ffd166"));
+    preferences.setUnplayedColor("#118ab2");
+    QCOMPARE(preferences.unplayedColor(), QString("#118ab2"));
+    preferences.setFollowCoverColor(true);
+    preferences.setUnplayedFollowCoverColor(true);
+
+    TaskbarLyricPreferences restored(settings);
+    QCOMPARE(restored.playedColor(), QString("#ffd166"));
+    QCOMPARE(restored.unplayedColor(), QString("#118ab2"));
+    QVERIFY(restored.followCoverColor());
+    QVERIFY(restored.unplayedFollowCoverColor());
+    QCOMPARE(settings.value(taskbarKey("playedColor")).toString(), QString("#ffd166"));
+    QCOMPARE(settings.value(taskbarKey("unplayedFollowCoverColor")).toBool(), true);
+
+    // Reset drops both explicit inks and both follow-cover switches, which is
+    // what the settings row's 重置 button asks for, and leaves the 副行颜色
+    // pair alone (that row owns its own reset).
+    restored.setSecondaryColor("#3dbb74");
+    restored.setSecondaryFollowCoverColor(true);
+    restored.resetColors();
+    QCOMPARE(restored.playedColor(), QString());
+    QCOMPARE(restored.unplayedColor(), QString());
+    QCOMPARE(restored.followCoverColor(), false);
+    QCOMPARE(restored.unplayedFollowCoverColor(), false);
+    QCOMPARE(restored.secondaryColor(), QString("#3dbb74"));
+    QCOMPARE(restored.secondaryFollowCoverColor(), true);
+    QCOMPARE(settings.value(taskbarKey("playedColor")).toString(), QString());
 }
 
 void TaskbarLyricPreferencesTest::valuesPersistUnderTheTaskbarKeys()

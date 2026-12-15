@@ -15,6 +15,14 @@ class TaskbarLyricPreferences final : public QObject
     Q_PROPERTY(QString secondaryColor READ secondaryColor WRITE setSecondaryColor NOTIFY changed)
     Q_PROPERTY(bool secondaryFollowCoverColor READ secondaryFollowCoverColor WRITE
                    setSecondaryFollowCoverColor NOTIFY changed)
+    /// Lyrics ink. Empty strings mean "use the strip's derived default": the
+    /// theme accent for the sung part, the taskbar foreground for the unsung
+    /// one. The follow-cover flags win over the explicit colours.
+    Q_PROPERTY(QString playedColor READ playedColor WRITE setPlayedColor NOTIFY changed)
+    Q_PROPERTY(QString unplayedColor READ unplayedColor WRITE setUnplayedColor NOTIFY changed)
+    Q_PROPERTY(bool followCoverColor READ followCoverColor WRITE setFollowCoverColor NOTIFY changed)
+    Q_PROPERTY(bool unplayedFollowCoverColor READ unplayedFollowCoverColor WRITE
+                   setUnplayedFollowCoverColor NOTIFY changed)
     QML_ELEMENT
     QML_UNCREATABLE("Owned by the window controller")
 public:
@@ -30,6 +38,29 @@ public:
     }
     void setSecondaryColor(const QString &value);
     void setSecondaryFollowCoverColor(bool value);
+    QString playedColor() const
+    {
+        return m_playedColor;
+    }
+    void setPlayedColor(const QString &value);
+    QString unplayedColor() const
+    {
+        return m_unplayedColor;
+    }
+    void setUnplayedColor(const QString &value);
+    bool followCoverColor() const
+    {
+        return m_followCoverColor;
+    }
+    void setFollowCoverColor(bool value);
+    bool unplayedFollowCoverColor() const
+    {
+        return m_unplayedFollowCoverColor;
+    }
+    void setUnplayedFollowCoverColor(bool value);
+    /// Drops the 文字颜色 pair (played/unplayed ink and both follow-cover
+    /// switches) back to the derived defaults. 副行颜色 keeps its own reset.
+    Q_INVOKABLE void resetColors();
     /// How the strip picks its seat. The declaration order is the settings
     /// picker's order (the combo binds its index to this value), and the stored
     /// key of each mode lives in positionKey() only.
@@ -43,13 +74,16 @@ public:
         Center,
     };
     Q_ENUM(Position)
-    // Stored picker indices. Text is lyrics during playback and track info while paused.
+    // Stored picker indices, shared by the playing and paused pickers: 0 cover
+    // only, 1 text only (lyrics while playing, song info while paused), 2 cover
+    // + text, 3 cover + lyrics (paused only). The labels differ per picker, so
+    // the same index means a different caption in each.
     enum Display
     {
         CoverOnly = 0,
         TextOnly = 1,
         CoverAndText = 2,
-        PausedLyrics = 3,
+        CoverAndLyrics = 3,
     };
     Q_ENUM(Display)
     Q_PROPERTY(Position position READ position WRITE setPosition NOTIFY changed)
@@ -130,6 +164,8 @@ signals:
 private:
     QString m_secondaryColor;
     bool m_secondaryFollowCoverColor = false;
+    QString m_playedColor, m_unplayedColor;
+    bool m_followCoverColor = false, m_unplayedFollowCoverColor = false;
     EchoMusic::SettingsStore &m_settings;
     Position m_position = Position::AutoRight;
     int m_playingDisplay = CoverAndText, m_pausedDisplay = CoverAndText;

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Window
 import EchoMusic.Theme
 
 // 任务栏歌词单行：逐字歌词按时间着色（已唱=强调色，未唱=次要色），
@@ -83,9 +84,12 @@ Item {
         const ratio = !active ? 1 : active.duration_ms > 0 ? Math.min(1, Math.max(0, (timeMs - (active.start_ms + timeOffset)) / active.duration_ms)) : 0;
         const played = playedProbe.width;
         const withActive = playedProbeActive.width;
-        // Whole-pixel boundary: the two layers clip at the same device pixel
-        // and the unsung copy never re-rasterizes at a new sub pixel phase.
-        return Math.round(played + (withActive - played) * ratio);
+        // Whole-device-pixel boundary: both layers clip on the same physical
+        // pixel column, so neither side loses half a pixel (a fractional cut
+        // left a visible gap between the sung and unsung halves).
+        const dpr = Math.max(1, Screen.devicePixelRatio);
+        const boundary = played + (withActive - played) * ratio;
+        return Math.round(boundary * dpr) / dpr;
     }
     readonly property real scrollDistance: {
         if (overflow <= 0)
@@ -162,14 +166,18 @@ Item {
         // highlight (the reference uses a single background-clip:text draw).
         Item {
             id: baseClip
-            x: root.sungWidth
-            width: root.contentWidth > 0 ? Math.max(0, root.contentWidth - root.sungWidth + 6) : 0
+            // Overlap the seam by one pixel: the two layers must cover the cut
+            // column fully, otherwise the strip background can show through as
+            // a thin gap between the sung and unsung halves of a glyph.
+            readonly property real seamX: Math.max(0, root.sungWidth - 1)
+            x: seamX
+            width: root.contentWidth > 0 ? Math.max(0, root.contentWidth - seamX + 6) : 0
             height: baseText.height
             clip: true
             Text {
                 id: baseText
                 // Shifted back so the glyphs keep their absolute position.
-                x: -root.sungWidth
+                x: -baseClip.x
                 text: root.text
                 color: root.baseColor
                 font.family: root.fontFamily
@@ -180,9 +188,9 @@ Item {
         }
         Item {
             id: sungLayer
-            // Six extra pixels once the line is fully sung cover the last
-            // glyph's overhanging anti-aliased tail in accent colour too.
-            width: root.sungWidth + (root.sungWidth >= root.contentWidth ? 6 : 0)
+            // One pixel of overlap plus six extra pixels once the line is fully
+            // sung (covers the last glyph's overhanging anti-aliased tail).
+            width: root.sungWidth > 0 ? root.sungWidth + 1 + (root.sungWidth >= root.contentWidth ? 6 : 0) : 0
             height: baseText.height
             clip: true
             Text {

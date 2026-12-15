@@ -46,11 +46,16 @@ class TaskbarLyricController final : public QObject
     /// must follow it: the toolkit's own size is stale for a window that is
     /// mounted into the taskbar by hand.
     Q_PROPERTY(qreal stripHeight READ stripHeight NOTIFY stateChanged)
-    /// The largest lyric font size the strip's current height can carry. The
-    /// formula lives in the geometry namespace so the line-count boundary
-    /// stays unit tested: a small taskbar renders a single line, which must
-    /// not clamp the user's size to the 11px floor.
-    Q_PROPERTY(qreal lyricFontSizeCap READ lyricFontSizeCap NOTIFY stateChanged)
+    /// The largest lyric font size the two-line layout accepts. A user size
+    /// past it is not clamped: the strip renders a lone line instead (see
+    /// lyricSingleLineFontSizeCap), so the size setting keeps growing.
+    Q_PROPERTY(qreal lyricTwoLineFontSizeCap READ lyricTwoLineFontSizeCap NOTIFY stateChanged)
+    /// The largest lyric font size a lone line accepts: it owns the whole
+    /// lyric area, which also covers Windows small taskbars where the pair
+    /// never fit and the size setting used to die on the 11px floor.
+    Q_PROPERTY(qreal lyricSingleLineFontSizeCap READ lyricSingleLineFontSizeCap NOTIFY stateChanged)
+    /// The strip is tall enough for a second line at all.
+    Q_PROPERTY(bool lyricTwoLineRoom READ lyricTwoLineRoom NOTIFY stateChanged)
     /// Pointer over the visible strip. Tracked natively: the control buttons
     /// grab the mouse, which would otherwise steal a QML hover and make the
     /// strip oscillate between expanded and collapsed.
@@ -108,9 +113,17 @@ public:
     {
         return m_stripHeight;
     }
-    qreal lyricFontSizeCap() const
+    qreal lyricTwoLineFontSizeCap() const
     {
-        return TaskbarLyricGeometry::lyricFontSizeCap(m_stripHeight);
+        return TaskbarLyricGeometry::lyricTwoLineFontSizeCap(m_stripHeight);
+    }
+    qreal lyricSingleLineFontSizeCap() const
+    {
+        return TaskbarLyricGeometry::lyricSingleLineFontSizeCap(m_stripHeight);
+    }
+    bool lyricTwoLineRoom() const
+    {
+        return TaskbarLyricGeometry::lyricHasTwoLines(m_stripHeight);
     }
     bool hovered() const
     {
