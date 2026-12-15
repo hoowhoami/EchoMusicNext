@@ -1445,8 +1445,10 @@ add_test(
         echo-plugin-runtime-test uiStyleLayersRestoreLiveBindings
         uiPartsIdentityObservationAndPublicActions uiPartMountsReplaceAndRetire
         uiPartsProductionPlaybackAndMini uiPartInstanceStylesAndLeasesStayBounded
-        uiSemanticDiscoveryAndAncestryStayLazy uiAutomaticGeometryObservationIsDemandOwned
-        uiSemanticVirtualDelegatesRetireWithoutDiscovery uiIndexBucketsPreserveSetValues
+        uiSemanticDiscoveryAndAncestryStayLazy uiNamedDiscoverySharesOnlyRequestedBranches
+        uiAutomaticGeometryObservationIsDemandOwned uiPresentationChangesDoNotRescanStableDelegates
+        uiPooledDelegatesRetainDiscoveryObjects uiSemanticVirtualDelegatesRetireWithoutDiscovery
+        uiIndexBucketsPreserveSetValues
 )
 
 add_test(

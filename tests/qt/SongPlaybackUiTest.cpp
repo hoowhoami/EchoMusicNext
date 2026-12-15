@@ -397,7 +397,9 @@ Window {
             QSKIP("Opt-in Release shared catalog loading/scrolling measurement");
         const bool residentControl = qEnvironmentVariable("ECHO_PERF_SOURCE") == "resident";
         const bool minimalDelegate = qEnvironmentVariable("ECHO_PERF_DELEGATE") == "minimal";
-        const bool observeUi = qEnvironmentVariable("ECHO_PERF_UI_OBSERVER") == "1";
+        const auto observation = qEnvironmentVariable("ECHO_PERF_UI_OBSERVER");
+        const bool namedTargets = observation == "named" || observation == "named-many";
+        const bool observeUi = observation == "1" || namedTargets;
         const bool withNavigation = qEnvironmentVariable("ECHO_PERF_NAVIGATION") == "1";
         QTemporaryDir directory;
         SettingsStore settings(directory.filePath("settings.ini"));
@@ -461,12 +463,31 @@ Window {
         if (loadingInstances)
             loadingInstances->watch(window->contentItem());
         engine.setIncubationController(window->incubationController());
-        QObject uiObserver;
         auto *uiRegistry = EchoUiPartRegistry::forEngine(engine);
         QHash<QString, QPointer<EchoUiPartRegistration>> observedUi;
         int uiAdditions = 0;
+        int automaticAdditions = 0;
+        const int extraObservers = observation == "named-many" ? 32 : 0;
+        QObject uiObserver, toolbar, playbackAction;
+        auto extraConsumers = std::make_unique<QObject>();
+        if (namedTargets) {
+            // Reproduce persistent toolbar lookups and the detail header observation
+            // while the unrelated production song delegates scroll and recycle.
+            connect(uiRegistry, &EchoUiPartRegistry::added, &uiObserver, [&](auto *part) {
+                if (part->automatic())
+                    ++automaticAdditions;
+            });
+            uiRegistry->acquireStructureFor(
+                &toolbar, {{"owner", "@host"}, {"key", "playerbar-action-share"}});
+            uiRegistry->acquireStructureFor(
+                &playbackAction, {{"key", "lyricOffsetAction-0"}, {"surface", "playback"}});
+        }
         if (observeUi) {
-            const QVariantMap selector{{"role", "control.iconButton"}};
+            const QVariantMap selector =
+                namedTargets ? QVariantMap{{"owner", "@host"},
+                                           {"role", "control.button"},
+                                           {"ancestor", QVariantMap{{"key", "songPageHeader"}}}}
+                             : QVariantMap{{"role", "control.iconButton"}};
             const auto observe = [&, selector](EchoUiPartRegistration *part) {
                 if (!EchoUiPartRegistry::matches(*part, selector) ||
                     observedUi.contains(part->identity()))
@@ -489,6 +510,20 @@ Window {
             uiRegistry->acquireStructureFor(&uiObserver, selector);
             for (auto *part : uiRegistry->query(selector))
                 observe(part);
+            // Stress independent lookups for absent controls, not 32 copies
+            // of a plugin's JS business logic.
+            for (int i = 0; i < extraObservers; ++i) {
+                auto *consumer = new QObject(extraConsumers.get());
+                const QVariantMap lookup{
+                    {"role", "control.button"},
+                    {"ancestor", QVariantMap{{"key", QString("otherHeader%1").arg(i)}}}};
+                uiRegistry->acquireStructureFor(consumer, lookup);
+                connect(uiRegistry, &EchoUiPartRegistry::added, consumer, [lookup](auto *part) {
+                    QVERIFY(!EchoUiPartRegistry::matches(*part, lookup));
+                });
+                connect(uiRegistry, &EchoUiPartRegistry::structureChanged, consumer,
+                        [uiRegistry, lookup] { QVERIFY(uiRegistry->query(lookup).isEmpty()); });
+            }
         }
         QVERIFY(Test::prepareNativeInput(window));
         auto *view = find(window->contentItem(), "discoverySongs");
@@ -764,6 +799,9 @@ Item {
                            {"delegate", minimalDelegate ? "minimal-control" : "production"},
                            {"uiObserver", observeUi},
                            {"uiAdditions", uiAdditions},
+                           {"automaticAdditions", automaticAdditions},
+                           {"namedTargets", namedTargets},
+                           {"extraObservers", extraObservers},
                            {"uiDiscoveryPasses",
                             qint64(uiStructure
                                        ? uiStructure->discoveryPassCount() - initialDiscoveryPasses
@@ -803,7 +841,13 @@ Item {
                 if (part)
                     part->releaseState();
             observedUi.clear();
+            extraConsumers.reset();
             uiRegistry->releaseStructure(&uiObserver);
+            if (namedTargets) {
+                uiRegistry->releaseStructure(&toolbar);
+                uiRegistry->releaseStructure(&playbackAction);
+            }
+            disconnect(uiRegistry, nullptr, &uiObserver, nullptr);
         }
         catalog.setPresentationWindow(window, -1, -1);
         engine.setIncubationController(nullptr);

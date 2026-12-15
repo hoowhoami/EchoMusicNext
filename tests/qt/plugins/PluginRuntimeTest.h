@@ -15,6 +15,8 @@ private slots:
     void platformCatalogCacheAndProductionCard();
     void nativeUiActionsCommitBusinessIntent();
     void uiSemanticDiscoveryAndAncestryStayLazy();
+    void localPackageDiscovery();
+    void uiNamedDiscoverySharesOnlyRequestedBranches();
     void uiAutomaticGeometryObservationIsDemandOwned();
     void uiSemanticVirtualDelegatesRetireWithoutDiscovery();
     void uiPresentationChangesDoNotRescanStableDelegates();

@@ -150,14 +150,6 @@ void EchoUiBatch::clear(std::unique_ptr<Revision> &revision)
     if (retiring->owner)
         retiring->owner->deleteLater();
 }
-bool EchoUiBatch::needsDiscovery(const QVariantList &entries) const
-{
-    return std::any_of(entries.cbegin(), entries.cend(), [this](const auto &value) {
-        const auto entry = value.toMap();
-        return m_registry->selectorNeedsDiscovery(entry.value("selector").toMap(),
-                                                  entry.value("definition").toMap());
-    });
-}
 void EchoUiBatch::refreshStructureDemand()
 {
     if (!m_registry)
@@ -165,9 +157,11 @@ void EchoUiBatch::refreshStructureDemand()
     if (!m_current && !m_preparing)
         m_registry->releaseStructure(this);
     else
-        m_registry->retainStructure(this,
-                                    (m_current && needsDiscovery(m_current->entries)) ||
-                                        (m_preparing && needsDiscovery(m_preparing->entries)));
+        m_registry->acquireStructureForEntries(
+            this,
+            (m_current ? m_current->entries : QVariantList{}) +
+                (m_preparing ? m_preparing->entries : QVariantList{}),
+            false);
 }
 bool EchoUiBatch::update(const QVariantList &entries)
 {
@@ -178,8 +172,8 @@ bool EchoUiBatch::update(const QVariantList &entries)
         emit changed();
         return false;
     }
-    m_registry->acquireStructure(
-        this, false, needsDiscovery(entries) || (m_current && needsDiscovery(m_current->entries)));
+    m_registry->acquireStructureForEntries(
+        this, entries + (m_current ? m_current->entries : QVariantList{}));
     auto revision = std::make_unique<Revision>();
     revision->owner = new QObject(this);
     revision->entries = entries;

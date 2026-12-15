@@ -12,6 +12,25 @@ namespace EchoMusic
 {
 class EchoUiPartRegistry;
 class EchoUiPartRegistration;
+// Native discovery always follows structural changes. Only materialize full
+// registrations for the union of candidates needed by live SDK consumers.
+struct EchoUiDiscovery
+{
+    bool full = false;
+    QSet<QString> keys, branches, identities;
+    bool required() const
+    {
+        return full || !keys.isEmpty() || !branches.isEmpty() || !identities.isEmpty();
+    }
+    void merge(const EchoUiDiscovery &other)
+    {
+        full |= other.full;
+        keys.unite(other.keys);
+        branches.unite(other.branches);
+        identities.unite(other.identities);
+    }
+    bool operator==(const EchoUiDiscovery &) const = default;
+};
 // Demand-owned view of the live Qt Quick tree. It observes structural changes,
 // never polls frames and never creates or replaces a visual host item.
 class EchoUiStructure final : public QObject
@@ -19,7 +38,8 @@ class EchoUiStructure final : public QObject
     Q_OBJECT
 public:
     explicit EchoUiStructure(EchoUiPartRegistry &);
-    void acquire(QObject *consumer, bool inspector, bool immediate = true, bool discovery = true);
+    void acquire(QObject *consumer, bool inspector, bool immediate,
+                 const EchoUiDiscovery &discovery);
     void release(QObject *consumer);
     void schedule(QQuickItem *root = nullptr);
     void synchronize();
@@ -78,11 +98,16 @@ private slots:
 private:
     struct Consumer
     {
-        bool inspector;
-        bool discovery;
+        bool inspector = false;
+        EchoUiDiscovery discovery;
         QMetaObject::Connection destroyed;
     };
     void clear();
+    void updateDemand();
+    bool branchRoot(QQuickItem *) const;
+    EchoUiDiscovery m_demand;
+    bool m_demandDirty = false;
+    int m_nativeConsumers = 0;
     void indexParent(QQuickItem *);
     void forgetIndex(QQuickItem *);
     EchoUiPartRegistry &m_registry;

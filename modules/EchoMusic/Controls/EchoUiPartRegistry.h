@@ -11,6 +11,7 @@ namespace EchoMusic
 class EchoUiPartRegistration;
 class EchoUiContentFactory;
 class EchoUiStructure;
+struct EchoUiDiscovery;
 class EchoUiAnchorGroup;
 class EchoUiFocusOrder;
 class EchoUiPartRegistry final : public QObject
@@ -34,12 +35,14 @@ public:
         return m_engine;
     }
     Q_INVOKABLE void acquireStructure(QObject *consumer, bool inspector = false);
-    void acquireStructure(QObject *consumer, bool inspector, bool discovery);
+    void acquireStructureForEntries(QObject *consumer, const QVariantList &entries,
+                                    bool immediate = true);
     void acquireStructureFor(QObject *consumer, const QVariantMap &selector,
-                             const QVariantMap &definition = {});
+                             const QVariantMap &definition = {}, bool immediate = true,
+                             const QVariantMap &previousDefinition = {});
     bool selectorNeedsDiscovery(const QVariantMap &, const QVariantMap &definition = {}) const;
     Q_INVOKABLE void releaseStructure(QObject *consumer);
-    void retainStructure(QObject *consumer, bool discovery = true);
+    void retainPart(QObject *consumer, const EchoUiPartRegistration &part);
     void scopeChanged(QQuickItem *root);
     void modelContextChanged(QQuickItem *root);
     void modelDataChanged(QQuickItem *view);
@@ -131,6 +134,9 @@ signals:
 
 private:
     friend class EchoUiStructure;
+    EchoUiDiscovery discoveryFor(const QVariantMap &selector,
+                                 const QVariantMap &definition = {}) const;
+    void acquire(QObject *, const EchoUiDiscovery &, bool immediate, bool inspector = false);
     // setProperties/setActions re-resolve a declaration in place (the
     // setPreference idiom) and reach the private resolve() for it.
     friend class EchoUiPartRegistration;

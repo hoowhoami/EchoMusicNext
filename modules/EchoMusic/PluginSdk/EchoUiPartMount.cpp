@@ -49,8 +49,8 @@ void EchoUiPartMount::start()
     if (m_started)
         return;
     m_started = true;
-    if (m_registry)
-        m_registry->acquireStructure(this, false, m_part && m_part->automatic());
+    if (m_registry && m_part)
+        m_registry->retainPart(this, *m_part);
     reconcile();
     emit changed();
 }

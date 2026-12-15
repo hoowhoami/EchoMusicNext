@@ -32,7 +32,7 @@ EchoUiPartRef::EchoUiPartRef(EchoPluginContext &scope, EchoUiPartRegistration &p
     connect(&scope, &QObject::destroyed, this, &EchoUiPartRef::notify);
     m_registry = EchoUiPartRegistry::forEngine(scope.engine());
     if (m_registry)
-        m_registry->retainStructure(this, part.automatic());
+        m_registry->retainPart(this, part);
     if (m_registry)
         connect(m_registry, &EchoUiPartRegistry::removed, this, [this](const auto &id) {
             if (id == m_id)

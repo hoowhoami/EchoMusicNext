@@ -57,21 +57,22 @@ EchoUiStructure::EchoUiStructure(EchoUiPartRegistry &registry)
 }
 bool EchoUiStructure::needsDiscovery() const
 {
-    return std::any_of(m_consumers.cbegin(), m_consumers.cend(),
-                       [](const auto &c) { return c.inspector || c.discovery; });
+    return m_nativeConsumers > 0;
 }
-void EchoUiStructure::acquire(QObject *consumer, bool inspector, bool immediate, bool discovery)
+void EchoUiStructure::acquire(QObject *consumer, bool inspector, bool immediate,
+                              const EchoUiDiscovery &discovery)
 {
     if (!consumer)
         return;
-    if (!m_consumers.contains(consumer)) {
-        m_consumers.insert(consumer, {inspector, discovery,
-                                      connect(consumer, &QObject::destroyed, this,
-                                              [this, consumer] { release(consumer); })});
-    } else {
-        auto &state = m_consumers[consumer];
-        state.inspector = state.inspector || inspector;
+    auto &state = m_consumers[consumer];
+    if (!state.destroyed)
+        state.destroyed =
+            connect(consumer, &QObject::destroyed, this, [this, consumer] { release(consumer); });
+    state.inspector |= inspector;
+    if (state.discovery != discovery) {
+        m_nativeConsumers += int(discovery.required()) - int(state.discovery.required());
         state.discovery = discovery;
+        m_demandDirty = true;
     }
     if (immediate && !m_building)
         synchronize();
@@ -83,12 +84,56 @@ void EchoUiStructure::release(QObject *consumer)
     const auto it = m_consumers.find(consumer);
     if (it == m_consumers.end())
         return;
+    if (it->discovery.required()) {
+        --m_nativeConsumers;
+        m_demandDirty = true;
+    }
     disconnect(it->destroyed);
     m_consumers.erase(it);
     // Releasing an SDK reference can happen inside a node's removal signal.
     // Retire the remaining structural declarations after that delivery unwinds.
     if (!m_update.isActive())
         m_update.start(0);
+}
+void EchoUiStructure::updateDemand()
+{
+    if (!std::exchange(m_demandDirty, false))
+        return;
+    EchoUiDiscovery next;
+    for (const auto &consumer : std::as_const(m_consumers))
+        next.merge(consumer.discovery);
+    if (m_demand.full != next.full)
+        m_full = true;
+    else if (!next.full && !m_full && next != m_demand) {
+        // Subscribe/unsubscribe by name without reconstructing other branches.
+        // An ID can only pin an existing node, never introduce a new one.
+        const auto changed = (next.keys - m_demand.keys) + (m_demand.keys - next.keys) +
+                             (next.branches - m_demand.branches) +
+                             (m_demand.branches - next.branches);
+        if (!changed.isEmpty()) {
+            for (auto it = m_watches.cbegin(); it != m_watches.cend(); ++it) {
+                auto *item = it.key();
+                if (changed.contains(item->objectName()))
+                    m_dirty.insert(item, item);
+            }
+            for (const auto &key : changed)
+                for (const auto &id : m_registry.m_keyIndex.value(key))
+                    if (auto *part = m_registry.find(id); part && part->target())
+                        m_dirty.insert(part->target(), part->target());
+        }
+        for (const auto &id : m_demand.identities - next.identities)
+            if (auto *part = m_registry.find(id); part && part->target())
+                m_dirty.insert(part->target(), part->target());
+    }
+    m_demand = std::move(next);
+}
+bool EchoUiStructure::branchRoot(QQuickItem *item) const
+{
+    if (!m_demand.branches.isEmpty())
+        for (auto part : m_registry.m_targets.value(item))
+            if (part && m_demand.branches.contains(part->key()))
+                return true;
+    return false;
 }
 void EchoUiStructure::schedule(QQuickItem *root)
 {
@@ -163,6 +208,7 @@ void EchoUiStructure::synchronize()
     if (m_building)
         return;
     m_update.stop();
+    updateDemand();
     const bool forced = std::any_of(m_consumers.cbegin(), m_consumers.cend(),
                                     [](const auto &c) { return c.inspector; });
     m_building = true;
@@ -248,7 +294,7 @@ void EchoUiStructure::synchronize()
             if (!item->window() || !windows.contains(item->window()))
                 mark(mark, item);
     QSet<QQuickItem *> seen;
-    const auto visit = [&](auto &&self, QQuickItem *item) -> void {
+    const auto visit = [&](auto &&self, QQuickItem *item, bool inBranch) -> void {
         if (!item || seen.contains(item) || item->property("echoUiSurface") == "inspector")
             return;
         seen.insert(item);
@@ -263,6 +309,19 @@ void EchoUiStructure::synchronize()
         }
         watchView(item);
         watchDelegate(item);
+        const auto name = item->objectName();
+        const bool selected = m_demand.full || inBranch || m_demand.keys.contains(name) ||
+                              m_demand.branches.contains(name);
+        // A recycled delegate keeps its structural watches. An unchanged,
+        // unregistered descendant has no identity to validate or republish.
+        // Still descend for new children, active scopes and actual matches.
+        if (!selected && m_watches.contains(item) &&
+            !m_registry.m_targetDeclarations.contains(item) && !EchoUiScope::get(item)) {
+            const auto children = item->childItems();
+            for (auto *child : children)
+                self(self, child, false);
+            return;
+        }
         if (!EchoUiScope::accepts(item)) {
             // Pooling retires identities synchronously, but the native view
             // still owns these same objects for reuse. Keep their discovery
@@ -300,6 +359,10 @@ void EchoUiStructure::synchronize()
                         [this, item] {
                             indexParent(item);
                             schedule(item);
+                            // A lightweight intermediary has no registration
+                            // to signal a changed ancestry on its behalf.
+                            if (!m_registry.m_targets.contains(item))
+                                m_registry.notifyStructure();
                         }),
                 connect(item, &QQuickItem::windowChanged, this, [this, item] { schedule(item); }),
                 connect(item, &QObject::objectNameChanged, this,
@@ -333,25 +396,38 @@ void EchoUiStructure::synchronize()
                 return;
         } else if (!internal) {
             auto node = m_nodes.value(item);
-            if (!node) {
+            const bool wanted =
+                selected || (node && m_demand.identities.contains(node->identity()));
+            if (!wanted) {
+                if (node)
+                    supersede(item);
+            } else if (!node) {
                 node = new EchoUiPartRegistration(this);
                 m_nodes.insert(item, node);
-                const auto key = item->objectName().isEmpty() ? QString("@%1").arg(++m_sequence)
-                                                              : item->objectName();
+                const auto key = name.isEmpty() ? QString("@%1").arg(++m_sequence) : name;
                 node->initializeAutomatic(m_registry, item, roleFor(item), key);
-            } else if (!item->objectName().isEmpty() && node->key() != item->objectName()) {
-                node->setKey(item->objectName());
+            } else if (!name.isEmpty() && node->key() != name) {
+                node->setKey(name);
+            } else if (name.isEmpty() && !node->key().startsWith('@')) {
+                node->setKey(QString("@%1").arg(++m_sequence));
             }
-            if (node && node->identity().isEmpty())
+            if (wanted && node && node->identity().isEmpty())
                 m_registry.attach(node);
         }
         const auto children = item->childItems();
+        const bool includeChildren = inBranch || branchRoot(item);
         for (auto *child : children)
-            self(self, child);
+            self(self, child, includeChildren);
     };
     for (auto *root : roots)
-        if (root->window() && windows.contains(root->window()))
-            visit(visit, root);
+        if (root->window() && windows.contains(root->window())) {
+            bool inBranch = false;
+            if (!m_demand.branches.isEmpty())
+                for (auto *ancestor = root->parentItem(); ancestor && !inBranch;
+                     ancestor = ancestor->parentItem())
+                    inBranch = branchRoot(ancestor);
+            visit(visit, root, inBranch);
+        }
     for (auto *item : affected) {
         if (m_nodes.contains(item) && (!seen.contains(item) || m_registry.hasExplicitTarget(item)))
             supersede(item);
@@ -430,16 +506,27 @@ void EchoUiStructure::watchDelegate(QQuickItem *item)
     const auto update = [this, root](bool reused) {
         if (!root || !m_delegates.contains(root))
             return;
-        auto *scope = EchoUiScope::get(root, true);
+        // Qt assigns model roles before emitting reused(). Pool entry has
+        // already retired this subtree. Read the final resource once on reuse.
+        if (!reused && m_delegates.value(root).pooled)
+            return;
+        const QPointer<EchoUiScope> scope = EchoUiScope::get(root, true);
+        const auto generation = scope->generation();
         if (reused) {
             m_delegates[root].pooled = false;
             scope->setActive(true);
+            if (!root || !scope)
+                return;
         }
-        scope->renew();
         const auto resource = root->property("resourceId").toString();
         if (m_delegates.value(root).managedResource)
             scope->setResourceKey(resource.isEmpty() ? "@delegate" : resource);
-        schedule(root);
+        // Both setters already retire the old identity synchronously. A
+        // same-resource model/index notification still needs a new generation.
+        if (scope && scope->generation() == generation)
+            scope->renew();
+        if (root)
+            schedule(root);
     };
     const auto pooled = [this, root] {
         if (!root || !m_delegates.contains(root))

@@ -88,13 +88,16 @@ void EchoUiPartRegistry::notifyStructure()
 }
 void EchoUiPartRegistry::acquireStructure(QObject *consumer, bool inspector)
 {
-    acquireStructure(consumer, inspector, true);
+    EchoUiDiscovery discovery;
+    discovery.full = true;
+    acquire(consumer, discovery, true, inspector);
 }
-void EchoUiPartRegistry::acquireStructure(QObject *consumer, bool inspector, bool discovery)
+void EchoUiPartRegistry::acquire(QObject *consumer, const EchoUiDiscovery &discovery,
+                                 bool immediate, bool inspector)
 {
     if (!m_structure)
         m_structure = new EchoUiStructure(*this);
-    m_structure->acquire(consumer, inspector, true, discovery);
+    m_structure->acquire(consumer, inspector, immediate, discovery);
 }
 bool EchoUiPartRegistry::selectorNeedsDiscovery(const QVariantMap &selector,
                                                 const QVariantMap &definition) const
@@ -120,10 +123,60 @@ bool EchoUiPartRegistry::selectorNeedsDiscovery(const QVariantMap &selector,
             return true;
     return false;
 }
-void EchoUiPartRegistry::acquireStructureFor(QObject *consumer, const QVariantMap &selector,
-                                             const QVariantMap &definition)
+EchoUiDiscovery EchoUiPartRegistry::discoveryFor(const QVariantMap &selector,
+                                                 const QVariantMap &definition) const
 {
-    acquireStructure(consumer, false, selectorNeedsDiscovery(selector, definition));
+    EchoUiDiscovery demand;
+    if (!selectorNeedsDiscovery(selector, definition))
+        return demand;
+    // Anonymous keys are allocated during discovery. Parent relationships
+    // and moves can depend on arbitrary intermediate or destination nodes.
+    const auto named = [](const QString &key) { return !key.isEmpty() && !key.startsWith('@'); };
+    const auto key = selector.value("key").toString();
+    const auto ancestor = selector.value("ancestor").toMap();
+    const auto branch = ancestor.value("key").toString();
+    if (definition.contains("destination") || selector.contains("parentOf") ||
+        selector.contains("parentId"))
+        demand.full = true;
+    else if (selector.contains("ancestor")) {
+        if (ancestor.size() == 1 && named(branch))
+            demand.branches.insert(branch);
+        else
+            demand.full = true;
+    } else if (selector.contains("id")) {
+        // Instance IDs never match a future registration. Keep the named
+        // peers for address ambiguity, or just the anonymous instance.
+        if (auto *part = find(selector.value("id").toString()); part && part->automatic()) {
+            if (named(part->key()))
+                demand.keys.insert(part->key());
+            else
+                demand.identities.insert(part->identity());
+        }
+    } else if (named(key))
+        demand.keys.insert(key);
+    else
+        demand.full = true;
+    return demand;
+}
+void EchoUiPartRegistry::acquireStructureFor(QObject *consumer, const QVariantMap &selector,
+                                             const QVariantMap &definition, bool immediate,
+                                             const QVariantMap &previousDefinition)
+{
+    auto demand = discoveryFor(selector, definition);
+    if (!previousDefinition.isEmpty())
+        demand.merge(discoveryFor(selector, previousDefinition));
+    acquire(consumer, demand, immediate);
+}
+void EchoUiPartRegistry::acquireStructureForEntries(QObject *consumer, const QVariantList &entries,
+                                                    bool immediate)
+{
+    EchoUiDiscovery demand;
+    for (const auto &value : entries) {
+        const auto entry = value.toMap();
+        demand.merge(
+            discoveryFor(entry.value("selector").toMap(), entry.value("definition").toMap()));
+    }
+    acquire(consumer, demand, immediate);
 }
 void EchoUiPartRegistry::releaseStructure(QObject *consumer)
 {
@@ -138,13 +191,11 @@ void EchoUiPartRegistry::releaseStructure(QObject *consumer)
         }
     }
 }
-void EchoUiPartRegistry::retainStructure(QObject *consumer, bool discovery)
+void EchoUiPartRegistry::retainPart(QObject *consumer, const EchoUiPartRegistration &part)
 {
-    if (!m_structure)
-        m_structure = new EchoUiStructure(*this);
-    // References already point at a discovered node. Do not recursively scan
-    // half-constructed sibling controls while delivering a registration signal.
-    m_structure->acquire(consumer, false, false, discovery);
+    // Registration delivery can run inside discovery. Pin the result without
+    // recursively walking half-constructed siblings or expanding to all roles.
+    acquireStructureFor(consumer, {{"id", part.identity()}}, {}, false);
 }
 int EchoUiPartRegistry::structureWatchCount() const
 {
@@ -612,6 +663,17 @@ bool EchoUiPartRegistry::validSelector(const QVariantMap &selector)
 }
 bool EchoUiPartRegistry::matches(const EchoUiPartRegistration &part, const QVariantMap &selector)
 {
+    // QVariantMap orders ancestor before role. Reject unrelated registrations
+    // before walking their parent chain for each observer.
+    if (selector.contains("ancestor")) {
+        const auto role = selector.value("role").toString();
+        if (!role.isEmpty() && !role.endsWith('*') && role != part.role())
+            return false;
+        const auto ancestor = selector.value("ancestor").toMap();
+        if (ancestor.contains("key") && (!part.m_registry || !part.m_registry->m_keyIndex.contains(
+                                                                 ancestor.value("key").toString())))
+            return false;
+    }
     for (auto it = selector.begin(); it != selector.end(); ++it) {
         if (it.key() == "state") {
             const auto actual = part.state(), expected = it.value().toMap();
@@ -666,6 +728,9 @@ QList<EchoUiPartRegistration *> EchoUiPartRegistry::query(const QVariantMap &sel
 {
     QList<EchoUiPartRegistration *> result;
     if (!validSelector(selector))
+        return result;
+    const auto ancestor = selector.value("ancestor").toMap();
+    if (ancestor.contains("key") && !m_keyIndex.contains(ancestor.value("key").toString()))
         return result;
     auto local = selector;
     QSet<QString> parents;

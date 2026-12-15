@@ -491,10 +491,7 @@ void EchoUiContribution::commitUpdate(const QVariantMap &definition)
     // Preserve the old selector dependencies until publication succeeds or
     // rolls back, including an unnamed native move destination.
     if (m_registry && m_started)
-        m_registry->acquireStructure(
-            this, false,
-            m_registry->selectorNeedsDiscovery(m_selector, m_definition) ||
-                m_registry->selectorNeedsDiscovery(m_selector, m_previousDefinition));
+        m_registry->acquireStructureFor(this, m_selector, m_definition, true, m_previousDefinition);
     ++m_revision;
     m_error.clear();
     schedule();
@@ -542,10 +539,8 @@ void EchoUiContribution::finishUpdate()
 void EchoUiContribution::refreshStructureDemand()
 {
     if (m_registry && m_started)
-        m_registry->retainStructure(
-            this, m_registry->selectorNeedsDiscovery(m_selector, m_definition) ||
-                      (!m_previousDefinition.isEmpty() &&
-                       m_registry->selectorNeedsDiscovery(m_selector, m_previousDefinition)));
+        m_registry->acquireStructureFor(this, m_selector, m_definition, false,
+                                        m_previousDefinition);
 }
 
 void EchoUiContribution::dispose()

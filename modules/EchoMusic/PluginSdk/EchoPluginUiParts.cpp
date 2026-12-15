@@ -174,12 +174,7 @@ QVariantMap EchoPluginUiParts::preflightBatch(const QVariantList &entries, const
     QVariantList results;
     bool valid = true;
     QObject discovery;
-    const bool native = std::any_of(entries.cbegin(), entries.cend(), [this](const auto &value) {
-        const auto entry = value.toMap();
-        return registry()->selectorNeedsDiscovery(entry.value("selector").toMap(),
-                                                  entry.value("definition").toMap());
-    });
-    registry()->acquireStructure(&discovery, false, native);
+    registry()->acquireStructureForEntries(&discovery, entries);
     QHash<QQuickItem *, QList<EchoUiModelAdapter::Record>> models;
     for (const auto &value : entries) {
         const auto entry = value.toMap();

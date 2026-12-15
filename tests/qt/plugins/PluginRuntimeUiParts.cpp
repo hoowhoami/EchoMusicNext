@@ -1065,3 +1065,172 @@ ApplicationWindow {
     QVERIFY(host.runtime.setEnabled(installation, false));
     QTRY_COMPARE(registry->structureWatchCount(), 0);
 }
+void PluginRuntimeTest::localPackageDiscovery()
+{
+    const auto base = qEnvironmentVariable("ECHO_UI_DISCOVERY_PACKAGES");
+    if (base.isEmpty())
+        QSKIP("Set ECHO_UI_DISCOVERY_PACKAGES to a trusted directory with music-share-plus and "
+              "miaomiao-tools");
+    // Only the two package directories are imported. Host owns a fresh
+    // profile, including settings, permissions and plugin storage.
+    Host host;
+    host.shell.attachPlayback(host.playback);
+    host.shell.attachTheme(host.theme);
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Controls
+import EchoMusic.Theme
+Window {
+ width: 700; height: 500; visible: true
+ Column {
+  property string echoUiSurface: "playback"
+  EchoSoftButton { objectName: "lyricOffsetAction-0"; text: "0" }
+ }
+ Item { objectName:"songPageHeader"; x:100; width:120; height:48
+  EchoSoftButton { text:"分享"; glyph:"share" }
+ }
+ ListView {
+  id:rows; y:120; width:400; height:300; model:5000; reuseItems:true; cacheBuffer:0
+  delegate: Item {
+   required property int index
+   readonly property string resourceId:"song-"+index
+   width:400; height:40
+   id: rowItem; EchoUiPart { target:rowItem; role:"song.row"; key:rowItem.resourceId }
+   Text { objectName:"unrelated"; text:parent.resourceId }
+  }
+ }
+ function jump(i:int) { rows.positionViewAtIndex(i,ListView.Beginning); rows.forceLayout(); }
+})",
+                      QUrl("qrc:/plugin-load.qml"));
+    auto root = std::unique_ptr<QObject>(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    auto *registry = EchoUiPartRegistry::forEngine(host.engine);
+    for (const auto &id : {QString("music-share-plus"), QString("miaomiao-tools")}) {
+        host.runtime.importDirectory(base + "/" + id);
+        QTRY_VERIFY(!host.runtime.loading());
+        const auto installation = host.runtime.installationForId(id);
+        QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);
+        qInfo() << id << "active" << registry->partCount() << registry->structureWatchCount();
+    }
+    const auto tools = host.runtime.installationForId("miaomiao-tools");
+    auto *ctx = host.runtime.context(tools);
+    QVERIFY(ctx);
+    auto *op = ctx->executeCommand("miaomiao.patch", {{"speedrun", true}, {"singleClick", true}});
+    QVERIFY(op);
+    auto keep = host.engine.newQObject(op);
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Succeeded);
+    QTRY_VERIFY(visual(window->contentItem(), "miaomiaoSpeedRunButton"));
+    const QVariantMap header{{"owner", "@host"},
+                             {"role", "control.button"},
+                             {"ancestor", QVariantMap{{"key", "songPageHeader"}}}};
+    QTRY_COMPARE(registry->query(header).size(), 1);
+    QTRY_VERIFY([&] {
+        const auto matches = registry->query(header);
+        return matches.size() == 1 && matches.first()->observed();
+    }());
+    const QVariantMap rows{{"role", "song.row"}};
+    QTRY_VERIFY([&] {
+        const auto matches = registry->query(rows);
+        return !matches.isEmpty() && matches.first()->observed();
+    }());
+    const auto oldRow = registry->query(rows).first()->identity();
+    QVERIFY(registry->query({{"key", "unrelated"}}).isEmpty());
+    int unrelated = 0;
+    QObject observer;
+    connect(registry, &EchoUiPartRegistry::added, &observer, [&](auto *part) {
+        if (part->key() == "unrelated")
+            ++unrelated;
+    });
+    for (int i = 0; i < 50; ++i) {
+        QVERIFY(QMetaObject::invokeMethod(root.get(), "jump", Q_ARG(int, 80 * i)));
+        QTest::qWait(6);
+    }
+    qInfo() << "both active with speedrun + singleClick: parts, watches, unrelated"
+            << registry->partCount() << registry->structureWatchCount() << unrelated;
+    QCOMPARE(unrelated, 0);
+    QVERIFY(!registry->find(oldRow));
+    QVERIFY(!registry->query(rows).isEmpty());
+    QVERIFY(host.runtime.setEnabled(tools, false));
+    QTRY_VERIFY(!visual(window->contentItem(), "miaomiaoSpeedRunButton"));
+    QVERIFY(host.runtime.setEnabled(host.runtime.installationForId("music-share-plus"), false));
+    QTRY_COMPARE(registry->structureWatchCount(), 0);
+}
+
+void PluginRuntimeTest::uiNamedDiscoverySharesOnlyRequestedBranches()
+{
+    Host host;
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import QtQuick.Controls.Basic
+Window {
+ id: win; width:500; height:300; visible:true
+ property bool headerLoaded: true
+ Loader {
+  active:win.headerLoaded
+  sourceComponent:Item {
+   objectName:"header"
+   Item { Button { text:"Share" } }
+  }
+ }
+ Item { objectName:"toolbar" }
+ Item { objectName:"outside"; Button { objectName:"otherAction" } }
+})",
+                      QUrl("qrc:/named-discovery.qml"));
+    auto root = std::unique_ptr<QObject>(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *registry = EchoUiPartRegistry::forEngine(host.engine);
+    const QVariantMap selector{{"owner", "@host"},
+                               {"role", "control.button"},
+                               {"ancestor", QVariantMap{{"key", "header"}}}};
+    const QVariantMap toolbar{{"key", "toolbar"}};
+    const QVariantMap unrelated{{"key", "otherAction"}};
+    QObject first, action, inspector;
+    auto second = std::make_unique<QObject>();
+    registry->acquireStructureFor(&first, selector);
+    auto *structure = registry->findChild<EchoUiStructure *>();
+    QVERIFY(structure);
+    QCOMPARE(registry->query(selector).size(), 1);
+    const auto id = registry->query(selector).first()->identity();
+    const auto passes = structure->discoveryPassCount();
+    for (int i = 0; i < 32; ++i)
+        registry->acquireStructureFor(new QObject(second.get()), selector);
+    QCOMPARE(structure->discoveryPassCount(), passes);
+    registry->releaseStructure(&first);
+    registry->acquireStructureFor(&action, toolbar);
+    QCOMPARE(registry->query(toolbar).size(), 1);
+    QVERIFY(registry->query(unrelated).isEmpty());
+    // Full access must expand the existing index and shed unrelated nodes
+    // again without invalidating still requested references.
+    registry->acquireStructure(&inspector, true);
+    QCOMPARE(registry->query(unrelated).size(), 1);
+    registry->releaseStructure(&inspector);
+    QTRY_VERIFY(registry->query(unrelated).isEmpty());
+    QCOMPARE(registry->query(selector).size(), 1);
+    QCOMPARE(registry->query(selector).first()->identity(), id);
+    auto *header = registry->query({{"key", "header"}}).first()->target();
+    header->setObjectName("renamed");
+    QTRY_VERIFY(registry->query(selector).isEmpty());
+    header->setObjectName("header");
+    QTRY_COMPARE(registry->query(selector).size(), 1);
+    const auto current = registry->query(selector).first()->identity();
+    QVERIFY(root->setProperty("headerLoaded", false));
+    QTRY_VERIFY(!registry->find(current));
+    QVERIFY(root->setProperty("headerLoaded", true));
+    QTRY_COMPARE(registry->query(selector).size(), 1);
+    QVERIFY(registry->query(selector).first()->identity() != current);
+    auto *button = registry->query(selector).first();
+    QObject pin;
+    registry->retainPart(&pin, *button);
+    const auto retained = button->identity();
+    second.reset();
+    QTRY_VERIFY(registry->query({{"key", "header"}}).isEmpty());
+    QCOMPARE(registry->find(retained), button);
+    registry->releaseStructure(&pin);
+    QTRY_VERIFY(!registry->find(retained));
+    QCOMPARE(registry->query(toolbar).size(), 1);
+    registry->releaseStructure(&action);
+    QTRY_COMPARE(registry->structureWatchCount(), 0);
+}
