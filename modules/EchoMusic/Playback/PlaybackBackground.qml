@@ -45,6 +45,7 @@ Item {
             coverSource: background.playback.cover
             rhythm: background.rhythmActive
             fullCover: background.fullCover
+            autoTrim: background.playback.lyricAppearance.fullCoverAutoTrim
             style: background.style === "flow" ? "mesh" : background.style
             pulseSource: background.animating && background.style === "flow" && background.playback.playing && background.playback.lyricAppearance.bassPulse ? background.playback : null
             phase: background.phase

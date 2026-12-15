@@ -74,6 +74,7 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
         m_backgroundFps = int(fps);
     m_freezeOnPause = settings.value(SettingsKeys::Lyrics::AppearanceFreezeOnPause, false).toBool();
     m_bassPulse = settings.value(SettingsKeys::Lyrics::AppearanceBassPulse, false).toBool();
+    m_fullCoverAutoTrim = settings.value(SettingsKeys::Lyrics::FullCoverAutoTrim, true).toBool();
 }
 void LyricAppearance::setPlayedColor(const QString &value)
 {
@@ -316,6 +317,14 @@ void LyricAppearance::setBassPulse(bool enabled)
         return;
     m_bassPulse = enabled;
     m_settings.setValue(SettingsKeys::Lyrics::AppearanceBassPulse, enabled);
+    emit changed();
+}
+void LyricAppearance::setFullCoverAutoTrim(bool enabled)
+{
+    if (m_fullCoverAutoTrim == enabled)
+        return;
+    m_fullCoverAutoTrim = enabled;
+    m_settings.setValue(SettingsKeys::Lyrics::FullCoverAutoTrim, enabled);
     emit changed();
 }
 void LyricAppearance::setSecondaryColor(const QString &value)

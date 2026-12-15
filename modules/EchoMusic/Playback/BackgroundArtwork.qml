@@ -9,6 +9,7 @@ Item {
     id: artwork
     required property string style
     required property bool fullCover
+    property bool autoTrim: false
     required property real pulse
     readonly property bool soft: style === "soft"
     readonly property int resolution: soft ? 128 : 32
@@ -18,6 +19,7 @@ Item {
     required property real renderDpr
     property alias image: cover
     readonly property bool imageReady: cover.status === Image.Ready
+    readonly property real trimInset: fullCover && autoTrim && imageReady ? CoverTrim.inset(cover) : 0
     readonly property bool ready: imageReady && effects.status === Loader.Ready
     readonly property bool failed: cover.status === Image.Error
     readonly property var texture: style === "solid" ? cover : (effects.item as Stage)?.texture ?? null

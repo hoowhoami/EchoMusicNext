@@ -43,6 +43,8 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(int backgroundFps READ backgroundFps WRITE setBackgroundFps NOTIFY changed)
     Q_PROPERTY(bool freezeOnPause READ freezeOnPause WRITE setFreezeOnPause NOTIFY changed)
     Q_PROPERTY(bool bassPulse READ bassPulse WRITE setBassPulse NOTIFY changed)
+    Q_PROPERTY(
+        bool fullCoverAutoTrim READ fullCoverAutoTrim WRITE setFullCoverAutoTrim NOTIFY changed)
     Q_PROPERTY(bool dynamicBackground READ dynamicBackground NOTIFY changed)
     Q_PROPERTY(QString playedColor READ playedColor WRITE setPlayedColor NOTIFY changed)
     Q_PROPERTY(QString unplayedColor READ unplayedColor WRITE setUnplayedColor NOTIFY changed)
@@ -201,6 +203,11 @@ public:
         return m_bassPulse;
     }
     void setBassPulse(bool enabled);
+    bool fullCoverAutoTrim() const
+    {
+        return m_fullCoverAutoTrim;
+    }
+    void setFullCoverAutoTrim(bool enabled);
     bool dynamicBackground() const
     {
         return m_backgroundStyle != "solid" && m_backgroundStyle != "mesh" &&
@@ -237,5 +244,6 @@ private:
     int m_backgroundFps = 60;
     bool m_freezeOnPause = false;
     bool m_bassPulse = false;
+    bool m_fullCoverAutoTrim = true;
 };
 } // namespace EchoMusic

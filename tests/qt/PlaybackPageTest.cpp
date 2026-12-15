@@ -9,6 +9,7 @@
 #include "LyricLine.h"
 #include "LyricAppearance.h"
 #include "BackgroundMesh.h"
+#include "CoverTrim.h"
 #include "LyricClock.h"
 #include "LyricSpring.h"
 #include "LyricTimeline.h"
@@ -3010,6 +3011,8 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     QVERIFY(restored.snapToLyric());
     LyricAppearance first(settings);
     QVERIFY(!first.customized());
+    QVERIFY(first.fullCoverAutoTrim());
+    first.setFullCoverAutoTrim(false);
     first.setAlignPosition(4);
     first.setFontScale(.1);
     first.setWordFadeWidth(std::numeric_limits<double>::quiet_NaN());
@@ -3031,6 +3034,7 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
         QCOMPARE(LyricAppearance(settings).backgroundFps(), fps);
     }
     LyricAppearance reopened(settings);
+    QVERIFY(!reopened.fullCoverAutoTrim());
     QCOMPARE(reopened.textColor(), QString("#123456"));
     QCOMPARE(reopened.unplayedTextColor(), QString("#654321"));
     QCOMPARE(reopened.fontWeight(), 700);
@@ -5086,6 +5090,58 @@ void PlaybackPageTest::skinSelectionBadgeIsAbovePreviewPixels()
         }
     }
 }
+void PlaybackPageTest::fullCoverTrimSettings()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QVERIFY(session.create());
+    QTRY_VERIFY(session.page()->property("opened").toBool());
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
+    QTRY_VERIFY(session.item("fullCoverLyricSkinCard"));
+    auto *gear = findVisibleVisual(session.item("fullCoverLyricSkinCard"), "lyricSkinCardSettings");
+    QVERIFY(gear && QMetaObject::invokeMethod(gear, "click"));
+    QTRY_VERIFY(session.item("fullCoverAutoTrim"));
+    auto *row = session.item("fullCoverAutoTrim");
+    QVERIFY(row->isVisible() && row->property("checked").toBool());
+    QCOMPARE(session.theme.extensions()->selectedSkin(), QString("cover"));
+    auto *appearance = session.playback.lyricAppearance();
+    QQuickItem *toggle = nullptr;
+    for (auto *child : row->findChildren<QQuickItem *>())
+        if (child->metaObject()->indexOfMethod("click()") >= 0)
+            toggle = child;
+    QVERIFY(toggle && Test::settleNativeItem(toggle));
+    auto *scroll = row->parentItem();
+    while (scroll && !scroll->property("contentY").isValid())
+        scroll = scroll->parentItem();
+    QVERIFY(scroll);
+    scroll->setProperty("contentY",
+                        qMax(0., scroll->property("contentHeight").toReal() - scroll->height()));
+    QVERIFY(Test::settleNativeItem(toggle));
+    const auto captures = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        QVERIFY(session.window->grabWindow().save(captures + "/full-cover-settings.png"));
+    }
+    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
+                      toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!appearance->fullCoverAutoTrim());
+    auto *reset = session.item("resetLyricSkin");
+    QVERIFY(reset && reset->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(reset, "click"));
+    QTRY_VERIFY(appearance->fullCoverAutoTrim() && row->property("checked").toBool());
+    QVERIFY(QMetaObject::invokeMethod(session.item("lyricSkinSettingsBack"), "click"));
+    QTRY_VERIFY(!session.item("resetLyricSkin"));
+    QTRY_VERIFY(session.item("coverLyricSkinCard"));
+    QVERIFY(QMetaObject::invokeMethod(session.item("coverLyricSkinCard"), "clicked"));
+    QTRY_VERIFY(session.item("resetLyricSkin"));
+    QVERIFY(!findVisibleVisual(session.window->contentItem(), "fullCoverAutoTrim"));
+    QVERIFY(session.item("dynamicAlbumCover"));
+    appearance->setFullCoverAutoTrim(false);
+    appearance->setDynamicAlbumCover(true);
+    QVERIFY(QMetaObject::invokeMethod(session.item("resetLyricSkin"), "click"));
+    QTRY_VERIFY(!appearance->dynamicAlbumCover());
+    QVERIFY(!appearance->fullCoverAutoTrim());
+}
 void PlaybackPageTest::skinSettingsEditWithoutSwitching()
 {
     Session session;
@@ -5947,6 +6003,86 @@ void PlaybackPageTest::backgroundMemoryAndLifecycle()
             QVERIFY2(error.description().contains("Cannot open"), qPrintable(error.toString()));
 }
 
+namespace
+{
+QImage bandedCover(int top, int bottom, QRgb color = qRgb(0, 0, 0), int side = 0)
+{
+    QImage art(800, 800, QImage::Format_RGB32);
+    art.fill(color);
+    for (int y = top; y < art.height() - bottom; ++y)
+        for (int x = side; x < art.width() - side; ++x)
+            art.setPixel(x, y, qRgb(180 + x % 60, 40 + y % 45, 30));
+    return art;
+}
+} // namespace
+void PlaybackPageTest::fullCoverTrimPreservesArtwork()
+{
+    QCOMPARE(CoverTrim::margin(bandedCover(80, 80)), 80);
+    QCOMPARE(CoverTrim::margin(bandedCover(84, 80, qRgb(255, 255, 255))), 80);
+    QCOMPARE(CoverTrim::margin(bandedCover(80, 0)), 0);
+    QCOMPARE(CoverTrim::margin(bandedCover(80, 120)), 0);
+    QCOMPARE(CoverTrim::margin(bandedCover(80, 80, qRgb(0, 0, 0), 80)), 0);
+    auto art = bandedCover(80, 80);
+    for (int x = 125; x < 135; ++x)
+        art.setPixel(x, 60, qRgb(255, 255, 255));
+    QCOMPARE(CoverTrim::margin(art), 0);
+    art.fill(Qt::white);
+    QCOMPARE(CoverTrim::margin(art), 0);
+}
+void PlaybackPageTest::fullCoverTrimRendering()
+{
+    Session session;
+    QVERIFY(session.create(false, QStringLiteral("PlaybackBackgroundHarness.qml")));
+    if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+        QSKIP("Full cover requires native RHI");
+    session.theme.setMotionEnabled(false);
+    session.window->resize(960, 600);
+    auto *appearance = session.playback.lyricAppearance();
+    appearance->setBackgroundStyle("solid");
+    PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+    QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+    const auto path = session.directory.filePath("bands.png");
+    QVERIFY(bandedCover(80, 80).save(path));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    auto *background = session.root->property("backgroundSurface").value<QQuickItem *>();
+    QTRY_VERIFY(background && background->property("blurReady").toBool());
+    auto *surface = background->findChild<QQuickItem *>("playbackBackgroundSurface");
+    QVERIFY(surface);
+    QPointer<QQuickItem> art = surface->property("currentArtwork").value<QQuickItem *>();
+    QVERIFY(art);
+    QTRY_VERIFY(qAbs(art->property("trimInset").toReal() - .1) < .003);
+    const auto capture = [&](const QString &name) {
+        session.window->update();
+        QTest::qWait(80);
+        auto image = session.window->grabWindow();
+        const auto dir = qEnvironmentVariable("ECHO_BACKGROUND_CAPTURE_DIR");
+        if (!dir.isEmpty())
+            image.save(dir + "/" + name + ".png");
+        return image;
+    };
+    const auto trimmed = capture("trimmed");
+    QVERIFY(!trimmed.isNull());
+    const int x = trimmed.width() / 20, y = trimmed.height() / 20;
+    QVERIFY(trimmed.pixelColor(x, y).red() > 100);
+    appearance->setFullCoverAutoTrim(false);
+    QTRY_VERIFY(art && art->property("trimInset").toReal() == 0.);
+    const auto untrimmed = capture("untrimmed");
+    QCOMPARE(untrimmed.size(), trimmed.size());
+    QVERIFY(untrimmed.pixelColor(x, y).red() < 10);
+    appearance->setFullCoverAutoTrim(true);
+    QCOMPARE(surface->property("currentArtwork").value<QQuickItem *>(), art.data());
+    QTRY_VERIFY(art && qAbs(art->property("trimInset").toReal() - .1) < .003);
+    session.theme.setMotionEnabled(true);
+    const auto next = session.directory.filePath("unframed.png");
+    QVERIFY(bandedCover(0, 0).save(next));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(next).toString());
+    QTRY_VERIFY(surface->property("transition").toReal() > 0);
+    QVERIFY(art && art->property("trimInset").toReal() > .09);
+    auto *incoming = surface->property("activeArtwork").value<QQuickItem *>();
+    QVERIFY(incoming && incoming != art);
+    QCOMPARE(incoming->property("trimInset").toReal(), 0.);
+    QTRY_VERIFY(!art);
+}
 void PlaybackPageTest::artworkStylesAndFullCover()
 {
     Session session;

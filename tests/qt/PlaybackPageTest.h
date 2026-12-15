@@ -93,6 +93,9 @@ private slots:
     void renderThemesScaleAndNarrowViewport();
     void coverBackgroundRendersAndReleasesItsSource();
     void artworkStylesAndFullCover();
+    void fullCoverTrimPreservesArtwork();
+    void fullCoverTrimSettings();
+    void fullCoverTrimRendering();
     void backgroundMemoryAndLifecycle();
     void backgroundMeshQualityAndRhythmBudget();
     void backgroundMeshReferenceAndCoverTransitions();

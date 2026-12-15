@@ -7,6 +7,8 @@ qt_add_qml_module(
     SOURCES
     BackgroundMesh.h
     BackgroundMesh.cpp
+    CoverTrim.h
+    CoverTrim.cpp
     PlaybackTypes.h
     LyricLine.h
     LyricLine.cpp
@@ -90,6 +92,7 @@ target_link_libraries(
             echo_controls
             echo_controlsplugin
             Qt6::Quick
+            Qt6::QuickPrivate
             Qt6::Multimedia
             Qt6::QuickEffects
             Qt6::QuickControls2

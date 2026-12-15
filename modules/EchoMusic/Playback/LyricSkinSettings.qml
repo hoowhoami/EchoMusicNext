@@ -138,13 +138,19 @@ ColumnLayout {
         }
     }
     LyricSkinSection {
-        visible: !settings.simpleMode && !settings.fullCover
+        visible: !settings.simpleMode
         heading: qsTr("封面显示")
         LyricSkinToggleRow {
-            heading: qsTr("动态专辑封面")
-            hint: qsTr("封面随播放律动呼吸")
-            checked: settings.appearance.dynamicAlbumCover
-            onToggled: value => settings.appearance.dynamicAlbumCover = value
+            objectName: settings.fullCover ? "fullCoverAutoTrim" : "dynamicAlbumCover"
+            heading: settings.fullCover ? qsTr("自动裁切留白") : qsTr("动态专辑封面")
+            hint: settings.fullCover ? qsTr("仅裁去封面上下对称的纯色边缘") : qsTr("封面随播放律动呼吸")
+            checked: settings.fullCover ? settings.appearance.fullCoverAutoTrim : settings.appearance.dynamicAlbumCover
+            onToggled: value => {
+                if (settings.fullCover)
+                    settings.appearance.fullCoverAutoTrim = value;
+                else
+                    settings.appearance.dynamicAlbumCover = value;
+            }
         }
     }
     RowLayout {
@@ -158,8 +164,12 @@ ColumnLayout {
             objectName: settings.simpleMode ? "simpleResetLyricSkin" : "resetLyricSkin"
             text: qsTr("恢复全部默认")
             colors: Theme.floating
-            enabled: settings.textStyle.customized
-            onClicked: settings.textStyle.resetSkin()
+            enabled: settings.textStyle.customized || (settings.fullCover && !settings.appearance.fullCoverAutoTrim)
+            onClicked: {
+                settings.textStyle.resetSkin();
+                if (settings.fullCover)
+                    settings.appearance.fullCoverAutoTrim = true;
+            }
         }
     }
     EchoPopupLoader {
