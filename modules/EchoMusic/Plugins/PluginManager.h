@@ -223,6 +223,7 @@ private:
     QList<UpdateJob> updateEntries() const;
     void beginUpdate(const QVariantMap &entry, const QVariantMap &installed);
     void publishUpdates();
+    bool updateActionsEnabled() const;
     void tryStartupUpdateCheck();
     void startupNetworkChanged();
     bool catalogCheckSucceeded() const;
@@ -262,7 +263,7 @@ private:
     QHash<QString, UpdateJob> m_updateJobs;
     QSet<QString> m_dismissedUpdates;
     QString m_activeUpdate, m_taskFingerprint;
-    bool m_taskLoading = false;
+    bool m_updateActionsEnabled = false;
     QPointer<TaskCenterModel> m_tasks;
     TaskCenterModel::Handle m_updateTask;
     TaskCenterModel::Status m_updateTaskStatus = TaskCenterModel::Pending;

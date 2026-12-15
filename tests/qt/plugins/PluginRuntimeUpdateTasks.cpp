@@ -475,6 +475,76 @@ void PluginRuntimeTest::marketplaceUpdateTasksFilterDismissAndReplace()
     QCOMPARE(tasks->count(), 0);
 }
 
+void PluginRuntimeTest::marketplaceUpdateActionsFollowRuntime()
+{
+    Host host;
+    const QString id = "test.update";
+    QVERIFY(host.runtime.installDirectory(
+        pluginPackage(host.temporary.path(), id, "export function activate(c){}"), origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installation = host.runtime.installationForId(id);
+    PluginManager manager(host.runtime, host.settings);
+    manager.m_sources = {source};
+    manager.m_entries = {offer(id, "2.0.0")};
+    auto *tasks = host.shell.tasks();
+    manager.attachTasks(*tasks);
+    QCOMPARE(tasks->count(), 1);
+    const auto generation = token(tasks);
+    auto *items = details(tasks);
+    QVERIFY(items);
+    items->setExpanded(false);
+    const auto detail = items->index(0).data(TaskDetailsModel::IdRole).toString();
+    const auto actions = [&] {
+        return tasks->index(0).data(TaskCenterModel::ActionsRole).toList();
+    };
+    const auto itemActions = [&] {
+        return items->index(0).data(TaskDetailsModel::ActionsRole).toList();
+    };
+    QSignalSpy resets(items, &QAbstractItemModel::modelReset);
+    QSignalSpy changes(tasks, &QAbstractItemModel::dataChanged);
+    QSignalSpy detailChanges(items, &QAbstractItemModel::dataChanged);
+    QSignalSpy rebuilds(&manager, &PluginManager::changed);
+
+    // Stage another publication. Loading notifications must not read it before
+    // the catalog owner explicitly publishes the new snapshot.
+    manager.m_entries = {offer(id, "3.0.0")};
+    for (bool enabled : {false, true}) {
+        QVERIFY(host.runtime.setEnabled(installation, enabled));
+        QTRY_VERIFY(!host.runtime.loading());
+        QCOMPARE(items->index(0).data(TaskDetailsModel::IdRole).toString(), detail);
+    }
+    QVERIFY(!changes.isEmpty());
+    QVERIFY(host.runtime.setSafeMode(true));
+    QTRY_VERIFY(!host.runtime.loading());
+    QVERIFY(host.runtime.setSafeMode(false));
+    QVERIFY(host.runtime.loading());
+    QCOMPARE(actions().size(), 2);
+    QCOMPARE(actions().first().toMap().value("id").toString(), "later");
+    QVERIFY(actions().first().toMap().value("enabled").toBool());
+    QVERIFY(!actions().last().toMap().value("enabled").toBool());
+    QCOMPARE(itemActions().size(), 1);
+    QVERIFY(!itemActions().first().toMap().value("enabled").toBool());
+    QVERIFY(!tasks->invokeAction("plugin-updates", generation, "update-all"));
+    QVERIFY(!tasks->invokeAction("plugin-updates", generation, "update", detail));
+    QTRY_VERIFY(!host.runtime.loading());
+    QVERIFY(actions().last().toMap().value("enabled").toBool());
+    QVERIFY(itemActions().first().toMap().value("enabled").toBool());
+    QCOMPARE(token(tasks), generation);
+    QCOMPARE(details(tasks), items);
+    QVERIFY(!items->expanded());
+    QCOMPARE(resets.count(), 0);
+    QCOMPARE(rebuilds.count(), 0);
+    QCOMPARE(detailChanges.count(), changes.count());
+    for (const auto &change : changes)
+        QCOMPARE(change.at(2).value<QList<int>>(), QList<int>{TaskCenterModel::ActionsRole});
+    for (const auto &change : detailChanges)
+        QCOMPARE(change.at(2).value<QList<int>>(), QList<int>{TaskDetailsModel::ActionsRole});
+    QCOMPARE(items->index(0).data(TaskDetailsModel::IdRole).toString(), detail);
+    manager.rebuild();
+    QVERIFY(items->index(0).data(TaskDetailsModel::IdRole).toString() != detail);
+    QVERIFY(!tasks->invokeAction("plugin-updates", generation, "update", detail));
+}
+
 void PluginRuntimeTest::marketplaceUpdateTasksRunBatchAndRetry()
 {
     Host host;
@@ -577,6 +647,18 @@ ApplicationWindow {
     auto *dialog = scene->findChild<QObject *>("taskCenterDialog");
     QVERIFY(dialog);
     QTRY_COMPARE(dialog->property("opacity").toReal(), 1.);
+    const auto retry = [&] {
+        return visual(window->contentItem(), "taskAction-plugin-updates//retry-failed");
+    };
+    const auto failedToken = token(tasks);
+    QVERIFY(host.runtime.setSafeMode(true));
+    QTRY_VERIFY(!host.runtime.loading());
+    QVERIFY(host.runtime.setSafeMode(false));
+    QVERIFY(retry() && !retry()->isEnabled());
+    QVERIFY(!tasks->invokeAction("plugin-updates", failedToken, "retry-failed"));
+    QTRY_VERIFY(!host.runtime.loading() && retry() && retry()->isEnabled());
+    QCOMPARE(token(tasks), failedToken);
+    QCOMPARE(failedDownloads, 1);
     const auto capture = qEnvironmentVariable("ECHO_PLUGIN_TASK_CAPTURE_DIR");
     if (!capture.isEmpty()) {
         QVERIFY(QDir().mkpath(capture));

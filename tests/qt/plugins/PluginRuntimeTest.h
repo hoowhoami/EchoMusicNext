@@ -168,6 +168,7 @@ private slots:
     void marketplaceCatalogGroupsIdsAndSelectsPublisher();
     void marketplacePublisherUpdatesRetainIdentityAndData();
     void marketplaceUpdateTasksFilterDismissAndReplace();
+    void marketplaceUpdateActionsFollowRuntime();
     void marketplaceUpdateTasksRunBatchAndRetry();
     void marketplaceStartupCheckDefersRecoversAndStops();
     void ecosystemSidebarSongMenuAndPresentation();

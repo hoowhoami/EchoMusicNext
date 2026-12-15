@@ -68,8 +68,16 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
             });
     connect(&runtime, &PluginRuntime::rowsRemoved, this, &PluginManager::rebuild);
     connect(&runtime, &PluginRuntime::loadingChanged, this, [this] {
-        if (m_updateTask.generation && m_taskLoading != m_runtime.loading())
-            publishUpdates();
+        // Loading only gates installation commands. Keep the published offers,
+        // retry state and the independent "later" action intact.
+        if (m_tasks && m_updateTask.generation) {
+            const bool enabled = updateActionsEnabled();
+            if (m_updateActionsEnabled != enabled) {
+                m_updateActionsEnabled = enabled;
+                m_tasks->setActionsEnabled(m_updateTask, {"update", "update-all", "retry-failed"},
+                                           enabled);
+            }
+        }
         tryStartupUpdateCheck();
     });
     connect(&runtime, &PluginRuntime::managementStarted, this,

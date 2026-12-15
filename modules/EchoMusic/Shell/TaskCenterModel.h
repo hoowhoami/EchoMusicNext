@@ -159,6 +159,8 @@ public:
     bool update(const Handle &, Content content, std::optional<int> priority = {});
     /// Frequent progress events do not rebuild item models or reset scrolling.
     bool updateProgress(const Handle &, std::optional<double> percent, QString label = {});
+    /// Change matching task and detail actions without replacing their callbacks or rows.
+    bool setActionsEnabled(const Handle &, const QStringList &ids, bool enabled);
     bool start(const Handle &);
     bool finish(const Handle &, Status terminal, Content content);
     bool remove(const Handle &);

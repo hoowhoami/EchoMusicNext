@@ -495,7 +495,12 @@ private slots:
         QVERIFY(!keys(right).contains(handle.key));
         QVERIFY(keys(more).contains(handle.key));
         QVERIFY(model->shiftInPlayerZone("host/quality", 1));
-        QCOMPARE(keys(more), (QStringList{"host/cast", "host/quality"}));
+        QStringList expected{"host/wallpaper"};
+#ifdef Q_OS_WIN
+        expected.append("host/taskbar-lyric");
+#endif
+        expected.append({"host/cast", "host/quality"});
+        QCOMPARE(keys(more), expected);
         QVERIFY(!model->moveInPlayerZone(handle.key, M::Toolbar));
         QVERIFY(!model->moveInPlayerZone(handle.key, M::Center, "host/cast"));
         provider.reset();
@@ -518,6 +523,7 @@ private slots:
         QVERIFY(!model.start(old));
         QVERIFY(!model.remove(old));
         QVERIFY(!model.updateProgress(old, 99));
+        QVERIFY(!model.setActionsEnabled(old, {"run"}, false));
         QVERIFY(model.registerTask(other, registration).id.isEmpty());
         QVERIFY(model.start(current));
         QVERIFY(!model.start(current));
@@ -538,6 +544,14 @@ private slots:
         QAbstractItemModelTester detailTester(
             details, QAbstractItemModelTester::FailureReportingMode::QtTest);
         QSignalSpy resets(details, &QAbstractItemModel::modelReset);
+        QSignalSpy actionChanges(details, &QAbstractItemModel::dataChanged);
+        QVERIFY(model.setActionsEnabled(current, {"run"}, false));
+        QVERIFY(
+            !model.invokeAction(current.id, QString::number(current.generation), "run", "detail"));
+        QVERIFY(model.setActionsEnabled(current, {"run"}, false));
+        QCOMPARE(actionChanges.count(), 1);
+        QVERIFY(model.setActionsEnabled(current, {"run"}, true));
+        QCOMPARE(actionChanges.count(), 2);
         QVERIFY(details->expanded());
         details->setExpanded(false);
         QCOMPARE(details->count(), details->rowCount());

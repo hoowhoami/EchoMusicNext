@@ -1380,8 +1380,8 @@ add_test(
         echo-plugin-runtime-test installedCatalogHeatAndOrder marketplaceHeatScaleAndOrder
         marketplaceCatalogGroupsIdsAndSelectsPublisher
         marketplacePublisherUpdatesRetainIdentityAndData
-        marketplaceUpdateTasksFilterDismissAndReplace marketplaceUpdateTasksRunBatchAndRetry
-        marketplaceStartupCheckDefersRecoversAndStops
+        marketplaceUpdateTasksFilterDismissAndReplace marketplaceUpdateActionsFollowRuntime
+        marketplaceUpdateTasksRunBatchAndRetry marketplaceStartupCheckDefersRecoversAndStops
 )
 set_tests_properties(
     plugin-update-tasks PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60

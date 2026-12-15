@@ -78,11 +78,17 @@ void PluginManager::attachTasks(TaskCenterModel &tasks)
     publishUpdates();
 }
 
+bool PluginManager::updateActionsEnabled() const
+{
+    return !m_closing && !m_busy && !m_batch && !m_catalogLoading && !m_runtime.loading();
+}
+
 void PluginManager::publishUpdates()
 {
     if (!m_tasks || m_closing)
         return;
-    m_taskLoading = m_runtime.loading();
+    const bool enabled = updateActionsEnabled();
+    m_updateActionsEnabled = enabled;
     QSet<QString> publications;
     for (const auto &value : m_entries)
         publications.insert(updateIdentity(value.toMap()));
@@ -137,9 +143,7 @@ void PluginManager::publishUpdates()
                 failedKeys.append(key);
             detail.actions.append({"update",
                                    job.status == TaskCenterModel::Error ? tr("重试") : tr("更新"),
-                                   TaskAction::Ghost,
-                                   !m_busy && !m_batch && !m_catalogLoading && !m_runtime.loading(),
-                                   false, [this, key, identity] {
+                                   TaskAction::Ghost, enabled, false, [this, key, identity] {
                                        if (updateIdentity(entry(key)) == identity)
                                            install(key);
                                    }});
@@ -161,7 +165,6 @@ void PluginManager::publishUpdates()
                   : tr("插件已更新");
     if (m_batch && m_batchTotal)
         content.percent = 100. * m_batchDone / m_batchTotal;
-    const bool enabled = !m_busy && !m_catalogLoading && !m_runtime.loading();
     if (!running) {
         if (pending)
             content.actions.append(

@@ -270,7 +270,7 @@ TaskCenterModel::Handle TaskCenterModel::registerTask(QObject &owner, Registrati
     entry->owner = &owner;
     entry->generation = handle.generation;
     entry->details = new TaskDetailsModel(this);
-    entry->details->replace(entry->task.content.items);
+    entry->details->replace(std::move(entry->task.content.items));
     const auto policy = retention(*entry);
     if (!policy.manual)
         entry->expires = m_clock.elapsed() + policy.delayMs;
@@ -296,7 +296,7 @@ TaskCenterModel::Handle TaskCenterModel::registerTask(QObject &owner, Registrati
 }
 void TaskCenterModel::applyContent(Entry &entry, Content content)
 {
-    entry.details->replace(content.items);
+    entry.details->replace(std::move(content.items));
     entry.task.content = std::move(content);
 }
 bool TaskCenterModel::update(const Handle &handle, Content content, std::optional<int> priority)
@@ -349,6 +349,44 @@ bool TaskCenterModel::updateProgress(const Handle &handle, std::optional<double>
     content.percent = percent;
     content.statusLabel = std::move(label);
     emit dataChanged(index(row), index(row), {PercentRole, ProgressLabelRole, HasProgressRole});
+    return true;
+}
+bool TaskCenterModel::setActionsEnabled(const Handle &handle, const QStringList &ids, bool enabled)
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    const int row = rowFor(handle);
+    if (m_closed || row < 0)
+        return false;
+    const auto updateActions = [&](QList<TaskAction> &actions) {
+        bool changed = false;
+        for (auto &action : actions) {
+            if (action.enabled != enabled && ids.contains(action.id)) {
+                action.enabled = enabled;
+                changed = true;
+            }
+        }
+        return changed;
+    };
+    auto &entry = *m_entries[row];
+    const bool changed = updateActions(entry.task.content.actions);
+    auto *details = entry.details;
+    int first = -1, last = -1;
+    for (int i = 0; i < details->count(); ++i) {
+        if (updateActions(details->m_items[i].actions)) {
+            if (first < 0)
+                first = i;
+            last = i;
+        }
+    }
+    if (first >= 0)
+        emit details->dataChanged(details->index(first), details->index(last),
+                                  {TaskDetailsModel::ActionsRole});
+    // A detail observer can synchronously remove or replace the task.
+    if (changed) {
+        const int current = rowFor(handle);
+        if (current >= 0)
+            emit dataChanged(index(current), index(current), {ActionsRole});
+    }
     return true;
 }
 bool TaskCenterModel::finish(const Handle &handle, Status terminal, Content content)
