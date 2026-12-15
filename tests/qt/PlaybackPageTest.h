@@ -83,6 +83,7 @@ private slots:
     void lyricLineBeginningsUseFullInkImmediately();
     void liveWickedWonderlandLineBeginnings();
     void skinSelectionBadgeIsAbovePreviewPixels();
+    void skinSettingsEditWithoutSwitching();
     void pageSkinLifecycleAndBoundedDelegates();
     void lyricLineDoubleClickSeeksSourceTime_data();
     void lyricLineDoubleClickSeeksSourceTime();

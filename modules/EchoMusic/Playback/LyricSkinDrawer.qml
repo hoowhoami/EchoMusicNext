@@ -10,9 +10,20 @@ EchoDrawer {
     id: drawer
     objectName: "lyricSkinDrawer"
     required property PlaybackService playback
-    readonly property bool portraitSelected: Theme.store.extensions.selectedSkin === "portrait"
-    readonly property bool simpleSelected: Theme.store.extensions.selectedSkin === "lyric"
+    // Editing a skin must not change the playback selection or depend on a recycled card.
+    property string settingsKey: Theme.store.extensions.selectedSkin
+    property string settingsTitle: ""
+    property AppearanceEntry settingsEntry: null
     property bool showSettings: false
+    onShowSettingsChanged: if (!showSettings)
+        settingsEntry = null
+    Connections {
+        target: drawer.settingsEntry
+        function onChanged(): void {
+            if (!drawer.settingsEntry?.configuration.active || drawer.settingsEntry.errorMessage.length > 0)
+                drawer.showSettings = false;
+        }
+    }
     signal globalSettingsRequested
     preferredWidth: 360
     playerBottomInset: 88
@@ -27,7 +38,7 @@ EchoDrawer {
             EchoDrawerHeader {
                 Layout.fillWidth: true
                 heading: drawer.showSettings ? qsTr("皮肤设置") : qsTr("换肤")
-                description: drawer.showSettings ? (Theme.store.extensions.skin ? Theme.store.extensions.skin.title : drawer.portraitSelected ? qsTr("写真") : drawer.simpleSelected ? qsTr("简洁歌词") : Theme.store.extensions.selectedSkin === "fullCover" ? qsTr("全屏封面") : qsTr("封面歌词")) : ""
+                description: drawer.showSettings ? drawer.settingsTitle : ""
                 headingFont: Theme.font(16, 800)
                 closeLabel: qsTr("关闭皮肤设置")
                 onCloseRequested: drawer.close()
@@ -40,6 +51,7 @@ EchoDrawer {
                             implicitWidth: 32
                             implicitHeight: 32
                             colors: Theme.floating
+                            objectName: "lyricSkinSettingsBack"
                             glyph: "chevron-left"
                             text: qsTr("返回换肤")
                             onClicked: drawer.showSettings = false
@@ -73,7 +85,7 @@ EchoDrawer {
                 target: drawer
                 function onAboutToHide(): void {
                     if (builtinSettings.item) {
-                        if (drawer.portraitSelected)
+                        if (drawer.settingsKey === "portrait")
                             (builtinSettings.item as PortraitSkinSettings).closePopups();
                         else
                             (builtinSettings.item as LyricSkinSettings).closePopups();
@@ -81,7 +93,7 @@ EchoDrawer {
                 }
             }
             LyricSkinSettingRow {
-                visible: !drawer.showSettings && !drawer.portraitSelected && !Theme.store.extensions.skin
+                visible: !drawer.showSettings && Theme.store.extensions.selectedSkin !== "portrait" && !Theme.store.extensions.skin
                 Layout.leftMargin: 4
                 Layout.rightMargin: 4
                 heading: qsTr("背景样式")
@@ -108,20 +120,20 @@ EchoDrawer {
                 cellHeight: (cellWidth - 30) * 9 / 16 + 58
                 model: Theme.store.extensions.skins
                 delegate: LyricSkinCard {
-                    required property var model
+                    required property AppearanceEntry entry
                     width: catalog.cellWidth - 8
-                    entryKey: model.entryKey
-                    title: model.title
-                    preview: model.preview
-                    selected: Theme.store.extensions.selectedSkin === entryKey
                     onChosen: {
-                        if (cardSelected())
-                            drawer.showSettings = true;
-                        else
+                        if (!selected)
                             Theme.store.extensions.chooseSkin(entryKey);
+                        else if (hasSettings)
+                            settingsRequested();
                     }
-                    function cardSelected(): bool {
-                        return Theme.store.extensions.selectedSkin === entryKey;
+                    onSettingsRequested: {
+                        drawer.settingsKey = entryKey;
+                        drawer.settingsTitle = title;
+                        drawer.settingsEntry = entry;
+                        drawer.showSettings = true;
+                        (scroll.contentItem as Flickable).contentY = 0;
                     }
                 }
                 ScrollBar.vertical: EchoPopupScrollBar {
@@ -148,18 +160,18 @@ EchoDrawer {
                     spacing: 12
                     Loader {
                         id: builtinSettings
-                        active: drawer.showSettings && Theme.store.extensions.skin === null
+                        active: drawer.showSettings && drawer.settingsEntry === null
                         Layout.fillWidth: true
                         Layout.preferredHeight: item ? (item as Item).implicitHeight : 0
                         Layout.margins: active ? 16 : 0
                         Layout.bottomMargin: active ? 24 : 0
-                        sourceComponent: drawer.portraitSelected ? portraitRecipe : drawer.simpleSelected ? simpleRecipe : coverRecipe
+                        sourceComponent: drawer.settingsKey === "portrait" ? portraitRecipe : drawer.settingsKey === "lyric" ? simpleRecipe : coverRecipe
                     }
                     Component {
                         id: coverRecipe
                         LyricSkinSettings {
                             appearance: drawer.playback.lyricAppearance
-                            fullCover: Theme.store.extensions.selectedSkin === "fullCover"
+                            fullCover: drawer.settingsKey === "fullCover"
                             coverColor: Theme.store.lyricAccent(drawer.playback.coverColor)
                             uiScale: drawer.uiScale
                         }
@@ -184,18 +196,18 @@ EchoDrawer {
                     AppearanceHost {
                         id: skinSettingsHost
                         objectName: "pluginSkinSettingsHost"
-                        visible: drawer.showSettings && Theme.store.extensions.skin !== null
+                        visible: drawer.showSettings && drawer.settingsEntry !== null
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.max(1, implicitHeight)
                         Layout.margins: 16
-                        entry: Theme.store.extensions.skin
+                        entry: drawer.settingsEntry
                         placement: "settings"
                         resourceActive: drawer.visible && drawer.showSettings
                     }
                     Label {
                         Layout.fillWidth: true
                         Layout.margins: 16
-                        visible: drawer.showSettings && Theme.store.extensions.skin !== null && !skinSettingsHost.available
+                        visible: drawer.showSettings && drawer.settingsEntry !== null && !skinSettingsHost.available
                         text: qsTr("此皮肤未提供专属设置")
                         color: Theme.floatingSecondaryText
                         font: Theme.font(13, Theme.regularWeight)
@@ -203,17 +215,17 @@ EchoDrawer {
                     Label {
                         Layout.fillWidth: true
                         Layout.margins: 16
-                        text: Theme.store.extensions.skin ? Theme.store.extensions.skin.configuration.errorMessage : ""
+                        text: drawer.settingsEntry ? drawer.settingsEntry.configuration.errorMessage : ""
                         visible: drawer.showSettings && text.length > 0
                         color: Theme.floating.dangerText
                         font: Theme.font(12, Theme.regularWeight)
                         wrapMode: Text.Wrap
                     }
                     EchoSoftButton {
-                        visible: drawer.showSettings && Theme.store.extensions.skin !== null
+                        visible: drawer.showSettings && drawer.settingsEntry !== null
                         Layout.margins: 16
                         text: qsTr("恢复默认")
-                        onClicked: Theme.store.extensions.skin.configuration.reset()
+                        onClicked: drawer.settingsEntry.configuration.reset()
                     }
                 }
             }

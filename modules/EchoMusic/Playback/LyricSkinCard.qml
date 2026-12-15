@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
@@ -10,27 +9,32 @@ EchoActionButton {
     required property string entryKey
     required property string title
     required property bool selected
-    property url preview
+    required property url preview
+    required property bool hasSettings
+    signal settingsRequested
     signal chosen
     objectName: entryKey === "cover" ? "coverLyricSkinCard" : entryKey === "portrait" ? "portraitLyricSkinCard" : entryKey === "lyric" ? "simpleLyricSkinCard" : entryKey === "fullCover" ? "fullCoverLyricSkinCard" : "pluginLyricSkinCard"
-    implicitHeight: (width - 22) * 9 / 16 + 7 + 19.5 + 22
+    implicitHeight: (width - leftPadding - rightPadding) * 9 / 16 + topPadding + bottomPadding + content.spacing + EchoControlSize.heightFor(EchoControlSize.Small)
     padding: 11
+    bottomPadding: 6
     hoverEnabled: true
     Accessible.name: card.title
     Accessible.checked: card.selected
     onClicked: card.chosen()
     background: Rectangle {
         radius: Theme.cardRadius
-        color: card.hovered ? Theme.floating.hover : Theme.floatingCard
+        color: card.hovered && !settingsButton.hovered ? Theme.floating.hover : Theme.floatingCard
         EchoDashedFrame {
             anchors.fill: parent
             solid: true
-            strokeColor: card.selected ? Theme.accent : Theme.floatingBorder
+            strokeColor: card.selected || card.visualFocus ? Theme.accent : Theme.floatingBorder
+            thickness: card.visualFocus ? 2 : 1
             radius: Theme.cardRadius
         }
     }
     contentItem: ColumnLayout {
-        spacing: 7
+        id: content
+        spacing: 4
         Rectangle {
             objectName: "coverSkinPreview"
             Layout.fillWidth: true
@@ -96,41 +100,52 @@ EchoActionButton {
             EchoSelectionBadge {
                 objectName: "coverSkinSelectionBadge"
                 z: 2
-                visible: card.selected && !card.hovered
+                visible: card.selected
                 anchors.right: parent.right
                 anchors.top: parent.top
                 anchors.margins: 8
-            }
-            Rectangle {
-                z: 2
-                visible: card.hovered
-                anchors.right: parent.right
-                anchors.top: parent.top
-                anchors.margins: 8
-                width: 20
-                height: 20
-                radius: Theme.detailRadius
-                color: Theme.elevated
-                Rectangle {
-                    anchors.fill: parent
-                    radius: parent.radius
-                    color: Theme.selected
-                }
-                EchoIcon {
-                    anchors.centerIn: parent
-                    width: 14
-                    height: 14
-                    name: "settings"
-                    color: Theme.accentText
-                }
             }
         }
-        EchoTextTagRow {
+        RowLayout {
             Layout.fillWidth: true
-            text: card.title
-            font: Theme.font(13, Theme.semiboldWeight)
-            lineHeight: 19.5
-            color: Theme.floatingText
+            spacing: 4
+            EchoTextLine {
+                id: skinTitle
+                objectName: "lyricSkinCardTitle"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: card.title
+                font: Theme.font(13, Theme.semiboldWeight)
+                lineHeight: EchoControlSize.heightFor(EchoControlSize.Small)
+                color: Theme.floatingText
+                fillTextWidth: true
+                stableElisionBaseline: true
+                HoverHandler {
+                    id: titleHover
+                    enabled: skinTitle.isTruncated()
+                    cursorShape: Qt.PointingHandCursor
+                }
+                EchoToolTip {
+                    objectName: "lyricSkinTitleTip"
+                    parent: skinTitle
+                    requestedVisible: titleHover.hovered && titleHover.enabled
+                    text: skinTitle.text
+                }
+            }
+            EchoIconButton {
+                id: settingsButton
+                objectName: "lyricSkinCardSettings"
+                visible: card.hasSettings
+                visualContentActive: visible
+                implicitWidth: EchoControlSize.heightFor(EchoControlSize.Small)
+                Layout.minimumWidth: implicitWidth
+                implicitHeight: implicitWidth
+                padding: 6
+                colors: Theme.floating
+                glyph: "settings"
+                text: qsTr("%1设置").arg(card.title)
+                onClicked: card.settingsRequested()
+            }
         }
     }
 }

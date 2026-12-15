@@ -288,7 +288,7 @@ QHash<int, QByteArray> AppearanceListModel::roleNames() const
     return {{Qt::UserRole + 1, "entryKey"},    {Qt::UserRole + 2, "title"},
             {Qt::UserRole + 3, "description"}, {Qt::UserRole + 4, "preview"},
             {Qt::UserRole + 5, "selected"},    {Qt::UserRole + 6, "entry"},
-            {Qt::UserRole + 7, "variants"}};
+            {Qt::UserRole + 7, "variants"},    {Qt::UserRole + 8, "hasSettings"}};
 }
 QVariant AppearanceListModel::data(const QModelIndex &i, int r) const
 {
@@ -310,6 +310,8 @@ QVariant AppearanceListModel::data(const QModelIndex &i, int r) const
                                      : m_catalog.selectedSkin() == builtinSkins.at(i.row()).first;
         case 6:
             return QVariant::fromValue<AppearanceEntry *>(nullptr);
+        case 8:
+            return m_kind == "skin";
         default:
             return {};
         }
@@ -331,6 +333,8 @@ QVariant AppearanceListModel::data(const QModelIndex &i, int r) const
         return QVariant::fromValue(e);
     case 7:
         return e->definition;
+    case 8:
+        return e->components.contains("settings");
     default:
         return {};
     }

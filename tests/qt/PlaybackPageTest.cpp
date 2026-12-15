@@ -5029,7 +5029,7 @@ void PlaybackPageTest::skinSelectionBadgeIsAbovePreviewPixels()
             session.root->setProperty("surfaceScale", scale);
             QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
             QTRY_VERIFY(session.item("coverSkinSelectionBadge"));
-            QTest::mouseMove(session.window, {50, 400});
+            Test::moveNativePointer(session.window, {50, 400});
             QTest::qWait(250);
             auto *badge = session.item("coverSkinSelectionBadge");
             auto *preview = session.item("coverSkinPreview");
@@ -5039,6 +5039,29 @@ void PlaybackPageTest::skinSelectionBadgeIsAbovePreviewPixels()
             QCOMPARE(badge->x() + badge->width(), preview->width() - 8);
             const auto image = session.window->grabWindow();
             const auto ratio = qreal(image.width()) / session.window->width();
+            for (const auto *name : {"coverLyricSkinCard", "portraitLyricSkinCard",
+                                     "simpleLyricSkinCard", "fullCoverLyricSkinCard"}) {
+                auto *card = session.item(name);
+                QVERIFY(card);
+                auto *gear = findVisibleVisual(card, "lyricSkinCardSettings");
+                auto *title = findVisibleVisual(card, "lyricSkinCardTitle");
+                auto *thumbnail = findVisibleVisual(card, "coverSkinPreview");
+                QVERIFY(gear && title && thumbnail);
+                QVERIFY(!gear->property("hovered").toBool());
+                const auto button = gear->mapRectToItem(card, gear->boundingRect());
+                const auto label = title->mapRectToItem(card, title->boundingRect());
+                QVERIFY(button.left() > label.right());
+                QVERIFY(button.top() >
+                        thumbnail->mapRectToItem(card, thumbnail->boundingRect()).bottom());
+                const auto sample = card->mapToScene({button.left() - 2, button.center().y()});
+                const auto background = image.pixelColor((sample * ratio).toPoint());
+                const auto textInk = liveInkBounds(image, title, background,
+                                                   title->property("color").value<QColor>());
+                const auto gearInk = liveInkBounds(
+                    image, gear, background, gear->property("visualForeground").value<QColor>());
+                QVERIFY(textInk && gearInk);
+                QVERIFY(qAbs(QRectF(*textInk).center().y() - QRectF(*gearInk).center().y()) <= 1);
+            }
             const auto top = badge->mapToScene({0, 0});
             const auto bottom = badge->mapToScene({badge->width(), badge->height()});
             const auto pixels = image.copy(QRectF(top * ratio, bottom * ratio).toAlignedRect());
@@ -5062,6 +5085,80 @@ void PlaybackPageTest::skinSelectionBadgeIsAbovePreviewPixels()
                     QString("%1/skin-%2-%3.png").arg(directory).arg(int(mode)).arg(scale)));
         }
     }
+}
+void PlaybackPageTest::skinSettingsEditWithoutSwitching()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create());
+    QTRY_VERIFY(session.page()->property("opened").toBool());
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
+    QPointer<QObject> drawer;
+    QTRY_VERIFY((drawer = session.page()->findChild<QObject *>("lyricSkinDrawer")) &&
+                drawer->property("opened").toBool() && drawer->property("contentReady").toBool());
+    auto *catalog = session.theme.extensions();
+    QCOMPARE(catalog->selectedSkin(), QString("cover"));
+    const auto center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    QPointer<QQuickItem> portrait = session.item("portraitLyricSkinCard");
+    QVERIFY(portrait);
+    auto *gear = findVisibleVisual(portrait, "lyricSkinCardSettings");
+    QVERIFY(gear && Test::settleNativeItem(gear));
+    Test::moveNativePointer(session.window, center(gear));
+    QTRY_VERIFY(gear->property("hovered").toBool());
+    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, center(gear));
+    QTRY_VERIFY(session.item("resetPortraitSkin"));
+    QCOMPARE(catalog->selectedSkin(), QString("cover"));
+    QCOMPARE(drawer->property("settingsTitle").toString(), QString("写真"));
+    auto *back = session.item("lyricSkinSettingsBack");
+    QVERIFY(back && Test::settleNativeItem(back));
+    Test::moveNativePointer(session.window, center(back));
+    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, center(back));
+    QTRY_VERIFY(portrait && portrait->isVisible());
+    QTRY_VERIFY(!session.item("resetPortraitSkin"));
+    QVERIFY(Test::settleNativeItem(portrait));
+    Test::moveNativePointer(session.window, center(portrait));
+    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, center(portrait));
+    QTRY_COMPARE(catalog->selectedSkin(), QString("portrait"));
+    QVERIFY(!drawer->property("showSettings").toBool());
+    auto *simple = session.item("simpleLyricSkinCard");
+    QVERIFY(simple);
+    auto *action = findVisibleVisual(simple, "lyricSkinCardSettings");
+    QVERIFY(action && Test::settleNativeItem(action));
+    auto *title = findVisibleVisual(simple, "lyricSkinCardTitle");
+    QVERIFY(title);
+    const auto buttonPosition = center(action);
+    const auto original = simple->property("title").toString();
+    const QString longName = "月光与海浪 · 沉浸式逐字歌词（深色版）";
+    QVERIFY(simple->setProperty("title", longName));
+    auto *label = title->property("textItem").value<QQuickItem *>();
+    QVERIFY(label);
+    QTRY_VERIFY(label->property("truncated").toBool());
+    QVERIFY(Test::settleNativeItem(title));
+    QCOMPARE(center(action), buttonPosition);
+    QCOMPARE(action->width(), 28);
+    QCOMPARE(action->property("tooltipText").toString(), longName + "设置");
+    const auto captures = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    if (!captures.isEmpty()) {
+        QDir().mkpath(captures);
+        QVERIFY(session.window->grabWindow().save(captures + "/skin-long-name.png"));
+    }
+    auto *tip = title->findChild<QObject *>("lyricSkinTitleTip");
+    QVERIFY(tip);
+    Test::moveNativePointer(session.window, center(title));
+    QTRY_VERIFY(tip->property("visible").toBool());
+    QCOMPARE(tip->property("text").toString(), longName);
+    QVERIFY(simple->setProperty("title", original));
+    QTRY_VERIFY(!tip->property("visible").toBool());
+    action->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Space);
+    QTRY_VERIFY(session.item("simpleLyricSkinColorAction"));
+    QCOMPARE(catalog->selectedSkin(), QString("portrait"));
+    QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
+    QTRY_VERIFY(drawer.isNull());
+    QVERIFY(warnings.isEmpty());
 }
 void PlaybackPageTest::pageSkinLifecycleAndBoundedDelegates()
 {

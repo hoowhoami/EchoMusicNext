@@ -647,6 +647,22 @@ void PluginRuntimeTest::appearanceProductionThemeSkinAndMini()
     QQuickItem *skinCatalog = nullptr;
     QTRY_VERIFY((skinCatalog = visual(window->contentItem(), "lyricSkinCatalog")));
     QTRY_COMPARE(skinCatalog->property("count").toInt(), 5);
+    QQuickItem *pluginCard = nullptr;
+    QTRY_VERIFY((pluginCard = visual(skinCatalog, "pluginLyricSkinCard")));
+    auto *gear = visual(pluginCard, "lyricSkinCardSettings");
+    QVERIFY(gear && gear->isVisible());
+    const auto selectionBeforeEdit = catalog->selectedSkin();
+    QVERIFY(QMetaObject::invokeMethod(gear, "clicked"));
+    auto *editor = visual(window->contentItem(), "pluginSkinSettingsHost");
+    QVERIFY(editor);
+    QTRY_VERIFY(editor->property("loaded").toBool());
+    QCOMPARE(editor->property("entry").value<AppearanceEntry *>(),
+             catalog->entries("skin").first());
+    QCOMPARE(catalog->selectedSkin(), selectionBeforeEdit);
+    auto *back = visual(window->contentItem(), "lyricSkinSettingsBack");
+    QVERIFY(back && QMetaObject::invokeMethod(back, "clicked"));
+    QTRY_VERIFY(!editor->property("loaded").toBool());
+    QVERIFY(skinCatalog->isVisible());
     auto *scope = host.runtime.context(installation);
     QVERIFY(scope->appearance()->useSkin("wide"));
     auto *skinHost = visual(window->contentItem(), "pluginPlaybackSkinHost");
