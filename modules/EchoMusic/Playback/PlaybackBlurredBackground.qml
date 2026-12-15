@@ -142,8 +142,8 @@ Item {
             property real aspect: width / Math.max(1, height)
             property real albumAspect: album ? album.implicitWidth / Math.max(1, album.implicitHeight) : 1
             property real oldAspect: oldAlbum ? oldAlbum.implicitWidth / Math.max(1, oldAlbum.implicitHeight) : 1
-            property real albumInset: surface.activeArtwork?.trimInset ?? 0
-            property real oldInset: surface.currentArtwork?.trimInset ?? albumInset
+            property vector2d albumInset: surface.activeArtwork?.trimInset ?? Qt.vector2d(0, 0)
+            property vector2d oldInset: surface.currentArtwork?.trimInset ?? albumInset
             property real full: surface.fullCover ? 1 : 0
             property real mode: surface.style === "solid" ? 0 : surface.style === "soft" ? 1 : surface.style === "mesh" && !surface.rhythm ? 2 : 3
             property real blend: surface.incomingArtwork?.ready ? surface.transition : 1

@@ -143,7 +143,7 @@ ColumnLayout {
         LyricSkinToggleRow {
             objectName: settings.fullCover ? "fullCoverAutoTrim" : "dynamicAlbumCover"
             heading: settings.fullCover ? qsTr("自动裁切留白") : qsTr("动态专辑封面")
-            hint: settings.fullCover ? qsTr("仅裁去封面上下对称的纯色边缘") : qsTr("封面随播放律动呼吸")
+            hint: settings.fullCover ? qsTr("裁去上下对称的留白或四周的纯色细边") : qsTr("封面随播放律动呼吸")
             checked: settings.fullCover ? settings.appearance.fullCoverAutoTrim : settings.appearance.dynamicAlbumCover
             onToggled: value => {
                 if (settings.fullCover)

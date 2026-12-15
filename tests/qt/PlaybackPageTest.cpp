@@ -10,6 +10,8 @@
 #include "LyricAppearance.h"
 #include "BackgroundMesh.h"
 #include "CoverTrim.h"
+#include "QmlImageNetworkFactory.h"
+#include <QNetworkDiskCache>
 #include "LyricClock.h"
 #include "LyricSpring.h"
 #include "LyricTimeline.h"
@@ -426,8 +428,12 @@ int lyricItems(QQuickItem *root)
 }
 struct Session
 {
+    explicit Session(const QString &preferences = {})
+        : settings(preferences.isEmpty() ? directory.filePath("settings.ini") : preferences)
+    {
+    }
     QTemporaryDir directory;
-    EchoMusic::SettingsStore settings{directory.filePath("settings.ini")};
+    EchoMusic::SettingsStore settings;
     ThemeStore theme{settings};
     ApiClient api;
     NetworkPreferences network{settings, api};
@@ -6017,17 +6023,24 @@ QImage bandedCover(int top, int bottom, QRgb color = qRgb(0, 0, 0), int side = 0
 } // namespace
 void PlaybackPageTest::fullCoverTrimPreservesArtwork()
 {
-    QCOMPARE(CoverTrim::margin(bandedCover(80, 80)), 80);
-    QCOMPARE(CoverTrim::margin(bandedCover(84, 80, qRgb(255, 255, 255))), 80);
-    QCOMPARE(CoverTrim::margin(bandedCover(80, 0)), 0);
-    QCOMPARE(CoverTrim::margin(bandedCover(80, 120)), 0);
-    QCOMPARE(CoverTrim::margin(bandedCover(80, 80, qRgb(0, 0, 0), 80)), 0);
+    QCOMPARE(CoverTrim::margins(bandedCover(80, 80)), QPoint(0, 80));
+    QCOMPARE(CoverTrim::margins(bandedCover(84, 80, qRgb(255, 255, 255))), QPoint(0, 80));
+    QCOMPARE(CoverTrim::margins(bandedCover(80, 0)), QPoint());
+    QCOMPARE(CoverTrim::margins(bandedCover(80, 120)), QPoint());
+    QCOMPARE(CoverTrim::margins(bandedCover(80, 80, qRgb(0, 0, 0), 80)), QPoint());
+    const QRgb blue = qRgb(94, 172, 194);
+    auto frame = bandedCover(20, 20, blue, 20);
+    QCOMPARE(CoverTrim::margins(frame), QPoint(20, 20));
+    QCOMPARE(CoverTrim::margins(bandedCover(20, 20, blue, 30)), QPoint());
+    for (int y = 125; y < 145; ++y)
+        frame.setPixel(8, y, qRgb(255, 255, 255));
+    QCOMPARE(CoverTrim::margins(frame), QPoint());
     auto art = bandedCover(80, 80);
     for (int x = 125; x < 135; ++x)
         art.setPixel(x, 60, qRgb(255, 255, 255));
-    QCOMPARE(CoverTrim::margin(art), 0);
+    QCOMPARE(CoverTrim::margins(art), QPoint());
     art.fill(Qt::white);
-    QCOMPARE(CoverTrim::margin(art), 0);
+    QCOMPARE(CoverTrim::margins(art), QPoint());
 }
 void PlaybackPageTest::fullCoverTrimRendering()
 {
@@ -6050,7 +6063,7 @@ void PlaybackPageTest::fullCoverTrimRendering()
     QVERIFY(surface);
     QPointer<QQuickItem> art = surface->property("currentArtwork").value<QQuickItem *>();
     QVERIFY(art);
-    QTRY_VERIFY(qAbs(art->property("trimInset").toReal() - .1) < .003);
+    QTRY_VERIFY(qAbs(art->property("trimInset").value<QVector2D>().y() - .1) < .003);
     const auto capture = [&](const QString &name) {
         session.window->update();
         QTest::qWait(80);
@@ -6065,23 +6078,91 @@ void PlaybackPageTest::fullCoverTrimRendering()
     const int x = trimmed.width() / 20, y = trimmed.height() / 20;
     QVERIFY(trimmed.pixelColor(x, y).red() > 100);
     appearance->setFullCoverAutoTrim(false);
-    QTRY_VERIFY(art && art->property("trimInset").toReal() == 0.);
+    QTRY_VERIFY(art && art->property("trimInset").value<QVector2D>().y() == 0.);
     const auto untrimmed = capture("untrimmed");
     QCOMPARE(untrimmed.size(), trimmed.size());
     QVERIFY(untrimmed.pixelColor(x, y).red() < 10);
     appearance->setFullCoverAutoTrim(true);
     QCOMPARE(surface->property("currentArtwork").value<QQuickItem *>(), art.data());
-    QTRY_VERIFY(art && qAbs(art->property("trimInset").toReal() - .1) < .003);
+    QTRY_VERIFY(art && qAbs(art->property("trimInset").value<QVector2D>().y() - .1) < .003);
     session.theme.setMotionEnabled(true);
     const auto next = session.directory.filePath("unframed.png");
     QVERIFY(bandedCover(0, 0).save(next));
     PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(next).toString());
     QTRY_VERIFY(surface->property("transition").toReal() > 0);
-    QVERIFY(art && art->property("trimInset").toReal() > .09);
+    QVERIFY(art && art->property("trimInset").value<QVector2D>().y() > .09);
     auto *incoming = surface->property("activeArtwork").value<QQuickItem *>();
     QVERIFY(incoming && incoming != art);
-    QCOMPARE(incoming->property("trimInset").toReal(), 0.);
+    QCOMPARE(incoming->property("trimInset").value<QVector2D>().y(), 0.);
     QTRY_VERIFY(!art);
+}
+void PlaybackPageTest::fullCoverTrimCachedFrame()
+{
+    QTemporaryDir directory;
+    const auto cache = directory.filePath("images");
+    const QUrl url("http://127.0.0.1:1/artwork.jpg");
+    const auto path = directory.filePath("other.png");
+    QVERIFY(bandedCover(0, 0).save(path));
+    {
+        QNetworkDiskCache disk;
+        disk.setCacheDirectory(cache);
+        QNetworkCacheMetaData meta;
+        meta.setUrl(url);
+        meta.setExpirationDate(QDateTime::currentDateTimeUtc().addSecs(3600));
+        meta.setRawHeaders(
+            {{"Content-Type", "image/jpeg"}, {"Cache-Control", "public, max-age=3600"}});
+        auto *device = disk.prepare(meta);
+        QVERIFY(device);
+        const auto sample = qEnvironmentVariable("ECHO_TRIM_FRAME");
+        if (sample.isEmpty()) {
+            QVERIFY(bandedCover(20, 20, qRgb(94, 172, 194), 20).save(device, "JPEG", 90));
+        } else {
+            QFile file(sample);
+            QVERIFY(file.open(QIODevice::ReadOnly));
+            QCOMPARE(device->write(file.readAll()), file.size());
+        }
+        disk.insert(device);
+    }
+    for (int pass = 0; pass < 2; ++pass) {
+        Session session(directory.filePath("preferences.ini"));
+        session.network.enableImageCache(cache);
+        session.engine.setNetworkAccessManagerFactory(session.network.imageNetworkFactory());
+        session.theme.setMotionEnabled(false);
+        QVERIFY(session.create(false, QStringLiteral("PlaybackBackgroundHarness.qml")));
+        if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+            QSKIP("Full cover requires native RHI");
+        session.window->resize(960, 600);
+        auto *appearance = session.playback.lyricAppearance();
+        QCOMPARE(appearance->fullCoverAutoTrim(), pass == 0);
+        appearance->setBackgroundStyle("mesh");
+        PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+        if (session.theme.extensions()->selectedSkin() != "fullCover")
+            QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+        auto *background = session.root->property("backgroundSurface").value<QQuickItem *>();
+        const auto capture = [&](const QString &name) {
+            session.window->update();
+            QTest::qWait(100);
+            auto image = session.window->grabWindow();
+            const auto dir = qEnvironmentVariable("ECHO_BACKGROUND_CAPTURE_DIR");
+            if (!dir.isEmpty())
+                image.save(dir + "/" + name + ".png");
+            return image;
+        };
+        PlaybackServiceTestAccess::cover(session.playback, url.toString());
+        QTRY_VERIFY(background->property("blurReady").toBool());
+        const auto before = capture(pass ? "restored" : "initial");
+        QVERIFY(!before.isNull());
+        appearance->setFullCoverAutoTrim(pass != 0);
+        const auto after = capture(pass ? "enabled" : "disabled");
+        const QRect strip(0, 0, before.width() / 6, before.height() / 60);
+        QVERIFY(before.copy(strip) != after.copy(strip));
+        PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+        QTRY_VERIFY(background->property("blurReady").toBool());
+        PlaybackServiceTestAccess::cover(session.playback, url.toString());
+        QTRY_VERIFY(background->property("blurReady").toBool());
+        QCOMPARE(capture("replayed").copy(strip), after.copy(strip));
+        session.settings.sync();
+    }
 }
 void PlaybackPageTest::artworkStylesAndFullCover()
 {

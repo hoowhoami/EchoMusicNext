@@ -19,7 +19,10 @@ Item {
     required property real renderDpr
     property alias image: cover
     readonly property bool imageReady: cover.status === Image.Ready
-    readonly property real trimInset: fullCover && autoTrim && imageReady ? CoverTrim.inset(cover) : 0
+    // Qt can release the decoded pixels after uploading the texture. Keep
+    // only the measured insets so a later toggle never needs the image again.
+    readonly property vector2d detectedInset: fullCover && imageReady ? CoverTrim.inset(cover) : Qt.vector2d(0, 0)
+    readonly property vector2d trimInset: autoTrim ? detectedInset : Qt.vector2d(0, 0)
     readonly property bool ready: imageReady && effects.status === Loader.Ready
     readonly property bool failed: cover.status === Image.Error
     readonly property var texture: style === "solid" ? cover : (effects.item as Stage)?.texture ?? null

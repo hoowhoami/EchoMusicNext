@@ -81,13 +81,48 @@ int scanBand(const QImage &image, std::span<const int> columns, int start, int s
         abrupt += distance(first[x], previous[x]) > 3 * 5;
     return abrupt * 100 >= count * 45 ? boundary : 0;
 }
+// A thin, uniform mat can surround all four sides. Check concentric rings
+// against one color so shaded edges, lettering and asymmetric frames survive.
+int thinFrame(const QImage &image)
+{
+    const int width = image.width(), height = image.height();
+    const int limit = std::min(width, height) * 6 / 100;
+    const QRgb color = row(image, 0)[0];
+    const int samples = std::min({width, height, 256});
+    int transition = -1;
+    for (int depth = 0; depth <= limit; ++depth) {
+        std::array<int, 4> changed{};
+        const auto *top = row(image, depth);
+        const auto *bottom = row(image, height - 1 - depth);
+        for (int i = 0; i < samples; ++i) {
+            const int x = depth + (2 * i + 1) * (width - 2 * depth) / (2 * samples);
+            const int y = depth + (2 * i + 1) * (height - 2 * depth) / (2 * samples);
+            const auto *side = row(image, y);
+            const QRgb pixels[] = {top[x], bottom[x], side[depth], side[width - 1 - depth]};
+            for (int edge = 0; edge < 4; ++edge) {
+                if (qAlpha(pixels[edge]) < 245)
+                    return 0;
+                const int d = distance(pixels[edge], color);
+                if (transition < 0 && d > 3 * 22)
+                    transition = depth;
+                changed[edge] += d > 3 * 20;
+            }
+        }
+        // JPEG chroma subsampling can soften an otherwise crisp boundary.
+        if (transition >= 0 && depth - transition > 2)
+            return 0;
+        if (*std::min_element(changed.begin(), changed.end()) * 100 >= samples * 45)
+            return depth >= 3 ? depth : 0;
+    }
+    return 0;
+}
 } // namespace
 
-int CoverTrim::margin(const QImage &image)
+QPoint CoverTrim::margins(const QImage &image)
 {
     const int width = image.width(), height = image.height();
     if (width < 32 || height < 32 || width > 4096 || height > 4096)
-        return 0;
+        return {};
     // Work directly on the decoded Qt Quick texture data. Never allocate a
     // converted cover for an uncommon format.
     switch (image.format()) {
@@ -101,7 +136,7 @@ int CoverTrim::margin(const QImage &image)
 #endif
         break;
     default:
-        return 0;
+        return {};
     }
 
     std::array<int, 512> samples;
@@ -113,34 +148,34 @@ int CoverTrim::margin(const QImage &image)
     for (int i = 0; i < count; ++i) {
         const int x = columns[i] = (2 * i + 1) * width / (2 * count);
         if (qAlpha(first[x]) < 245 || qAlpha(last[x]) < 245)
-            return 0;
+            return {};
         mismatch += distance(first[x], last[x]);
         if (i > 0)
             noise +=
                 distance(first[x], first[columns[i - 1]]) + distance(last[x], last[columns[i - 1]]);
     }
     if (mismatch > count * 3 * 12 || noise > 2 * count * 3 * 3)
-        return 0;
+        return {};
 
-    const int top = scanBand(image, columns, 0, 1);
-    if (!top)
-        return 0;
-    const int bottom = scanBand(image, columns, height - 1, -1);
-    const int margin = std::min(top, bottom);
-    if (!margin || std::abs(top - bottom) > std::max(2., margin * .12))
-        return 0;
-
-    // Preserve intentional four-sided frames and flat graphic designs.
-    const int retained = height - top - bottom;
+    // Check side rails before the horizontal band detector. A retained
+    // frame must never be cropped along only one axis.
     const auto hasRail = [&](int x) {
         int same = 0;
-        for (int y = top; y < height - bottom; ++y)
+        for (int y = 0; y < height; ++y)
             same += distance(first[x], row(image, y)[x]) < 3 * 15;
-        return same * 10 > retained * 9;
+        return same * 10 > height * 9;
     };
-    const int inset = std::min(qRound(width * .01), margin / 2);
-    if (hasRail(inset) && hasRail(width - inset - 1))
-        return 0;
+    const bool framed = hasRail(0) && hasRail(width - 1);
+    const int top = framed ? thinFrame(image) : scanBand(image, columns, 0, 1);
+    if (!top)
+        return {};
+    const int bottom = framed ? top : scanBand(image, columns, height - 1, -1);
+    const int margin = std::min(top, bottom);
+    if (!margin || std::abs(top - bottom) > std::max(2., margin * .12))
+        return {};
+
+    // Preserve flat graphic designs.
+    const int retained = height - top - bottom;
     int detailed = 0;
     for (int j = 1; j <= 12; ++j) {
         const auto *pixels = row(image, top + retained * j / 13);
@@ -149,15 +184,18 @@ int CoverTrim::margin(const QImage &image)
             detail += distance(pixels[columns[i]], pixels[columns[i - 8]]);
         detailed += detail > (count - 8) * 3 * 4;
     }
-    return detailed >= 3 ? margin : 0;
+    return detailed >= 3 ? QPoint(framed ? margin : 0, margin) : QPoint{};
 }
 
-qreal CoverTrim::inset(QQuickItem *cover) const
+QVector2D CoverTrim::inset(QQuickItem *cover) const
 {
     const auto *source = qobject_cast<QQuickImageBase *>(cover);
     if (!source || source->status() != QQuickImageBase::Ready)
-        return 0;
+        return {};
     const QImage image = source->image();
-    return image.isNull() ? 0 : qreal(margin(image)) / image.height();
+    const auto trim = margins(image);
+    if (trim.isNull())
+        return {};
+    return {float(trim.x()) / image.width(), float(trim.y()) / image.height()};
 }
 } // namespace EchoMusic
