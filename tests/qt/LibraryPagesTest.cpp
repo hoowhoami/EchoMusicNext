@@ -552,6 +552,31 @@ public:
 class CloudUploadServiceTestAccess
 {
 public:
+    static QByteArray wave(int seconds)
+    {
+        QByteArray wav(44 + 48000 * 4 * seconds, '\0');
+        memcpy(wav.data(), "RIFF", 4);
+        qToLittleEndian<quint32>(quint32(wav.size() - 8), wav.data() + 4);
+        memcpy(wav.data() + 8, "WAVEfmt ", 8);
+        qToLittleEndian<quint32>(16, wav.data() + 16);
+        qToLittleEndian<quint16>(1, wav.data() + 20);
+        qToLittleEndian<quint16>(2, wav.data() + 22);
+        qToLittleEndian<quint32>(48000, wav.data() + 24);
+        qToLittleEndian<quint32>(192000, wav.data() + 28);
+        qToLittleEndian<quint16>(4, wav.data() + 32);
+        qToLittleEndian<quint16>(16, wav.data() + 34);
+        memcpy(wav.data() + 36, "data", 4);
+        qToLittleEndian<quint32>(quint32(wav.size() - 44), wav.data() + 40);
+        return wav;
+    }
+    static QString matchedId(const CloudUploadService &s, const QUrl &url)
+    {
+        const auto path = QFileInfo(url.toLocalFile()).canonicalFilePath();
+        for (const auto &file : s.m_files)
+            if (file.path == path)
+                return file.match.value("id").toString();
+        return {};
+    }
     static void seed(CloudUploadService &s, int count, QString phase = "idle", QString path = {})
     {
         s.reset();
@@ -672,13 +697,12 @@ public:
         CloudUploadService::File f;
         f.title = title;
         f.artist = artist;
-        bool ok = false;
-        sScore(f, candidate, &ok);
-        return ok;
+        candidate.insert("hash", "test");
+        return !CloudUploadService::bestMatch(f, {candidate}).isEmpty();
     }
-    static double sScore(const CloudUploadService::File &f, const QJsonObject &c, bool *ok)
+    static QJsonObject bestMatch(const CloudUploadService::File &file, const QJsonArray &items)
     {
-        return CloudUploadService::score(f, c, ok);
+        return CloudUploadService::bestMatch(file, items);
     }
 };
 class ApiClientTestAccess
@@ -3532,6 +3556,92 @@ ApplicationWindow {
         QCOMPARE(upload.succeeded(), 1);
         QTRY_COMPARE(upload.phase(), QString("done"));
     }
+    void cloudUploadMatchesEachFileByDuration_data()
+    {
+        QTest::addColumn<QString>("mode");
+        QTest::newRow("files") << QString("files");
+        QTest::newRow("folder") << QString("folder");
+        QTest::newRow("manual") << QString("manual");
+    }
+    void cloudUploadMatchesEachFileByDuration()
+    {
+        QFETCH(QString, mode);
+        QTemporaryDir dir;
+        QList<QUrl> files;
+        for (int seconds : {6, 10}) {
+            const auto folder = QString::number(seconds);
+            QVERIFY(QDir(dir.path()).mkdir(folder));
+            QFile file(dir.filePath(folder + "/Artist - Song.wav"));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            const auto wav = CloudUploadServiceTestAccess::wave(seconds);
+            QCOMPARE(file.write(wav), wav.size());
+            files << QUrl::fromLocalFile(file.fileName());
+        }
+        QTcpServer sink;
+        QVERIFY(sink.listen(QHostAddress::LocalHost));
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(sink.serverPort()));
+        QVERIFY(api.setAccount(123, "local-fixture-token"));
+        CloudUploadService upload(api, true);
+        if (mode == "manual") {
+            upload.selectFiles({files.last()}, true);
+            QTRY_COMPARE(upload.step(), QString("manual"));
+            upload.searchManual("Song", "Artist");
+        } else {
+            if (mode == "folder")
+                upload.selectFolder(QUrl::fromLocalFile(dir.path()));
+            else
+                upload.selectFiles(files, false);
+            QTRY_COMPARE(upload.phase(), QString("matching"));
+        }
+        const QJsonObject longer{
+            {"id", "101"},          {"audio_id", 11},
+            {"hash", "long"},       {"title", "Song (Live)"},
+            {"duration_ms", 10000}, {"artists", QJsonArray{QJsonObject{{"name", "Artist"}}}}};
+        auto shorter = longer;
+        shorter.insert("title", "Song");
+        shorter.insert("hash", "short");
+        shorter.insert("id", "102");
+        shorter.insert("audio_id", 12);
+        shorter.insert("duration_ms", 7000);
+        // Both files share the same cached page. Both versions are within five seconds.
+        CloudUploadServiceTestAccess::complete(
+            upload, {{"page", QJsonObject{{"items", QJsonArray{longer, shorter}}}}});
+        if (mode == "manual") {
+            upload.uploadMatch(1);
+            QCOMPARE(CloudUploadServiceTestAccess::matchedId(upload, files.last()), QString("102"));
+        } else {
+            QTRY_COMPARE(upload.phase(), QString("uploading"));
+            QCOMPARE(CloudUploadServiceTestAccess::matchedId(upload, files.first()),
+                     QString("102"));
+            QCOMPARE(CloudUploadServiceTestAccess::matchedId(upload, files.last()), QString("101"));
+        }
+        upload.stop();
+    }
+    void cloudUploadDurationRespectsIdentityAndTies()
+    {
+        CloudUploadService::File file;
+        file.title = "Song";
+        file.artist = "Artist";
+        file.duration = 200000;
+        const auto song = [](int ms, QString artist = "Artist") {
+            return QJsonObject{{"hash", "test"},
+                               {"title", "Song"},
+                               {"duration_ms", ms},
+                               {"artists", QJsonArray{QJsonObject{{"name", artist}}}}};
+        };
+        const auto first = song(204000), second = song(196000);
+        const auto pick = [&](QJsonArray items) {
+            return CloudUploadServiceTestAccess::bestMatch(file, items);
+        };
+        QCOMPARE(pick({song(200000, "Artist & Guest"), first}), first);
+        QCOMPARE(pick({song(0), first}), first);
+        QCOMPARE(pick({first, second}), first);
+        QCOMPARE(pick({second, first}), second);
+        QCOMPARE(pick({song(244000), song(221000)}), song(221000));
+        file.duration = 0;
+        QCOMPARE(pick({first, song(200000)}), first);
+    }
     void cloudUploadMatchingRejectsUnrelatedVersions()
     {
         const auto song = [](QString title, QString artist) {
@@ -3825,19 +3935,7 @@ ApplicationWindow {
             api.cancel(id);
             return {};
         };
-        QByteArray wav(44 + 48000 * 4 * 6, '\0');
-        memcpy(wav.data(), "RIFF", 4);
-        qToLittleEndian<quint32>(quint32(wav.size() - 8), wav.data() + 4);
-        memcpy(wav.data() + 8, "WAVEfmt ", 8);
-        qToLittleEndian<quint32>(16, wav.data() + 16);
-        qToLittleEndian<quint16>(1, wav.data() + 20);
-        qToLittleEndian<quint16>(2, wav.data() + 22);
-        qToLittleEndian<quint32>(48000, wav.data() + 24);
-        qToLittleEndian<quint32>(192000, wav.data() + 28);
-        qToLittleEndian<quint16>(4, wav.data() + 32);
-        qToLittleEndian<quint16>(16, wav.data() + 34);
-        memcpy(wav.data() + 36, "data", 4);
-        qToLittleEndian<quint32>(quint32(wav.size() - 44), wav.data() + 40);
+        auto wav = CloudUploadServiceTestAccess::wave(6);
         const auto unique = QUuid::createUuid().toRfc4122();
         memcpy(wav.data() + wav.size() - 16, unique.constData(), 16);
         const QString hash =
