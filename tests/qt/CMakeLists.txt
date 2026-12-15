@@ -1351,11 +1351,11 @@ add_test(
         rootDirectoryDiscoveryUpdatesAndRemovesOwnedInput
         rootDiscoverySkipsStoresAndContinuesPastInvalidInput
         refreshReloadsAllInstalledPluginsAndPreservesDisabledState
-        directoryActionOpensTheDisplayedRoot managementUpdateRollsBackPackageAndPrivateData
-        manualReplacementPreservesDataAndRollsBack manualReplacementBatchCancellation
-        manualReplacementConfirmationUi localBatchContinuesAfterInvalidPackage
-        arrivingInstallFilesCompleteDependencyBatch qtFileOpenQueuesBeforeServiceInitialization
-        githubMirrorFallbackAndPostShareUnifiedProxy
+        installedRefreshKeepsMarketplaceAndReportsOnce directoryActionOpensTheDisplayedRoot
+        managementUpdateRollsBackPackageAndPrivateData manualReplacementPreservesDataAndRollsBack
+        manualReplacementBatchCancellation manualReplacementConfirmationUi
+        localBatchContinuesAfterInvalidPackage arrivingInstallFilesCompleteDependencyBatch
+        qtFileOpenQueuesBeforeServiceInitialization githubMirrorFallbackAndPostShareUnifiedProxy
         marketplaceIconsUseAcceleratorAndOriginFallback
         marketplaceFreshContentAndValidationFallback sourceCatalogNetworkCacheAndOfficialProtection
         managementHeaderAndLoadingContentStayAligned marketplaceNetworkFailureClassification

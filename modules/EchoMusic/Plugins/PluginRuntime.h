@@ -110,6 +110,10 @@ public:
     /// Discovers direct root children, excluding internal stores, then serializes
     /// transactional local updates and reloads. Uninstall removes owned inputs.
     Q_INVOKABLE void refresh();
+    bool refreshingInstalled() const
+    {
+        return m_refreshFeedback != RefreshFeedback::None;
+    }
     Q_INVOKABLE QVariantMap record(const QString &installation) const;
     QString installationForId(const QString &id) const;
     /// Copies/validates before retiring an existing scope. Failed activation rolls
@@ -221,7 +225,15 @@ private:
     bool m_safeMode = false, m_started = false, m_closing = false, m_closed = false;
     bool m_iconsStartupReconciled = false;
     bool m_loadingNotification = false, m_refreshing = false, m_startScanPending = false;
-    bool m_refreshNotice = false;
+    // Only an explicit refresh owns a summary. A failed batch still owns its
+    // remaining reloads, which must not turn into individual install notices.
+    enum class RefreshFeedback
+    {
+        None,
+        Pending,
+        Failed
+    };
+    RefreshFeedback m_refreshFeedback = RefreshFeedback::None;
     bool m_reconcileQueued = false;
     QStringList m_refreshSources, m_refreshInstallations, m_explicitImports;
     QHash<QString, bool> m_importEnabled;

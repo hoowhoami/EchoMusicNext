@@ -49,7 +49,7 @@ Item {
                 // has no route scroll-state scope and retires after entry or error.
                 asynchronous: false
                 Component.onCompleted: setSource(route.pageContext.loadingComponent, Object.assign({
-                    routeQuery: route.pageContext.query
+                    routeQuery: Qt.binding(() => route.pageContext.query)
                 }, route.pageContext.loadingProperties))
             }
             Loader {

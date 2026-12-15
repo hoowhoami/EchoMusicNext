@@ -155,7 +155,7 @@ void PluginRuntime::refresh()
 {
     if (m_closing || m_maintenance || loading())
         return;
-    m_refreshNotice = true;
+    m_refreshFeedback = RefreshFeedback::Pending;
     discoverRoot(true);
 }
 void PluginRuntime::discoverRoot(bool reloadInstalled)
@@ -202,6 +202,7 @@ void PluginRuntime::advanceRefresh()
         return;
     if (m_closing) {
         m_startScanPending = m_refreshing = false;
+        m_refreshFeedback = RefreshFeedback::None;
         m_refreshSources.clear();
         m_refreshInstallations.clear();
         return;
@@ -229,13 +230,18 @@ void PluginRuntime::advanceRefresh()
                                 error.isEmpty() ? tr("无法导入插件目录：%1").arg(path) : error);
     }
     while (!m_refreshInstallations.isEmpty()) {
-        if (reload(m_refreshInstallations.takeFirst()))
+        const auto installation = m_refreshInstallations.takeFirst();
+        if (reload(installation))
             return;
+        emit managementFinished(
+            installation, false,
+            tr("无法重新加载插件：%1").arg(record(installation).value("id").toString()));
     }
     m_refreshing = false;
+    const auto feedback = std::exchange(m_refreshFeedback, RefreshFeedback::None);
     queueReconcile();
     emit loadingChanged();
-    if (std::exchange(m_refreshNotice, false))
+    if (feedback == RefreshFeedback::Pending)
         emit notice(tr("插件已刷新"), false);
 }
 } // namespace EchoMusic

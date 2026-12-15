@@ -235,8 +235,13 @@ bool RouteController::goTo(const QString &name, const QVariantMap &query, const 
     QScopedValueRollback<bool> mutation(m_changing, true);
     emit dismissOverlays();
     if (m_cursor >= 0 && m_history[m_cursor].name == name &&
-        m_history[m_cursor].resource == resourceId && m_history[m_cursor].query == location.query)
-        return true;
+        m_history[m_cursor].resource == resourceId) {
+        // Opening an already visible plugin manager has no tab intent. The
+        // tabs, Manage and shared links all supply an explicit destination.
+        if (m_history[m_cursor].query == location.query ||
+            (name == "plugin-management" && location.query.isEmpty() && !replace))
+            return true;
+    }
     if (replace || m_definitions.value(name).skipHistory ||
         (m_cursor >= 0 && m_definitions.value(m_history[m_cursor].name).skipHistory)) {
         if (m_cursor < 0) {
@@ -262,8 +267,16 @@ void RouteController::replaceQuery(const QVariantMap &query)
     if (m_closed || m_cursor < 0)
         return;
     if (m_changing) {
+        // A queued edit belongs to the page and selection that requested it.
+        // Navigation or a newer tab click can precede delivery of the event.
+        const auto revision = ++m_queryRevision;
         QMetaObject::invokeMethod(
-            this, [this, query] { replaceQuery(query); }, Qt::QueuedConnection);
+            this,
+            [this, revision, query] {
+                if (revision == m_queryRevision)
+                    replaceQuery(query);
+            },
+            Qt::QueuedConnection);
         return;
     }
     auto next = m_history[m_cursor];
@@ -305,6 +318,7 @@ bool RouteController::cacheable(const RouteContext *page) const
 }
 void RouteController::present(const Location &location)
 {
+    ++m_queryRevision;
     const auto branch = canonical(location);
     const auto key = QString::number(m_accountEpoch) + ':' + branch +
                      "::refresh:" + QString::number(m_revisions.value(branch));

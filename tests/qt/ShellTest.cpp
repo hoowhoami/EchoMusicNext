@@ -1625,6 +1625,9 @@ QtObject {
         QPointer<QQuickItem> loading;
         QTRY_VERIFY((loading = findVisual(item, "routeLoadingSurface")));
         QVERIFY(loading->isVisible());
+        routes.replaceQuery({{"tab", "online"}});
+        QVERIFY(loading);
+        QCOMPARE(loading->property("routeQuery").toMap().value("tab").toString(), "online");
         QVERIFY(!probe(root.data(), routes.current()));
         // Leaving during incubation destroys the old decorative surface and
         // cancels its unfinished visual tree, rather than retaining a cache.
@@ -2130,6 +2133,32 @@ Window {
         QVERIFY(routes.current()->viewState()->load("account").isEmpty());
         routes.shutdown();
         drain();
+    }
+    void deferredQueryFollowsOnlyItsOriginalLocation()
+    {
+        RouteController routes;
+        QVERIFY(routes.registerPage(definition("first")));
+        QVERIFY(routes.registerPage(definition("second")));
+        const auto navigateWithPendingQuery = [&](const QString &id) {
+            connect(
+                &routes, &RouteController::pageActivated, &routes,
+                [&](RouteContext *) {
+                    routes.replaceQuery({{"tab", "first"}});
+                    routes.replaceQuery({{"tab", "last"}});
+                },
+                Qt::SingleShotConnection);
+            QVERIFY(routes.navigate("first", {}, id));
+        };
+        navigateWithPendingQuery("one");
+        QTRY_COMPARE(routes.current()->query().value("tab").toString(), "last");
+        navigateWithPendingQuery("two");
+        routes.replaceQuery({{"tab", "new"}});
+        QCoreApplication::sendPostedEvents(&routes, QEvent::MetaCall);
+        QCOMPARE(routes.current()->query().value("tab").toString(), "new");
+        navigateWithPendingQuery("three");
+        QVERIFY(routes.navigate("second", {}, "four"));
+        QCoreApplication::sendPostedEvents(&routes, QEvent::MetaCall);
+        QVERIFY(routes.current()->query().isEmpty());
     }
     void accountAndReentrantRefresh()
     {

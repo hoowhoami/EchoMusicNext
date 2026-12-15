@@ -772,9 +772,15 @@ void PluginRuntimeTest::rootDiscoverySkipsStoresAndContinuesPastInvalidInput()
     manifest["id"] = "test.second";
     write(root + "/second/manifest.json", QJsonDocument(manifest).toJson());
     write(root + "/second/entry.mjs", "export function activate(c) {}");
+    PluginManager manager(host.runtime, host.settings);
+    QSignalSpy notices(&manager, &PluginManager::notice);
+    QSignalSpy summaries(&host.runtime, &PluginRuntime::notice);
     QSignalSpy finished(&host.runtime, &PluginRuntime::managementFinished);
     host.runtime.refresh();
     QTRY_VERIFY(!host.runtime.loading());
+    QCOMPARE(notices.count(), 1);
+    QVERIFY(notices.first().at(1).toBool());
+    QCOMPARE(summaries.count(), 0);
     QCOMPARE(host.runtime.rowCount(), 2);
     QVERIFY(!host.runtime.installationForId("test.runtime").isEmpty());
     QVERIFY(!host.runtime.installationForId("test.second").isEmpty());
@@ -818,6 +824,106 @@ void PluginRuntimeTest::refreshReloadsAllInstalledPluginsAndPreservesDisabledSta
     QVERIFY(!host.runtime.record(first).value("enabled").toBool());
     QCOMPARE(host.runtime.state(second), PluginRuntime::Active);
     QVERIFY(QDir(source).exists()); // External development inputs remain user-owned.
+}
+
+void PluginRuntimeTest::installedRefreshKeepsMarketplaceAndReportsOnce()
+{
+    Host host;
+    for (int i = 0; i < 8; ++i) {
+        const auto id = "refresh-" + QString::number(i);
+        QVERIFY(host.runtime.installDirectory(
+            pluginPackage(host.temporary.path(), id, "export function activate(c){}")));
+        QTRY_VERIFY(!host.runtime.loading());
+    }
+    PluginManager manager(host.runtime, host.settings);
+    manager.m_loaded = manager.m_catalogComplete = true;
+    const auto source = manager.m_sources.first().toMap().value("id");
+    manager.m_entries = {QVariantMap{{"key", "online"},
+                                     {"sourceId", source},
+                                     {"id", "online"},
+                                     {"name", "Online"},
+                                     {"version", "1.0.0"},
+                                     {"compatible", true}}};
+    manager.rebuild();
+    QVERIFY(
+        host.router.registerPage({"plugin-management",
+                                  "/main/settings/plugins",
+                                  QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"),
+                                  {"view", "highlightPluginId"},
+                                  true,
+                                  false,
+                                  false,
+                                  {{"manager", QVariant::fromValue(&manager)}},
+                                  false,
+                                  QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementLoading.qml"),
+                                  {{"directory", host.runtime.directory()}}}));
+    QVERIFY(host.router.navigate("plugin-management"));
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import EchoMusic.Shell
+import EchoMusic.Plugins
+Window {
+ id: win
+ required property RouteController router
+ required property ShellSettings settings
+ width: 1000; height: 750; visible: true
+ RouteHost { anchors.fill: parent; router: win.router; settings: win.settings }
+})",
+                      QUrl("qrc:/refresh-test.qml"));
+    std::unique_ptr<QObject> scene(component.createWithInitialProperties(
+        {{"router", QVariant::fromValue(&host.router)},
+         {"settings", QVariant::fromValue(&host.shellSettings)}}));
+    QVERIFY2(scene, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(scene.get());
+    QVERIFY(window && QTest::qWaitForWindowExposed(window));
+    auto *root = window->contentItem();
+    QTRY_VERIFY(visual(root, "pluginCard-refresh-7"));
+    QTRY_VERIFY(!visual(root, "routeLoadingSurface"));
+    const auto click = [&](QQuickItem *button) {
+        QVERIFY(button && button->isEnabled());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          button->mapToScene(button->boundingRect().center()).toPoint());
+    };
+    QSignalSpy completed(&host.runtime, &PluginRuntime::managementFinished);
+    QSignalSpy notices(&host.runtime, &PluginRuntime::notice);
+    QSignalSpy toasts(&manager, &PluginManager::notice);
+    auto *tabs = visual(root, "pluginViewTabs");
+    QVERIFY(tabs);
+    click(visual(tabs, "tab-1"));
+    QTRY_VERIFY(visual(root, "pluginCard-online"));
+    QCOMPARE(tabs->property("shownIndex").toInt(), 1);
+
+    // A second open command for the current page carries no tab selection.
+    // Exercise it after the click, with no refresh or network activity.
+    QSignalSpy activated(&host.router, &RouteController::pageActivated);
+    QVERIFY(host.router.navigate("plugin-management"));
+    QCOMPARE(tabs->property("shownIndex").toInt(), 1);
+    QCOMPARE(activated.count(), 0);
+    QCOMPARE(host.router.current()->query().value("view").toString(), "marketplace");
+    click(visual(tabs, "tab-0"));
+    QTRY_VERIFY(visual(root, "pluginCard-refresh-7"));
+    QCOMPARE(tabs->property("shownIndex").toInt(), 0);
+
+    click(visual(root, "pluginRefresh"));
+    QVERIFY(host.runtime.loading());
+    click(visual(tabs, "tab-1"));
+    QCOMPARE(host.router.current()->query().value("view").toString(), "marketplace");
+    QSignalSpy queryChanges(host.router.current(), &RouteContext::queryChanged);
+    QTRY_VERIFY(!host.runtime.loading());
+    QTRY_VERIFY(visual(root, "pluginCard-online"));
+    QCOMPARE(host.router.current()->query().value("view").toString(), "marketplace");
+    QCOMPARE(queryChanges.count(), 0);
+    QCOMPARE(tabs->property("currentIndex").toInt(), 1);
+    QCOMPARE(completed.count(), 8);
+    QCOMPARE(notices.count(), 1);
+    QCOMPARE(notices.first().first().toString(), "插件已刷新");
+    QCOMPARE(toasts.count(), 0);
+    scene.reset();
+    QVERIFY(host.runtime.uninstall(host.runtime.installationForId("refresh-0"), false));
+    QTRY_VERIFY(!host.runtime.loading());
+    QCOMPARE(toasts.count(), 1);
+    QCOMPARE(toasts.first().first().toString(), "插件已卸载");
+    manager.shutdown();
 }
 
 void PluginRuntimeTest::directoryActionOpensTheDisplayedRoot()

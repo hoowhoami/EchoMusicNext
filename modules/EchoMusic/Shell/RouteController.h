@@ -241,7 +241,7 @@ private:
     QList<Location> m_history;
     QList<RouteContext *> m_pages;
     QHash<QString, quint64> m_revisions, m_pluginPageRevisions;
-    quint64 m_registrationRevision = 0;
+    quint64 m_registrationRevision = 0, m_queryRevision = 0;
     RouteContext *m_current = nullptr;
     int m_cursor = -1, m_max = 20;
     bool m_enabled = true, m_changing = false, m_closed = false, m_presentationActive = true;

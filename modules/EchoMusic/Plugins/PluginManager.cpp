@@ -89,7 +89,7 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
             [this](const QString &installation, bool ok, const QString &error) {
                 if (m_busy && installation == m_pendingInstallation)
                     finishInstall(ok, error);
-                else
+                else if (!ok || !m_runtime.refreshingInstalled())
                     emit notice(ok ? (m_runtime.record(installation).isEmpty() ? tr("插件已卸载")
                                                                                : tr("插件已安装"))
                                    : error,

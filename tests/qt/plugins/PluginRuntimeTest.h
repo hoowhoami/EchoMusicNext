@@ -237,6 +237,7 @@ private slots:
     void rootDirectoryDiscoveryUpdatesAndRemovesOwnedInput();
     void rootDiscoverySkipsStoresAndContinuesPastInvalidInput();
     void refreshReloadsAllInstalledPluginsAndPreservesDisabledState();
+    void installedRefreshKeepsMarketplaceAndReportsOnce();
     void directoryActionOpensTheDisplayedRoot();
     void managementUpdateRollsBackPackageAndPrivateData();
     void metadataCommitFailureRetiresNewCodeAndRetainsRecoverySnapshot();

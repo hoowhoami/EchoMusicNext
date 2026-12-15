@@ -170,11 +170,15 @@ PluginRuntime::PluginRuntime(QQmlEngine &engine, EchoMusic::SettingsStore &prefe
             });
     connect(this, &PluginRuntime::loadingChanged, this, &PluginRuntime::advanceRefresh,
             Qt::QueuedConnection);
-    connect(this, &PluginRuntime::pluginFailed, this, [this] { m_refreshNotice = false; });
+    const auto failRefresh = [this] {
+        if (refreshingInstalled())
+            m_refreshFeedback = RefreshFeedback::Failed;
+    };
+    connect(this, &PluginRuntime::pluginFailed, this, failRefresh);
     connect(this, &PluginRuntime::managementFinished, this,
-            [this](const QString &, bool success, const QString &) {
+            [failRefresh](const QString &, bool success, const QString &) {
                 if (!success)
-                    m_refreshNotice = false;
+                    failRefresh();
             });
 }
 PluginRuntime::~PluginRuntime()
