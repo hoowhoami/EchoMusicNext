@@ -383,7 +383,8 @@ RoutePage {
                 removeBusy: page.service.recent.deleting
                 removeDialogTitle: qsTr("从播放历史移除")
                 removeDialogDescription: submitted && page.service.recent.deletionError ? page.service.recent.deletionError : qsTr("确认从本机及当前账号的云端历史移除选中的 %1 首歌曲？云端记录也会从其他设备移除，此操作无法撤销。").arg(collection.selectedCount)
-                removeConfirmLabel: qsTr("确认移除")
+                onRemoveConfirmationOpened: batch.submitted = false
+                removeConfirmLabel: submitted && page.service.recent.retryAvailable ? qsTr("重试移除") : qsTr("确认移除")
                 onRemoveConfirmed: ids => {
                     if (batch.submitted && page.service.recent.retryAvailable)
                         page.service.recent.retryDeletion();
@@ -429,7 +430,7 @@ RoutePage {
                         }
                         EchoSoftButton {
                             objectName: "historyRemoveConfirm"
-                            text: qsTr("确认移除")
+                            text: removeDialog.submitted && page.service.recent.retryAvailable ? qsTr("重试移除") : qsTr("确认移除")
                             danger: true
                             loading: page.service.recent.deleting
                             enabled: !page.service.recent.deleting

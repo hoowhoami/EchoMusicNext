@@ -67,6 +67,13 @@ fn actual_upload_and_total_are_successful_without_invented_ack_fields() {
     let ack = upload::convert(&serde_json::to_vec(&w).unwrap()).unwrap();
     assert!(ack.accepted);
     assert_eq!(ack.details, w["data"]);
+    let deletion = capture("youth_playhistory_upload", "deletion-20261216.json");
+    let ack = upload::convert(&serde_json::to_vec(&deletion).unwrap()).unwrap();
+    assert!(ack.accepted);
+    assert_eq!(ack.details, deletion["data"]);
+    assert_eq!(ack.cursor.as_deref(), deletion["data"]["bp"].as_str());
+    assert!(ack.details.get("uploaded_mix_ids").is_none());
+    assert!(ack.details.get("upload_result").is_none());
     let w = capture("youth_listen_rank_total", "current-0-20261201.json");
     let t = total::convert(&serde_json::to_vec(&w).unwrap()).unwrap();
     assert_eq!(t.listen_total, w["data"]["listen_total"].as_u64());

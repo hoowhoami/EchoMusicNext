@@ -82,7 +82,7 @@ void HistoryRecentSource::reset()
     m_batchIds.clear();
     m_songs.clear();
     m_deleting = false;
-    m_error.clear();
+    m_failed.clear();
     m_operatedAt = 0;
     m_processed = 0;
     emit changed();
@@ -200,22 +200,25 @@ void HistoryRecentSource::removeMany(const QStringList &ids)
 {
     if (m_closed || m_deleting)
         return;
-    QSet<QString> seen;
-    QList<Record> selected;
+    QSet<QString> selected;
     for (const auto &id : ids) {
-        if (!seen.contains(id) && m_records.contains(id)) {
-            seen.insert(id);
-            selected.append(m_records.value(id));
-        }
+        const auto row = m_records.constFind(id);
+        if (row == m_records.cend() || selected.contains(row->group))
+            continue;
+        selected.insert(row->group);
+        m_pending.append({row->group, row->local, row->songId});
     }
-    if (selected.isEmpty())
+    if (m_pending.isEmpty())
         return;
-    m_pending = std::move(selected);
+    // Only retryDeletion resumes a previous ACK. A new confirmation must
+    // request a fresh write even if a replay has not reached the view yet.
+    for (auto &job : m_failed)
+        job.pending.removeIf([&](const DeleteTarget &old) { return selected.contains(old.group); });
+    m_failed.removeIf([](const FailedDeletion &job) { return job.pending.isEmpty(); });
     m_batch.clear();
     m_processed = 0;
     m_operatedAt = QDateTime::currentSecsSinceEpoch();
     m_deleting = true;
-    m_error.clear();
     m_cloud.setActive(false);
     next();
 }
@@ -226,7 +229,6 @@ void HistoryRecentSource::next()
     if (m_pending.isEmpty() && m_batch.isEmpty()) {
         const bool completed = m_deleting;
         m_deleting = false;
-        m_error.clear();
         m_operatedAt = 0;
         m_cloud.setActive(m_active);
         emit changed();
@@ -300,22 +302,23 @@ void HistoryRecentSource::fail(const QString &error)
 {
     // A server acknowledgement remains authoritative if the local SQL step
     // fails. Retrying these rows only repeats the unfinished local deletion.
-    m_pending = m_batch + m_pending;
+    m_failed.append({m_batch + m_pending, m_operatedAt, m_processed, error});
+    m_pending.clear();
     m_batch.clear();
     m_deleting = false;
-    m_error = m_processed ? tr("已处理 %1 首，剩余 %2 首未完成：%3")
-                                .arg(m_processed)
-                                .arg(m_pending.size())
-                                .arg(error)
-                          : error;
+    m_cloud.setActive(m_active);
     emit changed();
 }
 void HistoryRecentSource::retryDeletion()
 {
-    if (m_closed || m_deleting)
+    if (m_closed || !retryAvailable())
         return;
-    m_error.clear();
+    auto job = m_failed.takeLast();
+    m_pending = std::move(job.pending);
+    m_processed = job.processed;
+    m_operatedAt = job.operatedAt;
     m_deleting = true;
+    m_cloud.setActive(false);
     next();
 }
 void HistoryRecentSource::shutdown()

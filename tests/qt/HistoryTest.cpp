@@ -1327,6 +1327,114 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
+    void cloudHistoryBoundsAutomaticReadsAndRejectsCursorCycles()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QTcpServer transport;
+        QVERIFY(transport.listen(QHostAddress::LocalHost));
+        QVERIFY(api.setNetworkTransport(transport.serverPort()));
+        QVERIFY(api.setAccount(900001, "isolated-batch-fixture"));
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        SongMetadataService metadata(api);
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, true);
+        auto &cloud = *service.cloudHistory();
+        using C = HistoryOnlineSourceTestAccess;
+        const auto page = [](const QString &cursor, bool more = true) {
+            return QJsonObject{{"cursor", cursor}, {"items", QJsonArray{}}, {"has_more", more}};
+        };
+        C::finish(cloud, page("a"));
+        C::finish(cloud, page("b"), false);
+        auto loop = page("a");
+        loop["items"] = QJsonArray{QJsonObject{{"id", "123"}, {"title", "重复页"}}};
+        C::finish(cloud, loop, false);
+        QVERIFY(!cloud.errorMessage().isEmpty());
+        QVERIFY(!cloud.hasMore());
+        QVERIFY(cloud.records().isEmpty());
+        cloud.setActive(true);
+        cloud.retry();
+        QVERIFY(C::pending(cloud));
+        C::deliver(cloud, C::pending(cloud), page("a"));
+        QVERIFY(cloud.errorMessage().isEmpty());
+        cloud.setActive(false);
+        for (int i = 2; i <= 100; ++i)
+            C::finish(cloud, page(QString::number(i)), false);
+        QVERIFY(cloud.hasMore());
+        QVERIFY(!cloud.loaded());
+        QVERIFY(cloud.errorMessage().contains("100"));
+        cloud.setActive(true);
+        QCOMPARE(C::pending(cloud), quint64(0));
+        cloud.retry();
+        const auto id = C::pending(cloud);
+        QVERIFY(id);
+        QCOMPARE(
+            ApiClientTestAccess::request(api, id).value("query").toObject().value("bp").toString(),
+            QString("100"));
+        C::deliver(cloud, id, page("end", false));
+        QVERIFY(cloud.loaded());
+        QVERIFY(cloud.errorMessage().isEmpty());
+        service.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
+    void failedDeletionsStayIndependentUntilExplicitRetry()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QTcpServer transport;
+        QVERIFY(transport.listen(QHostAddress::LocalHost));
+        QVERIFY(api.setNetworkTransport(transport.serverPort()));
+        QVERIFY(api.setAccount(900001, "isolated-batch-fixture"));
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        SongMetadataService metadata(api);
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, true);
+        auto &cloud = *service.cloudHistory();
+        auto &recent = *service.recent();
+        using A = HistoryRecentSourceTestAccess;
+        using C = HistoryOnlineSourceTestAccess;
+        QJsonArray songs;
+        for (int i = 1; i <= 4; ++i)
+            songs.append(QJsonObject{{"id", QString::number(i)}, {"title", QString::number(i)}});
+        C::finish(cloud, {{"items", songs}, {"has_more", false}});
+        const auto query = [&] {
+            return ApiClientTestAccess::request(api, A::pending(recent)).value("query").toObject();
+        };
+        recent.removeMany({"1", "2"});
+        const auto first = query();
+        A::finish(recent, false);
+        recent.remove("3");
+        QCOMPARE(query().value("song_ids").toArray(), QJsonArray{3});
+        A::finish(recent, false);
+        recent.removeMany({"2", "4"});
+        QCOMPARE(query().value("song_ids").toArray(), (QJsonArray{2, 4}));
+        A::finish(recent);
+        QCOMPARE(A::pending(recent), quint64(0));
+        QVERIFY(recent.retryAvailable());
+        recent.retryDeletion();
+        QCOMPARE(query().value("song_ids").toArray(), QJsonArray{3});
+        A::finish(recent);
+        QVERIFY(recent.retryAvailable());
+        QCOMPARE(A::pending(recent), quint64(0));
+        recent.retryDeletion();
+        QCOMPARE(query().value("song_ids").toArray(), QJsonArray{1});
+        QCOMPARE(query().value("played_at"), first.value("played_at"));
+        A::finish(recent, false);
+        QVERIFY(api.setAccount(900002, "another-test-account"));
+        QVERIFY(!recent.retryAvailable());
+        recent.retryDeletion();
+        QCOMPARE(A::pending(recent), quint64(0));
+        service.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void mergedDeletionWaitsForCloudAckAndKeepsLaterPlay()
     {
         QTemporaryDir dir;
@@ -1425,8 +1533,22 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
+    void acknowledgedCloudDeleteRetriesOnlyFailedLocalSql_data()
+    {
+        QTest::addColumn<bool>("replay");
+        QTest::addColumn<bool>("refreshed");
+        QTest::addColumn<bool>("retry");
+        QTest::newRow("retry-original") << false << false << true;
+        QTest::newRow("retry-keeps-replay") << true << true << true;
+        QTest::newRow("reselect-unchanged") << false << false << false;
+        QTest::newRow("reselect-after-replay") << true << true << false;
+        QTest::newRow("reselect-before-refresh") << true << false << false;
+    }
     void acknowledgedCloudDeleteRetriesOnlyFailedLocalSql()
     {
+        QFETCH(bool, replay);
+        QFETCH(bool, refreshed);
+        QFETCH(bool, retry);
         QTemporaryDir dir;
         SettingsStore prefs(dir.filePath("prefs.ini"));
         ApiClient api(DeviceIdentity::temporary());
@@ -1484,11 +1606,38 @@ Window {
         QCOMPARE(service.songs()->totalCount(), 1);
         QCOMPARE(removed.size(), 0);
         QVERIFY(trigger(false));
-        recent.retryDeletion();
-        QCOMPARE(A::pending(recent), quint64(0)); // Cloud ACK is never replayed for local failure.
+        if (replay) {
+            QTest::qWait(2);
+            QSignalSpy recorded(repository, &PlaybackRepository::historyChanged);
+            repository->record(900001, historyTrack("123", "本机删除失败"), 2000);
+            // Do not pump UI events in the stale-view case. Both operations go
+            // through the same FIFO playback worker, with the play queued first.
+            if (refreshed) {
+                QTRY_VERIFY(!recorded.isEmpty());
+                service.refresh();
+                QTRY_COMPARE(service.stats().value("totalPlays").toInt(), 2);
+            }
+        }
+        if (retry) {
+            recent.retryDeletion();
+            QCOMPARE(A::pending(recent), quint64(0));
+        } else {
+            recent.remove("123");
+            const auto request = A::pending(recent);
+            QVERIFY2(request, "Reselection must request a fresh cloud deletion");
+            const auto query = ApiClientTestAccess::request(api, request).value("query").toObject();
+            QCOMPARE(query.value("song_ids").toArray(), QJsonArray{123});
+            QCOMPARE(query.value("operation").toInt(), 0);
+            QCOMPARE(removed.size(), 0);
+            QCOMPARE(service.songs()->totalCount(), 1);
+            A::finish(recent);
+        }
         QTRY_COMPARE(removed.size(), 1);
-        QTRY_COMPARE(service.songs()->totalCount(), 0);
-        QTRY_COMPARE(recent.songs()->totalCount(), 0);
+        // An old local selection can only delete through its captured timestamp.
+        const int remaining = replay && (retry || !refreshed) ? 1 : 0;
+        service.refresh();
+        QTRY_COMPARE(service.songs()->totalCount(), remaining);
+        QTRY_COMPARE(recent.songs()->totalCount(), remaining);
         QVERIFY(recent.deletionError().isEmpty());
         service.shutdown();
         QSignalSpy closed(&playback, &PlaybackService::closed);
@@ -2608,11 +2757,13 @@ Window {
             QTest::qWait(100);
             QVERIFY(window->grabWindow().save(artifacts + "/history-batch-remove.png"));
         }
+        QVERIFY(batch->setProperty("submitted", true));
         QVERIFY(QMetaObject::invokeMethod(confirmation, "close"));
         QTRY_VERIFY(confirmation.isNull());
         QCOMPARE(service.songs()->totalCount(), 2);
         QVERIFY(QMetaObject::invokeMethod(remove, "clicked"));
         QTRY_VERIFY((confirmation = historyObject(batch, "batchRemoveConfirm")));
+        QVERIFY(!batch->property("submitted").toBool());
         QQuickItem *removeConfirm = nullptr;
         QTRY_VERIFY(
             (removeConfirm = historyVisual(window->contentItem(), "batchRemoveConfirmAction")));

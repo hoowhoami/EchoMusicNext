@@ -5,6 +5,7 @@
 #include "SongCatalogModel.h"
 #include "SongMetadataService.h"
 #include "SongSourceCache.h"
+#include <QSet>
 namespace EchoMusic
 {
 /// One account-scoped cloud history or rank source. Rich songs use the shared
@@ -102,6 +103,7 @@ private:
     bool m_active = false, m_loaded = false, m_more = false, m_replace = true, m_closed = false;
     quint64 m_request = 0, m_totalRequest = 0, m_revision = 0;
     QString m_cursor, m_error;
+    QSet<QString> m_seenCursors;
     std::unique_ptr<SongSourceCache> m_cache;
     SnapshotRefresh m_publication;
     SnapshotRefresh::Token m_publishToken = 0;

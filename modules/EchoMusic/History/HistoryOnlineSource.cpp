@@ -5,6 +5,10 @@
 #include <algorithm>
 namespace EchoMusic
 {
+namespace
+{
+constexpr qsizetype MaxAutomaticPages = 100;
+}
 HistoryOnlineSource::HistoryOnlineSource(ApiClient &api, PlaybackService &playback,
                                          SongMetadataService &metadata, int kind, bool network,
                                          QObject *parent)
@@ -73,6 +77,7 @@ void HistoryOnlineSource::reset()
     m_recordSequence = 0;
     emit recordsChanged();
     m_cursor.clear();
+    m_seenCursors.clear();
     m_error.clear();
     m_summary.clear();
     m_total.clear();
@@ -127,6 +132,8 @@ void HistoryOnlineSource::load(bool replace)
     if (m_closed || !m_active || !m_network || !authenticated() || loading())
         return;
     m_replace = replace;
+    if (replace || m_seenCursors.size() >= MaxAutomaticPages)
+        m_seenCursors.clear();
     if (replace || !m_publication.active())
         m_publishToken =
             m_publication
@@ -166,6 +173,17 @@ void HistoryOnlineSource::succeeded(quint64 id, const QByteArray &bytes)
 }
 void HistoryOnlineSource::acceptCloud(const QJsonObject &value)
 {
+    // Reject loops before a repeated page can apply stale log entries or tombstones.
+    const auto next = value.value("cursor").toString();
+    if (value.value("has_more").toBool() &&
+        (next.isEmpty() || (!m_replace && (next == m_cursor || m_seenCursors.contains(next))))) {
+        m_more = m_refreshPending = false;
+        m_replace = true;
+        m_error = tr("云端历史分页未前进，请重新读取");
+        m_songs.finishCacheRecovery();
+        emit changed();
+        return;
+    }
     const auto songs = value.value("items").toArray();
     struct Fact
     {
@@ -306,12 +324,16 @@ void HistoryOnlineSource::finishPage(const QJsonObject &value)
     summary.remove("items");
     m_summary = summary.toVariantMap();
     m_more = m_kind < 0 && value.value("has_more").toBool();
-    const auto next = value.value("cursor").toString();
-    if (m_more && (next.isEmpty() || (!m_replace && next == m_cursor))) {
-        m_error = tr("云端历史分页未前进，请刷新后重试");
-        m_more = false;
+    m_cursor = value.value("cursor").toString();
+    if (m_replace || !m_more)
+        m_seenCursors.clear();
+    if (m_more) {
+        m_seenCursors.insert(m_cursor);
+        if (m_seenCursors.size() >= MaxAutomaticPages) {
+            // Keep the staged snapshot and cursor. Only an explicit retry may continue.
+            m_error = tr("已连续读取 %1 页云端历史，点击重试继续读取").arg(MaxAutomaticPages);
+        }
     }
-    m_cursor = next;
     m_loaded = !m_more;
     continueSync();
     m_songs.finishCacheRecovery();

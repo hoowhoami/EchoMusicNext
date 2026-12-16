@@ -26,6 +26,7 @@ EchoDrawer {
     property string removeConfirmLabel: qsTr("确认删除")
     property bool removeBusy: false
     readonly property bool compactViewport: parent && parent.width / uiScale <= 420
+    signal removeConfirmationOpened
     signal removeConfirmed(var ids)
     onAboutToShow: collection.clearSelection()
     function updatePresentationWindow(): void {
@@ -304,6 +305,7 @@ EchoDrawer {
             EchoDialog {
                 id: removeConfirm
                 objectName: "batchRemoveConfirm"
+                Component.onCompleted: drawer.removeConfirmationOpened()
                 heading: drawer.removeDialogTitle
                 description: drawer.removeDialogDescription
                 preferredWidth: 420

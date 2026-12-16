@@ -32,11 +32,23 @@ public:
     }
     bool retryAvailable() const
     {
-        return !m_deleting && !m_pending.isEmpty();
+        return !m_deleting && !m_failed.isEmpty();
     }
     QString deletionError() const
     {
-        return m_error;
+        if (!retryAvailable())
+            return {};
+        const auto &job = m_failed.last();
+        const auto error = job.processed ? tr("已处理 %1 首，剩余 %2 首未完成：%3")
+                                               .arg(job.processed)
+                                               .arg(job.pending.size())
+                                               .arg(job.error)
+                                         : job.error;
+        return m_failed.size() == 1 ? error
+                                    : tr("有 %1 次移除未完成，重试最近一次（%2 首）：%3")
+                                          .arg(m_failed.size())
+                                          .arg(job.pending.size())
+                                          .arg(error);
     }
     void setLocal(const QList<SongDatasetStore::CachedRow> &, const QJsonArray &statistics,
                   const QJsonArray &fallback = {});
@@ -65,7 +77,20 @@ private:
         QString group, id;
         quint64 songId = 0;
         qint64 at = -1;
+    };
+    struct DeleteTarget
+    {
+        QString group;
+        QHash<QString, qint64> local;
+        quint64 songId;
         bool cloudDone = false;
+    };
+    struct FailedDeletion
+    {
+        QList<DeleteTarget> pending;
+        qint64 operatedAt;
+        qsizetype processed;
+        QString error;
     };
     void rebuild();
     void next();
@@ -78,13 +103,14 @@ private:
     SnapshotRefresh m_publication;
     SongCatalogModel m_songs;
     SongCatalogActions m_actions;
-    QList<Record> m_local, m_pending, m_batch;
+    QList<Record> m_local;
+    QList<DeleteTarget> m_pending, m_batch;
+    QList<FailedDeletion> m_failed;
     QHash<QString, Record> m_records;
     QList<quint64> m_batchIds;
     quint64 m_request = 0, m_revision = 0, m_epoch = 0;
     qint64 m_operatedAt = 0;
     qsizetype m_processed = 0;
     bool m_network, m_sql, m_active = false, m_deleting = false, m_closed = false;
-    QString m_error;
 };
 } // namespace EchoMusic
