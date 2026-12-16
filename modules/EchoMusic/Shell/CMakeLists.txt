@@ -99,6 +99,7 @@ qt_add_qml_module(
     MiniPlayerWindow.qml
     RouteHost.qml
     RoutePage.qml
+    ScrollEdge.qml
     TitleBar.qml
     Sidebar.qml
     SidebarList.qml
@@ -180,6 +181,7 @@ qt_add_shaders(
     /qt/qml/EchoMusic/Shell
     FILES
     shaders/mini-lyric-backdrop.frag
+    shaders/scroll-edge.frag
 )
 
 target_link_libraries(echo_shell PRIVATE echo_settings_keys)

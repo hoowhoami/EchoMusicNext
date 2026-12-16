@@ -931,6 +931,18 @@ bool ApiClient::matchesAccountSnapshot(quint64 userId, const QString &token,
     return !m_closing && userId == m_userId && token == m_token && t1 == m_t1;
 }
 
+bool ApiClient::renewAccount(quint64 userId, quint64 revision, const QString &token,
+                             const QString &t1)
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (m_closing || !userId || userId != m_userId || revision != m_revision || token.isEmpty() ||
+        t1.isEmpty())
+        return false;
+    m_token = token;
+    m_t1 = t1;
+    return true;
+}
+
 bool ApiClient::setAccount(quint64 userId, QString token, QString t1)
 {
     Q_ASSERT(QThread::currentThread() == thread());
@@ -963,7 +975,10 @@ bool ApiClient::setAccount(quint64 userId, QString token, QString t1)
             for (auto pending : std::as_const(confirmations)) {
                 const auto previous =
                     pending.request.value("identity").toObject().value("userid").toInteger();
-                if (previous > 0 && quint64(previous) != userId) {
+                // A new login already replaces the credentials. Never renew
+                // them again on behalf of a previous session's challenge.
+                if ((previous > 0 && quint64(previous) != userId) ||
+                    pending.request.value("operation") == QStringLiteral("login_token")) {
                     finishRequest(pending.logicalId, EchoStatus::Cancelled,
                                   QByteArrayLiteral("{\"kind\":\"cancelled\"}"));
                     continue;

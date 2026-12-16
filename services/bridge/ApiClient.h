@@ -488,6 +488,9 @@ public:
     /// Only account service supplies login results. Changes invalidate all old
     /// requests. Empty token/userId=0 clears the account; partial identities fail.
     bool setAccount(quint64 userId, QString token, QString t1 = {});
+    /// A same-session renewal affects future requests only. Already submitted
+    /// requests retain their identity, including for expiry notification checks.
+    bool renewAccount(quint64 userId, quint64 revision, const QString &token, const QString &t1);
     /// Check after direct Qt signals: adoption must not overwrite a reentrant account change.
     bool matchesAccountSnapshot(quint64 userId, const QString &token, const QString &t1) const;
     /// Verification operations inherit the suspended request snapshot, including

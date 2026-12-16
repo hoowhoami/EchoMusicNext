@@ -1312,16 +1312,7 @@ void EchoUiPartRegistry::setPreference(const QString &id, const QStringList &ord
 void EchoUiPartRegistry::resetPreferences()
 {
     m_preferences.clear();
-    for (auto part : m_parts)
-        if (part) {
-            resolve(part);
-            resolveComposition(part);
-            resolveReplacement(part);
-        }
-    resolveMoves();
-    resolveInsertions();
-    emit preferencesChanged();
-    notifyTree();
+    applyPreferences(m_enabled);
 }
 bool EchoUiPartRegistry::putComposition(const QString &token, const QString &part,
                                         const QString &owner, const QString &id, int priority,
@@ -1635,30 +1626,57 @@ void EchoUiPartRegistry::setPreferences(const QVariantMap &value)
             if (it.key().size() <= 8192 && it.key().startsWith("ui:/") &&
                 it.value().toStringList().size() <= 128 && !instancePreference(it.key()))
                 m_preferences.insert(it.key(), it.value().toStringList());
-    m_enabled = value.value("enabled", true).toBool();
+    applyPreferences(value.value("enabled", true).toBool());
+}
+void EchoUiPartRegistry::setEnabled(bool value)
+{
+    if (m_enabled != value)
+        applyPreferences(value);
+}
+void EchoUiPartRegistry::applyPreferences(bool enabled)
+{
+    if (std::exchange(m_enabled, enabled) != enabled && m_structure)
+        m_structure->requestSync();
     refreshStyleDependencies();
-    if (m_structure)
-        m_structure->schedule();
-    for (auto part : m_parts)
-        if (part) {
-            resolve(part);
-            resolveComposition(part);
-            resolveReplacement(part);
+
+    // Include potential matches even when disabled or waiting for a state change.
+    // Snapshot identities since applying a factory can retire other parts.
+    QSet<QString> styles, layers, mounts;
+    if (!m_styleBuckets.value("*").isEmpty()) {
+        for (auto it = m_parts.cbegin(); it != m_parts.cend(); ++it)
+            styles.insert(it.key());
+    } else {
+        for (auto it = m_styleBuckets.cbegin(); it != m_styleBuckets.cend(); ++it) {
+            if (it->isEmpty())
+                continue;
+            const auto key = it.key().mid(2);
+            if (it.key().startsWith("i:"))
+                styles.insert(key);
+            else {
+                const auto &index = it.key().startsWith("k:") ? m_keyIndex : m_roleIndex;
+                for (const auto &id : index.value(key))
+                    styles.insert(id);
+            }
         }
+    }
+    for (const auto &record : std::as_const(m_compositions))
+        if (record.operation == "wrap" || record.operation == "replace")
+            layers.insert(record.part);
+    for (const auto &mount : std::as_const(m_replacements))
+        mounts.insert(mount.selector.value("id").toString());
+    for (const auto &id : styles)
+        if (auto *part = find(id))
+            resolve(part);
+    for (const auto &id : layers)
+        if (auto *part = find(id))
+            resolveComposition(part);
+    for (const auto &id : mounts)
+        if (auto *part = find(id))
+            resolveReplacement(part);
     resolveMoves();
     resolveInsertions();
     emit preferencesChanged();
     notifyTree();
-}
-void EchoUiPartRegistry::setEnabled(bool value)
-{
-    if (m_enabled == value)
-        return;
-    auto settings = preferences();
-    settings["enabled"] = value;
-    setPreferences(settings);
-    if (m_structure)
-        m_structure->schedule();
 }
 bool EchoUiPartRegistry::putMove(const QString &token, const QString &part,
                                  const QString &destination, const QString &position,

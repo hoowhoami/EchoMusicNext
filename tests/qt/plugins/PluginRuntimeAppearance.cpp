@@ -149,6 +149,78 @@ ApplicationWindow {
     return std::unique_ptr<QObject>(object);
 }
 } // namespace
+void PluginRuntimeTest::builtLiquidGlassThemePackage()
+{
+    const auto source = qEnvironmentVariable("ECHO_GLASS_THEME_PACKAGE");
+    if (source.isEmpty())
+        QSKIP("Set ECHO_GLASS_THEME_PACKAGE to the built liquid-glass .echomod");
+    Host host;
+    host.shell.attachPlayback(host.playback);
+    host.shell.attachTheme(host.theme);
+    host.theme.setMotionEnabled(false);
+    auto *catalog = host.theme.extensions();
+    auto *group = catalog->themeGroup("default");
+    QCOMPARE(group->count(), 1);
+    const auto original = host.theme.shell();
+    host.runtime.importDirectory(source);
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installation = host.runtime.installationForId("liquid-glass");
+    QVERIFY(!installation.isEmpty());
+    QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    QCOMPARE(group->count(), 2);
+    QCOMPARE(catalog->entries("theme").size(), 1);
+    auto *entry = catalog->entries("theme").first();
+    const auto key = entry->key;
+    QCOMPARE(entry->installation, installation);
+    QCOMPARE(entry->title, QString("液态玻璃"));
+    QVERIFY(!host.theme.liquidGlass());
+    QVERIFY(catalog->selectedTheme().isEmpty());
+    auto root = productionWindow(host, host.shellSettings);
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && QTest::qWaitForWindowExposed(window));
+    window->setColor(original);
+    const auto card = [&] { return visual(window->contentItem(), "themeCard-" + key); };
+    QTRY_VERIFY(card());
+    auto *thumbnail = visual(card(), "themeThumbnail");
+    QVERIFY(thumbnail && thumbnail->property("glassTheme").toBool());
+    auto *preview = visual(card(), "themeCardPreviewAction");
+    QVERIFY(preview && preview->isVisible());
+    auto *settings = visual(card(), "themeCardSettingsAction");
+    QVERIFY(settings && !settings->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(preview, "click"));
+    QTRY_VERIFY(host.theme.liquidGlass());
+    QVERIFY(catalog->selectedTheme().isEmpty());
+    catalog->cancelPreview();
+    QVERIFY(!host.theme.liquidGlass());
+    QVERIFY(QMetaObject::invokeMethod(card(), "click"));
+    QTRY_VERIFY(host.theme.liquidGlass());
+    QCOMPARE(host.theme.shell(), original);
+    QCOMPARE(catalog->selectedTheme(), key);
+    const auto capture = qEnvironmentVariable("ECHO_GLASS_THEME_CAPTURE_DIR");
+    if (!capture.isEmpty()) {
+        QVERIFY(QDir().mkpath(capture));
+        QVERIFY(Test::settleNativeItem(card()));
+        QVERIFY(window->grabWindow().save(capture + "/selected.png"));
+    }
+    QVERIFY(host.runtime.setEnabled(installation, false));
+    QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Disabled);
+    QTRY_VERIFY(!card());
+    QCOMPARE(group->count(), 1);
+    QVERIFY(group->data(group->index(0), Qt::UserRole + 5).toBool());
+    QVERIFY(!host.theme.liquidGlass());
+    QCOMPARE(catalog->selectedTheme(), key);
+    QVERIFY(host.runtime.setEnabled(installation, true));
+    QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    QTRY_VERIFY(host.theme.liquidGlass());
+    QCOMPARE(group->count(), 2);
+    QVERIFY(host.runtime.uninstall(installation, false));
+    QTRY_COMPARE(group->count(), 1);
+    QTRY_VERIFY(catalog->selectedTheme().isEmpty());
+    QVERIFY(!host.theme.liquidGlass());
+    QVERIFY(!catalog->previewTheme(key));
+    QVERIFY(!catalog->chooseTheme(key));
+}
+
 void PluginRuntimeTest::builtDynamicThemePackage()
 {
     const auto source = qEnvironmentVariable("ECHO_DYNAMIC_THEME_PACKAGE");
@@ -408,12 +480,34 @@ void PluginRuntimeTest::appearanceCatalogConfigurationAndRetirement()
 {
     Host host;
     host.theme.setMotionEnabled(false);
-    const auto installation = installAppearance(host, appearancePackage(host, definitions));
+    auto glassTheme = definitions;
+    glassTheme.replace(
+        "title:'海洋',",
+        "title:'海洋',material:{style:'liquidGlass',"
+        "refraction:0.8,dispersion:0.17,blur:5,highlight:0.7,elasticity:0.4,thickness:14},");
+    glassTheme.replace("dark:{palette:", "dark:{material:{blur:9},palette:");
+    glassTheme.replace("resolve:state=>({palette:", "resolve:state=>({material:{"
+                                                    "refraction:state.settings.amount/2},palette:");
+    const auto installation = installAppearance(host, appearancePackage(host, glassTheme));
     QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
     auto *scope = host.runtime.context(installation);
     QVERIFY(scope);
     auto *catalog = host.theme.extensions();
     QCOMPARE(catalog->themes()->rowCount(), 2);
+    const auto glass = scope->appearance()->themes().at(1).toMap();
+    QCOMPARE(glass.value("type").toString(), "default");
+    QVERIFY(!glass.value("builtin").toBool());
+    QVERIFY(!glass.value("selected").toBool());
+    const auto glassKey = glass.value("key").toString();
+    QVERIFY(scope->appearance()->previewTheme(glassKey));
+    QVERIFY(host.theme.liquidGlass());
+    scope->appearance()->cancelPreview();
+    QVERIFY(!host.theme.liquidGlass());
+    QVERIFY(scope->appearance()->useTheme(glassKey));
+    QVERIFY(scope->appearance()->themes().at(1).toMap().value("selected").toBool());
+    QVERIFY(!scope->appearance()->themes().at(0).toMap().value("selected").toBool());
+    QVERIFY(scope->appearance()->useTheme("echo"));
+    QVERIFY(!host.theme.liquidGlass());
     QCOMPARE(catalog->skins()->rowCount(), 5);
     QVERIFY(catalog->theme() == nullptr);
     QVERIFY(catalog->skin() == nullptr);
@@ -464,19 +558,77 @@ void PluginRuntimeTest::appearanceCatalogConfigurationAndRetirement()
             "({id:'invalid-icons',title:'Invalid',lyricsIcons:" + icons + "})")));
         QVERIFY(!catalog->find(installation + ":theme:invalid-icons"));
     }
+    for (const auto &bad : QStringList{"null", "[]", "{style:'invalid'}", "{refraction:1.1}",
+                                       "{blur:17}", "{highlight:true}", "{dispersion:'0.3'}",
+                                       "{elasticity:-1}", "{thickness:65}", "{style:42}"})
+        QVERIFY(!scope->appearance()->registerTheme(
+            host.engine.evaluate("({id:'bad-material',title:'Invalid',material:" + bad + "})")));
+    const auto material = [&] {
+        return host.theme.extensionAppearance().value("material").toMap();
+    };
     host.theme.setMode(ThemeStore::Light);
+    QVERIFY(host.theme.liquidGlass());
+    QCOMPARE(material().value("refraction").toDouble(), .75);
+    QCOMPARE(material().value("blur").toInt(), 5);
+    QCOMPARE(material().value("elasticity").toDouble(), .4);
+    // A theme-only contribution needs neither a graphics capability nor
+    // access to the pixels being rendered by the native control.
+    QQmlComponent buttons(&host.engine);
+    buttons.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+Window {
+ width: 310; height: 190; visible: true
+ EchoButton { objectName: "glassAction"; text: "播放"; width: 110; height: 36; x: 16; y: 20 }
+ EchoIconButton { objectName: "glassIcon"; glyph: "play"; width: 32; height: 44; x: 150; y: 16 }
+ EchoSoftButton { objectName: "glassSoft"; text: "更多"; width: 110; height: 36; x: 16; y: 76 }
+ EchoSelect { objectName: "glassSelect"; model: ["列表"]; width: 130; height: 36; x: 150; y: 76 }
+ EchoTextField { objectName: "glassInput"; width: 110; height: 36; x: 16; y: 132 }
+ EchoSpinBox { objectName: "glassSpin"; width: 130; height: 36; x: 150; y: 132 }
+})",
+                    QUrl("qrc:/theme-material-controls.qml"));
+    std::unique_ptr<QObject> controls(buttons.create());
+    QVERIFY2(controls, qPrintable(buttons.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(controls.get());
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *button = visual(window->contentItem(), "glassAction");
+    auto *icon = visual(window->contentItem(), "glassIcon");
+    QVERIFY(button && icon);
+    for (const auto &name :
+         {"glassAction", "glassIcon", "glassSoft", "glassSelect", "glassInput", "glassSpin"}) {
+        auto *action = visual(window->contentItem(), name);
+        QVERIFY2(action, name);
+        QTRY_VERIFY(visual(action, "glassButtonLens"));
+        auto *lens = visual(action, "glassButtonLens");
+        QCOMPARE(lens->property("material").toMap().value("refraction").toDouble(), .75);
+        QCOMPARE(lens->property("cornerRadius").toDouble(),
+                 qMin(action->width(), action->height()) / 2);
+        if (action == icon)
+            QCOMPARE(lens->height(), lens->width());
+    }
+    QVERIFY(host.theme.overrides().put(
+        "standard", {{"light", QVariantMap{{"material", QVariantMap{{"style", "standard"}}}}}}, 1,
+        {}));
+    QTRY_VERIFY(!visual(button, "glassButtonLens"));
+    host.theme.overrides().remove("standard");
+    QTRY_VERIFY(visual(button, "glassButtonLens"));
     QCOMPARE(host.theme.main(), QColor("#cee1ed"));
     host.theme.setMode(ThemeStore::Dark);
     QCOMPARE(host.theme.main(), QColor("#102030"));
+    QCOMPARE(material().value("blur").toInt(), 9);
+    QCOMPARE(material().value("thickness").toInt(), 14);
     const auto selected = catalog->selectedTheme();
     QVERIFY(host.runtime.setEnabled(installation, false));
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Disabled);
     QVERIFY(catalog->theme() == nullptr);
     QCOMPARE(catalog->selectedTheme(), selected);
+    QVERIFY(!host.theme.liquidGlass());
+    QTRY_VERIFY(!visual(icon, "glassButtonLens"));
     QVERIFY(host.theme.main() != QColor("#102030"));
     QVERIFY(host.runtime.setEnabled(installation, true));
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);
     QTRY_VERIFY(catalog->theme());
+    QVERIFY(host.theme.liquidGlass());
     QCOMPARE(catalog->theme()->configuration()->values().value("amount").toDouble(), 1.5);
     QCOMPARE(host.theme.main(), QColor("#102030"));
     // An accepted write must drain before the update snapshots private data.

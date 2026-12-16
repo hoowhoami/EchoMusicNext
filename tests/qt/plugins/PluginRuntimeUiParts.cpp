@@ -1,5 +1,6 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
+#include "EchoPluginPermissions.h"
 #include "EchoPluginUiParts.h"
 #include "EchoPluginUiStyles.h"
 #include "EchoUiPartRegistry.h"
@@ -123,6 +124,12 @@ void PluginRuntimeTest::uiStyleLayersRestoreLiveBindings()
     QCOMPARE(host.runtime.state(b), PluginRuntime::Active);
     QTRY_COMPARE(label->property("color").value<QColor>(), QColor("#990055"));
     QCOMPARE(background->property("radius").toDouble(), 18.); // per-property, not whole-rule winner
+    auto *registry = EchoUiPartRegistry::forEngine(host.engine);
+    registry->setEnabled(false);
+    QTRY_COMPARE(background->property("radius").toDouble(), baseRadius);
+    registry->setEnabled(true);
+    QTRY_COMPARE(background->property("radius").toDouble(), 18.);
+    QTRY_COMPARE(label->property("color").value<QColor>(), QColor("#990055"));
     for (const auto mode : {ThemeStore::Light, ThemeStore::Dark})
         for (const qreal scale : {1., 1.25}) {
             host.theme.setMode(mode);
@@ -359,6 +366,11 @@ void PluginRuntimeTest::uiPartMountsReplaceAndRetire()
     auto *original = visual(window->contentItem(), "originalPartBody");
     QVERIFY(original);
     QTRY_VERIFY(!original->isVisible());
+    auto *registry = EchoUiPartRegistry::forEngine(host.engine);
+    registry->setEnabled(false);
+    QTRY_VERIFY(original->isVisible() && !mount->loaded());
+    registry->setEnabled(true);
+    QTRY_VERIFY(!original->isVisible() && mount->loaded());
     QPointer<QQuickItem> first = visual(window->contentItem(), "publicPartMountedVisual");
     QVERIFY(first);
     QCOMPARE(first->size(), QSizeF(400, 150));
@@ -1074,6 +1086,12 @@ void PluginRuntimeTest::localPackageDiscovery()
     // Only the two package directories are imported. Host owns a fresh
     // profile, including settings, permissions and plugin storage.
     Host host;
+    // Decline unrelated sharing permissions in this temporary profile so a
+    // modal permission dialog cannot intercept the inspector click.
+    auto *permissions = host.runtime.permissions();
+    connect(permissions, &PluginPermissionStore::confirmationRequested, permissions,
+            [permissions](const QString &id) { permissions->decide(id, false); });
+    host.theme.setMotionEnabled(false);
     host.shell.attachPlayback(host.playback);
     host.shell.attachTheme(host.theme);
     QQmlComponent component(&host.engine);
@@ -1081,8 +1099,12 @@ void PluginRuntimeTest::localPackageDiscovery()
 import QtQuick.Controls.Basic
 import EchoMusic.Controls
 import EchoMusic.Theme
+import EchoMusic.Plugins
 Window {
- width: 700; height: 500; visible: true
+ id: win; width: 1100; height: 760; visible: true
+ function openInspector() { owner.open(); }
+ function closeInspector() { owner.close(); }
+ EchoPopupLoader { id: owner; hostItem: win.contentItem; sourceComponent: Component { PluginUiInspectorDialog {} } }
  Column {
   property string echoUiSurface: "playback"
   EchoSoftButton { objectName: "lyricOffsetAction-0"; text: "0" }
@@ -1153,6 +1175,20 @@ Window {
     QCOMPARE(unrelated, 0);
     QVERIFY(!registry->find(oldRow));
     QVERIFY(!registry->query(rows).isEmpty());
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "openInspector"));
+    QTRY_VERIFY(!registry->query({{"key", "unrelated"}}).isEmpty());
+    QPointer<QQuickItem> toggle = visual(window->contentItem(), "uiInspectorEnabled");
+    QVERIFY(toggle && Test::settleNativeItem(toggle));
+    for (bool enabled : {false, true}) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+        QCOMPARE(registry->enabled(), enabled);
+        QTRY_COMPARE(bool(visual(window->contentItem(), "miaomiaoSpeedRunButton")), enabled);
+        QVERIFY(!registry->query(rows).isEmpty());
+    }
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "closeInspector"));
+    QTRY_VERIFY(toggle.isNull());
+    QTRY_VERIFY(registry->query({{"key", "unrelated"}}).isEmpty());
     QVERIFY(host.runtime.setEnabled(tools, false));
     QTRY_VERIFY(!visual(window->contentItem(), "miaomiaoSpeedRunButton"));
     QVERIFY(host.runtime.setEnabled(host.runtime.installationForId("music-share-plus"), false));
@@ -1231,6 +1267,11 @@ Window {
     registry->releaseStructure(&pin);
     QTRY_VERIFY(!registry->find(retained));
     QCOMPARE(registry->query(toolbar).size(), 1);
+    registry->setEnabled(false);
+    QTRY_COMPARE(registry->structureWatchCount(), 0);
+    QVERIFY(registry->query(toolbar).isEmpty());
+    registry->setEnabled(true);
+    QTRY_COMPARE(registry->query(toolbar).size(), 1);
     registry->releaseStructure(&action);
     QTRY_COMPARE(registry->structureWatchCount(), 0);
 }

@@ -368,3 +368,95 @@ Window {
     QTRY_VERIFY(!glass || !glass->texture());
     QTRY_COMPARE(memory->targets.used.load(), baseline);
 }
+
+void PluginRuntimeTest::graphicsLiquidGlass()
+{
+    GraphicsFixture f({}, R"(
+import QtQuick
+import EchoMusic.PluginSdk
+Item {
+    id: view
+    required property EchoPluginContext plugin
+    required property EchoUiPartRef part
+    LiquidGlass {
+        objectName: "mountedGlass"
+        anchors.fill: parent
+        graphics: view.plugin.graphics
+        radius: 20; thickness: 16; refraction: 0; dispersion: 0
+        blur: 0; highlight: 0; interactive: false
+        tint: "transparent"; fallbackColor: "magenta"
+    }
+})",
+                      "graphics.liquidGlass");
+    QVERIFY(f.gpu);
+    QQmlComponent component(&f.host.engine);
+    component.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+Window {
+    width: 212; height: 100; flags: Qt.Tool | Qt.WindowDoesNotAcceptFocus
+    EchoBackdropRoot {
+        anchors.fill: parent
+        pluginUnderlay: artwork
+        Rectangle {
+            id: artwork
+            anchors.fill: parent; color: "blue"
+            Rectangle { x: 26; width: 36; height: parent.height; color: "red" }
+        }
+    }
+    Item { objectName: "glassMount"; x: 16; y: 20; width: 80; height: 48 }
+
+})",
+                      QUrl("qrc:/liquid-glass.qml"));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    f.host.mainWindow = window;
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *content = window->contentItem();
+    auto *parts = f.scope->ui()->parts();
+    auto *target = parts->query({{"key", "glassMount"}});
+    QVERIFY(target);
+    QVERIFY2(parts->mount("lens", target, "foreground", "Backdrop.qml"),
+             qPrintable(parts->errorMessage()));
+    QTRY_VERIFY(visual(content, "mountedGlass"));
+    auto *glass = visual(content, "mountedGlass");
+    const auto ready = [&] { return glass->property("ready").toBool(); };
+    const auto pixel = [&](int x, int y) {
+        return window->grabWindow().pixelColor(
+            (QPointF(x, y) * window->effectiveDevicePixelRatio()).toPoint());
+    };
+    const auto memory = f.gpu->memoryBudget();
+    const auto baseline = memory->targets.used.load();
+    QVERIFY(!ready());
+    QTRY_COMPARE(pixel(40, 44), QColor(Qt::magenta));
+    QCOMPARE(pixel(17, 21), QColor(Qt::blue));
+    const bool native = qEnvironmentVariableIsSet("ECHO_TEST_NATIVE_GPU");
+    auto *store = f.host.runtime.permissions();
+    connect(store, &PluginPermissionStore::confirmationRequested, store,
+            [store](const QString &id, const QVariantMap &) { store->decide(id, true); });
+    QVERIFY(f.success(f.scope->permissions()->request("backdropRead", "local reflection")));
+    if (!native) {
+        QCOMPARE(pixel(40, 44), QColor(Qt::magenta));
+        QVERIFY(!ready());
+        QCOMPARE(memory->targets.used.load(), baseline);
+        return;
+    }
+    QTRY_VERIFY(ready());
+    QTRY_COMPARE(pixel(20, 44), QColor(Qt::blue));
+    glass->setProperty("refraction", 1);
+    QTRY_COMPARE(pixel(20, 44), QColor(Qt::red));
+    QCOMPARE(pixel(17, 21), QColor(Qt::blue));
+    glass->setVisible(false);
+    QTRY_VERIFY(!ready());
+    QTRY_COMPARE(memory->targets.used.load(), baseline);
+    glass->setVisible(true);
+    QTRY_VERIFY(ready());
+    QTRY_COMPARE(pixel(20, 44), QColor(Qt::red));
+    QVERIFY(store->revoke(store->records().first().toMap().value("id").toString()));
+    QTRY_VERIFY(!ready());
+    QTRY_COMPARE(pixel(40, 44), QColor(Qt::magenta));
+    QCOMPARE(memory->targets.used.load(), baseline);
+}

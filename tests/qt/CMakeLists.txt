@@ -674,6 +674,7 @@ target_link_libraries(
     echo-theme-test
     PRIVATE echo_appui
             echo_appuiplugin
+            echo_discovery
             echo_shell
             echo_search
             echo_theme
@@ -2615,7 +2616,7 @@ add_test(
         graphicsActiveQmlLifecycleAndAccount graphicsVertexFloatTexturePixels
         graphicsNativePipelineBlendModes graphicsDepthTargetsMsaaAndRecovery
         graphicsDeclaredLimitsAndRetirement graphicsNativeInitialOutputIsTransparent
-        graphicsQtTextureSourcesLifecycle graphicsBackdropTexture
+        graphicsQtTextureSourcesLifecycle graphicsBackdropTexture graphicsLiquidGlass
         graphicsSharedResourcesScopesDevicesAndRecovery graphicsNativeGlyphAtlasLifecycle
         graphicsMultipleTargetsMipRenderingAndLifetime graphicsIndirectGpuArgumentsAndRetirement
         graphicsTextureArraysTransfersAndLifetime appearancePreviewCatalogAndFloatingIsolation

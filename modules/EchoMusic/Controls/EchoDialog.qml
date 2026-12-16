@@ -210,6 +210,7 @@ Dialog {
             busy: dialog.loading
             loadingText: dialog.loadingText
             loadingComponent: dialog.loadingComponent
+            errorTitle: dialog.heading
             errorMessage: dialog.errorMessage
             onLoaded: dialog.bodyLoaded()
             onFailed: dialog.bodyFailed()

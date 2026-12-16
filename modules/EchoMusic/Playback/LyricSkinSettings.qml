@@ -141,16 +141,32 @@ ColumnLayout {
         visible: !settings.simpleMode
         heading: qsTr("封面显示")
         LyricSkinToggleRow {
-            objectName: settings.fullCover ? "fullCoverAutoTrim" : "dynamicAlbumCover"
-            heading: settings.fullCover ? qsTr("自动裁切留白") : qsTr("动态专辑封面")
-            hint: settings.fullCover ? qsTr("裁去上下对称的留白或四周的纯色细边") : qsTr("封面随播放律动呼吸")
-            checked: settings.fullCover ? settings.appearance.fullCoverAutoTrim : settings.appearance.dynamicAlbumCover
+            objectName: settings.fullCover ? "fullCoverDynamic" : "dynamicAlbumCover"
+            heading: qsTr("动态专辑封面")
+            hint: settings.fullCover ? qsTr("视频与静态封面使用相同裁切，无视频时显示静态封面") : qsTr("有动态封面时播放专辑视频")
+            checked: settings.fullCover ? settings.appearance.fullCoverDynamic : settings.appearance.dynamicAlbumCover
             onToggled: value => {
                 if (settings.fullCover)
-                    settings.appearance.fullCoverAutoTrim = value;
+                    settings.appearance.fullCoverDynamic = value;
                 else
                     settings.appearance.dynamicAlbumCover = value;
             }
+        }
+        LyricSkinToggleRow {
+            visible: settings.fullCover
+            objectName: "fullCoverAutoTrim"
+            heading: qsTr("自动裁切留白")
+            hint: qsTr("裁去上下对称的留白或四周的纯色细边")
+            checked: settings.appearance.fullCoverAutoTrim
+            onToggled: value => settings.appearance.fullCoverAutoTrim = value
+        }
+        LyricSkinToggleRow {
+            visible: settings.fullCover
+            objectName: "fullCoverOpaque"
+            heading: qsTr("临时关闭透明与毛玻璃")
+            hint: qsTr("仅在全屏封面播放页使用不透明背景，退出后恢复")
+            checked: settings.appearance.fullCoverOpaque
+            onToggled: value => settings.appearance.fullCoverOpaque = value
         }
     }
     RowLayout {
@@ -164,11 +180,12 @@ ColumnLayout {
             objectName: settings.simpleMode ? "simpleResetLyricSkin" : "resetLyricSkin"
             text: qsTr("恢复全部默认")
             colors: Theme.floating
-            enabled: settings.textStyle.customized || (settings.fullCover && !settings.appearance.fullCoverAutoTrim)
+            enabled: settings.fullCover ? settings.appearance.fullCoverCustomized : settings.textStyle.customized
             onClicked: {
-                settings.textStyle.resetSkin();
                 if (settings.fullCover)
-                    settings.appearance.fullCoverAutoTrim = true;
+                    settings.appearance.resetFullCover();
+                else
+                    settings.textStyle.resetSkin();
             }
         }
     }

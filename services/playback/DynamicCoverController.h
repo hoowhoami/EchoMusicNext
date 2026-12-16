@@ -20,7 +20,7 @@ public:
     QUrl source() const;
     void setNetworkPreferences(NetworkPreferences *network);
     void setTrack(const PlaybackTrack &track);
-    Q_INVOKABLE void setActive(bool active);
+    Q_INVOKABLE void setSurfaceActive(QObject *surface, bool active);
     Q_INVOKABLE void nextSource(const QUrl &failedSource);
 signals:
     void changed();
@@ -40,7 +40,7 @@ private:
 
     quint64 m_request = 0, m_revision = 0;
     int m_index = 0;
-    bool m_active = false;
+    QHash<QObject *, QMetaObject::Connection> m_surfaces;
     QPointer<NetworkPreferences> m_network;
     QUrl m_resource, m_resourceOrigin;
 };

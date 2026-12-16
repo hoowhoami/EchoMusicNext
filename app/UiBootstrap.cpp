@@ -7,6 +7,7 @@
 #include "AccountService.h"
 #include "DetailsService.h"
 #include "ExperimentalSettingsService.h"
+#include "EchoErrorReport.h"
 #include "LibraryController.h"
 #include "NetworkPreferences.h"
 #include "PlaybackService.h"
@@ -61,6 +62,12 @@ void AppContext::mountUi()
     auto &settingsData = *m_settingsData;
     auto &experimentalSettings = *m_experimentalSettings;
     shellController.bindBarrageSettings(shell);
+    auto *reports =
+        engine.singletonInstance<EchoErrorReport *>("EchoMusic.Controls", "EchoErrorReport");
+    bind(reports, &EchoErrorReport::copied, &shellController, [&shellController, &startup] {
+        if (startup.entered())
+            shellController.toasts()->show(QObject::tr("错误信息已复制"), ToastService::Success);
+    });
     const QVariantMap mainProperties{
         {QStringLiteral("startup"), QVariant::fromValue(useStartup ? &startup : nullptr)},
         {QStringLiteral("pluginManager"), QVariant::fromValue(&pluginManager)},

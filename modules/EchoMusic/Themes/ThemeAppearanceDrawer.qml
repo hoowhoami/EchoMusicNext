@@ -106,7 +106,7 @@ Popup {
                 width: scroll.availableWidth
                 spacing: 0
                 ColumnLayout {
-                    visible: Theme.store.extensions.theme !== null
+                    visible: themeSettings.available
                     Layout.fillWidth: true
                     Layout.margins: 24
                     spacing: 12
@@ -117,6 +117,7 @@ Popup {
                         font: Theme.font(14, Theme.semiboldWeight)
                     }
                     AppearanceHost {
+                        id: themeSettings
                         objectName: "themeAppearanceSettingsHost"
                         Layout.fillWidth: true
                         Layout.preferredHeight: Math.max(1, implicitHeight)

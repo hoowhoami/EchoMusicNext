@@ -5,8 +5,10 @@ import EchoMusic.Playback
 
 Item {
     id: surface
+    required property PlaybackService playback
     required property url coverSource
     required property string style
+    required property bool sceneEnabled
     required property bool fullCover
     property bool autoTrim: false
     required property PlaybackService pulseSource
@@ -65,7 +67,6 @@ Item {
         transition = 0;
         incomingArtwork = artworkRecipe.createObject(surface, {
             coverSource: surface.coverSource,
-            style: surface.style,
             fullCover: surface.fullCover,
             phase: Qt.binding(() => surface.style === "mesh" && surface.rhythm ? surface.phase * 4 : surface.phase),
             targetSize: Qt.binding(() => surface.textureSize),
@@ -93,6 +94,9 @@ Item {
         id: artworkRecipe
         BackgroundArtwork {
             id: artwork
+            // Keep the decoded full cover when the window material changes.
+            // Only the effect stage needs to be released and restored.
+            style: surface.sceneEnabled ? surface.style : "solid"
             autoTrim: surface.autoTrim
             pulse: surface.bass
             visible: false
@@ -131,6 +135,43 @@ Item {
         easing.type: Easing.InOutSine
         onFinished: surface.finishTransition()
     }
+    // The poster owns the aspect ratio and trim. Feed a matching, bounded
+    // video texture into the same crop, edge fade and scrim in lyric-fluid.
+    AlbumVideo {
+        id: video
+        playback: surface.playback
+        requested: surface.fullCover && surface.playback.lyricAppearance.fullCoverDynamic && surface.ready && surface.incomingArtwork === null && surface.currentArtwork?.coverSource === surface.coverSource
+        readonly property real aspect: surface.currentArtwork ? surface.currentArtwork.image.implicitWidth / Math.max(1, surface.currentArtwork.image.implicitHeight) : 1
+        readonly property real extent: Math.min(1080, Math.ceil(Math.max(surface.width * .6, surface.height) * surface.renderDpr))
+        width: Math.max(1, Math.round(extent * Math.min(1, aspect)))
+        height: Math.max(1, Math.round(extent / Math.max(1, aspect)))
+        objectName: "fullCoverVideo"
+        property real mixAmount: 0
+        onReadyChanged: {
+            if (ready)
+                fadeVideo.restart();
+            else {
+                fadeVideo.stop();
+                mixAmount = 0;
+            }
+        }
+        NumberAnimation on mixAmount {
+            id: fadeVideo
+            running: false
+            from: 0
+            to: 1
+            duration: 240
+            easing.type: Easing.InOutSine
+        }
+    }
+    ShaderEffectSource {
+        id: videoTexture
+        sourceItem: video.ready ? video : null
+        textureSize: Qt.size(video.width, video.height)
+        visible: false
+        hideSource: true
+        live: true
+    }
     Loader {
         anchors.fill: parent
         active: surface.ready
@@ -138,6 +179,8 @@ Item {
             property var source: surface.activeArtwork?.texture ?? null
             property var previous: surface.currentArtwork?.texture ?? surface.activeArtwork?.texture ?? null
             property var album: surface.activeArtwork?.image ?? null
+            property var videoAlbum: video.ready ? videoTexture : album
+            property real videoMix: video.ready ? video.mixAmount : 0
             property var oldAlbum: surface.currentArtwork?.image ?? album
             property real aspect: width / Math.max(1, height)
             property real albumAspect: album ? album.implicitWidth / Math.max(1, album.implicitHeight) : 1
@@ -145,7 +188,7 @@ Item {
             property vector2d albumInset: surface.activeArtwork?.trimInset ?? Qt.vector2d(0, 0)
             property vector2d oldInset: surface.currentArtwork?.trimInset ?? albumInset
             property real full: surface.fullCover ? 1 : 0
-            property real mode: surface.style === "solid" ? 0 : surface.style === "soft" ? 1 : surface.style === "mesh" && !surface.rhythm ? 2 : 3
+            property real mode: !surface.sceneEnabled ? 0 : surface.style === "soft" ? 1 : surface.style === "mesh" && !surface.rhythm ? 2 : 3
             property real blend: surface.incomingArtwork?.ready ? surface.transition : 1
             property real hasPrevious: surface.currentArtwork ? 1 : 0
             property color baseColor: surface.baseColor

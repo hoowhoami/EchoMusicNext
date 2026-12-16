@@ -828,6 +828,24 @@ ApplicationWindow {
                 QVERIFY(window->grabWindow().save(
                     captures + QString("/progress-%1-%2.png").arg(int(mode)).arg(scale)));
             }
+            QVERIFY(!visual(view, "taskDetailErrorCopy"));
+            content.error = "部分更新失败";
+            content.items[0].error = "连接超时";
+            QVERIFY(tasks->update(handle, content));
+            QTRY_VERIFY(visual(taskList, "taskErrorCopy"));
+            QTRY_VERIFY(visual(view, "taskDetailErrorCopy"));
+            QVERIFY(visual(taskList, "taskErrorCopy")
+                        ->property("details")
+                        .toString()
+                        .contains(content.error));
+            const auto itemReport =
+                visual(view, "taskDetailErrorCopy")->property("details").toString();
+            QVERIFY(itemReport.contains("插件 0") && itemReport.contains("连接超时"));
+            content.error.clear();
+            content.items[0].error.clear();
+            QVERIFY(tasks->update(handle, content));
+            QTRY_VERIFY(!visual(view, "taskDetailErrorCopy"));
+            QTRY_VERIFY(!visual(taskList, "taskErrorCopy"));
             QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
             QTRY_VERIFY(!dialog);
             root.reset();

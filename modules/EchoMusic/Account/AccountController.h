@@ -140,6 +140,7 @@ private:
     bool m_confirmingLogin = false;
     bool m_open = false, m_online = true, m_shuttingDown = false;
     bool m_sessionExpiredOpen = false;
+    bool m_deferredAccountReads = false;
     QElapsedTimer m_expiredNotification;
 };
 } // namespace EchoMusic

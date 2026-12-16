@@ -10,12 +10,17 @@ EchoIcon {
     color: Theme.accent
     property bool spinning: true
     property int rotationDuration: 800
+    // Observe window attachment separately so the running animator does
+    // not resolve attached window properties while a popup is being removed.
+    readonly property bool windowShown: Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
+    readonly property bool motionAllowed: Theme.store.motionEnabled
+    readonly property bool shown: visible && resourceActive
     RotationAnimator on rotation {
         objectName: "spinnerRotation"
         from: 0
         to: 360
         duration: spinner.rotationDuration
         loops: Animation.Infinite
-        running: spinner.spinning && spinner.visible && spinner.resourceActive && spinner.Window.window !== null && spinner.Window.window.visible && spinner.Window.window.visibility !== Window.Minimized && Theme.store.motionEnabled
+        running: spinner.spinning && spinner.shown && spinner.motionAllowed && spinner.windowShown
     }
 }

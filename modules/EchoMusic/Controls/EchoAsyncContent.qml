@@ -12,6 +12,7 @@ Item {
     property bool busy: false
     property string loadingText: qsTr("正在加载…")
     property string errorMessage: ""
+    property string errorTitle: ""
     property url loadingSource: ""
     property Component loadingComponent: null
     property alias sourceComponent: content.sourceComponent
@@ -82,6 +83,16 @@ Item {
                         wrapMode: Text.Wrap
                         color: boundary.colors.secondaryText
                         font: Theme.font(12, Theme.regularWeight)
+                    }
+                    Loader {
+                        Layout.alignment: Qt.AlignHCenter
+                        active: boundary.failureMessage.length > 0
+                        visible: active
+                        sourceComponent: EchoErrorCopyButton {
+                            objectName: "asyncErrorCopy"
+                            colors: boundary.colors
+                            details: [boundary.errorTitle, boundary.failureMessage].filter(Boolean).join("\n")
+                        }
                     }
                 }
             }

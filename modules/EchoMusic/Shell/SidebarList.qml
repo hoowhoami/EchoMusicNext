@@ -8,6 +8,7 @@ import EchoMusic.Library
 
 TableView {
     id: sidebarView
+    property EchoGlassSurface glassBackdrop: null
     required property SidebarLayoutModel layout
     required property RouteController router
     property LibraryController library: layout.libraryController
@@ -296,6 +297,7 @@ TableView {
         Component {
             id: shortcut
             SidebarShortcutEntry {
+                glassBackdrop: sidebarView.glassBackdrop
                 layout: sidebarView.layout
                 router: sidebarView.router
                 routeName: slot.rowData.route || ""
@@ -314,6 +316,8 @@ TableView {
             id: menu
             EchoNavigationButton {
                 id: menuButton
+                glassBackdrop: sidebarView.glassBackdrop
+                resourceActive: sidebarView.resourceActive && !slot.pooled
                 objectName: "sidebarMenu-" + slot.rowData.key
                 labelObjectName: "sidebarMenuLabel"
                 collapseProgress: sidebarView.collapseProgress
@@ -334,6 +338,7 @@ TableView {
         Component {
             id: playlist
             SidebarPlaylistRow {
+                glassBackdrop: sidebarView.glassBackdrop
                 title: slot.rowData.title
                 coverUrl: slot.rowData.coverUrl
                 cloudListId: slot.rowData.cloudListId

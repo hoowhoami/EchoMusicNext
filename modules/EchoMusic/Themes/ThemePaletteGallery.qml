@@ -67,7 +67,7 @@ ColumnLayout {
                 required property string modelData
                 required property int index
                 objectName: "skinSwatch-" + index
-                readonly property bool selected: Theme.store.themeKey === "solid" && Theme.store.seedColor.toString() === modelData
+                readonly property bool selected: Theme.store.extensions.selectedTheme.length === 0 && Theme.store.themeKey === "solid" && Theme.store.seedColor.toString() === modelData
                 Layout.fillWidth: true
                 Layout.preferredWidth: Math.max(0, (grid.width - (grid.columns - 1) * 12) / grid.columns)
                 implicitHeight: 32

@@ -344,6 +344,13 @@ private slots:
                 auto *content = popup->property("contentItem").value<QQuickItem *>();
                 QVERIFY(content);
                 QVERIFY(content->width() > 0 && content->height() > 0 && content->isVisible());
+                auto *copy = popup->findChild<QQuickItem *>("updateErrorCopy");
+                QVERIFY(copy);
+                QCOMPARE(copy->isVisible(), state == AboutService::DownloadFailed);
+                if (copy->isVisible()) {
+                    const auto report = copy->property("details").toString();
+                    QVERIFY(report.contains("9.0.0") && report.contains(about.downloadError()));
+                }
                 if (const auto output = qEnvironmentVariable("ECHO_UPDATE_UI_OUTPUT");
                     !output.isEmpty()) {
                     const auto image = window->grabWindow();

@@ -101,8 +101,12 @@ ApplicationWindow {
             QTRY_COMPARE(
                 popup->findChild<QQuickItem *>("asyncContentMessage")->property("text").toString(),
                 "读取失败");
+            QPointer<QQuickItem> copy = popup->findChild<QQuickItem *>("asyncErrorCopy");
+            QVERIFY(copy && copy->isVisible());
+            QVERIFY(copy->property("details").toString().endsWith("读取失败"));
             popup->setProperty("errorMessage", "");
             QTRY_VERIFY(popup->property("contentReady").toBool());
+            QTRY_VERIFY(!copy);
             QCOMPARE(reopened.count(), 0);
             QPointer<QQuickItem> retiredBody(body);
             QVERIFY(QMetaObject::invokeMethod(session.root.data(), "dismiss"));

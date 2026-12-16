@@ -34,6 +34,8 @@ qt_add_qml_module(
     EchoPagePresentation.cpp
     EchoInputFocus.h
     EchoInputFocus.cpp
+    EchoErrorReport.h
+    EchoErrorReport.cpp
     EchoFileDialog.h
     EchoFileDialog.cpp
     EchoUiContentFactory.h
@@ -145,6 +147,7 @@ qt_add_qml_module(
     EchoSpinner.qml
     EchoAsyncContent.qml
     EchoLoadError.qml
+    EchoErrorCopyButton.qml
     EchoScrollLoadMore.qml
     EchoControlSize.qml
     EchoActionButton.qml
@@ -183,6 +186,7 @@ qt_add_qml_module(
     EchoPopupArrow.qml
     EchoMenuSeparator.qml
     EchoPageScrollContainer.qml
+    EchoRoutePresentation.qml
     EchoListPositioning.qml
     EchoBackToTop.qml
     EchoVirtualGridSection.qml
@@ -213,6 +217,9 @@ qt_add_qml_module(
     EchoPopconfirm.qml
     EchoSurfaceShadow.qml
     EchoFloatingSurface.qml
+    EchoLiquidGlass.qml
+    EchoGlassButton.qml
+    EchoGlassSurface.qml
     EchoPopupSurface.qml
     EchoRoundedRect.qml
     EchoDialogCloseButton.qml
@@ -387,6 +394,7 @@ qt_add_shaders(
     shaders/action-shadow.vert
     shaders/action-shadow.frag
     shaders/skeleton-shimmer.frag
+    shaders/liquid-glass.frag
     shaders/cover-rounded.frag
 )
 target_link_libraries(

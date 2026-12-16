@@ -872,7 +872,7 @@ private slots:
             account, first,
             session(1, QStringLiteral("rotated-token"), QStringLiteral("rotated-t1")));
         QCOMPARE(account.state(), AccountService::State::SignedIn);
-        QCOMPARE(api.sessionRevision(), revision + 1);
+        QCOMPARE(api.sessionRevision(), revision);
         const auto check = api.search(ApiClient::SearchKind::Song, QString());
         QCOMPARE(ApiClientTestAccess::request(api, check)
                      .value("identity")

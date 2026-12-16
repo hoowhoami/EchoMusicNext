@@ -48,10 +48,24 @@ EchoActionButton {
     leftPadding: EchoControlSize.buttonPaddingFor(size)
     opacity: enabled ? 1 : 0.6
     rightPadding: leftPadding
-    scale: enabled && down && Theme.store.motionEnabled ? 0.98 : 1
+    EchoMotionScope {
+        id: feedback
+        target: control
+        animations: [response]
+    }
+    readonly property bool liquid: Theme.store.liquidGlass
+    // Never resize the hit target in response to its own hover or press.
+    property real visualScale: {
+        if (!enabled || !feedback.allowed)
+            return 1;
+        if (!liquid)
+            return down ? 0.98 : 1;
+        return down ? 1 - Theme.glassElasticity * .08 : 1;
+    }
     topPadding: 0
 
     background: EchoActionBackground {
+        scale: control.visualScale
         publicPart: control.publicPart
         visible: !control.publicPart.replaced
         accent: control.accent
@@ -62,6 +76,7 @@ EchoActionButton {
         pressed: control.down
     }
     contentItem: EchoButtonContent {
+        scale: control.visualScale
         visible: !control.publicPart.replaced
         color: control.publicPart.value("foreground", control.foreground)
         font: control.publicPart.styledFont(control.font)
@@ -70,11 +85,13 @@ EchoActionButton {
         spacing: control.size === EchoControlSize.Small ? 6 : control.glyphSpacing
         text: control.text
     }
-    Behavior on scale {
+    Behavior on visualScale {
+        enabled: feedback.allowed
         NumberAnimation {
-            duration: Theme.fastDuration
+            id: response
+            duration: Theme.store.liquidGlass && !control.down ? Theme.panelDuration : Theme.fastDuration
             easing.bezierCurve: Theme.easeStandard
-            easing.type: Easing.BezierSpline
+            easing.type: Theme.store.liquidGlass ? Easing.OutBack : Easing.BezierSpline
         }
     }
 }

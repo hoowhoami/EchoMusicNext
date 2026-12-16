@@ -4,283 +4,320 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
+import EchoMusic.Plugins
 
 EchoDialog {
     id: dialog
     objectName: "pluginUiInspector"
     echoUiSurface: "inspector"
     heading: qsTr("界面扩展检查器")
-    description: qsTr("查看公开区域、布局约束和插件贡献，调整当前区域的优先级或恢复宿主内容。")
-    preferredWidth: 1000
-    maximumHeight: 760
-    readonly property EchoUiInspectorProbe probe: EchoUiInspectorProbe {
-        color: Theme.accent
-        selectedId: dialog.selectedId
-        onPicked: identity => {
-            dialog.refresh();
-            dialog.selectedId = identity;
-        }
-    }
+    preferredWidth: 940
+    maximumHeight: 700
+    windowHeightMargin: 80
+    flushBody: true
     opacity: probe.active ? 0 : 1
     modal: !probe.active
-    property var nodes: []
+    readonly property bool compact: width < 720
+    readonly property PluginUiInspectorModel nodes: PluginUiInspectorModel {}
     property string selectedId: ""
-    property var selected: null
-    function refreshSelected(): void {
-        const current = selectedId.length ? EchoUiPartRegistry.describe(selectedId) : null;
-        selected = current && current.id ? current : null;
-    }
-    onSelectedIdChanged: refreshSelected()
-    Timer {
-        id: selectedRefresh
-        interval: 0
-        onTriggered: dialog.refreshSelected()
-    }
-    function refresh(): void {
-        const flat = EchoUiPartRegistry.snapshot();
-        const known = new Set(flat.map(node => node.id));
-        const children = new Map();
-        for (const node of flat) {
-            const parent = known.has(node.parentId) ? node.parentId : "";
-            if (!children.has(parent))
-                children.set(parent, []);
-            children.get(parent).push(node);
+    property bool showAll: false
+    property string query: ""
+    readonly property var roleNames: ({
+            "control.button": qsTr("按钮"),
+            "control.iconButton": qsTr("图标按钮"),
+            "control.textField": qsTr("输入框"),
+            "control.switch": qsTr("开关"),
+            "control.select": qsTr("下拉框"),
+            "control.slider": qsTr("滑块"),
+            "control.checkbox": qsTr("复选框"),
+            "layout.column": qsTr("纵向布局"),
+            "layout.row": qsTr("横向布局"),
+            "layout.grid": qsTr("网格布局"),
+            "item.region": qsTr("容器"),
+            "item.text": qsTr("文字"),
+            "item.image": qsTr("图片"),
+            "item.rectangle": qsTr("矩形")
+        })
+    readonly property EchoUiInspectorProbe probe: EchoUiInspectorProbe {
+        color: Theme.floating.accent
+        onChanged: {
+            if (!active && selectedId !== dialog.selectedId)
+                Qt.callLater(dialog.syncHighlight);
         }
-        const next = [];
-        const visited = new Set();
-        function append(parent: string, depth: int): void {
-            for (const node of children.get(parent) || []) {
-                if (visited.has(node.id))
-                    continue;
-                visited.add(node.id);
-                next.push(Object.assign({}, node, {
-                    depth: Math.min(16, depth)
-                }));
-                append(node.id, depth + 1);
+        onPicked: identity => dialog.reveal(identity)
+    }
+    function syncHighlight(): void {
+        if (opened && !probe.active && probe.selectedId !== selectedId && (!selectedId || nodes.indexOf(selectedId) >= 0))
+            probe.selectedId = selectedId;
+    }
+    function reveal(identity: string): void {
+        query = "";
+        const target = nodes.pickedId(identity);
+        if (nodes.indexOf(target) < 0)
+            showAll = true;
+        selectedId = target;
+        locateSelection();
+    }
+    signal locateSelection
+    function filterNodes(): void {
+        nodes.filter(query, showAll);
+        if (selectedId && nodes.indexOf(selectedId) < 0)
+            selectedId = "";
+    }
+    onQueryChanged: filterNodes()
+    onShowAllChanged: filterNodes()
+    onSelectedIdChanged: {
+        nodes.select(selectedId);
+        syncHighlight();
+    }
+    // Discovery itself publishes a tree change. Merge that with the initial read.
+    Timer {
+        id: refresh
+        interval: 0
+        property bool tree: false
+        onTriggered: {
+            if (!dialog.opened)
+                return;
+            if (tree) {
+                tree = false;
+                dialog.nodes.refresh(dialog.roleNames);
+            }
+            if (dialog.selectedId) {
+                dialog.nodes.select(dialog.selectedId);
+                if (!dialog.nodes.selected.id)
+                    dialog.selectedId = "";
             }
         }
-        append("", 0);
-        if (JSON.stringify(next) !== JSON.stringify(nodes))
-            nodes = next;
-        refreshSelected();
     }
-    function prefer(owner: string, id: string): void {
-        if (!selected)
-            return;
-        const order = EchoUiPartRegistry.preference(selected.address).filter(value => value !== owner + ":" + id && value !== "!" + owner + ":" + id && value !== "@host");
-        order.push(owner + ":" + id);
-        EchoUiPartRegistry.setPreference(selected.address, order);
-        refresh();
-    }
-    function suppress(owner: string, id: string): void {
-        if (!selected)
-            return;
-        const order = EchoUiPartRegistry.preference(selected.address).filter(value => value !== owner + ":" + id && value !== "!" + owner + ":" + id);
-        order.push("!" + owner + ":" + id);
-        EchoUiPartRegistry.setPreference(selected.address, order);
-        refresh();
+    function scheduleTree(): void {
+        refresh.tree = true;
+        if (!refresh.running)
+            refresh.start();
     }
     onOpened: {
         EchoUiPartRegistry.acquireStructure(dialog, true);
-        refresh();
+        scheduleTree();
     }
     onClosed: {
+        refresh.stop();
         probe.active = false;
         probe.selectedId = "";
+        selectedId = "";
         EchoUiPartRegistry.releaseStructure(dialog);
     }
     Connections {
         target: EchoUiPartRegistry
-        enabled: dialog.visible
+        enabled: dialog.opened
         function onPartChanged(part) {
-            if (part.identity === dialog.selectedId)
-                selectedRefresh.restart();
+            if (dialog.selectedId && part.identity === dialog.selectedId && !refresh.running)
+                refresh.start();
         }
         function onModelDiagnosticsChanged() {
-            selectedRefresh.restart();
+            if (dialog.selectedId && !refresh.running)
+                refresh.start();
         }
         function onTreeChanged() {
-            dialog.refresh();
+            if (dialog.selectedId && !refresh.running)
+                refresh.start();
+        }
+        function onStructureChanged() {
+            dialog.scheduleTree();
         }
     }
     body: Component {
-        ColumnLayout {
+        RowLayout {
             readonly property string echoUiSurface: "inspector"
-            spacing: 12
-            RowLayout {
-                Layout.fillWidth: true
-                EchoTextField {
-                    id: filter
+            spacing: 18
+            ColumnLayout {
+                visible: !dialog.compact || !dialog.selectedId
+                Layout.fillHeight: true
+                Layout.fillWidth: dialog.compact
+                Layout.preferredWidth: dialog.compact ? 0 : Math.min(310, dialog.width * 0.34)
+                Layout.minimumWidth: 0
+                spacing: 10
+                RowLayout {
                     Layout.fillWidth: true
-                    placeholderText: qsTr("查找区域、组件或插件")
+                    Layout.rightMargin: dialog.compact ? 24 : 0
+                    spacing: 8
+                    EchoTextField {
+                        id: filter
+                        objectName: "uiInspectorSearch"
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        colors: Theme.floating
+                        clearable: true
+                        placeholderText: qsTr("搜索区域、类型或插件")
+                        Accessible.name: placeholderText
+                        text: dialog.query
+                        onTextEdited: dialog.query = text
+                    }
+                    EchoSoftButton {
+                        objectName: "uiInspectorPick"
+                        colors: Theme.floating
+                        glyph: "focus-centered"
+                        text: qsTr("拾取")
+                        Accessible.description: qsTr("点击界面区域，Esc 取消")
+                        onClicked: dialog.probe.active = true
+                    }
                 }
-                EchoIconButton {
-                    glyph: "focus-centered"
-                    text: qsTr("点击拾取界面区域，Esc 取消")
-                    onClicked: dialog.probe.active = true
+                EchoTabBar {
+                    objectName: "uiInspectorScope"
+                    Layout.fillWidth: true
+                    Layout.rightMargin: dialog.compact ? 24 : 0
+                    compact: true
+                    colors: Theme.floating
+                    labels: [qsTr("扩展区域"), qsTr("全部节点")]
+                    currentIndex: dialog.showAll ? 1 : 0
+                    onPicked: index => dialog.showAll = index === 1
                 }
-                EchoSwitch {
-                    checked: EchoUiPartRegistry.enabled
-                    onToggled: EchoUiPartRegistry.enabled = checked
-                    Accessible.name: qsTr("启用界面扩展")
-                }
-                EchoTextLine {
-                    text: qsTr("启用界面扩展")
-                    color: Theme.floatingText
-                    font: Theme.font(12)
-                }
-                EchoSoftButton {
-                    text: qsTr("清除排序偏好")
-                    onClicked: EchoUiPartRegistry.resetPreferences()
-                }
-            }
-            RowLayout {
-                Layout.fillWidth: true
-                spacing: 16
                 ListView {
                     id: list
                     objectName: "uiInspectorNodes"
-                    Layout.preferredWidth: 340
-                    Layout.preferredHeight: 400
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.preferredHeight: 390
+                    boundsBehavior: Flickable.StopAtBounds
                     clip: true
                     reuseItems: true
-                    model: dialog.nodes.filter(node => (node.role + " " + node.key + " " + node.owner).toLowerCase().includes(filter.text.toLowerCase()))
+                    spacing: 2
+                    model: dialog.nodes
+                    currentIndex: -1
+                    Connections {
+                        target: dialog
+                        function onLocateSelection() {
+                            const row = dialog.nodes.indexOf(dialog.selectedId);
+                            if (row >= 0)
+                                list.positionViewAtIndex(row, ListView.Contain);
+                        }
+                    }
                     ScrollBar.vertical: EchoPopupScrollBar {
                         surface: dialog
+                        surfaceEdge: false
                         view: list
-                        resourceActive: dialog.visible
+                        resourceActive: list.visible
                     }
-                    delegate: ItemDelegate {
-                        EchoActionCursor {}
-                        required property var modelData
-                        Accessible.role: Accessible.Button
-                        Accessible.name: modelData.role + " " + modelData.key
-                        Accessible.onPressAction: clicked()
-                        width: list.width
-                        height: 56
-                        leftPadding: 8 + modelData.depth * 10
-                        highlighted: dialog.selectedId === modelData.id
-                        onClicked: dialog.selectedId = modelData.id
+                    EchoTextLine {
+                        anchors.centerIn: parent
+                        visible: !list.count
+                        text: !dialog.showAll ? qsTr("未找到区域，试试“全部节点”") : dialog.query ? qsTr("没有匹配的节点") : qsTr("暂无可用节点")
+                        color: Theme.floating.secondaryText
+                        font: Theme.font(13)
+                    }
+                    delegate: EchoActionButton {
+                        id: row
+                        required property string nodeId
+                        required property string nodeKey
+                        required property string nodeLabel
+                        required property string kindLabel
+                        required property string nodeOwner
+                        required property int depth
+                        readonly property bool chosen: dialog.selectedId === nodeId
+                        width: Math.max(0, list.width - (dialog.compact ? 24 : 12))
+                        height: 52
+                        leftPadding: 12 + Math.min(5, depth) * 8
+                        rightPadding: 10
+                        Accessible.name: (nodeLabel || nodeKey) + " " + kindLabel
+                        Accessible.selected: chosen
+                        onClicked: dialog.selectedId = nodeId
+                        background: Rectangle {
+                            radius: Theme.itemRadius
+                            color: row.chosen ? Theme.floating.selected : row.hovered || row.visualFocus ? Theme.floating.hover : "transparent"
+                        }
                         contentItem: ColumnLayout {
-                            spacing: 2
+                            spacing: 0
                             EchoTextLine {
                                 Layout.fillWidth: true
-                                text: modelData.role
-                                color: Theme.floatingText
-                                font: Theme.font(12, Theme.semiboldWeight)
+                                Layout.minimumWidth: 0
+                                text: row.nodeLabel || row.nodeKey || row.kindLabel
+                                color: row.chosen ? Theme.floating.accentText : Theme.floating.text
+                                font: Theme.font(13, Theme.semiboldWeight)
                             }
                             EchoTextLine {
                                 Layout.fillWidth: true
-                                text: modelData.key || modelData.id
-                                color: Theme.floatingSecondaryText
-                                font: Theme.font(11)
+                                Layout.minimumWidth: 0
+                                text: (row.nodeLabel ? row.nodeKey : row.kindLabel) + (row.nodeOwner === "@host" ? "" : " · " + row.nodeOwner)
+                                color: Theme.floating.secondaryText
+                                font: Theme.font(12)
                             }
                         }
                     }
                 }
-                ColumnLayout {
-                    Layout.fillWidth: true
-                    Layout.alignment: Qt.AlignTop
-                    EchoTextLine {
-                        text: dialog.selected ? dialog.selected.role : qsTr("选择一个公开区域")
-                        color: Theme.floatingText
-                        font: Theme.font(14, Theme.semiboldWeight)
-                    }
-                    EchoTextLine {
-                        visible: dialog.selected !== null
-                        text: dialog.selected && dialog.selected.persistent ? qsTr("区域偏好按当前账号保存") : qsTr("匿名或重名区域，仅本次实例生效")
-                        color: Theme.floatingSecondaryText
-                        font: Theme.font(11)
-                    }
-                    Flickable {
-                        id: contractViewport
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 180
-                        contentWidth: width
-                        contentHeight: contractText.implicitHeight
-                        clip: true
-                        boundsBehavior: Flickable.StopAtBounds
-                        ScrollBar.vertical: EchoPopupScrollBar {
-                            surface: dialog
-                            view: contractViewport
-                            resourceActive: dialog.visible
-                        }
-                        TextArea {
-                            id: contractText
-                            objectName: "uiInspectorContract"
-                            width: parent.width
-                            readOnly: true
-                            selectByMouse: true
-                            wrapMode: TextEdit.Wrap
-                            color: Theme.floatingSecondaryText
-                            font: Theme.font(11)
-                            background: null
-                            text: dialog.selected ? JSON.stringify({
-                                selector: dialog.selected.uniqueSelector,
-                                persistent: dialog.selected.persistent,
-                                scope: dialog.selected.scope,
-                                resourceKey: dialog.selected.resourceKey,
-                                parentId: dialog.selected.parentId,
-                                window: dialog.selected.window,
-                                layoutKind: dialog.selected.layoutKind,
-                                layoutEngine: dialog.selected.layoutEngine,
-                                insertionPositions: dialog.selected.insertionPositions,
-                                composable: dialog.selected.composable,
-                                contractVersion: dialog.selected.contractVersion,
-                                automatic: dialog.selected.automatic,
-                                state: dialog.selected.state,
-                                capabilities: dialog.selected.capabilities,
-                                model: dialog.selected.model,
-                                modelContext: dialog.selected.modelContext,
-                                visualSources: dialog.selected.visualSources,
-                                properties: dialog.selected.properties,
-                                actions: dialog.selected.actions,
-                                overrides: dialog.selected.overrides,
-                                contributions: dialog.selected.contributions
-                            }, null, 2) : ""
-                        }
-                    }
-                    RowLayout {
-                        visible: dialog.selected !== null
-                        EchoSoftButton {
-                            text: qsTr("恢复宿主内容")
-                            onClicked: EchoUiPartRegistry.setPreference(dialog.selected.address, ["@host"])
-                        }
-                        EchoSoftButton {
-                            text: qsTr("恢复插件组合")
-                            onClicked: EchoUiPartRegistry.setPreference(dialog.selected.address, [])
-                        }
-                    }
-                    ListView {
-                        id: contributions
-                        Layout.fillWidth: true
-                        Layout.preferredHeight: 160
-                        clip: true
-                        reuseItems: true
-                        model: dialog.selected ? dialog.selected.contributions : []
-                        delegate: RowLayout {
-                            required property var modelData
-                            width: contributions.width
-                            height: 44
+            }
+            EchoDivider {
+                visible: !dialog.compact
+                orientation: Qt.Vertical
+                Layout.fillHeight: true
+                lineColor: Theme.floating.surfaceOutline
+            }
+            Loader {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.fillHeight: true
+                Layout.preferredHeight: 478
+                visible: !dialog.compact || !!dialog.selectedId
+                active: visible
+                sourceComponent: dialog.selectedId ? details : prompt
+                Component {
+                    id: prompt
+                    Item {
+                        ColumnLayout {
+                            anchors.centerIn: parent
+                            spacing: 8
+                            EchoIcon {
+                                Layout.alignment: Qt.AlignHCenter
+                                Layout.preferredWidth: 32
+                                Layout.preferredHeight: 32
+                                name: "focus-centered"
+                                color: Theme.floating.secondaryText
+                            }
                             EchoTextLine {
-                                Layout.fillWidth: true
-                                text: modelData.owner + " / " + modelData.id + " · " + modelData.operation + (modelData.status ? " · " + modelData.status : "")
-                                color: Theme.floatingText
-                                font: Theme.font(11)
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("选择要检查的区域")
+                                color: Theme.floating.text
+                                font: Theme.font(15, Theme.semiboldWeight)
                             }
-                            EchoIconButton {
-                                glyph: "arrow-up"
-                                text: qsTr("优先使用")
-                                onClicked: dialog.prefer(modelData.owner, modelData.id)
-                            }
-                            EchoIconButton {
-                                glyph: "x"
-                                text: qsTr("此处停用")
-                                onClicked: dialog.suppress(modelData.owner, modelData.id)
+                            EchoTextLine {
+                                Layout.alignment: Qt.AlignHCenter
+                                text: qsTr("从左侧列表选择，或用“拾取”直接点击界面。")
+                                color: Theme.floating.secondaryText
+                                font: Theme.font(13)
                             }
                         }
                     }
                 }
+                Component {
+                    id: details
+                    PluginUiInspectorDetails {
+                        surface: dialog
+                        nodes: dialog.nodes
+                        compact: dialog.compact
+                        onBackRequested: dialog.selectedId = ""
+                    }
+                }
+            }
+        }
+    }
+    footerContent: Component {
+        RowLayout {
+            spacing: 10
+            EchoSwitch {
+                objectName: "uiInspectorEnabled"
+                colors: Theme.floating
+                checked: EchoUiPartRegistry.enabled
+                onToggled: EchoUiPartRegistry.enabled = checked
+                Accessible.name: qsTr("启用界面扩展")
+            }
+            EchoTextLine {
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                text: qsTr("启用界面扩展")
+                color: Theme.floating.text
+                font: Theme.font(13, Theme.mediumWeight)
+            }
+            EchoSoftButton {
+                colors: Theme.floating
+                text: qsTr("清除全部排序偏好")
+                onClicked: EchoUiPartRegistry.resetPreferences()
             }
         }
     }

@@ -143,6 +143,7 @@ private:
     int m_publicationDepth = 0;
     QSet<QString> m_maskedPublications;
     void forgetAddress(const QString &identity);
+    void applyPreferences(bool enabled);
     void refreshStyleDependencies();
     void flushScopeChanges();
     void detach(EchoUiPartRegistration *, bool invalidateDescendantAddresses);

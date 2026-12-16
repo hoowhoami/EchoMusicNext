@@ -9,6 +9,7 @@ import EchoMusic.Library
 
 EchoUiPartHost {
     id: sidebar
+    property EchoGlassSurface glassBackdrop: null
     AppearanceHost {
         anchors.fill: parent
         entry: Theme.store.extensions.theme
@@ -155,6 +156,7 @@ EchoUiPartHost {
         }
         SidebarList {
             id: sidebarScroll
+            glassBackdrop: sidebar.glassBackdrop
             Layout.fillWidth: true
             Layout.fillHeight: true
             layout: sidebar.settings.sidebarLayout
@@ -192,6 +194,7 @@ EchoUiPartHost {
                 height: 32
                 spacing: 0
                 EchoIconButton {
+                    glassBackdrop: sidebar.glassBackdrop
                     objectName: "sidebarCollapseTrigger"
                     glyph: sidebar.collapsed ? "circle-chevron-right" : "circle-chevron-left"
                     text: sidebar.collapsed ? qsTr("展开侧栏") : qsTr("折叠侧栏")
@@ -212,6 +215,7 @@ EchoUiPartHost {
                         spacing: 8
                         EchoIconButton {
                             id: layoutTrigger
+                            glassBackdrop: sidebar.glassBackdrop
                             objectName: "sidebarLayoutTrigger"
                             glyph: "layout-sidebar"
                             text: qsTr("编辑侧栏布局")
@@ -223,6 +227,7 @@ EchoUiPartHost {
                             implicitHeight: 32
                         }
                         EchoIconButton {
+                            glassBackdrop: sidebar.glassBackdrop
                             objectName: "sidebarSettingsTrigger"
                             glyph: "settings"
                             text: qsTr("设置")
@@ -231,6 +236,7 @@ EchoUiPartHost {
                             onClicked: sidebar.router.navigate("settings")
                         }
                         EchoIconButton {
+                            glassBackdrop: sidebar.glassBackdrop
                             objectName: "sidebarThemeTrigger"
                             glyph: "shirt"
                             text: qsTr("主题中心")

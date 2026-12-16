@@ -203,8 +203,8 @@ QString EchoUiInspectorProbe::at(QQuickWindow *window, const QPointF &position) 
     EchoUiPartRegistration *best = nullptr;
     for (auto *part : owner->query({})) {
         auto *item = part->target();
-        if (!item || item->window() != window || part->surface() == "inspector" ||
-            !part->presented() || !item->contains(item->mapFromScene(position)))
+        if (!item || item->window() != window || !item->contains(item->mapFromScene(position)) ||
+            part->surface() == "inspector" || !part->presented())
             continue;
         bool clipped = false;
         for (auto *parent = item->parentItem(); parent; parent = parent->parentItem())

@@ -106,6 +106,27 @@ Slider {
         }
     }
     handle: Rectangle {
+        id: knob
+        EchoMotionScope {
+            id: knobMotion
+            target: knob
+            animations: [stretch]
+        }
+        property real squeeze: Theme.store.liquidGlass && control.pressed && knobMotion.allowed ? Theme.glassElasticity : 0
+        Behavior on squeeze {
+            enabled: knobMotion.allowed && Theme.store.liquidGlass
+            NumberAnimation {
+                id: stretch
+                duration: Theme.panelDuration
+                easing.type: Easing.OutBack
+            }
+        }
+        transform: Scale {
+            origin.x: knob.width / 2
+            origin.y: knob.height / 2
+            xScale: 1 + knob.squeeze * (control.horizontal ? 0.7 : 0.15)
+            yScale: 1 + knob.squeeze * (control.horizontal ? 0.15 : 0.7)
+        }
         opacity: !control.progress || control.hovered || control.pressed || control.visualFocus ? 1 : 0
         Behavior on opacity {
             NumberAnimation {

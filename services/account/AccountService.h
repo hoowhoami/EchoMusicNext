@@ -1,5 +1,6 @@
 #pragma once
 #include <QObject>
+#include <QTimer>
 #include <QJsonObject>
 #include <QJsonArray>
 #include <QVariantList>
@@ -246,6 +247,9 @@ public:
     /// Login response may omit refresh/expiry; only refresh uses the strict session contract.
     bool adoptLoginAuthorization(const QByteArray &payload);
     bool adoptQrAuthorization(const QByteArray &payload);
+    /// Enabled by the online host only. Recheck the wall clock after suspension.
+    void setAutoRefreshEnabled(bool enabled);
+    void checkRefreshDeadline();
     Q_INVOKABLE void refresh();
     // UI logout goes through SavedAccountModel to remove persisted credentials;
     // this low-level command is reserved for trusted C++ lifecycle callers.
@@ -265,7 +269,16 @@ private:
     friend class AccountServiceTestAccess;
     friend class SavedAccountModel;
     bool adoptStoredSession(const QByteArray &payload, const QJsonObject &profile = {});
-    bool adopt(const QJsonObject &value, bool complete, const QJsonObject &profile = {});
+    bool adopt(const QJsonObject &value, bool complete, const QJsonObject &profile = {},
+               bool stored = false);
+    void scheduleRefresh(bool restored);
+    void armRefreshTimer();
+    void retryRefresh();
+    void cancelRefresh();
+    QTimer m_refreshTimer;
+    qint64 m_refreshAt = 0;
+    int m_retryStep = 0;
+    bool m_autoRefresh = false;
     void applyProfile(const QJsonObject &profile);
     QByteArray storedSession() const;
     void succeed(quint64 id, const QByteArray &payload);

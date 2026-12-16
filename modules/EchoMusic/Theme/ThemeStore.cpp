@@ -457,8 +457,8 @@ QColor ThemeStore::panelColor() const
 }
 QColor ThemeStore::panelBackdrop() const
 {
-    const auto artwork = (!m_extensions || !m_extensions->theme()) && m_key == "custom" &&
-                                 !m_imageId.isEmpty() && m_imageSample.isValid()
+    const auto artwork = !catalogThemeActive() && m_key == "custom" && !m_imageId.isEmpty() &&
+                                 m_imageSample.isValid()
                              ? mix(m_imageSample, m_palette.shell, m_imageShade / 100.0)
                              : m_palette.shell;
     return mix(artwork, m_palette.main, m_panelOpacity / 100.0);
@@ -487,13 +487,13 @@ void ThemeStore::resolve()
     const bool wasRunning = colorTransitionActive();
     m_tone = dark() ? Qt::white : Qt::black;
     m_coverAtmosphereColor = accentPalette(m_coverColor, dark(), {}).atmosphere;
-    const bool sampleSelected = !m_imageWorkClosing && m_key == "custom" && !m_imageId.isEmpty() &&
-                                (!m_extensions || !m_extensions->theme());
+    const bool sampleSelected =
+        !m_imageWorkClosing && m_key == "custom" && !m_imageId.isEmpty() && !catalogThemeActive();
     if (!sampleSelected || !m_sampleDirty)
         m_sampleTimer.stop();
     else if (!m_sampleRunning && !m_sampleTimer.isActive())
         m_sampleTimer.start();
-    const bool extensionSelected = m_extensions && m_extensions->theme();
+    const bool extensionSelected = catalogThemeActive();
     m_palette = !extensionSelected && m_key == "solid" ? fromSeed(m_seed, dark()) : neutral(dark());
     if (!extensionSelected && m_key == "custom") {
         if (m_imageSample.isValid()) {
@@ -506,9 +506,10 @@ void ThemeStore::resolve()
         m_palette.secondary = mix(m_imageText, neutral(dark()).secondary, 0.25);
     }
     m_extensionAppearance =
-        m_extensions ? m_extensions->resolveTheme(
-                           {{"dark", dark()}, {"coverColor", m_coverColor.name(QColor::HexArgb)}})
-                     : QVariantMap();
+        extensionSelected
+            ? m_extensions->resolveTheme(
+                  {{"dark", dark()}, {"coverColor", m_coverColor.name(QColor::HexArgb)}})
+            : QVariantMap();
     m_extensionAppearance = m_overrides.resolve(m_extensionAppearance, dark());
     const auto palette = m_extensionAppearance.value("palette").toMap();
     auto applyColor = [](QColor &target, const QVariantMap &values, const QString &key) {
@@ -934,7 +935,7 @@ void ThemeStore::beginBackground()
 }
 void ThemeStore::previewBackground()
 {
-    if (m_imageId.isEmpty() || m_key == "custom")
+    if (m_imageId.isEmpty() || (m_key == "custom" && !catalogThemeActive()))
         return;
     beginBackground();
     if (!m_imageSample.isValid())
@@ -1015,6 +1016,8 @@ bool ThemeStore::applyBackground()
         emit changed();
         return false;
     }
+    if (m_extensions && (m_extensions->previewing() || !m_extensions->selectedTheme().isEmpty()))
+        m_extensions->clearTheme();
     m_key = "custom";
     m_beforeBackground = {};
     save();
@@ -1074,7 +1077,7 @@ void ThemeStore::resetBackgroundAdjustments()
 void ThemeStore::scheduleImageSample()
 {
     if (m_imageWorkClosing || m_key != "custom" || m_imageId.isEmpty() || !m_sampleDirty ||
-        (m_extensions && m_extensions->theme()))
+        catalogThemeActive())
         return;
     if (m_sampleRunning)
         return;
@@ -1092,7 +1095,7 @@ void ThemeStore::scheduleImageSample()
         m_sampleDirty = false;
         if (color.isValid())
             m_imageSample = color;
-        else if (m_key == "custom" && (!m_extensions || !m_extensions->theme()))
+        else if (m_key == "custom" && !catalogThemeActive())
             reportBackgroundUnavailable(backgroundImage());
         else
             m_sampleDirty = true;

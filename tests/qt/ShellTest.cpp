@@ -113,6 +113,18 @@ public:
 class ApiClientTestAccess
 {
 public:
+    // Keep the logical request, detach its native loopback callback until the
+    // test supplies a terminal result after startup storage has drained.
+    static quint64 holdRenewal(ApiClient &api)
+    {
+        const auto native = operation(api, QStringLiteral("login_token"));
+        if (!native)
+            return 0;
+        const auto held = native | (quint64(1) << 60);
+        auto pending = api.m_pending.take(native);
+        api.m_pending.insert(held, std::move(pending));
+        return held;
+    }
     static quint64 holdCandidate(ApiClient &api, quint64 user)
     {
         for (auto it = api.m_pending.cbegin(); it != api.m_pending.cend(); ++it) {
@@ -910,6 +922,85 @@ QtObject {
         QCOMPARE(warnings.size(), 0);
         routes.shutdown();
         windows.shutdown();
+    }
+    void startupRenewal_data()
+    {
+        QTest::addColumn<qint64>("lifetime");
+        QTest::addColumn<QString>("outcome");
+        QTest::newRow("far") << qint64(86400) << QStringLiteral("skip");
+        QTest::newRow("near") << qint64(300) << QStringLiteral("success");
+        QTest::newRow("expired") << qint64(-5) << QStringLiteral("authentication");
+        QTest::newRow("missing") << qint64(0) << QStringLiteral("success");
+        QTest::newRow("offline") << qint64(300) << QStringLiteral("transport");
+        QTest::newRow("shutdown") << qint64(300) << QStringLiteral("shutdown");
+    }
+    void startupRenewal()
+    {
+        QFETCH(qint64, lifetime);
+        QFETCH(QString, outcome);
+        QTemporaryDir directory;
+        const auto path = directory.filePath("startup.sqlite");
+        {
+            StorageService seed;
+            QSignalSpy ready(&seed, &StorageService::accountsReady);
+            seed.initialize(path);
+            QTRY_COMPARE(ready.size(), 1);
+            seed.saveAccount(1,
+                             {1,
+                              "Profile",
+                              {},
+                              "old",
+                              1,
+                              {},
+                              lifetime ? "first" : "",
+                              lifetime ? QDateTime::currentSecsSinceEpoch() + lifetime : 0},
+                             true);
+            QTRY_COMPARE(ready.size(), 2);
+        }
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(1));
+        AccountService account(api);
+        StorageService storage;
+        SavedAccountModel saved(api, account, storage);
+        QrLoginService qr(api);
+        UserPlaylistModel playlists(api);
+        AccountController controller(api, account, saved, qr, playlists, true);
+        quint64 held = 0;
+        bool requestedProfile = false;
+        bool requestedPlaylists = false;
+        connect(&account, &AccountService::sessionAdopted, &controller, [&] {
+            held = ApiClientTestAccess::holdRenewal(api);
+            requestedProfile = ApiClientTestAccess::operation(api, "user_detail");
+            requestedPlaylists = ApiClientTestAccess::operation(api, "user_playlist");
+        });
+        storage.initialize(path);
+        QTRY_VERIFY(saved.ready() && !saved.busy());
+        QCOMPARE(account.userId(), quint64(1));
+        QCOMPARE(requestedProfile, outcome == "skip");
+        QCOMPARE(requestedPlaylists, outcome == "skip");
+        QCOMPARE(bool(held), outcome != "skip");
+        if (!held)
+            return;
+        QCOMPARE(account.state(), AccountService::State::Refreshing);
+        if (outcome == "shutdown")
+            controller.shutdown();
+        if (outcome == "authentication")
+            ApiClientTestAccess::reply(api, held, 5, R"({"kind":"authentication","code":20017})");
+        else if (outcome == "transport")
+            ApiClientTestAccess::reply(api, held, 5, R"({"kind":"transport"})");
+        else
+            ApiClientTestAccess::reply(
+                api, held, 0, R"({"user_id":1,"token":"renewed","refresh_credential":"second"})");
+        QCOMPARE(controller.sessionExpiredOpen(), outcome == "authentication");
+        const bool load = outcome == "success" || outcome == "transport";
+        QCOMPARE(bool(ApiClientTestAccess::operation(api, "user_detail")), load);
+        QCOMPARE(bool(ApiClientTestAccess::operation(api, "user_playlist")), load);
+        QTRY_VERIFY(!saved.busy());
+        StoredAccount record;
+        QVERIFY(saved.findAccount(1, record));
+        QCOMPARE(record.token, outcome == "success" ? "renewed" : "old");
+        QCOMPARE(account.nickname(), "Profile");
+        controller.shutdown();
     }
     void productionAuthenticationExpiredDialogAndSessionIsolation()
     {

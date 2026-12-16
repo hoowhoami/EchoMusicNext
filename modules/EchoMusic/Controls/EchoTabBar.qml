@@ -79,26 +79,92 @@ Rectangle {
         return -1;
     }
     implicitHeight: compact ? 32 : 44
-    radius: Theme.itemRadius
-    color: tabs.colors.mutedSurface
+    property Flickable glassBackdrop: null
+    readonly property bool liquid: Theme.store.liquidGlass
+    radius: liquid ? height / 2 : Theme.itemRadius
+    color: glass.ready ? "transparent" : glassBackdrop ? Theme.shell : tabs.colors.mutedSurface
+    EchoGlassButton {
+        anchors.fill: parent
+        presented: !tabs.glassBackdrop
+        pressed: tabs.held
+        radius: tabs.radius
+        fill: Theme.withAlpha(tabs.colors.elevated, 0.22)
+    }
+    EchoGlassSurface {
+        id: glass
+        objectName: "tabGlass"
+        target: tabs
+        artwork: tabs.glassBackdrop
+        radius: tabs.radius
+        thickness: 18
+        blur: 10
+        tint: Theme.withAlpha(Theme.shell, Theme.dark ? 0.76 : 0.72)
+        pressed: tabs.held
+        lifted: hover.hovered
+        HoverHandler {
+            id: hover
+            parent: tabs
+            blocking: false
+            enabled: tabs.glassBackdrop !== null && Theme.store.motionEnabled
+        }
+    }
+    EchoWheelForwarder {
+        anchors.fill: parent
+        wheelView: tabs.glassBackdrop
+        forwardingEnabled: tabs.glassBackdrop !== null
+        z: 2
+    }
+    property bool held: false
+    EchoMotionScope {
+        id: motion
+        target: tabs
+        animations: [slide, stretch]
+    }
     Accessible.role: radioGroup ? Accessible.Grouping : Accessible.PageTabList
     Accessible.name: accessibleName
     // Use 4px padding, or 3px for compact tabs.
     readonly property real inset: compact ? 3 : 4
     readonly property real tabWidth: (width - inset * 2 - Math.max(0, shownLabels.length - 1) * 4) / Math.max(1, shownLabels.length)
     Rectangle {
+        id: selection
         objectName: "tabSelection"
-        x: tabs.inset + tabs.shownIndex * (tabs.tabWidth + 4)
-        y: tabs.inset
-        width: tabs.tabWidth
-        height: tabs.height - tabs.inset * 2
-        radius: Theme.itemRadius
-        color: tabs.selectionColor
+        // Animate positions in tab units so resizing cannot stretch the lens.
+        // Both edges converge on the new index, even on a rapid reversal.
+        readonly property real step: tabs.tabWidth + 4
+        readonly property bool elastic: tabs.liquid && Theme.glassElasticity > 0
+        property real head: tabs.shownIndex
+        property real tail: tabs.shownIndex
+        readonly property real span: elastic ? Math.min(Math.abs(head - tail) * step * Theme.glassElasticity, Math.max(0, tabs.tabWidth * .55)) : 0
+        readonly property real centerIndex: elastic ? (head + tail) * .5 : head
+        x: tabs.inset + step * centerIndex - span * .5
+        anchors.verticalCenter: parent.verticalCenter
+        width: tabs.tabWidth + span
+        height: tabs.height - tabs.inset * 2 - Math.min(4, span * .1)
+        radius: tabs.liquid ? height / 2 : Theme.itemRadius
+        color: tabs.liquid ? Theme.withAlpha(tabs.colors.elevated, .78) : tabs.selectionColor
         visible: tabs.shownIndex >= 0 && tabs.shownIndex < tabs.shownLabels.length
-        Behavior on x {
+        EchoGlassButton {
+            objectName: "tabSelectionGlass"
+            anchors.fill: parent
+            backdrop: glass.ready ? glass : null
+            pressed: tabs.held
+            highlighted: selection.span > 0
+            fill: Theme.withAlpha(tabs.colors.accent, tabs.held ? .15 : .075)
+        }
+        Behavior on tail {
+            enabled: motion.allowed && selection.elastic
             NumberAnimation {
-                duration: Theme.normalDuration
-                easing.type: Easing.BezierSpline
+                id: stretch
+                duration: Theme.panelDuration + Theme.fastDuration
+                easing.type: Easing.InOutCubic
+            }
+        }
+        Behavior on head {
+            enabled: motion.allowed
+            NumberAnimation {
+                id: slide
+                duration: selection.elastic ? Theme.panelDuration : Theme.normalDuration
+                easing.type: selection.elastic ? Easing.OutCubic : Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
             }
         }
@@ -119,6 +185,7 @@ Rectangle {
             width: tabs.tabWidth
             height: tabs.height - tabs.inset * 2
             text: modelData
+            onDownChanged: tabs.held = down
             padding: 0
             hoverEnabled: true
             // Qt forbids removing tab-focus eligibility from the focused item.
@@ -168,13 +235,13 @@ Rectangle {
                 }
             }
             background: Rectangle {
-                radius: Theme.itemRadius
+                radius: tabs.liquid ? height / 2 : Theme.itemRadius
                 color: tab.hovered && tab.index !== tabs.shownIndex ? tabs.hoverColor : "transparent"
                 EchoDashedFrame {
                     anchors.fill: parent
                     solid: true
                     strokeColor: Theme.accent
-                    radius: Theme.itemRadius
+                    radius: tabs.liquid ? tab.height / 2 : Theme.itemRadius
                     thickness: tab.visualFocus ? 2 : 0
                     visible: tab.visualFocus
                 }

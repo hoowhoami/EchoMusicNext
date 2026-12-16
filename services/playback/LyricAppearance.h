@@ -26,6 +26,9 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(EchoMusic::LyricPortraitAppearance *portrait READ portrait CONSTANT)
     Q_PROPERTY(EchoMusic::LyricSimpleAppearance *simple READ simple CONSTANT)
     Q_PROPERTY(bool customized READ customized NOTIFY changed)
+    Q_PROPERTY(bool fullCoverCustomized READ fullCoverCustomized NOTIFY changed)
+    Q_PROPERTY(bool fullCoverDynamic READ fullCoverDynamic WRITE setFullCoverDynamic NOTIFY changed)
+    Q_PROPERTY(bool fullCoverOpaque READ fullCoverOpaque WRITE setFullCoverOpaque NOTIFY changed)
     Q_PROPERTY(double alignPosition READ alignPosition WRITE setAlignPosition NOTIFY changed)
     Q_PROPERTY(bool enableSpring READ enableSpring WRITE setEnableSpring NOTIFY changed)
     Q_PROPERTY(bool highRefreshRate READ highRefreshRate WRITE setHighRefreshRate NOTIFY changed)
@@ -123,6 +126,8 @@ public:
     }
     bool customized() const;
     Q_INVOKABLE void resetSkin();
+    bool fullCoverCustomized() const;
+    Q_INVOKABLE void resetFullCover();
     double alignPosition() const
     {
         return m_alignPosition;
@@ -203,6 +208,16 @@ public:
         return m_bassPulse;
     }
     void setBassPulse(bool enabled);
+    bool fullCoverDynamic() const
+    {
+        return m_fullCoverDynamic;
+    }
+    void setFullCoverDynamic(bool enabled);
+    bool fullCoverOpaque() const
+    {
+        return m_fullCoverOpaque;
+    }
+    void setFullCoverOpaque(bool enabled);
     bool fullCoverAutoTrim() const
     {
         return m_fullCoverAutoTrim;
@@ -244,6 +259,10 @@ private:
     int m_backgroundFps = 60;
     bool m_freezeOnPause = false;
     bool m_bassPulse = false;
+    bool sharedCoverCustomized() const;
+    void resetSharedCover();
+    bool m_fullCoverDynamic = true;
+    bool m_fullCoverOpaque = true;
     bool m_fullCoverAutoTrim = true;
 };
 } // namespace EchoMusic

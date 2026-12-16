@@ -9,6 +9,7 @@ ListView {
     id: strip
     required property ShellActionModel actions
     required property int zone
+    property EchoGlassSurface glassBackdrop: null
     property bool compact: false
     property bool playbackLoading: false
     property PlaybackService playback: null
@@ -70,6 +71,7 @@ ListView {
             visualContentActive: !slot.pooled
             projection: strip.zone
             player: true
+            glassBackdrop: strip.glassBackdrop
             playbackLoading: strip.playbackLoading
             lyricStyle: strip.lyricStyle
             compact: strip.compact

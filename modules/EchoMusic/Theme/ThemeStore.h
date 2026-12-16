@@ -102,6 +102,7 @@ class ThemeStore final : public QObject
     Q_PROPERTY(QColor coverAtmosphereColor READ coverAtmosphereColor NOTIFY changed)
     Q_PROPERTY(int transparency READ transparency WRITE setTransparency NOTIFY changed)
     Q_PROPERTY(bool windowFrosted READ windowFrosted WRITE setWindowFrosted NOTIFY changed)
+    Q_PROPERTY(bool liquidGlass READ liquidGlass NOTIFY changed)
     Q_PROPERTY(bool floatingFrosted READ floatingFrosted WRITE setFloatingFrosted NOTIFY changed)
     Q_PROPERTY(QUrl backgroundImage READ backgroundImage NOTIFY changed)
     Q_PROPERTY(QSize backgroundSize READ backgroundSize NOTIFY changed)
@@ -391,6 +392,12 @@ public:
             .toBool();
     }
     void setWindowFrosted(bool enabled);
+    // Controls use the resolved material across all theme providers.
+    bool liquidGlass() const
+    {
+        return m_extensionAppearance.value("material").toMap().value("style").toString() ==
+               QStringLiteral("liquidGlass");
+    }
     bool floatingFrosted() const
     {
         return m_extensionAppearance.value("material")
@@ -497,6 +504,10 @@ private:
     QJsonObject backgroundDraft() const;
     void restoreBackgroundDraft(const QJsonObject &draft);
     void beginBackground();
+    bool catalogThemeActive() const
+    {
+        return !backgroundPreview() && m_extensions && m_extensions->theme();
+    }
     void scheduleImageSample();
     void cleanImages();
     EchoMusic::SettingsStore &m_settings;

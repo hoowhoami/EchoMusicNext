@@ -325,7 +325,7 @@ Control {
         colors: control.colors
         accent: control.popupActive && !control.filterable
         highlighted: !control.popupActive && control.enabled && (control.hovered || control.visualFocus)
-        color: formPart.value("background", control.filterable ? Theme.withAlpha(control.colors.tone, searchInput.activeFocus ? 0.07 : 0.05) : accent ? Theme.withAlpha(control.colors.accent, 0.12) : highlighted ? control.colors.hover : control.colors.mutedSurface)
+        color: formPart.value("background", control.filterable ? Theme.withAlpha(control.colors.tone, searchInput.activeFocus ? 0.07 : 0.05) : accent ? Theme.withAlpha(control.colors.accent, 0.12) : neutralFill)
     }
     // ListView remains virtualized with variable-height wrapped delegates too;
     // never inherit the reference DOM's non-virtual wrapped-list limitation.

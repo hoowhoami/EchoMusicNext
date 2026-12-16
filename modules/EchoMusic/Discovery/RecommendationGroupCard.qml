@@ -111,10 +111,10 @@ Item {
                     glyph: "chevron-right"
                     glyphAfterText: true
                     glyphSize: 14
-                    plain: true
+                    plain: !Theme.store.liquidGlass
                     hoverBackground: false
-                    leftPadding: 4
-                    rightPadding: 0
+                    leftPadding: plain ? 4 : EchoControlSize.buttonPaddingFor(size)
+                    rightPadding: plain ? 0 : leftPadding
                     size: EchoControlSize.Small
                     enabled: group.moreAction.enabled
                     onClicked: group.moreAction.trigger()

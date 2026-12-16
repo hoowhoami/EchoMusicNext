@@ -76,8 +76,8 @@ void EchoUiStructure::acquire(QObject *consumer, bool inspector, bool immediate,
     }
     if (immediate && !m_building)
         synchronize();
-    else if (!m_update.isActive())
-        m_update.start(0);
+    else
+        requestSync();
 }
 void EchoUiStructure::release(QObject *consumer)
 {
@@ -92,8 +92,7 @@ void EchoUiStructure::release(QObject *consumer)
     m_consumers.erase(it);
     // Releasing an SDK reference can happen inside a node's removal signal.
     // Retire the remaining structural declarations after that delivery unwinds.
-    if (!m_update.isActive())
-        m_update.start(0);
+    requestSync();
 }
 void EchoUiStructure::updateDemand()
 {
@@ -135,6 +134,12 @@ bool EchoUiStructure::branchRoot(QQuickItem *item) const
                 return true;
     return false;
 }
+// Demand and the global extension switch can change without invalidating any subtree.
+void EchoUiStructure::requestSync()
+{
+    if (!m_update.isActive())
+        m_update.start(0);
+}
 void EchoUiStructure::schedule(QQuickItem *root)
 {
     if (!needsDiscovery()) {
@@ -142,16 +147,15 @@ void EchoUiStructure::schedule(QQuickItem *root)
         // Explicit declarations already publish their own lifecycle changes.
         m_full = true;
         m_declarationsDirty = true;
-        if (hasConsumers() && !m_update.isActive())
-            m_update.start(0);
+        if (hasConsumers())
+            requestSync();
         return;
     }
     if (root)
         m_dirty.insert(root, root);
     else if (!m_building)
         m_full = true;
-    if (!m_update.isActive())
-        m_update.start(0);
+    requestSync();
 }
 void EchoUiStructure::supersede(QQuickItem *item)
 {
@@ -377,8 +381,7 @@ void EchoUiStructure::synchronize()
                         m_registry.detach(node);
                         node->deleteLater();
                     }
-                    if (!m_update.isActive())
-                        m_update.start(0);
+                    requestSync();
                 })};
         }
         if (m_registry.hasExplicitTarget(item)) {

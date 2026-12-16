@@ -290,8 +290,67 @@ ApplicationWindow {
                 // The background Loader owns the full-window root size. Keep
                 // the player material inside it so its own bounds stay local.
                 Item {
+                    EchoGlassSurface {
+                        id: titleCapture
+                        target: titleBar
+                        artwork: windowArtwork.artworkLayer
+                        visible: windowArtwork.opacity > 0
+                        captureOnly: true
+                        radius: 0
+                        tint: "transparent"
+                    }
+                    Binding {
+                        target: titleBar
+                        property: "glassBackdrop"
+                        value: titleCapture
+                    }
+                    EchoGlassSurface {
+                        objectName: "searchGlass"
+                        target: titleBar.searchItem
+                        artwork: windowArtwork.artworkLayer
+                        visible: windowArtwork.opacity > 0
+                        radius: target ? Theme.buttonRadius(target.width, target.height) : 0
+                        thickness: 12
+                        lifted: titleBar.searchItem?.activeFocus ?? false
+                        tint: Theme.withAlpha(Theme.shell, 0.4)
+                    }
+                    Binding {
+                        target: sidebar
+                        property: "glassBackdrop"
+                        value: sidebarGlass
+                    }
+                    EchoGlassSurface {
+                        id: sidebarGlass
+                        objectName: "sidebarGlass"
+                        target: sidebar
+                        artwork: windowArtwork.artworkLayer
+                        visible: windowArtwork.opacity > 0 && !shellContent.navigationOpen
+                        // Leave the edge to the same divider used by the default theme.
+                        radius: 0
+                        highlight: 0
+                        thickness: 22
+                        elevation: 0
+                        tint: Theme.withAlpha(Theme.shell, 0.25)
+                    }
+                    EchoGlassSurface {
+                        id: playerGlass
+                        objectName: "playerGlass"
+                        target: playerPanel
+                        artwork: windowArtwork.artworkLayer
+                        visible: windowArtwork.opacity > 0
+                        radius: Theme.shellRadius
+                        thickness: 28
+                        elevation: 5
+                        tint: Theme.withAlpha(Theme.panelColor, Theme.panelColor.a * 0.78)
+                    }
+                    Binding {
+                        target: playerBar
+                        property: "glassBackdrop"
+                        value: playerScrollGlass.ready ? playerScrollGlass : playerGlass
+                    }
                     Rectangle {
                         objectName: "themePlayerPanelMaterial"
+                        visible: !playerGlass.ready
                         x: workspace.x + playerPanel.x
                         y: workspace.y + playerPanel.y
                         width: playerPanel.width
@@ -384,7 +443,7 @@ ApplicationWindow {
                     partKey: "workspace"
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    spacing: 8
+                    spacing: Theme.playerGap
                     Item {
                         id: mainPanel
                         objectName: "mainPanelSurface"
@@ -398,6 +457,16 @@ ApplicationWindow {
                             TitleBar {
                                 id: titleBar
                                 objectName: "shellTitleBar"
+                                z: Theme.store.liquidGlass ? 1 : 0
+                                ScrollEdge {
+                                    objectName: "titleScrollEdge"
+                                    background: windowArtwork
+                                    z: -1
+                                    view: initialRouteHost.playerView
+                                    leading: true
+                                    outside: titleBar.height
+                                    width: titleBar.width
+                                }
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: implicitHeight
                                 router: mainWindow.router
@@ -431,18 +500,44 @@ ApplicationWindow {
                                 settings: mainWindow.shellSettings
                             }
                         }
+                        ScrollEdge {
+                            objectName: "playerScrollEdge"
+                            background: windowArtwork
+                            view: initialRouteHost.playerView
+                            leading: false
+                            outside: Theme.playerGap
+                            width: mainPanel.width
+                            y: mainPanel.height - feather
+                        }
                     }
                     // The player keeps its own material in the right content column.
                     Rectangle {
                         id: playerPanel
                         objectName: "playerPanelSurface"
                         Layout.fillWidth: true
-                        Layout.preferredHeight: 88
-                        Layout.leftMargin: 6
-                        Layout.rightMargin: 6
-                        Layout.bottomMargin: 6
+                        Layout.preferredHeight: Theme.playerHeight
+                        Layout.leftMargin: Theme.playerInset
+                        Layout.rightMargin: Theme.playerInset
+                        Layout.bottomMargin: Theme.playerInset
                         color: "transparent"
                         radius: Theme.shellRadius
+                        // Keep page pixels out of the artwork exposed to plugins.
+                        EchoGlassSurface {
+                            id: playerScrollGlass
+                            objectName: "playerScrollGlass"
+                            visible: windowArtwork.visible && windowArtwork.opacity === 1
+                            target: playerPanel
+                            // Sample only the active view's moving content. The
+                            // viewport, headers and other routes stay clipped.
+                            artwork: initialRouteHost.playerView?.contentItem ?? null
+                            radius: Theme.shellRadius
+                            thickness: 28
+                            blur: 16
+                            tint: "transparent"
+                            elevation: 0
+                            highlight: 0
+                            opacity: 0.27
+                        }
                         PlayerBar {
                             id: playerBar
                             coverItem.opacity: playbackPageLoader.item && (playbackPageLoader.item as PlaybackPage).coverMoving ? 0 : 1

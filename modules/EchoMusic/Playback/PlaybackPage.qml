@@ -354,6 +354,7 @@ Popup {
 
                 PlaybackBackground {
                     id: pageBackground
+                    opaqueFullCover: page.playback.lyricAppearance.fullCoverOpaque
                     anchors.fill: parent
                     z: -1
                     playback: page.playback
@@ -400,6 +401,7 @@ Popup {
                         // their read-only window bounds converted to page coordinates.
                         x: page.hasNativeWindowControls ? (page.nativeWindowControlsBounds.x + page.nativeWindowControlsBounds.width) / page.uiScale + 8 : 16
                         y: page.hasNativeWindowControls ? (page.nativeWindowControlsBounds.y + page.nativeWindowControlsBounds.height / 2) / page.uiScale - height / 2 : (parent.height - height) / 2
+                        glassDiameterLimit: 2 * (y + height / 2)
                         hoverBackground: Qt.platform.os !== "osx"
                         implicitWidth: 34
                         implicitHeight: 34

@@ -306,7 +306,7 @@ QVariant AppearanceListModel::data(const QModelIndex &i, int r) const
         case 4:
             return QUrl();
         case 5:
-            return m_kind == "theme" ? m_catalog.selectedTheme().isEmpty()
+            return m_kind == "theme" ? selectedKey() == "echo"
                                      : m_catalog.selectedSkin() == builtinSkins.at(i.row()).first;
         case 6:
             return QVariant::fromValue<AppearanceEntry *>(nullptr);
@@ -369,9 +369,13 @@ void AppearanceListModel::reload()
 }
 QString AppearanceListModel::selectedKey() const
 {
-    return m_kind == "skin"                      ? m_catalog.selectedSkin()
-           : m_catalog.selectedTheme().isEmpty() ? QStringLiteral("echo")
-                                                 : m_catalog.selectedTheme();
+    if (m_kind == "skin")
+        return m_catalog.selectedSkin();
+    // Keep the saved preference while its provider is inactive. The visible
+    // selection follows the available theme, independent of temporary previews.
+    const auto key = m_catalog.selectedTheme();
+    const auto *entry = m_catalog.find(key);
+    return entry && entry->kind == "theme" ? key : QStringLiteral("echo");
 }
 void AppearanceListModel::updateSelection()
 {

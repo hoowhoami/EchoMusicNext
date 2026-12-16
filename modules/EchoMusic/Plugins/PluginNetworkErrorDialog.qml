@@ -137,28 +137,13 @@ EchoDialog {
                     y: 18
                     width: parent.width - 36
                     spacing: 10
-                    RowLayout {
+                    Label {
                         Layout.fillWidth: true
-                        Label {
-                            Layout.fillWidth: true
-                            text: qsTr("原始错误信息")
-                            font: Theme.font(14, Theme.boldWeight)
-                            color: Theme.floatingText
-                        }
-                        PluginActionButton {
-                            objectName: "pluginNetworkErrorCopy"
-                            text: qsTr("复制")
-                            glyph: "copy"
-                            colors: Theme.floating
-                            onClicked: {
-                                raw.selectAll();
-                                raw.copy();
-                                raw.deselect();
-                            }
-                        }
+                        text: qsTr("原始错误信息")
+                        font: Theme.font(14, Theme.boldWeight)
+                        color: Theme.floatingText
                     }
                     TextEdit {
-                        id: raw
                         objectName: "pluginNetworkRawError"
                         Layout.fillWidth: true
                         readOnly: true
@@ -185,6 +170,21 @@ EchoDialog {
         }
         Item {
             Layout.fillWidth: true
+        }
+        EchoErrorCopyButton {
+            objectName: "pluginNetworkErrorCopy"
+            colors: Theme.floating
+            details: {
+                const rows = dialog.metadata;
+                const lines = [dialog.heading];
+                for (let i = 0; i < rows.length; i += 2)
+                    lines.push(rows[i] + "：" + rows[i + 1]);
+                const hint = dialog.failure.hint || dialog.failure.title;
+                if (hint)
+                    lines.push("", qsTr("可能的原因"), hint);
+                lines.push("", qsTr("原始错误信息"), dialog.rawDetails);
+                return lines.join("\n");
+            }
         }
         PluginActionButton {
             objectName: "pluginNetworkErrorClose"

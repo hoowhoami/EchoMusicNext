@@ -10,7 +10,8 @@ struct GraphicsFixture
     EchoPluginContext *scope = nullptr;
     EchoPluginGraphics *gpu = nullptr;
     QList<QJSValue> roots;
-    explicit GraphicsFixture(const QVariantMap &limits = {}, const QByteArray &backdrop = {})
+    explicit GraphicsFixture(const QVariantMap &limits = {}, const QByteArray &backdrop = {},
+                             const QString &feature = "graphics.backdropTexture")
     {
         QStringList features{"lifecycle",
                              "operations",
@@ -26,7 +27,7 @@ struct GraphicsFixture
                              "graphics.glyphRun.canvas"};
         QStringList capabilities{"graphics"};
         if (!backdrop.isEmpty()) {
-            features << "graphics.backdropTexture" << "ui.parts" << "ui.composition";
+            features << feature << "ui.parts" << "ui.composition";
             capabilities << "backdropRead";
         }
         const auto source = package(host.temporary.path(), "export function activate(c) {}",

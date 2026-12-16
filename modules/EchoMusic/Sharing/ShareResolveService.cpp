@@ -2,7 +2,9 @@
 #include "PlaybackService.h"
 #include "ShellController.h"
 #include "WindowController.h"
+#include "EchoErrorReport.h"
 #include <QClipboard>
+#include <QMimeData>
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QQmlEngine>
@@ -494,6 +496,12 @@ void ShareResolveService::inspectClipboard()
 {
     if (!m_clipboardMonitoring || m_closed || !m_window.mainWindowActive() || !qGuiApp)
         return;
+    const auto *mime = QGuiApplication::clipboard()->mimeData();
+    if (mime && mime->hasFormat(EchoErrorReport::mimeType)) {
+        delete m_clipboardJob.data();
+        m_lastClipboardText.clear();
+        return;
+    }
     const auto text = QGuiApplication::clipboard()->text().trimmed();
     if (text == m_lastClipboardText)
         return;

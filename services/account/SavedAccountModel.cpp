@@ -95,17 +95,17 @@ SavedAccountModel::SavedAccountModel(ApiClient &api, AccountService &account,
         if (!m_restoring)
             cancelSwitch();
     });
-    connect(&account, &AccountService::changed, this, [this] {
+    auto saveSession = [this, revision = api.sessionRevision()]() mutable {
         auto session = m_account.storedSession();
         if (session != m_lastSession) {
             const auto previous = QJsonDocument::fromJson(m_lastSession).object();
             const auto next = QJsonDocument::fromJson(session).object();
-            // Display metadata may finish loading while a candidate is checked.
-            // Only a credential change invalidates that candidate generation.
+            // Renewal keeps the session and must not abort a target account
+            // validation or supersede a user-initiated import during SQL commit.
             if (previous.value("user_id") != next.value("user_id") ||
-                previous.value("token") != next.value("token") ||
-                previous.value("refresh_credential") != next.value("refresh_credential"))
+                revision != m_api.sessionRevision())
                 ++m_generation;
+            revision = m_api.sessionRevision();
             m_lastSession = session;
             if (!session.isEmpty() && !m_restoring && !m_closing) {
                 Operation op;
@@ -126,7 +126,8 @@ SavedAccountModel::SavedAccountModel(ApiClient &api, AccountService &account,
         m_switchErrors.remove(m_account.userId());
         m_expiredAccounts.remove(m_account.userId());
         publish(m_rows);
-    });
+    };
+    connect(&account, &AccountService::changed, this, std::move(saveSession));
 }
 int SavedAccountModel::rowCount(const QModelIndex &parent) const
 {

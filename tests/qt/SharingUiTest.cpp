@@ -1,4 +1,5 @@
 #include "HistoryService.h"
+#include "EchoErrorReport.h"
 #include "AlbumDetailService.h"
 #include "ArtistDetailService.h"
 #include "PlaylistDetailService.h"
@@ -316,7 +317,17 @@ Window {
         playback.shutdown();
         api.shutdown();
     }
+    void incomingErrorReport()
+    {
+        verifySharingPage(true);
+    }
     void productionHistoryBitmapAndIncomingPage()
+    {
+        verifySharingPage(false);
+    }
+
+private:
+    void verifySharingPage(bool errorReportOnly)
     {
         auto previousClipboard = std::make_unique<QMimeData>();
         if (const auto *mime = QGuiApplication::clipboard()->mimeData())
@@ -381,6 +392,51 @@ Window {
         auto *window = qobject_cast<QQuickWindow *>(root.data());
         QVERIFY(window);
         QVERIFY(Test::prepareNativeInput(window));
+        const auto cleanup = qScopeGuard([&] {
+            shares.shutdown();
+            history.shutdown();
+            metadata.shutdown();
+            router.shutdown();
+            shell.shutdown();
+            windowController.shutdown();
+            playback.shutdown();
+            api.shutdown();
+            root.reset();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+        });
+        if (errorReportOnly) {
+            windowController.attach(window);
+            QVERIFY(Test::prepareNativeInput(window));
+            QVERIFY(shares.openTarget({ShareResource::Album, "123", {}}));
+            QTRY_VERIFY(activePage(window->contentItem(), "shareResolvePage"));
+            QTRY_VERIFY(!shares.loading());
+            QTRY_VERIFY(!loadingItems(window->contentItem()));
+            auto *clipboard = QGuiApplication::clipboard();
+            clipboard->clear();
+            shares.startClipboardMonitoring();
+            const auto external =
+                shareText({ShareResource::Album, "234", {}}, "测试专辑", "另一位用户");
+            auto *reports = engine.singletonInstance<EchoErrorReport *>("EchoMusic.Controls",
+                                                                        "EchoErrorReport");
+            QVERIFY(reports);
+            reports->copy(external);
+            shares.inspectClipboard();
+            QVERIFY(!shell.toasts()->visible());
+            auto *copyError = visual(window->contentItem(), "shareErrorCopy");
+            QVERIFY(copyError && copyError->isVisible());
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              copyError->mapToScene(copyError->boundingRect().center()).toPoint());
+            const auto report = QGuiApplication::clipboard()->text();
+            QVERIFY(report.contains(shares.explanation()) && report.contains("ID：123"));
+            QVERIFY(report.contains("客户端版本：") && report.contains("系统架构："));
+            QVERIFY(!shell.toasts()->visible());
+            clipboard->setText(external);
+            shares.inspectClipboard();
+            QVERIFY(shell.toasts()->visible());
+            QCOMPARE(shell.toasts()->actionLabel(), QString("打开"));
+            QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+            return;
+        }
         QVERIFY(router.navigate("history", {{"tab", "stats"}}));
         QTRY_VERIFY(visual(window->contentItem(), "historyPage"));
         // Finish the real history read before injecting accepted domain data.
@@ -598,16 +654,6 @@ Window {
         QTRY_VERIFY(!loadingItems(window->contentItem()));
         QVERIFY(!window->grabWindow().isNull());
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join(QChar(10))));
-        shares.shutdown();
-        history.shutdown();
-        metadata.shutdown();
-        router.shutdown();
-        shell.shutdown();
-        windowController.shutdown();
-        playback.shutdown();
-        api.shutdown();
-        root.reset();
-        QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
     }
 };
 QTEST_MAIN(SharingUiTest)

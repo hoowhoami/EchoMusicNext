@@ -1,4 +1,5 @@
 #include "AccountController.h"
+#include <QGuiApplication>
 #include <utility>
 #include <QTimer>
 #include <QJsonDocument>
@@ -13,6 +14,14 @@ AccountController::AccountController(ApiClient &api, AccountService &account,
     : QObject(parent), m_api(api), m_qq(api, this), m_wechat(api, this), m_verification(api, this),
       m_account(account), m_saved(saved), m_qr(qr), m_playlists(playlists), m_online(online)
 {
+    m_account.setAutoRefreshEnabled(m_online);
+    if (m_online && qobject_cast<QGuiApplication *>(QCoreApplication::instance())) {
+        connect(qGuiApp, &QGuiApplication::applicationStateChanged, this,
+                [this](Qt::ApplicationState state) {
+                    if (state == Qt::ApplicationActive && !m_shuttingDown)
+                        m_account.checkRefreshDeadline();
+                });
+    }
     connect(&api, &ApiClient::authenticationExpired, this, [this] {
         // ApiClient already checks the request's account/credential snapshot.
         // Keep the account until the user chooses to log in, as in EchoMusic.
@@ -68,6 +77,14 @@ AccountController::AccountController(ApiClient &api, AccountService &account,
         }
     });
     connect(&account, &AccountService::changed, this, [this] {
+        if (m_deferredAccountReads && m_account.state() != AccountService::State::Refreshing) {
+            m_deferredAccountReads = false;
+            if (!m_shuttingDown && m_userId == m_account.userId() &&
+                m_account.state() == AccountService::State::SignedIn) {
+                m_account.loadProfileOnce();
+                m_playlists.reload();
+            }
+        }
         if (m_userId == m_account.userId())
             return;
         m_userId = m_account.userId();
@@ -77,7 +94,13 @@ AccountController::AccountController(ApiClient &api, AccountService &account,
         m_expiredNotification.invalidate();
         dismissSessionExpired();
         closeLogin();
-        if (m_online) {
+        if (m_online && !m_shuttingDown) {
+            // A due renewal goes first so the initial reads do not race it
+            // with expired credentials. Storage restoration never waits on HTTP.
+            m_account.checkRefreshDeadline();
+            m_deferredAccountReads = m_account.state() == AccountService::State::Refreshing;
+            if (m_deferredAccountReads)
+                return;
             m_account.loadProfileOnce();
             m_playlists.reload();
         }
@@ -155,6 +178,7 @@ AccountController::AccountController(ApiClient &api, AccountService &account,
         emit changed();
     });
     connect(&api, &ApiClient::sessionChanged, this, [this] {
+        m_deferredAccountReads = false;
         m_expiredNotification.invalidate();
         dismissSessionExpired();
         if (m_open && m_loginRevision != m_api.sessionRevision())
@@ -352,6 +376,7 @@ void AccountController::openAccountPanel()
 void AccountController::shutdown()
 {
     m_shuttingDown = true;
+    m_account.setAutoRefreshEnabled(false);
     dismissSessionExpired();
     closeLogin();
     m_verification.shutdown();

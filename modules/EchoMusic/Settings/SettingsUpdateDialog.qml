@@ -77,6 +77,13 @@ SettingsTextDialog {
             Item {
                 Layout.fillWidth: true
             }
+            EchoErrorCopyButton {
+                objectName: "updateErrorCopy"
+                visible: dialog.about.resultState === AboutService.CheckFailed || dialog.about.downloadError.length > 0
+                compact: dialog.width < 450
+                colors: Theme.floating
+                details: [dialog.heading, dialog.description, dialog.about.downloadError].filter(Boolean).join("\n")
+            }
             EchoSoftButton {
                 text: dialog.available ? qsTr("稍后") : qsTr("关闭")
                 colors: Theme.floating

@@ -73,6 +73,7 @@ Control {
         calendarOwner.close()
     Component.onCompleted: sync()
     background: EchoInputBackground {
+        singleLine: true
         colors: picker.colors
         focused: picker.activeFocus || year.activeFocus || month.activeFocus || day.activeFocus
     }

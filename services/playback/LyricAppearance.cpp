@@ -74,6 +74,8 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
         m_backgroundFps = int(fps);
     m_freezeOnPause = settings.value(SettingsKeys::Lyrics::AppearanceFreezeOnPause, false).toBool();
     m_bassPulse = settings.value(SettingsKeys::Lyrics::AppearanceBassPulse, false).toBool();
+    m_fullCoverDynamic = settings.value(SettingsKeys::Lyrics::FullCoverDynamic, true).toBool();
+    m_fullCoverOpaque = settings.value(SettingsKeys::Lyrics::FullCoverOpaque, true).toBool();
     m_fullCoverAutoTrim = settings.value(SettingsKeys::Lyrics::FullCoverAutoTrim, true).toBool();
 }
 void LyricAppearance::setPlayedColor(const QString &value)
@@ -150,14 +152,35 @@ void LyricAppearance::resetSkinColors()
 }
 bool LyricAppearance::customized() const
 {
+    return sharedCoverCustomized() || m_dynamicAlbumCover;
+}
+bool LyricAppearance::fullCoverCustomized() const
+{
+    return sharedCoverCustomized() || !m_fullCoverDynamic || !m_fullCoverOpaque ||
+           !m_fullCoverAutoTrim;
+}
+bool LyricAppearance::sharedCoverCustomized() const
+{
     return !m_secondaryTextColor.isEmpty() || m_secondaryUseCoverColor || m_alignPosition != 0.5 ||
            m_enableSpring != true || m_highRefreshRate != false || m_enableBlur != true ||
            m_enableScale != true || m_hidePassedLines != false || m_wordFadeWidth != 0.5 ||
-           m_dynamicAlbumCover != false || m_textColor != QString() || m_useCoverColor != false ||
+           m_textColor != QString() || m_useCoverColor != false ||
            m_unplayedTextColor != QString() || m_unplayedUseCoverColor != false ||
            m_fontScale != 1. || m_fontWeight != 900;
 }
 void LyricAppearance::resetSkin()
+{
+    resetSharedCover();
+    setDynamicAlbumCover(false);
+}
+void LyricAppearance::resetFullCover()
+{
+    resetSharedCover();
+    setFullCoverAutoTrim(true);
+    setFullCoverDynamic(true);
+    setFullCoverOpaque(true);
+}
+void LyricAppearance::resetSharedCover()
 {
     setAlignPosition(0.5);
     setEnableSpring(true);
@@ -166,7 +189,6 @@ void LyricAppearance::resetSkin()
     setEnableScale(true);
     setHidePassedLines(false);
     setWordFadeWidth(0.5);
-    setDynamicAlbumCover(false);
     resetSkinColors();
     setFontScale(1.);
     setFontWeight(900);
@@ -317,6 +339,22 @@ void LyricAppearance::setBassPulse(bool enabled)
         return;
     m_bassPulse = enabled;
     m_settings.setValue(SettingsKeys::Lyrics::AppearanceBassPulse, enabled);
+    emit changed();
+}
+void LyricAppearance::setFullCoverDynamic(bool enabled)
+{
+    if (m_fullCoverDynamic == enabled)
+        return;
+    m_fullCoverDynamic = enabled;
+    m_settings.setValue(SettingsKeys::Lyrics::FullCoverDynamic, enabled);
+    emit changed();
+}
+void LyricAppearance::setFullCoverOpaque(bool enabled)
+{
+    if (m_fullCoverOpaque == enabled)
+        return;
+    m_fullCoverOpaque = enabled;
+    m_settings.setValue(SettingsKeys::Lyrics::FullCoverOpaque, enabled);
     emit changed();
 }
 void LyricAppearance::setFullCoverAutoTrim(bool enabled)

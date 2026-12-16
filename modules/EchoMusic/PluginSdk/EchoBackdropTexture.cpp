@@ -29,7 +29,8 @@ signals:
 
 void EchoBackdropTexture::registerMount(EchoPluginContext *scope, QQuickItem *item)
 {
-    if (!scope->package().features.contains("graphics.backdropTexture"))
+    if (!scope->package().features.contains("graphics.backdropTexture") &&
+        !scope->package().features.contains("graphics.liquidGlass"))
         return;
     auto *mounts = BackdropMounts::get(scope);
     if (!mounts)

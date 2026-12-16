@@ -2,6 +2,7 @@
 #include "SavedAccountModel.h"
 #include "StorageService.h"
 #include <QAbstractItemModelTester>
+#include <QDateTime>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -22,6 +23,23 @@ public:
     static QByteArray session(const AccountService &account)
     {
         return account.storedSession();
+    }
+    static quint64 pending(const AccountService &account)
+    {
+        return account.m_refresh;
+    }
+    static qint64 deadline(const AccountService &account)
+    {
+        return account.m_refreshTimer.isActive() ? account.m_refreshAt : 0;
+    }
+    static void expireTimer(AccountService &account)
+    {
+        account.m_refreshAt = QDateTime::currentSecsSinceEpoch();
+        QMetaObject::invokeMethod(&account.m_refreshTimer, "timeout");
+    }
+    static int timerInterval(const AccountService &account)
+    {
+        return account.m_refreshTimer.isActive() ? account.m_refreshTimer.interval() : -1;
     }
 };
 class SavedAccountModelTestAccess
@@ -104,6 +122,183 @@ class AccountPersistenceTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void renewalPreservesProfileAndOldRequestsAndPersistsNewCredentials()
+    {
+        QTemporaryDir directory;
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(1));
+        AccountService account(api);
+        StorageService storage;
+        SavedAccountModel model(api, account, storage);
+        storage.initialize(directory.filePath("renewal.sqlite"));
+        QTRY_VERIFY(model.ready());
+        account.setAutoRefreshEnabled(true);
+        auto session = QJsonDocument::fromJson(authorization(17, "before")).object();
+        const auto now = QDateTime::currentSecsSinceEpoch();
+        session["refresh_credential"] = "first";
+        session["expires_at_seconds"] = now + 3600;
+        QVERIFY(account.adoptSession(QJsonDocument(session).toJson()));
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(AccountServiceTestAccess::deadline(account), now + 1800);
+        account.checkRefreshDeadline();
+        QVERIFY(!AccountServiceTestAccess::pending(account));
+        const auto revision = api.sessionRevision();
+        QSignalSpy adoptions(&account, &AccountService::sessionAdopted);
+        QSignalSpy expired(&api, &ApiClient::authenticationExpired);
+        const auto oldRequest = api.userDetail();
+        AccountServiceTestAccess::expireTimer(account);
+        const auto request = AccountServiceTestAccess::pending(account);
+        QVERIFY(request);
+        const auto sent = ApiClientTestAccess::request(api, request);
+        QCOMPARE(sent["operation"].toString(), "login_token");
+        QCOMPARE(sent["identity"].toObject()["token"].toString(), "before");
+        QCOMPARE(sent["identity"].toObject()["t1"].toString(), "first");
+        account.refresh();
+        account.checkRefreshDeadline();
+        QCOMPARE(AccountServiceTestAccess::pending(account), request);
+        QCOMPARE(ApiClientTestAccess::requests(api).size(), 2);
+        session["token"] = "after";
+        session["refresh_credential"] = "second";
+        session["expires_at_seconds"] = now + 7200;
+        session["nickname"] = "";
+        ApiClientTestAccess::deliver(api, request, 0, QJsonDocument(session).toJson());
+        QCOMPARE(account.nickname(), "Test");
+        QCOMPARE(account.state(), AccountService::State::SignedIn);
+        QCOMPARE(api.sessionRevision(), revision);
+        QCOMPARE(adoptions.size(), 0);
+        QCOMPARE(AccountServiceTestAccess::deadline(account), now + 5400);
+        QVERIFY(!ApiClientTestAccess::request(api, oldRequest).isEmpty());
+        ApiClientTestAccess::deliver(api, oldRequest, 5,
+                                     R"({"kind":"authentication","code":20018})");
+        QCOMPARE(expired.size(), 0);
+        const auto next =
+            ApiClientTestAccess::request(api, api.userDetail())["identity"].toObject();
+        QCOMPARE(next["token"].toString(), "after");
+        QCOMPARE(next["t1"].toString(), "second");
+        QTRY_VERIFY(!model.busy());
+        StoredAccount saved;
+        QVERIFY(model.findAccount(17, saved));
+        QCOMPARE(saved.token, "after");
+        QCOMPARE(saved.refreshCredential, "second");
+        QCOMPARE(saved.expiresAtSeconds, now + 7200);
+    }
+    void renewalBacksOffAndStopsOnAuthenticationFailure()
+    {
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(1));
+        AccountService account(api);
+        QVERIFY(account.adoptQrAuthorization(authorization(7)));
+        QVERIFY(!AccountServiceTestAccess::deadline(account));
+        account.setAutoRefreshEnabled(true);
+        const auto original = AccountServiceTestAccess::session(account);
+        QVERIFY(AccountServiceTestAccess::deadline(account) > QDateTime::currentSecsSinceEpoch());
+        QCOMPARE(account.expiresAtSeconds(), quint64(0));
+        QSignalSpy expired(&api, &ApiClient::authenticationExpired);
+        for (const auto seconds : {60, 300, 900, 1800, 1800}) {
+            AccountServiceTestAccess::expireTimer(account);
+            const auto id = AccountServiceTestAccess::pending(account);
+            QVERIFY(id);
+            const auto start = QDateTime::currentSecsSinceEpoch();
+            ApiClientTestAccess::deliver(api, id, 5,
+                                         R"({"kind":"transport","transport":"timeout"})");
+            const auto deadline = AccountServiceTestAccess::deadline(account);
+            QVERIFY(deadline >= start + seconds);
+            QVERIFY(deadline <= QDateTime::currentSecsSinceEpoch() + seconds);
+            account.checkRefreshDeadline();
+            QCOMPARE(account.state(), AccountService::State::SignedIn);
+            QVERIFY(!AccountServiceTestAccess::pending(account));
+            QCOMPARE(AccountServiceTestAccess::session(account), original);
+        }
+        QCOMPARE(expired.size(), 0);
+        AccountServiceTestAccess::expireTimer(account);
+        ApiClientTestAccess::deliver(api, AccountServiceTestAccess::pending(account), 5,
+                                     R"({"kind":"authentication","code":20017})");
+        QCOMPARE(expired.size(), 1);
+        QCOMPARE(account.state(), AccountService::State::ReauthenticationRequired);
+        QCOMPARE(AccountServiceTestAccess::session(account), original);
+        account.refresh();
+        account.checkRefreshDeadline();
+        QVERIFY(!AccountServiceTestAccess::deadline(account));
+        QVERIFY(!AccountServiceTestAccess::pending(account));
+    }
+    void renewalTimeoutAndVerificationAreBoundToTheCurrentSession()
+    {
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(1));
+        AccountService account(api);
+        account.setAutoRefreshEnabled(true);
+        QVERIFY(account.adoptQrAuthorization(authorization(4)));
+        account.refresh();
+        const auto stalled = AccountServiceTestAccess::pending(account);
+        QCOMPARE(AccountServiceTestAccess::timerInterval(account), 30000);
+        AccountServiceTestAccess::expireTimer(account);
+        QVERIFY(ApiClientTestAccess::request(api, stalled).isEmpty());
+        QCOMPARE(account.state(), AccountService::State::SignedIn);
+        QVERIFY(AccountServiceTestAccess::deadline(account) > QDateTime::currentSecsSinceEpoch());
+        AccountServiceTestAccess::expireTimer(account);
+        const auto id = AccountServiceTestAccess::pending(account);
+        ApiClientTestAccess::deliver(api, id, 5,
+                                     R"({"kind":"challenge","challenge":{"event_id":"renew"}})");
+        QVERIFY(ApiClientTestAccess::suspended(api, id));
+        QCOMPARE(AccountServiceTestAccess::timerInterval(account), -1);
+        ApiClientTestAccess::acknowledge(api, id);
+        QCOMPARE(AccountServiceTestAccess::timerInterval(account), 30000);
+        const auto retry = ApiClientTestAccess::retry(api, id);
+        QVERIFY(retry);
+        const auto now = QDateTime::currentSecsSinceEpoch();
+        ApiClientTestAccess::deliver(api, retry, 5,
+                                     R"({"kind":"http","code":429,"retry_after_seconds":3600})");
+        QVERIFY(AccountServiceTestAccess::deadline(account) >= now + 3600);
+        AccountServiceTestAccess::expireTimer(account);
+        const auto next = AccountServiceTestAccess::pending(account);
+        ApiClientTestAccess::deliver(api, next, 5,
+                                     R"({"kind":"challenge","challenge":{"event_id":"confirm"}})");
+        QVERIFY(api.awaitLoginVerification(next));
+        QVERIFY(account.adoptQrAuthorization(authorization(4, "replacement")));
+        QCoreApplication::processEvents();
+        QVERIFY(!ApiClientTestAccess::retry(api, next));
+        QVERIFY(!AccountServiceTestAccess::pending(account));
+        QVERIFY(api.matchesAccountSnapshot(4, "replacement", {}));
+    }
+    void renewalDoesNotInterruptSwitchOrOutliveLogout()
+    {
+        QTemporaryDir directory;
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(1));
+        AccountService account(api);
+        account.setAutoRefreshEnabled(true);
+        StorageService storage;
+        SavedAccountModel model(api, account, storage);
+        storage.initialize(directory.filePath("switch.sqlite"));
+        QTRY_VERIFY(model.ready());
+        QVERIFY(account.adoptQrAuthorization(authorization(1)));
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(account.adoptQrAuthorization(authorization(2)));
+        QTRY_VERIFY(!model.busy());
+        AccountServiceTestAccess::expireTimer(account);
+        QVERIFY(model.switchAccount(1));
+        ApiClientTestAccess::deliver(
+            api, AccountServiceTestAccess::pending(account), 0,
+            R"({"user_id":2,"token":"rotated","refresh_credential":"new"})");
+        QCOMPARE(model.switchingUserId(), quint64(1));
+        ApiClientTestAccess::validate(api, 1);
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(account.userId(), quint64(1));
+        StoredAccount saved;
+        QVERIFY(model.findAccount(2, saved));
+        QCOMPARE(saved.token, "rotated");
+        account.refresh();
+        const auto request = AccountServiceTestAccess::pending(account);
+        QVERIFY(request);
+        model.logout();
+        ApiClientTestAccess::deliver(api, request, 0,
+                                     R"({"user_id":1,"token":"late","refresh_credential":"late"})");
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(!model.findAccount(1, saved));
+        QCOMPARE(account.userId(), quint64(0));
+        QVERIFY(!AccountServiceTestAccess::deadline(account));
+        QVERIFY(!AccountServiceTestAccess::pending(account));
+    }
     void playlistCoverCachePersistsAndRejectsOlderVersionsAcrossAccounts()
     {
         QTemporaryDir dir;

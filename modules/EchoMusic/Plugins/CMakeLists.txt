@@ -14,6 +14,8 @@ qt_add_qml_module(
     PluginManager.cpp
     PluginListModel.h
     PluginInstalledModel.h
+    PluginUiInspectorModel.cpp
+    PluginUiInspectorModel.h
     PluginGridModel.h
     PluginCardRowModel.h
     QML_FILES
@@ -28,6 +30,7 @@ qt_add_qml_module(
     PluginSourceDialog.qml
     PluginGrantsDialog.qml
     PluginUiInspectorDialog.qml
+    PluginUiInspectorDetails.qml
     PluginDataDialog.qml
     PluginShareResolvePage.qml
     PluginUninstallDialog.qml

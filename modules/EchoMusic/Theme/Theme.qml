@@ -3,6 +3,11 @@ pragma Singleton
 import QtQuick
 
 QtObject {
+    readonly property int titlebarHeight: 46
+    readonly property int playerHeight: 88
+    readonly property int playerGap: 8
+    readonly property int playerInset: 6
+    readonly property int playerExtent: playerHeight + playerGap + playerInset
     // Preserve EchoMusic's numeric weights and the complete application font.
     readonly property int regularWeight: 400
     readonly property int mediumWeight: 500
@@ -122,13 +127,22 @@ QtObject {
     readonly property int pageHorizontalInset: 24
     // Use semantic radii for detail, control, card and dialog surfaces.
     // These values are independent of generic framework size names.
-    readonly property int controlRadius: 6
-    readonly property int itemRadius: 6
-    readonly property int cardRadius: 10
-    readonly property int mediaRadius: 6
+    // A single resolved material drives both built-in and plugin themes.
+    // A missing parameter keeps the surface's own optical depth or blur.
+    readonly property var glassMaterial: store.liquidGlass ? store.extensionAppearance.material : ({})
+    readonly property color glassHoverTint: dark ? Qt.rgba(1, 1, 1, .10) : Qt.rgba(0, 0, 0, .04)
+    readonly property color glassButtonFill: dark ? Qt.rgba(1, 1, 1, .115) : Qt.rgba(.96, .96, .96, .5)
+    readonly property real glassElasticity: store.liquidGlass && store.motionEnabled ? (glassMaterial.elasticity ?? 0.6) : 0
+    readonly property int controlRadius: store.liquidGlass ? 14 : 6
+    readonly property int itemRadius: store.liquidGlass ? 14 : 6
+    readonly property int cardRadius: store.liquidGlass ? 18 : 10
+    readonly property int mediaRadius: store.liquidGlass ? 10 : 6
+    function buttonRadius(width: real, height: real): real {
+        return store.liquidGlass ? Math.max(0, Math.min(width, height) / 2) : controlRadius;
+    }
     readonly property int popoverRadius: 10
     readonly property int dialogRadius: 12
-    readonly property int shellRadius: 10
+    readonly property int shellRadius: store.liquidGlass ? 26 : 10
     readonly property int detailRadius: 4
     readonly property int microRadius: 2
     readonly property int fastDuration: store.motionEnabled ? 120 : 0

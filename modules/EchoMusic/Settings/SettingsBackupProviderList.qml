@@ -23,6 +23,13 @@ ColumnLayout {
         Item {
             Layout.fillWidth: true
         }
+        EchoErrorCopyButton {
+            objectName: "backupProviderErrorCopy"
+            colors: Theme.floating
+            compact: true
+            visible: !list.service.providerBusy && entries.count === 0 && list.service.providerError.length > 0
+            details: qsTr("读取备份列表失败") + "\n" + list.service.providerError
+        }
         EchoSoftButton {
             objectName: "backupProviderRefresh"
             loading: list.service.providerBusy && !list.service.busy

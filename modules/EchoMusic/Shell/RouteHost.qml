@@ -9,6 +9,7 @@ Item {
     required property RouteController router
     required property ShellSettings settings
     property bool hasPresentedPage: false
+    property Flickable playerView: null
     // Initial construction/readiness, independent of API data or the entry
     // animation. The existing startup surface can bridge this first gap.
     property bool initialPageReady: false
@@ -60,7 +61,13 @@ Item {
                 EchoUiScope.key: "route:" + pageContext.key
                 EchoPageState.scope: pageContext.viewState
                 EchoPageState.presentation: presentation
-                property EchoPagePresentation presentation: EchoPagePresentation {}
+                property EchoRoutePresentation presentation: EchoRoutePresentation {}
+                Binding {
+                    target: host
+                    property: "playerView"
+                    when: pageLoader.pageContext.active && pageLoader.presentation.ready
+                    value: pageLoader.presentation.playerView
+                }
                 property bool hasLoadedBefore: false
                 property bool skipEntry: false
                 // The context and domain models stay in the bounded router cache.

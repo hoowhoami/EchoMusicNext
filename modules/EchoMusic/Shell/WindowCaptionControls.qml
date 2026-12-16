@@ -6,10 +6,12 @@ import EchoMusic.Shell
 
 WindowActionGroup {
     id: controls
+    property EchoGlassSurface glassBackdrop: null
     required property WindowController service
     property ThemeColors colors: Theme.colors
     visible: !service.fullscreen
     EchoIconButton {
+        glassBackdrop: controls.glassBackdrop
         cursorShape: Qt.ArrowCursor
         hoverWhenDisabled: true
         objectName: "windowMinimizeAction"
@@ -21,6 +23,7 @@ WindowActionGroup {
         onClicked: controls.service.minimize()
     }
     EchoIconButton {
+        glassBackdrop: controls.glassBackdrop
         cursorShape: Qt.ArrowCursor
         hoverWhenDisabled: true
         objectName: "windowMaximizeAction"
@@ -33,6 +36,7 @@ WindowActionGroup {
     }
     EchoIconButton {
         id: closeAction
+        glassBackdrop: controls.glassBackdrop
         cursorShape: Qt.ArrowCursor
         hoverWhenDisabled: true
         objectName: "windowCloseAction"
@@ -44,13 +48,13 @@ WindowActionGroup {
         onClicked: controls.service.close()
         foreground: hoverHighlighted ? "#ffffff" : visualFocus ? colors.text : colors.iconMain
         background: Rectangle {
-            radius: Theme.controlRadius
+            radius: Theme.buttonRadius(width, height)
             color: closeAction.hoverHighlighted ? "#c42b1c" : "transparent"
             EchoDashedFrame {
                 anchors.fill: parent
                 solid: true
                 strokeColor: Theme.accent
-                radius: Theme.controlRadius
+                radius: parent.radius
                 thickness: closeAction.visualFocus ? 2 : 0
                 visible: closeAction.visualFocus
             }

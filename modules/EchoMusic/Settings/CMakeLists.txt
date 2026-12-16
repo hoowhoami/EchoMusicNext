@@ -49,6 +49,7 @@ qt_add_qml_module(
     SettingsImportUserInfoDialog.qml
     CrashRecordsDialog.qml
     DiagnosticExportDialog.qml
+    DiagnosticCopyButton.qml
     PluginSettingsSection.qml
     NetworkSettingsSection.qml
     ShortcutSettingsSection.qml

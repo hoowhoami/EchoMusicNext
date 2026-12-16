@@ -121,6 +121,7 @@ private slots:
     void graphicsQtTextureSourcesLifecycle();
     void graphicsBackdropTexture_data();
     void graphicsBackdropTexture();
+    void graphicsLiquidGlass();
     void graphicsNativeGlyphAtlasLifecycle();
     void graphicsStaticGlyphAtlasReuseAndReentrancy();
     void graphicsFoliaGlyphAtlasConnection();
@@ -215,6 +216,7 @@ private slots:
     void appearanceProductionThemeSkinAndMini();
     void appearanceNativeFallbackRetirement_data();
     void appearanceNativeFallbackRetirement();
+    void builtLiquidGlassThemePackage();
     void builtDynamicThemePackage();
     void appearanceErrorsAndActivationRollback();
     void playbackPresentationAndFloatingSdk();

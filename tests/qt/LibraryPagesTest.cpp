@@ -1081,6 +1081,10 @@ Window {
         auto *button = root->findChild<QQuickItem *>("loadErrorRetry");
         auto *message = root->findChild<QQuickItem *>("loadErrorMessage");
         QVERIFY(failure && button && message);
+        auto *copy = root->findChild<QQuickItem *>("loadErrorCopy");
+        QVERIFY(copy && copy->isVisible());
+        QVERIFY(
+            copy->property("details").toString().endsWith(message->property("text").toString()));
         const auto artifacts = qEnvironmentVariable("ECHO_CACHE_STYLE_ARTIFACTS");
         if (!artifacts.isEmpty())
             QVERIFY(QDir().mkpath(artifacts));
@@ -1092,6 +1096,7 @@ Window {
                 QTRY_VERIFY(message->height() > 0);
                 QCOMPARE(button->property("text").toString(), QString("重试"));
                 QCOMPARE(button->height(), qreal(36));
+                QVERIFY(copy->x() + copy->width() <= button->x());
                 const auto point = button->mapToItem(failure, QPointF());
                 QVERIFY(point.x() >= 0 && point.x() + button->width() <= failure->width());
                 QVERIFY(!message->property("truncated").toBool());

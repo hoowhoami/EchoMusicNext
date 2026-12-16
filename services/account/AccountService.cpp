@@ -5,11 +5,14 @@
 #include <QThread>
 #include <QScopedValueRollback>
 #include <utility>
+#include <array>
 #include <QJsonArray>
 #include <QDateTime>
 #include <QLocale>
 namespace
 {
+constexpr int renewalTimeoutMs = 30000;
+
 QJsonValue paymentMarker(const QJsonArray &products, const QString &type)
 {
     for (const auto &entry : products) {
@@ -29,6 +32,30 @@ AccountService::AccountService(ApiClient &api, QObject *parent, MembershipServic
       m_membership(membership ? membership : m_ownedMembership.get())
 {
     m_listeningRank = std::make_unique<ListeningRankService>(api, *this, this);
+    m_refreshTimer.setSingleShot(true);
+    m_refreshTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_refreshTimer, &QTimer::timeout, this, [this] {
+        if (!m_refresh) {
+            checkRefreshDeadline();
+            return;
+        }
+        // The global API timeout can be disabled. Do not hold the initial
+        // profile and playlist reads indefinitely behind a stalled renewal.
+        const auto request = std::exchange(m_refresh, 0);
+        m_state = State::SignedIn;
+        m_error = tr("登录刷新超时，请稍后重试");
+        retryRefresh();
+        m_api.cancelRequest(request);
+        emit changed();
+    });
+    connect(&api, &ApiClient::verificationRequired, this, [this](quint64 id, const QString &) {
+        if (m_refresh && id == m_refresh)
+            m_refreshTimer.stop();
+    });
+    connect(&api, &ApiClient::verificationDismissed, this, [this] {
+        if (m_autoRefresh && m_refresh && !m_refreshTimer.isActive())
+            m_refreshTimer.start(renewalTimeoutMs);
+    });
     connect(m_membership, &MembershipService::settled, this, &AccountService::applyMembership);
     connect(&api, &ApiClient::succeeded, this, &AccountService::succeed);
     connect(&api, &ApiClient::failed, this,
@@ -36,6 +63,7 @@ AccountService::AccountService(ApiClient &api, QObject *parent, MembershipServic
     connect(&api, &ApiClient::authenticationExpired, this, [this] {
         if (m_userId) {
             m_state = State::ReauthenticationRequired;
+            cancelRefresh();
             m_error = QStringLiteral("登录已失效，请重新登录");
             emit changed();
         }
@@ -54,6 +82,7 @@ AccountService::AccountService(ApiClient &api, QObject *parent, MembershipServic
             m_profileExtrasStarted = false;
             if (m_state == State::Refreshing)
                 m_state = State::SignedIn;
+            armRefreshTimer();
         } else {
             resetProfile();
         }
@@ -64,13 +93,16 @@ AccountService::AccountService(ApiClient &api, QObject *parent, MembershipServic
 }
 AccountService::~AccountService()
 {
-    for (auto id : {m_refresh, m_detail, m_identity, m_gradeRequest, m_businessRequest})
+    cancelRefresh();
+    for (auto id : {m_detail, m_identity, m_gradeRequest, m_businessRequest})
         if (id)
             m_api.cancel(id);
 }
 void AccountService::resetProfile()
 {
     ++m_generation;
+    m_refreshTimer.stop();
+    m_refreshAt = 0;
     const auto pending = std::exchange(m_refresh, 0);
     const QList<quint64> profileRequests{std::exchange(m_detail, 0), std::exchange(m_identity, 0),
                                          std::exchange(m_gradeRequest, 0),
@@ -114,7 +146,7 @@ void AccountService::resetProfile()
     m_error.clear();
     m_state = State::SignedOut;
     if (pending)
-        m_api.cancel(pending);
+        m_api.cancelRequest(pending);
     for (auto id : profileRequests)
         if (id)
             m_api.cancel(id);
@@ -134,7 +166,7 @@ bool AccountService::adoptQrAuthorization(const QByteArray &payload)
 }
 bool AccountService::adoptStoredSession(const QByteArray &payload, const QJsonObject &profile)
 {
-    return adopt(QJsonDocument::fromJson(payload).object(), false, profile);
+    return adopt(QJsonDocument::fromJson(payload).object(), false, profile, true);
 }
 QByteArray AccountService::storedSession() const
 {
@@ -148,7 +180,8 @@ QByteArray AccountService::storedSession() const
                                      {"avatar_url", m_avatar}})
         .toJson(QJsonDocument::Compact);
 }
-bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonObject &profile)
+bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonObject &profile,
+                           bool stored)
 {
     Q_ASSERT(QThread::currentThread() == thread());
     const auto id = value.value("user_id").toInteger();
@@ -168,8 +201,8 @@ bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonO
         return false;
     // Identical credentials may leave the ApiClient revision unchanged. Cancel
     // owned requests explicitly before replacing their IDs and presentation.
-    for (auto *request :
-         {&m_refresh, &m_detail, &m_identity, &m_gradeRequest, &m_businessRequest}) {
+    cancelRefresh();
+    for (auto *request : {&m_detail, &m_identity, &m_gradeRequest, &m_businessRequest}) {
         const auto pending = std::exchange(*request, 0);
         if (pending)
             m_api.cancel(pending);
@@ -219,6 +252,7 @@ bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonO
         applyProfile(profile);
     m_error.clear();
     m_state = State::SignedIn;
+    scheduleRefresh(stored);
     emit changed();
     if (generation != m_generation || !m_api.matchesAccountSnapshot(quint64(id), token, credential))
         return false;
@@ -226,18 +260,89 @@ bool AccountService::adopt(const QJsonObject &value, bool complete, const QJsonO
     return generation == m_generation &&
            m_api.matchesAccountSnapshot(quint64(id), token, credential);
 }
+void AccountService::setAutoRefreshEnabled(bool enabled)
+{
+    if (m_autoRefresh == enabled)
+        return;
+    m_autoRefresh = enabled;
+    if (enabled) {
+        armRefreshTimer();
+    } else {
+        cancelRefresh();
+        if (m_state == State::Refreshing) {
+            m_state = State::SignedIn;
+            emit changed();
+        }
+    }
+}
+void AccountService::cancelRefresh()
+{
+    m_refreshTimer.stop();
+    if (const auto request = std::exchange(m_refresh, 0))
+        m_api.cancelRequest(request);
+}
+void AccountService::scheduleRefresh(bool restored)
+{
+    const auto now = QDateTime::currentSecsSinceEpoch();
+    constexpr qint64 lead = 30 * 60;
+    m_retryStep = 0;
+    // QR and imported sessions may have no expiry. A fallback check is a
+    // local scheduling decision, never a fabricated credential lifetime.
+    if (!m_expires) {
+        m_refreshAt = restored ? now : now + 24 * 60 * 60;
+    } else {
+        const auto remaining = qint64(m_expires) - now;
+        m_refreshAt = qint64(m_expires) - lead;
+        if (!restored && remaining <= lead) {
+            // A short or unchanged lifetime must not trigger a renewal loop.
+            m_refreshAt = now + (remaining > 0 ? qMax<qint64>(60, remaining / 2) : lead);
+        }
+    }
+    armRefreshTimer();
+}
+void AccountService::armRefreshTimer()
+{
+    m_refreshTimer.stop();
+    if (!m_autoRefresh || !m_refreshAt || m_state != State::SignedIn || m_refresh)
+        return;
+    // Re-evaluate wall time after long sleeps and keep QTimer's int interval
+    // bounded even for credentials valid for several months.
+    const auto delay =
+        qBound(qint64(0), m_refreshAt - QDateTime::currentSecsSinceEpoch(), qint64(3600));
+    m_refreshTimer.start(int(delay * 1000));
+}
+void AccountService::checkRefreshDeadline()
+{
+    if (!m_autoRefresh || m_state != State::SignedIn || !m_refreshAt)
+        return;
+    if (m_refreshAt <= QDateTime::currentSecsSinceEpoch())
+        refresh();
+    else
+        armRefreshTimer();
+}
+void AccountService::retryRefresh()
+{
+    constexpr std::array delays{60, 300, 900, 1800};
+    m_refreshAt = QDateTime::currentSecsSinceEpoch() + delays[m_retryStep];
+    m_retryStep = qMin(m_retryStep + 1, int(delays.size()) - 1);
+    armRefreshTimer();
+}
 void AccountService::refresh()
 {
     if (m_refresh || !m_userId || m_state == State::ReauthenticationRequired ||
         m_revision != m_api.sessionRevision())
         return;
+    m_refreshTimer.stop();
     m_refresh = m_api.refreshLogin();
     if (!m_refresh) {
+        retryRefresh();
         m_error = QStringLiteral("无法刷新登录，请重试");
         emit changed();
         return;
     }
     m_state = State::Refreshing;
+    if (m_autoRefresh)
+        m_refreshTimer.start(renewalTimeoutMs);
     m_error.clear();
     emit changed();
 }
@@ -324,12 +429,25 @@ void AccountService::succeed(quint64 id, const QByteArray &payload)
     if (!id || id != m_refresh || m_revision != m_api.sessionRevision())
         return;
     m_refresh = 0;
-    const auto refreshedUser =
-        QJsonDocument::fromJson(payload).object().value("user_id").toInteger();
-    if (refreshedUser > 0 && quint64(refreshedUser) == m_userId && adoptSession(payload))
-        return;
+    m_refreshTimer.stop();
+    const auto result = QJsonDocument::fromJson(payload).object();
+    const auto token = result.value("token").toString();
+    const auto credential = result.value("refresh_credential").toString();
     m_state = State::SignedIn;
-    m_error = QStringLiteral("登录刷新结果无效，请重试");
+    if (result.value("user_id").toInteger() == qint64(m_userId) &&
+        m_api.matchesAccountSnapshot(m_userId, m_token, m_credential) &&
+        m_api.renewAccount(m_userId, m_revision, token, credential)) {
+        // Keep the profile, active route, playback and outstanding writes.
+        // SavedAccountModel persists the updated snapshot on changed().
+        m_token = token;
+        m_credential = credential;
+        m_expires = qMax<qint64>(0, result.value("expires_at_seconds").toInteger());
+        m_error.clear();
+        scheduleRefresh(false);
+    } else {
+        m_error = QStringLiteral("登录刷新结果无效，请重试");
+        m_refreshAt = 0;
+    }
     emit changed();
 }
 void AccountService::fail(quint64 id, const QByteArray &payload)
@@ -353,9 +471,24 @@ void AccountService::fail(quint64 id, const QByteArray &payload)
     if (!id || id != m_refresh || m_revision != m_api.sessionRevision())
         return;
     m_refresh = 0;
-    const auto kind = QJsonDocument::fromJson(payload).object().value("kind").toString();
+    m_refreshTimer.stop();
+    const auto error = QJsonDocument::fromJson(payload).object();
+    const auto kind = error.value("kind").toString();
+    const auto code = error.value("code").toInteger();
     m_state = kind == QStringLiteral("authentication") ? State::ReauthenticationRequired
                                                        : State::SignedIn;
+    if (kind == QStringLiteral("transport") ||
+        (kind == QStringLiteral("http") && (code == 408 || code == 429 || code >= 500))) {
+        retryRefresh();
+        const auto after = error.value("retry_after_seconds").toInteger();
+        if (after > 0) {
+            m_refreshAt =
+                qMax(m_refreshAt, QDateTime::currentSecsSinceEpoch() + qMin<qint64>(after, 86400));
+            armRefreshTimer();
+        }
+    } else {
+        m_refreshAt = 0;
+    }
     m_error = ApiClient::errorMessage(payload, tr("登录刷新失败，请重试"));
     emit changed();
 }

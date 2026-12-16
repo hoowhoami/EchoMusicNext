@@ -41,6 +41,7 @@ public:
     void acquire(QObject *consumer, bool inspector, bool immediate,
                  const EchoUiDiscovery &discovery);
     void release(QObject *consumer);
+    void requestSync();
     void schedule(QQuickItem *root = nullptr);
     void synchronize();
     void supersede(QQuickItem *);

@@ -38,6 +38,7 @@ qt_add_qml_module(
     PlaybackBlurredBackground.qml
     BackgroundArtwork.qml
     PlaybackAlbumCover.qml
+    AlbumVideo.qml
     PlaybackLyricViewport.qml
     LyricSecondaryColorControl.qml
     LyricColors.qml

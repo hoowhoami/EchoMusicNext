@@ -19,6 +19,7 @@ ItemDelegate {
     property bool collapsed: false
     property real collapseProgress: collapsed ? 1 : 0
     property bool selected: false
+    property EchoGlassSurface glassBackdrop: null
     property bool resourceActive: true
     property bool busy: false
     signal openRequested(double cloudId)
@@ -32,7 +33,17 @@ ItemDelegate {
     Accessible.name: title
     onClicked: openRequested(cloudListId)
     background: Rectangle {
-        radius: Theme.cardRadius + (Theme.controlRadius - Theme.cardRadius) * row.collapseProgress
+        height: Theme.store.liquidGlass ? row.height - 4 : row.height
+        y: (row.height - height) / 2
+        radius: Theme.store.liquidGlass ? Theme.buttonRadius(width, height) : Theme.cardRadius + (Theme.controlRadius - Theme.cardRadius) * row.collapseProgress
+        EchoGlassButton {
+            anchors.fill: parent
+            backdrop: row.glassBackdrop
+            presented: row.resourceActive
+            pressed: row.down
+            highlighted: row.hovered || row.selected
+            fill: Theme.withAlpha(Theme.elevated, highlighted ? 0.22 : 0.025)
+        }
         color: row.selected ? Theme.selected : row.hovered || row.visualFocus ? Theme.rowHover : "transparent"
     }
     contentItem: RowLayout {

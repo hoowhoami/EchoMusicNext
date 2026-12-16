@@ -64,7 +64,7 @@ RoutePage {
                         text: qsTr("分类歌单")
                         glyph: "chevron-right"
                         glyphAfterText: true
-                        plain: true
+                        plain: !Theme.store.liquidGlass
                         onClicked: page.router.navigate("playlist-categories")
                     }
                 }

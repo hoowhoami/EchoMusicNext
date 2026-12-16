@@ -15,6 +15,27 @@ EchoDialog {
     // Read projection invalidated by the native catalog, including callback failures.
     readonly property var failureRecord: recordRevision >= 0 ? runtime.record(installationId) : ({})
     readonly property var failure: failureRecord.failure || ({})
+    readonly property string failureType: failure.reason || qsTr("运行异常")
+    readonly property string failureSource: failure.source || (failureRecord.error ? qsTr("当前运行状态") : qsTr("最近一次插件异常"))
+    readonly property string failureTime: failure.time ? new Date(failure.time).toLocaleString(Qt.locale(), "yyyy/M/d HH:mm:ss") : "—"
+    readonly property string failureMessage: failure.message || failureRecord.error || ""
+
+    function errorDetails(): string {
+        if (!failureMessage && !failure.stack)
+            return "";
+        const lines = [];
+        lines.push(qsTr("插件：%1").arg(failureRecord.name || "—"));
+        lines.push(qsTr("插件 ID：%1").arg(failureRecord.id || "—"));
+        lines.push(qsTr("插件版本：%1").arg(failureRecord.version || "—"));
+        lines.push(qsTr("类型：%1").arg(failureType));
+        lines.push(qsTr("位置：%1").arg(failureSource));
+        lines.push(qsTr("时间：%1").arg(failureTime));
+        if (failureMessage)
+            lines.push("", qsTr("错误信息"), failureMessage);
+        if (failure.stack)
+            lines.push("", qsTr("调用栈"), failure.stack);
+        return lines.join("\n");
+    }
     Connections {
         target: dialog.runtime
         function onCatalogChanged() {
@@ -23,6 +44,7 @@ EchoDialog {
     }
     heading: failureRecord.name && failure.reason ? failureRecord.name + " · " + failure.reason : qsTr("插件异常详情")
     preferredWidth: 560
+    windowHeightMargin: 80
     flushBody: true
     body: Component {
         Flickable {
@@ -56,7 +78,7 @@ EchoDialog {
                         columnSpacing: 14
                         rowSpacing: 8
                         Repeater {
-                            model: [qsTr("类型"), dialog.failure.reason || qsTr("运行异常"), qsTr("位置"), dialog.failure.source || (dialog.failureRecord.error ? qsTr("当前运行状态") : qsTr("最近一次插件异常")), qsTr("时间"), dialog.failure.time ? new Date(dialog.failure.time).toLocaleString(Qt.locale(), "yyyy/M/d HH:mm:ss") : "—"]
+                            model: [qsTr("类型"), dialog.failureType, qsTr("位置"), dialog.failureSource, qsTr("时间"), dialog.failureTime]
                             delegate: Label {
                                 required property int index
                                 required property string modelData
@@ -88,15 +110,16 @@ EchoDialog {
                             font: Theme.font(12, Theme.extraBoldWeight)
                             color: Theme.floatingText
                         }
-                        Label {
+                        TextEdit {
                             objectName: "pluginFailureText"
                             Layout.fillWidth: true
-                            text: dialog.failure.message || dialog.failureRecord.error || ""
+                            readOnly: true
+                            selectByMouse: true
+                            text: dialog.failureMessage
+                            textFormat: TextEdit.PlainText
                             font: Theme.font(13, Theme.regularWeight)
                             color: Theme.floatingSecondaryText
-                            wrapMode: Text.WrapAnywhere
-                            lineHeightMode: Text.FixedHeight
-                            lineHeight: 20.8
+                            wrapMode: TextEdit.WrapAnywhere
                         }
                     }
                 }
@@ -149,7 +172,13 @@ EchoDialog {
             Item {
                 Layout.fillWidth: true
             }
+            EchoErrorCopyButton {
+                objectName: "pluginFailureCopy"
+                colors: Theme.floating
+                details: dialog.errorDetails()
+            }
             PluginActionButton {
+                objectName: "pluginFailureClose"
                 colors: Theme.floating
                 text: qsTr("关闭")
                 onClicked: dialog.close()

@@ -100,6 +100,8 @@ private slots:
     void backgroundMemoryAndLifecycle();
     void backgroundMeshQualityAndRhythmBudget();
     void backgroundMeshReferenceAndCoverTransitions();
+    void fullCoverSurvivesWindowMaterials();
+    void fullCoverVideoFollowsPosterAndSurfaceLifetime();
     void transparentBackgroundComposesOnceAndFrostReleasesTextures();
     void liveOptionalArtworkDecodesAndStopsWhenPageCloses();
 };

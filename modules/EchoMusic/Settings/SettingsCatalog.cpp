@@ -160,11 +160,21 @@ QHash<int, QByteArray> SettingsCatalog::roleNames() const
             {Glyph, "sectionGlyph"},
             {Available, "sectionAvailable"}};
 }
+int SettingsCatalog::currentIndex() const
+{
+    for (int row = 0; row < count(); ++row)
+        if (m_entries.at(m_visible.at(row)).key == m_current)
+            return row;
+    return -1;
+}
 QUrl SettingsCatalog::source() const
 {
-    for (const auto &entry : m_entries)
-        if (entry.key == m_current && available(entry) && entry.extension.isEmpty())
-            return QUrl("qrc:/qt/qml/EchoMusic/Settings/" + entry.component + ".qml");
+    const int row = currentIndex();
+    if (row < 0)
+        return {};
+    const auto &entry = m_entries.at(m_visible.at(row));
+    if (available(entry) && entry.extension.isEmpty())
+        return QUrl("qrc:/qt/qml/EchoMusic/Settings/" + entry.component + ".qml");
     return {};
 }
 bool SettingsCatalog::available(const Entry &entry) const

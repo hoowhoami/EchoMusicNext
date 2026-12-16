@@ -16,14 +16,23 @@ Item {
             duration: Theme.store.motionEnabled ? 500 : 0
         }
     }
-    readonly property bool frosted: Theme.store.windowFrosted
-    readonly property real materialOpacity: 1 - Theme.store.transparency / 100
+    // The optional override belongs only to the playback page, never a wallpaper
+    // or the global window preferences.
+    property bool opaqueFullCover: false
+    readonly property bool opaque: opaqueFullCover && fullCover && !failed
+    readonly property bool frosted: !opaque && Theme.store.windowFrosted
+    readonly property real materialOpacity: opaque ? 1 : frosted ? .55 : 1 - Theme.store.transparency / 100
+    readonly property color materialColor: frosted ? "#000000" : displayedBaseColor
+    // The full-size album is foreground content. Only the scene behind it
+    // is replaced by a system material or disabled at full transparency.
     readonly property string style: playback.lyricAppearance.backgroundStyle
-    readonly property bool fullCover: Theme.store.extensions.selectedSkin === "fullCover" && width > 768 && !frosted && materialOpacity > 0 && GraphicsInfo.api !== GraphicsInfo.Software && playback.cover.toString().length > 0 && !(playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0)
+    readonly property bool sceneEnabled: !frosted && materialOpacity > 0 && style !== "solid"
+    readonly property bool hasCover: playback.cover.toString().length > 0
+    readonly property bool fullCover: Theme.store.extensions.selectedSkin === "fullCover" && width > 768 && GraphicsInfo.api !== GraphicsInfo.Software && hasCover
     readonly property bool failed: (effect.item as PlaybackBlurredBackground)?.incomingArtwork?.failed ?? false
-    readonly property bool blurActive: resourceActive && !frosted && materialOpacity > 0 && (fullCover || style !== "solid") && playback.cover.toString().length > 0
+    readonly property bool blurActive: resourceActive && hasCover && (fullCover || sceneEnabled)
     readonly property bool blurReady: effect.item !== null && (effect.item as PlaybackBlurredBackground).ready
-    readonly property bool rhythmActive: blurActive && playback.lyricAppearance.dynamicBackground
+    readonly property bool rhythmActive: blurActive && sceneEnabled && playback.lyricAppearance.dynamicBackground
     property bool pauseWithPlayer: false
     readonly property bool animating: rhythmActive && blurReady && (playback.playing || (!pauseWithPlayer && !playback.lyricAppearance.freezeOnPause)) && Theme.store.motionEnabled
     onRhythmActiveChanged: if (!rhythmActive)
@@ -34,7 +43,7 @@ Item {
         // Exactly one final background quad is visible. Applying opacity to
         // overlapping base/artwork/scrim Items would accumulate their alpha.
         visible: !background.blurReady
-        color: background.frosted ? Qt.rgba(0, 0, 0, .55) : Theme.withAlpha(background.displayedBaseColor, background.materialOpacity)
+        color: Theme.withAlpha(background.materialColor, background.materialOpacity)
     }
     Loader {
         id: effect
@@ -42,14 +51,16 @@ Item {
         active: background.blurActive
         sourceComponent: PlaybackBlurredBackground {
             objectName: "playbackBackgroundSurface"
+            playback: background.playback
             coverSource: background.playback.cover
             rhythm: background.rhythmActive
+            sceneEnabled: background.sceneEnabled
             fullCover: background.fullCover
             autoTrim: background.playback.lyricAppearance.fullCoverAutoTrim
             style: background.style === "flow" ? "mesh" : background.style
             pulseSource: background.animating && background.style === "flow" && background.playback.playing && background.playback.lyricAppearance.bassPulse ? background.playback : null
             phase: background.phase
-            baseColor: background.displayedBaseColor
+            baseColor: background.materialColor
             backgroundOpacity: background.materialOpacity
         }
     }

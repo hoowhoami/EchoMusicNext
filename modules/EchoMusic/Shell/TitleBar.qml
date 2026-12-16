@@ -7,6 +7,7 @@ import EchoMusic.Shell
 
 EchoUiPartHost {
     id: bar
+    property EchoGlassSurface glassBackdrop: null
     partRole: "shell.titlebar"
     partKey: "shell.titlebar"
     required property RouteController router
@@ -16,11 +17,12 @@ EchoUiPartHost {
     required property ShellController controller
     required property ShellSettings settings
     signal focusSearchRequested
-    readonly property real captionHeight: Math.max(46, 35 / uiScale)
+    readonly property real captionHeight: Math.max(Theme.titlebarHeight, 35 / uiScale)
     readonly property bool stacked: width < 332 + windowActions.implicitWidth
     implicitHeight: captionHeight + (stacked ? 40 : 0)
     // Feature-owned search UI is composed by App, not imported into Shell.
     required property Component searchControl
+    readonly property Item searchItem: searchLoader.item as Item
     function focusSearch() {
         focusSearchRequested();
     }
@@ -64,6 +66,7 @@ EchoUiPartHost {
                 height: bar.stacked ? 40 : bar.captionHeight
                 spacing: 4
                 EchoIconButton {
+                    glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
                     objectName: "titlebarBackAction"
                     glyph: "chevron-left"
@@ -73,6 +76,7 @@ EchoUiPartHost {
                     padding: 6
                 }
                 EchoIconButton {
+                    glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
                     objectName: "titlebarForwardAction"
                     glyph: "chevron-right"
@@ -82,16 +86,18 @@ EchoUiPartHost {
                     padding: 6
                 }
                 EchoIconButton {
+                    glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
                     glyph: "refresh"
                     text: qsTr("刷新")
                     onClicked: bar.router.refresh()
                 }
                 Loader {
+                    id: searchLoader
                     Layout.fillWidth: true
                     Layout.minimumWidth: 80
                     Layout.maximumWidth: bar.stacked ? Infinity : 220
-                    Layout.preferredHeight: 30
+                    Layout.preferredHeight: implicitHeight
                     Layout.leftMargin: 8
                     Layout.rightMargin: 8
                     sourceComponent: bar.searchControl
@@ -149,6 +155,7 @@ EchoUiPartHost {
             }
             delegate: ShellActionButton {
                 id: actionButton
+                glassBackdrop: bar.glassBackdrop
                 cursorShape: Qt.ArrowCursor
                 actions: bar.controller.titlebarActions
                 projection: ShellActionModel.Toolbar
@@ -212,6 +219,7 @@ EchoUiPartHost {
         }
         EchoIconButton {
             id: more
+            glassBackdrop: bar.glassBackdrop
             hoverWhenDisabled: true
             objectName: "titlebarMoreAction"
             Layout.leftMargin: 12
@@ -228,6 +236,7 @@ EchoUiPartHost {
         }
         WindowActions {
             id: windowActions
+            glassBackdrop: bar.glassBackdrop
             objectName: "titlebarWindowActions"
             service: bar.windowService
             settings: bar.settings

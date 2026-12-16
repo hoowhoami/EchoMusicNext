@@ -11,6 +11,7 @@ Rectangle {
     objectName: "themeThumbnail"
     required property bool solid
     required property color seed
+    property bool glassTheme: false
     property bool resourceActive: true
     property var paletteOverride: ({})
     readonly property var previewColors: Object.assign({}, Theme.store.previewPalette(Theme.dark, seed, solid), paletteOverride, paletteOverride.secondaryText !== undefined ? {
@@ -278,7 +279,17 @@ Rectangle {
         width: main.width
         height: width * 64 / 360
         color: preview.previewColors.player
-        radius: 6
+        radius: preview.glassTheme ? height / 2 : 6
+        EchoLiquidGlass {
+            anchors.fill: parent
+            source: null
+            ambient: true
+            interactive: false
+            visible: preview.glassTheme && preview.resourceActive
+            radius: parent.radius
+            tint: Theme.withAlpha(preview.previewColors.accent, .08)
+            fallbackColor: tint
+        }
         // A fixed decorative coordinate space keeps the miniature coherent at
         // every card width. No player, live media or interaction is instantiated.
         Item {

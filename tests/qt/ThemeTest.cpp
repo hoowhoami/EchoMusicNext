@@ -1,4 +1,7 @@
 #include "AccountUiFixture.h"
+#include "GlassThemeFixture.h"
+#include "DiscoveryService.h"
+#include "DiscoveryRouteCoordinator.h"
 #include "AccentPalette.h"
 #include "NativeWindow.h"
 #include "EchoColorValue.h"
@@ -871,6 +874,19 @@ ThemeBackground { width: 320; height: 240 }
         QVERIFY(image);
         QTRY_COMPARE(image->property("status").toInt(), 1);
         QCOMPARE(image->property("source").toUrl(), stored);
+        QVERIFY(Test::registerGlassTheme(theme.extensions(), directory));
+        QVERIFY(theme.extensions()->chooseTheme(Test::glassThemeKey));
+        QTRY_COMPARE(image->property("status").toInt(), 0);
+        theme.previewBackground();
+        QVERIFY(!theme.liquidGlass());
+        QTRY_COMPARE(image->property("status").toInt(), 1);
+        theme.endBackgroundPreview();
+        QVERIFY(theme.liquidGlass());
+        QTRY_COMPARE(image->property("status").toInt(), 0);
+        theme.previewBackground();
+        QVERIFY(theme.applyBackground());
+        QVERIFY(theme.extensions()->selectedTheme().isEmpty());
+        QTRY_COMPARE(image->property("status").toInt(), 1);
         for (int cycle = 0; cycle < 3; ++cycle) {
             theme.selectEcho();
             QCOMPARE(theme.backgroundImage(), stored);
@@ -1944,11 +1960,634 @@ elif sys.argv[1] == 'dispatch':
         QVERIFY(!backdrop.supported());
         QVERIFY(backdrop.apply(false, false).isEmpty());
     }
+    void glassFollowsOnlyTheActiveView()
+    {
+        ThemeSession session;
+        session.theme.attachToEngine(session.engine);
+        session.theme.setMotionEnabled(false);
+        QQmlComponent component(&session.engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+Window {
+    id: window
+    width: 400; height: 360; visible: true
+    property int tab: 0
+    Item {
+        anchors.fill: parent
+        EchoPageState.presentation: EchoRoutePresentation { id: route; objectName: "route" }
+        EchoPageScrollContainer {
+            id: viewport
+            objectName: "viewport"
+            width: 400; height: 200
+            scrollView: window.tab === 0 ? list : window.tab === 1 ? grid : plain
+            ListView {
+                id: list
+                objectName: "list"
+                anchors.fill: parent
+                visible: window.tab === 0
+                bottomMargin: 19
+                displayMarginBeginning: 2
+                displayMarginEnd: 3
+                model: 50
+                delegate: Rectangle { width: 400; height: 40 }
+            }
+            GridView {
+                id: grid
+                objectName: "grid"
+                anchors.fill: parent
+                visible: window.tab === 1
+                cellWidth: 100; cellHeight: 40
+                model: 80
+                delegate: Item { width: 100; height: 40 }
+            }
+            Flickable {
+                id: plain
+                objectName: "plain"
+                anchors.fill: parent
+                visible: window.tab === 2
+                contentHeight: 850
+            }
+        }
+        EchoSpinner { objectName: "refresh"; y: 210 }
+    }
+})",
+                          QUrl("qrc:/active-glass-view.qml"));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *viewport = visual(window->contentItem(), "viewport");
+        auto *list = visual(window->contentItem(), "list");
+        auto *grid = visual(window->contentItem(), "grid");
+        auto *plain = visual(window->contentItem(), "plain");
+        auto *spinner = visual(window->contentItem(), "refresh");
+        auto *route = root->findChild<QObject *>("route");
+        QVERIFY(viewport && list && grid && plain && spinner && route);
+        auto *animation = spinner->findChild<QObject *>("spinnerRotation");
+        QVERIFY(animation && !animation->property("running").toBool());
+        session.theme.setMotionEnabled(true);
+        QTRY_VERIFY(animation->property("running").toBool());
+        spinner->setVisible(false);
+        QTRY_VERIFY(!animation->property("running").toBool());
+        spinner->setVisible(true);
+        QTRY_VERIFY(animation->property("running").toBool());
+        session.theme.setMotionEnabled(false);
+        QTRY_VERIFY(!animation->property("running").toBool());
+        const auto current = [route] { return route->property("playerView").value<QObject *>(); };
+        QVERIFY(!current());
+        list->setProperty("contentY", 230);
+        render(window);
+        const auto extent = list->property("contentHeight");
+        QVERIFY(Test::registerGlassTheme(session.theme.extensions(), session.directory));
+        QVERIFY(session.theme.extensions()->chooseTheme(Test::glassThemeKey));
+        render(window);
+        QCOMPARE(list->height(), 200.);
+        QCOMPARE(list->property("bottomMargin").toDouble(), 19.);
+        QCOMPARE(list->property("contentHeight"), extent);
+        QCOMPARE(list->property("contentY").toDouble(), 230.);
+        if (window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+            QVERIFY(!current());
+            QCOMPARE(list->property("displayMarginEnd").toInt(), 3);
+            return;
+        }
+        QTRY_COMPARE(current(), list);
+        const auto strip = viewport->property("playerUnderlap").toInt();
+        QVERIFY(strip > 0);
+        QCOMPARE(list->property("displayMarginEnd").toInt(), strip);
+        QVERIFY(list->property("displayMarginBeginning").toInt() > 2);
+        QVERIFY(root->setProperty("tab", 1));
+        QCOMPARE(list->property("displayMarginBeginning").toInt(), 2);
+        QTRY_COMPARE(current(), grid);
+        QCOMPARE(list->property("displayMarginEnd").toInt(), 3);
+        QCOMPARE(grid->property("displayMarginEnd").toInt(), strip);
+        QVERIFY(root->setProperty("tab", 2));
+        QTRY_COMPARE(current(), plain);
+        QCOMPARE(grid->property("displayMarginEnd").toInt(), 0);
+        viewport->setVisible(false);
+        QTRY_VERIFY(!current());
+        viewport->setVisible(true);
+        QTRY_COMPARE(current(), plain);
+        session.theme.setTransparency(25);
+        QTRY_VERIFY(!current());
+        session.theme.setTransparency(0);
+        QTRY_COMPARE(current(), plain);
+        session.theme.selectEcho();
+        QTRY_VERIFY(!current());
+    }
+
+    void glassTitleAndScrollEdges()
+    {
+        ThemeSession session;
+        PlaybackService playback(session.api, session.preferences, nullptr,
+                                 session.directory.filePath("edges.sqlite"));
+        DiscoveryService discovery(session.api, playback, session.accountUi.account);
+        DiscoveryRouteCoordinator coordinator(discovery, session.routes, false);
+        const auto cleanup = qScopeGuard([&] {
+            // Retire the page and finish pending delegates before the window
+            // destroys its incubation controller.
+            session.routes.shutdown();
+            discovery.shutdown();
+            if (session.window)
+                session.window->close();
+            QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+            if (auto *controller = session.engine.incubationController())
+                controller->incubateFor(100);
+            session.root.reset();
+            session.window = nullptr;
+            playback.shutdown();
+        });
+        session.shell.acceptUserAgreement();
+        session.shell.setMotionEnabled(false);
+        session.theme.setMode(ThemeStore::Dark);
+        QVERIFY(session.create());
+        session.theme.setMotionEnabled(false);
+        session.window->resize(1160, 720);
+        QVERIFY(QTest::qWaitForWindowExposed(session.window));
+        session.shellController.attachPlayback(playback);
+        QVERIFY(session.root->setProperty("playbackService", QVariant::fromValue(&playback)));
+        QTRY_VERIFY(session.item("searchInput"));
+        auto *input = session.item("searchInput");
+        auto *searchGlass = session.item("searchGlass");
+        QVERIFY(searchGlass);
+        auto *search = searchGlass->property("target").value<QQuickItem *>();
+        QVERIFY(search);
+        QTRY_COMPARE(search->height(), 30.);
+        QVERIFY(Test::registerGlassTheme(session.theme.extensions(), session.directory));
+        QVERIFY(session.theme.extensions()->chooseTheme(Test::glassThemeKey));
+        QTRY_COMPARE(search->height(), 34.);
+        for (auto name : {"titlebarBackAction", "titlebarForwardAction", "titlebarMoreAction"}) {
+            auto *button = session.item(name);
+            QVERIFY2(button, name);
+            QCOMPARE(button->height(), search->height());
+            QCOMPARE(button->width(), search->height());
+        }
+        QJsonArray songs;
+        for (int i = 1; i <= 6; ++i)
+            songs.append(QJsonObject{{"id", QString::number(i)},
+                                     {"hash", QString("%1").arg(i, 32, 16, QChar('0'))},
+                                     {"title", QString("晚风 · 0%1").arg(i)},
+                                     {"artists", QJsonArray{QJsonObject{{"name", "Echo"}}}}});
+        QVERIFY(session.routes.navigate("home"));
+        QTRY_VERIFY(session.item("recommendationCardsView"));
+        discovery.recommendationCards()->find("daily")->accept({{"songs", songs}},
+                                                               session.api.sessionRevision());
+        auto *view = session.item("recommendationCardsView");
+        auto *top = session.item("titleScrollEdge");
+        auto *bottom = session.item("playerScrollEdge");
+        QVERIFY(top && bottom);
+        const auto active = [](QQuickItem *item) {
+            return item->property("item").value<QQuickItem *>();
+        };
+        const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
+        auto capture = [&](QString name) {
+            render(session.window);
+            auto frame = session.window->grabWindow();
+            if (!captures.isEmpty() && QDir().mkpath(captures))
+                frame.save(captures + "/" + name + ".png");
+        };
+        session.theme.setMotionEnabled(true);
+        QVERIFY(Test::settleNativeItem(search));
+        const auto rect = search->mapRectToScene(search->boundingRect());
+        capture("rest");
+        input->forceActiveFocus(Qt::OtherFocusReason);
+        QTRY_VERIFY(input->hasActiveFocus());
+        QTest::qWait(120);
+        QCOMPARE(search->mapRectToScene(search->boundingRect()), rect);
+        QCOMPARE(search->scale(), 1.);
+        capture("focus");
+        input->setFocus(false);
+        QTRY_VERIFY(!input->hasActiveFocus());
+        QCOMPARE(search->mapRectToScene(search->boundingRect()), rect);
+        session.theme.setMotionEnabled(false);
+        QVERIFY(!active(top));
+        if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+            QVERIFY(!active(bottom));
+            return;
+        }
+        QTRY_VERIFY(active(bottom));
+        const auto viewport = view->size();
+        QVERIFY(view->setProperty("contentY", 236.));
+        QTRY_VERIFY(active(top));
+        QTRY_VERIFY(active(top)->property("adjacent").toBool());
+        QTRY_VERIFY(active(bottom)->property("adjacent").toBool());
+        QCOMPARE(view->size(), viewport);
+        capture("scroll");
+        const auto withEdges = session.window->grabWindow();
+        top->setVisible(false);
+        bottom->setVisible(false);
+        capture("clipped");
+        const auto clipped = session.window->grabWindow();
+        for (auto *edge : {top, bottom}) {
+            const auto area = edge->mapRectToScene(edge->boundingRect());
+            const auto dpr = session.window->effectiveDevicePixelRatio();
+            const QRect pixels((area.topLeft() * dpr).toPoint(), (area.size() * dpr).toSize());
+            QVERIFY(withEdges.copy(pixels) != clipped.copy(pixels));
+            edge->setVisible(true);
+        }
+        session.theme.setMode(ThemeStore::Light);
+        capture("light");
+        session.theme.setTransparency(25);
+        QTRY_VERIFY(!active(top) && !active(bottom));
+        session.theme.setTransparency(0);
+        QTRY_VERIFY(active(top) && active(bottom));
+        // positionViewAtEnd aligns the final row. Include the bottom margin
+        // to exercise the actual scroll limit after the delegates settle.
+        QVERIFY(QMetaObject::invokeMethod(view, "positionViewAtEnd"));
+        render(session.window);
+        const auto end = view->property("originY").toReal() +
+                         view->property("contentHeight").toReal() +
+                         view->property("bottomMargin").toReal() - view->height();
+        QVERIFY(view->setProperty("contentY", end));
+        QTRY_VERIFY(view->property("atYEnd").toBool());
+        QTRY_VERIFY(!active(bottom));
+        capture("end");
+        QVERIFY(!active(bottom));
+        session.theme.selectEcho();
+        QTRY_VERIFY(!active(top));
+        QTRY_COMPARE(search->height(), 30.);
+        if (auto *controller = session.engine.incubationController())
+            QTRY_COMPARE(controller->incubatingObjectCount(), 0);
+    }
+
+    void liquidGlassFollowsHostSurfaces()
+    {
+        ThemeSession session;
+        PlaybackService playback(session.api, session.preferences, nullptr,
+                                 session.directory.filePath("glass.sqlite"));
+        const auto cleanup = qScopeGuard([&] {
+            if (session.window)
+                session.window->close();
+            session.root.reset();
+            session.window = nullptr;
+            playback.shutdown();
+        });
+        session.shell.setMotionEnabled(false);
+        session.theme.setMode(ThemeStore::Light);
+        QVERIFY(session.create());
+        session.theme.setMotionEnabled(false);
+        QVERIFY(QTest::qWaitForWindowExposed(session.window));
+        const auto available = session.window->screen()->availableGeometry();
+        const auto size = QSize(1150, 920).boundedTo(available.size());
+        session.window->setGeometry(
+            QRect(available.center() - QPoint(size.width() / 2, size.height() / 2), size));
+        session.shellController.attachPlayback(playback);
+        QVERIFY(session.root->setProperty("playbackService", QVariant::fromValue(&playback)));
+        const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
+        const auto snapshot = [&](const QString &name) {
+            render(session.window);
+            const auto image = session.window->grabWindow();
+            if (!captures.isEmpty() && QDir().mkpath(captures))
+                image.save(captures + "/glass-" + name + ".png");
+            return image;
+        };
+        QVERIFY(Test::prepareNativeInput(session.window));
+        QTRY_VERIFY(session.item("appearanceAction") &&
+                    session.item("appearanceAction")->isEnabled());
+        QVERIFY(Test::settleNativeItem(session.item("appearanceAction")));
+        auto *search = session.item("searchGlass");
+        auto *player = session.item("playerGlass");
+        auto *material = session.item("themePlayerPanelMaterial");
+        QVERIFY(search && player && material && material->isVisible());
+        const auto ready = [](QQuickItem *item) {
+            return item && item->property("ready").toBool();
+        };
+        const auto empty = [](QQuickItem *item) {
+            return !item->property("item").value<QObject *>();
+        };
+        QVERIFY(empty(search) && empty(player));
+        click(session.window, session.item("appearanceAction"));
+        QTRY_VERIFY(session.item("floatingFrostControl"));
+        QVERIFY(!session.item("liquidGlassControl"));
+        QVERIFY(!session.item("floatingMaterialControl"));
+        auto *frost = session.item("floatingFrostControl");
+        QVERIFY(QMetaObject::invokeMethod(frost, "click"));
+        QTRY_VERIFY(session.theme.floatingFrosted());
+        auto *page = session.item("themeCenterPage");
+        QVERIFY(page);
+        QPointer<QObject> drawer = page->property("appearanceDrawer").value<QObject *>();
+        QVERIFY(drawer && QMetaObject::invokeMethod(drawer, "close"));
+        QTRY_VERIFY(!drawer);
+        QCOMPARE(session.theme.extensions()->themeGroup("default")->count(), 1);
+        QVERIFY(Test::registerGlassTheme(session.theme.extensions(), session.directory));
+        QCOMPARE(session.theme.extensions()->themeGroup("default")->count(), 2);
+        QCOMPARE(session.theme.extensions()->themeGroup("dynamic")->count(), 0);
+        QTRY_VERIFY(session.item("themeCard-" + Test::glassThemeKey));
+        auto *card = session.item("themeCard-" + Test::glassThemeKey);
+        auto *preview = visual(card, "themeCardPreviewAction");
+        QVERIFY(preview && preview->isVisible());
+        QVERIFY(!visual(card, "themeCardSettingsAction")->isVisible());
+        QVERIFY(QMetaObject::invokeMethod(preview, "click"));
+        QTRY_VERIFY(session.theme.liquidGlass());
+        QVERIFY(session.theme.extensions()->selectedTheme().isEmpty());
+        session.theme.extensions()->cancelPreview();
+        QTRY_VERIFY(!session.theme.liquidGlass());
+        auto *boundary = session.item("sidebarBoundary");
+        QVERIFY(boundary);
+        const auto dividerColor = boundary->property("lineColor").value<QColor>();
+        QVERIFY(dividerColor.alpha() > 0);
+        const auto before = snapshot("off");
+        const auto echoShell = session.theme.shell();
+        QVERIFY(QMetaObject::invokeMethod(card, "click"));
+        QTRY_VERIFY(session.theme.liquidGlass());
+        QVERIFY(session.theme.floatingFrosted());
+        QCOMPARE(session.theme.extensions()->selectedTheme(), Test::glassThemeKey);
+        session.theme.setFloatingFrosted(false);
+        if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
+            render(session.window);
+            QVERIFY(empty(search) && empty(player) && material->isVisible());
+            return;
+        }
+        QTRY_VERIFY(ready(search) && ready(player) && !material->isVisible());
+        const auto path = session.directory.filePath("glass.png");
+        QVERIFY(before.save(path));
+        QCOMPARE(session.theme.shell(), echoShell);
+        auto *base = session.item("themeBaseSurface");
+        QVERIFY(base);
+        QCOMPARE(base->property("color").value<QColor>(), echoShell);
+        const auto after = snapshot("on");
+        QVERIFY(!after.isNull());
+        auto *sidebar = session.item("sidebarGlass");
+        QTRY_VERIFY(ready(sidebar));
+        auto *rail = sidebar->property("target").value<QQuickItem *>();
+        QVERIFY(rail);
+        const auto expanded = rail->width();
+        QCOMPARE(sidebar->property("radius").toReal(), 0.);
+        QCOMPARE(sidebar->property("elevation").toReal(), 0.);
+        QCOMPARE(sidebar->property("highlight").toReal(), 0.);
+        QCOMPARE(boundary->property("lineColor").value<QColor>(), dividerColor);
+        QVERIFY(player->property("radius").toReal() > 0);
+        session.shell.toggleSidebar();
+        QTRY_VERIFY(rail->width() < expanded && !rail->property("resizing").toBool());
+        QCOMPARE(sidebar->property("radius").toReal(), 0.);
+        QCOMPARE(boundary->property("lineColor").value<QColor>(), dividerColor);
+        QVERIFY(!snapshot("rail").isNull());
+        session.shell.toggleSidebar();
+        QTRY_COMPARE(rail->width(), expanded);
+        auto *button = session.item("appearanceAction");
+        QVERIFY(button);
+        QVERIFY(Test::settleNativeItem(button));
+        session.theme.setMotionEnabled(true);
+        for (const bool dark : {false, true}) {
+            session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+            QTest::mouseMove(session.window, {3, 3});
+            QTRY_VERIFY(!button->property("hovered").toBool());
+            QTest::qWait(320);
+            const auto rect = button->mapRectToScene(button->boundingRect());
+            const auto ratio = session.window->effectiveDevicePixelRatio();
+            const QRect pixels((rect.topLeft() * ratio).toPoint(), (rect.size() * ratio).toSize());
+            const auto rest = snapshot(dark ? "night" : "day").copy(pixels);
+            // Do not warp the user's cursor. Cocoa can reconcile hover with
+            // the system cursor during a frame. Only compare settled samples
+            // taken while the real button still owns the simulated hover.
+            const auto hoveredFrame = [&](int x, const QString &name) {
+                const QPoint point(x, qRound(rect.center().y()));
+                QElapsedTimer stable;
+                QImage frame;
+                const bool settled = QTest::qWaitFor(
+                    [&] {
+                        if (!button->property("hovered").toBool() || !stable.isValid()) {
+                            QTest::mouseMove(session.window, point);
+                            stable.restart();
+                            return false;
+                        }
+                        if (stable.elapsed() < 190)
+                            return false;
+                        frame = session.window->grabWindow();
+                        return !frame.isNull() && button->property("hovered").toBool();
+                    },
+                    2500);
+                if (!settled)
+                    return QImage();
+                if (!captures.isEmpty())
+                    frame.save(captures + "/glass-" + name + ".png");
+                return frame.copy(pixels);
+            };
+            const auto left =
+                hoveredFrame(qRound(rect.left() + 10), dark ? "night-hover" : "day-hover");
+            QVERIFY(!left.isNull());
+            QCOMPARE(button->property("visualScale").toReal(), 1.);
+            const auto right =
+                hoveredFrame(qRound(rect.right() - 10), dark ? "night-right" : "day-right");
+            QVERIFY(!right.isNull());
+            QCOMPARE(left, right);
+            const QPoint sample(qRound(6 * ratio), left.height() / 2);
+            const int delta = qGray(left.pixel(sample)) - qGray(rest.pixel(sample));
+            QVERIFY(dark ? delta > 5 : delta < -4);
+            if (!dark) {
+                // The light face needs definition even on a nearly white page.
+                // At fractional scales the outermost pixel may straddle the arc.
+                int flank = 255;
+                for (int x = 0; x < qCeil(2 * ratio); ++x)
+                    flank = qMin(flank, qGray(rest.pixel(x, sample.y())));
+                QVERIFY(flank < qGray(rest.pixel(sample)) - 12);
+                const QPoint shine(left.width() / 2, qRound(ratio));
+                QVERIFY(qGray(left.pixel(shine)) > qGray(left.pixel(sample)) + 4);
+            }
+        }
+        QTest::mouseMove(session.window, {3, 3});
+        session.theme.setMotionEnabled(false);
+        session.theme.setMode(ThemeStore::Light);
+        for (auto *glass : {search, player}) {
+            auto *target = glass->property("target").value<QQuickItem *>();
+            QVERIFY(target);
+            auto *lens = visual(glass, glass->objectName() + "Lens");
+            QVERIFY(lens);
+            const auto aligned = [&] {
+                const auto expected = target->mapRectToScene(target->boundingRect());
+                const auto actual = lens->mapRectToScene(lens->boundingRect());
+                return QLineF(actual.topLeft(), expected.topLeft()).length() < .01 &&
+                       QLineF(actual.bottomRight(), expected.bottomRight()).length() < .01;
+            };
+            QTRY_VERIFY(aligned());
+            const auto rect = target->mapRectToScene(target->boundingRect());
+            const auto scale = session.window->effectiveDevicePixelRatio();
+            const QRect pixels((rect.topLeft() * scale).toPoint(), (rect.size() * scale).toSize());
+            QVERIFY(before.copy(pixels) != after.copy(pixels));
+            session.shell.zoomIn();
+            render(session.window);
+            QTRY_VERIFY(aligned());
+            session.shell.resetZoom();
+            render(session.window);
+            QTRY_VERIFY(aligned());
+        }
+        for (const auto &name : {"titlebarBackAction", "sidebarCollapseTrigger", "appearanceAction",
+                                 "playerbar-action-play-toggle", "playerbar-action-volume"}) {
+            auto *action = session.item(name);
+            QVERIFY2(action, name);
+            QTRY_VERIFY(visual(action, "glassButtonSurface"));
+            auto *plate = visual(action, "glassButtonSurface");
+            QCOMPARE(plate->property("radius").toReal(), qMin(plate->height(), plate->width()) / 2);
+            QTRY_VERIFY(ready(visual(action, "glassButtonLens")));
+        }
+        // Static themes fit on one row. Add a second group so the test
+        // exercises real scrolling on both large and small windows.
+        for (int i = 0; i < 5; ++i) {
+            auto *entry = new AppearanceEntry(nullptr);
+            entry->key = QString("fixture:theme:%1").arg(i);
+            entry->title = QString("Fixture %1").arg(i);
+            entry->kind = "theme";
+            entry->type = "dynamic";
+            entry->config = new AppearanceConfiguration(
+                session.directory.filePath(QString("test-%1.json").arg(i)), {}, {}, entry);
+            QVERIFY(session.theme.extensions()->insert(entry));
+        }
+        QTRY_VERIFY(session.item("themeCatalog-dynamic"));
+        auto *tabs = session.item("themeBrowseTabs");
+        auto *list = session.item("themeCatalogScroll");
+        QVERIFY(tabs && list);
+        auto *lens = visual(tabs, "tabGlass");
+        QTRY_VERIFY(ready(lens));
+        const auto initialSize = session.window->size();
+        session.window->resize(initialSize.width(), 620);
+        render(session.window);
+        const auto rect = tabs->mapRectToScene(tabs->boundingRect());
+        const auto dpr = session.window->effectiveDevicePixelRatio();
+        const QRect crop((rect.topLeft() * dpr).toPoint(), (rect.size() * dpr).toSize());
+        auto *scrollLens = session.item("playerScrollGlass");
+        QTRY_VERIFY(ready(scrollLens));
+        QTRY_COMPARE(scrollLens->property("artwork").value<QObject *>(),
+                     list->property("contentItem").value<QObject *>());
+        auto *panel = scrollLens->property("target").value<QQuickItem *>();
+        QVERIFY(panel);
+        const auto bounds = panel->mapRectToScene(panel->boundingRect());
+        const QRect panelCrop((bounds.topLeft() * dpr).toPoint(), (bounds.size() * dpr).toSize());
+        const auto resting = snapshot("top");
+        QVERIFY(list->setProperty("contentY", 165));
+        const auto scrolled = snapshot("scroll");
+        QVERIFY(!scrolled.isNull() && resting.copy(crop) != scrolled.copy(crop));
+        QVERIFY(resting.copy(panelCrop) != scrolled.copy(panelCrop));
+        // Compare the very same frame at zero displacement. A moving list
+        // behind a translucent plate would pass the previous checks alone.
+        auto *tabEffect = visual(lens, "tabGlassLens");
+        auto *panelEffect = visual(scrollLens, "playerScrollGlassLens");
+        QVERIFY(tabEffect && panelEffect);
+        for (auto *effect : {tabEffect, panelEffect})
+            QVERIFY(effect->setProperty("refraction", 0.0));
+        const auto planar = snapshot("planar");
+        QVERIFY(planar.copy(crop) != scrolled.copy(crop));
+        QVERIFY(planar.copy(panelCrop) != scrolled.copy(panelCrop));
+        for (auto *effect : {tabEffect, panelEffect})
+            QVERIFY(effect->setProperty("refraction", 0.65));
+        // A real catalog card passes under the floating tabs. The pointer
+        // must still reach the exposed part of the card, never the covered part.
+        auto *under = session.item("themeCard-" + Test::glassThemeKey);
+        QVERIFY(under);
+        const auto overlap = rect.intersected(under->mapRectToScene(under->boundingRect()));
+        QVERIFY(!overlap.isEmpty());
+        const auto exposedPoint = QPointF(overlap.center().x(), rect.bottom() + 14);
+        QVERIFY(under->contains(under->mapFromScene(exposedPoint)));
+        QTest::mouseMove(session.window, exposedPoint.toPoint());
+        QTRY_VERIFY(under->property("hovered").toBool());
+        QTest::mouseMove(session.window, overlap.center().toPoint());
+        QTRY_VERIFY(!under->property("hovered").toBool());
+        // The stationary tabs must still hit the same controls over moving cards.
+        auto *second = visual(tabs, "tab-1");
+        QVERIFY(second);
+        const auto point = second->mapToScene(second->boundingRect().center()).toPoint();
+        QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_COMPARE(tabEffect->property("pressure").toDouble(), 1.);
+        QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, point);
+        QTRY_COMPARE(page->property("tab").toInt(), 1);
+        QTRY_VERIFY(visual(lens, "tabGlassLens"));
+        QCOMPARE(visual(lens, "tabGlassLens")->property("pressure").toDouble(), 0.);
+        QTRY_VERIFY(ready(lens));
+        click(session.window, visual(tabs, "tab-0"));
+        QTRY_COMPARE(page->property("tab").toInt(), 0);
+        auto *selection = visual(tabs, "tabSelection");
+        QVERIFY(selection && visual(selection, "tabSelectionGlass"));
+        const auto restWidth = selection->width();
+        const auto restX = selection->x();
+        const auto hitBox = second->mapRectToScene(second->boundingRect());
+        session.theme.setMotionEnabled(true);
+        click(session.window, second);
+        QTRY_VERIFY(selection->width() > restWidth * 1.12);
+        QVERIFY(selection->x() > restX);
+        QCOMPARE(second->mapRectToScene(second->boundingRect()), hitBox);
+        snapshot("tabs-moving");
+        click(session.window, visual(tabs, "tab-0"));
+        QTRY_COMPARE(selection->width(), restWidth);
+        QTRY_COMPARE(selection->x(), restX);
+        if (!captures.isEmpty()) {
+            const auto area = crop.adjusted(-20, -18, 20, 18);
+            for (const auto index : {1, 0}) {
+                click(session.window, visual(tabs, "tab-" + QString::number(index)));
+                QElapsedTimer timer;
+                timer.start();
+                do {
+                    render(session.window);
+                    const auto stamp = timer.elapsed();
+                    const auto frame = session.window->grabWindow().copy(area);
+                    QVERIFY(frame.save(captures + QString("/tab-%1-%2.png").arg(index).arg(stamp)));
+                } while (timer.elapsed() < 480);
+            }
+            QTRY_COMPARE(selection->x(), restX);
+        }
+        session.theme.setMotionEnabled(false);
+        const auto end = list->property("contentHeight").toReal() +
+                         list->property("bottomMargin").toReal() - list->height();
+        QVERIFY(list->setProperty("contentY", end));
+        auto *dynamic = session.item("themeCatalog-dynamic");
+        QVERIFY(dynamic);
+        QTRY_VERIFY(dynamic->mapRectToScene(dynamic->boundingRect()).bottom() <= bounds.top());
+        if (end > 300) {
+            QTRY_VERIFY(ready(session.item("backToTopGlass")));
+            click(session.window, session.item("backToTopButton"));
+            QTRY_VERIFY(!session.item("backToTopGlass"));
+        } else {
+            QVERIFY(list->setProperty("contentY", 0));
+        }
+        QTRY_COMPARE(list->property("contentY").toReal(), 0.);
+        session.window->resize(initialSize);
+        QVERIFY(!session.item("liquidGlassSky"));
+        session.theme.setMotionEnabled(true);
+        render(session.window);
+        const auto still = session.window->grabWindow();
+        QTest::qWait(120);
+        render(session.window);
+        const auto stationary = session.window->grabWindow();
+        const QRect sample(still.width() * 2 / 3, still.height() / 6, 100, 100);
+        QVERIFY(still.copy(sample) == stationary.copy(sample));
+        session.theme.setMotionEnabled(false);
+        session.theme.setTransparency(100);
+        QTRY_VERIFY(empty(search) && empty(player) && empty(scrollLens));
+        QTRY_VERIFY(!session.item("liquidGlassSky"));
+        session.theme.setTransparency(0);
+        QTRY_VERIFY(ready(search) && ready(player));
+        PlaybackServiceTestAccess::artwork(playback, QUrl::fromLocalFile(path).toString());
+        playback.lyricAppearance()->setBackgroundStyle("flow");
+        auto *owner = session.root->findChild<QObject *>("playbackPageOwner");
+        QVERIFY(owner && QMetaObject::invokeMethod(owner, "open", Q_ARG(QVariant, QVariantMap{})));
+        QPointer<QObject> lyrics = owner->property("item").value<QObject *>();
+        QTRY_VERIFY(lyrics && lyrics->property("opened").toBool());
+        QTRY_VERIFY(empty(search) && empty(player));
+        auto *transport = session.item("playbackTransport");
+        QVERIFY(transport);
+        QTRY_VERIFY(visual(transport, "glassButtonSurface"));
+        QVERIFY(!session.item("transportGlass"));
+        auto *background = lyrics->property("backgroundSurface").value<QQuickItem *>();
+        QVERIFY(background);
+        QTRY_VERIFY(background->property("blurReady").toBool());
+        QVERIFY(!snapshot("playback").isNull());
+        session.theme.selectEcho();
+        QTRY_VERIFY(!visual(transport, "glassButtonSurface"));
+        QVERIFY(session.theme.extensions()->chooseTheme(Test::glassThemeKey));
+        QTRY_VERIFY(visual(transport, "glassButtonSurface"));
+        QVERIFY(!session.item("transportGlass"));
+        QVERIFY(QMetaObject::invokeMethod(lyrics, "close"));
+        QTRY_VERIFY(!lyrics);
+        QTRY_VERIFY(ready(search) && ready(player));
+        session.theme.resetAppearanceAdjustments();
+        QVERIFY(session.theme.liquidGlass());
+        session.theme.selectEcho();
+        QTRY_VERIFY(empty(search) && empty(player) && material->isVisible());
+    }
     void skinFadesOnceAndAtmosphereTintsTheFinishedPanel()
     {
         ThemeSession session;
-        QVERIFY(session.create());
+        // Start with the reference palette before QML can animate from system dark.
         session.theme.setMode(ThemeStore::Light);
+        QVERIFY(session.create());
         session.theme.setPanelOpacity(100);
         render(session.window);
         auto *panel = session.item("mainPanelSurface");
@@ -2835,6 +3474,10 @@ Window {
         theme.setAtmosphereHeight(10);
         theme.setAtmosphereStrength(999);
         theme.setTransparency(125);
+        QVERIFY(!theme.liquidGlass());
+        QVERIFY(Test::registerGlassTheme(theme.extensions(), directory));
+        QVERIFY(theme.extensions()->chooseTheme(Test::glassThemeKey));
+        QVERIFY(!theme.floatingFrosted());
         theme.setFloatingFrosted(true);
         theme.setWindowFrosted(true);
         ThemeStore reopened(preferences);
@@ -2844,12 +3487,20 @@ Window {
         QCOMPARE(reopened.atmosphereStrength(), 200);
         QCOMPARE(reopened.transparency(), 100);
         QVERIFY(reopened.floatingFrosted());
+        QVERIFY(!reopened.liquidGlass());
+        QVERIFY(Test::registerGlassTheme(reopened.extensions(), directory));
+        QVERIFY(reopened.liquidGlass());
+        reopened.setFloatingFrosted(false);
+        QVERIFY(reopened.liquidGlass());
         QVERIFY(reopened.windowFrosted());
         reopened.resetAppearanceAdjustments();
         QCOMPARE(reopened.accentSource(), QString("theme"));
         QVERIFY(!reopened.coverAtmosphere());
         QCOMPARE(reopened.transparency(), 0);
         QVERIFY(!reopened.floatingFrosted());
+        QVERIFY(reopened.liquidGlass());
+        reopened.selectEcho();
+        QVERIFY(!reopened.liquidGlass());
         QVERIFY(!reopened.windowFrosted());
     }
     void fractionalSourceFontSizeKeepsFamilyAndWeight()
@@ -3142,6 +3793,7 @@ Window {
                              {"description", QString("主题说明与缩略图保持独立。")},
                              {"selected", false},
                              {"extension", true},
+                             {"hasSettings", true},
                              {"previewSource", QUrl::fromLocalFile(path)},
                              {"width", width}}));
                         QVERIFY2(owner, qPrintable(component.errorString()));

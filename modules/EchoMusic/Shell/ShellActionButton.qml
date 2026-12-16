@@ -126,14 +126,21 @@ EchoIconButton {
         }
     }
     background: Rectangle {
+        id: plate
         scale: button.visualScale
-        radius: button.player && button.builtinId === "play-toggle" ? 19 : Theme.controlRadius
-        color: button.player && button.builtinId === "play-toggle" ? button.playbackLoading || button.lyricStyle && button.hoverHighlighted || !button.lyricStyle && Theme.dark ? button.colors.hover : button.colors.mutedSurface : !button.player && button.hoverHighlighted ? button.colors.hover : "transparent"
+        radius: button.floatingAction ? Theme.buttonRadius(width, height) : button.animatePlayPause ? 19 : Theme.controlRadius
+        color: {
+            if (button.floatingAction)
+                return "transparent";
+            if (button.animatePlayPause)
+                return button.playbackLoading || button.lyricStyle && button.hoverHighlighted || !button.lyricStyle && Theme.dark ? button.colors.hover : button.colors.mutedSurface;
+            return !button.player && button.hoverHighlighted ? button.colors.hover : "transparent";
+        }
         EchoDashedFrame {
             anchors.fill: parent
             solid: true
             strokeColor: button.colors.accent
-            radius: button.player && button.builtinId === "play-toggle" ? 19 : Theme.controlRadius
+            radius: plate.radius
             thickness: button.visualFocus ? 2 : 0
             visible: button.visualFocus
         }

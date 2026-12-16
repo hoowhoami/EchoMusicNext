@@ -6,6 +6,8 @@ import EchoMusic.Theme
 EchoActionButton {
     id: entry
     property ThemeColors colors: Theme.colors
+    property EchoGlassSurface glassBackdrop: null
+    property bool resourceActive: true
     property bool selected: false
     property bool dimWhenDisabled: true
     property color foreground: selected ? colors.accentText : colors.text
@@ -45,9 +47,18 @@ EchoActionButton {
     }
     background: Rectangle {
         objectName: "navigationEntrySurface"
-        height: entry.height - Math.max(0, entry.height - entry.width) * entry.collapseProgress
+        height: Math.max(0, entry.height - Math.max(0, entry.height - entry.width) * entry.collapseProgress - (Theme.store.liquidGlass ? 4 : 0))
         y: (entry.height - height) / 2
-        radius: Theme.itemRadius
+        radius: Theme.buttonRadius(width, height)
+        EchoGlassButton {
+            presented: entry.resourceActive
+            backdrop: entry.glassBackdrop
+            anchors.fill: parent
+            radius: parent.radius
+            pressed: entry.down
+            highlighted: entry.presentationHovered && entry.enabled || entry.selected
+            fill: Theme.withAlpha(entry.colors.elevated, highlighted ? 0.22 : 0.025)
+        }
         color: entry.selected ? entry.colors.selected : entry.presentationHovered && entry.enabled ? Theme.withAlpha(entry.colors.tone, .05) : "transparent"
         border.width: entry.visualFocus ? 2 : 0
         border.color: entry.colors.accent

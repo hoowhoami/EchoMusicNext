@@ -91,6 +91,9 @@ EchoWheelForwarder {
     property bool extentReady: true
     onExtentReadyChanged: if (extentReady)
         scheduleRestore()
+    // Extend delegate painting only for the active route’s glass surfaces.
+    // Do not enlarge the viewport or change its scroll range and hit area.
+    readonly property real playerUnderlap: Theme.store.liquidGlass && viewportActive && state.route !== null && scrollView !== null && scrollView.visible && Theme.store.transparency === 0 && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized && GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null ? Theme.playerExtent : 0
     property bool hideScrollbar: false
     function returnToTop(): void {
         backToTop.returnToTop();
@@ -385,6 +388,7 @@ EchoWheelForwarder {
             property bool hasPositionSnapshot: false
             property bool recovering: false
             property EchoPagePresentation presentation: null
+            readonly property EchoRoutePresentation route: presentation as EchoRoutePresentation
             property bool waitingPresentation: false
             property var pendingAnchor: null
             property bool adjusting: false
@@ -393,6 +397,24 @@ EchoWheelForwarder {
             property Flickable boundView: null
             property real groupOffset: 0
             property real independentOffset: 0
+        },
+        Binding {
+            target: state.route
+            property: "playerView"
+            when: page.playerUnderlap > 0
+            value: page.scrollView
+        },
+        Binding {
+            target: page.scrollView
+            property: "displayMarginBeginning"
+            when: page.playerUnderlap > 0 && (page.scrollView instanceof ListView || page.scrollView instanceof GridView)
+            value: Theme.titlebarHeight
+        },
+        Binding {
+            target: page.scrollView
+            property: "displayMarginEnd"
+            when: page.playerUnderlap > 0 && (page.scrollView instanceof ListView || page.scrollView instanceof GridView)
+            value: page.playerUnderlap
         },
         Item {
             objectName: "pageContentClip"

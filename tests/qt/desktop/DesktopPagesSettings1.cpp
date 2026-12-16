@@ -270,6 +270,9 @@ void DesktopPagesTest::startupUsesRealFailuresAndReleasesItsEntirePage()
         auto *exit = visual(page, "startupExit");
         QVERIFY(force && retry && exit);
         QCOMPARE(force->isVisible(), deviceFailure);
+        auto *copy = visual(page, "startupErrorCopy");
+        QVERIFY(copy && copy->isVisible());
+        QVERIFY(copy->property("details").toString().contains(startup.statusMessage()));
         for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
             session.theme.setMode(mode);
             for (int zoom : {100, 125}) {
@@ -302,6 +305,18 @@ void DesktopPagesTest::startupUsesRealFailuresAndReleasesItsEntirePage()
                                         .arg(mode == ThemeStore::Dark ? "dark" : "light")
                                         .arg(zoom)));
             }
+        }
+        {
+            auto *clipboard = QGuiApplication::clipboard();
+            auto previous = std::make_unique<QMimeData>();
+            if (const auto *mime = clipboard->mimeData())
+                for (const auto &format : mime->formats())
+                    previous->setData(format, mime->data(format));
+            const auto restore = qScopeGuard([&] { clipboard->setMimeData(previous.release()); });
+            QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
+                              copy->mapToScene(copy->boundingRect().center()).toPoint());
+            QVERIFY(clipboard->text().endsWith(copy->property("details").toString()));
+            QCOMPARE(copy->property("glyph").toString(), QString("check"));
         }
         auto *action = deviceFailure ? force : retry;
         if (!deviceFailure)
@@ -1737,6 +1752,14 @@ void DesktopPagesTest::productionDiagnosticRecordsAndExport()
     QVERIFY(QMetaObject::invokeMethod(detailsButton, "clicked"));
     QTRY_VERIFY(details->isVisible());
     QVERIFY(details->property("text").toString().contains("fallback-ui"));
+    auto *copy = visual(session.window->contentItem(), "diagnosticCopy");
+    QVERIFY(copy && copy->isVisible());
+    exportDialog->setProperty("notes", "private notes");
+    const auto report = copy->property("details").toString();
+    QVERIFY(report.contains(fallbackId) && report.contains("fallback-ui"));
+    QVERIFY(report.contains("0.1.6") && report.contains("Fixture OS") && report.contains("arm64"));
+    QVERIFY(!report.contains("private notes"));
+    exportDialog->setProperty("notes", "");
     QVERIFY(QMetaObject::invokeMethod(detailsButton, "clicked"));
     QTRY_VERIFY(!details->isVisible());
     QVERIFY(saveFrame("automatic-export"));

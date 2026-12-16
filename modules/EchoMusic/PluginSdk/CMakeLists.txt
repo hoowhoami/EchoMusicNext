@@ -182,6 +182,7 @@ qt_add_qml_module(
     EchoPluginPage.qml
     EchoPluginPlaybackControls.qml
     EchoPluginProgress.qml
+    LiquidGlass.qml
     EchoPluginLyricsView.qml
 )
 target_include_directories(echo_plugin_sdk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

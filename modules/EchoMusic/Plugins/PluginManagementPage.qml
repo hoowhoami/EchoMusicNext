@@ -590,7 +590,9 @@ Item {
         id: inspectorOwner
         hostItem: page
         sourceComponent: Component {
-            PluginUiInspectorDialog {}
+            PluginUiInspectorDialog {
+                uiScale: page.settings.uiScale
+            }
         }
     }
 }

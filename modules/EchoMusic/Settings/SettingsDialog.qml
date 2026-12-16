@@ -258,8 +258,15 @@ Popup {
                     anchors.bottomMargin: 4
                     clip: true
                     orientation: bodyRow.compact ? ListView.Horizontal : ListView.Vertical
-                    onOrientationChanged: positionViewAtBeginning()
                     model: navigation
+                    currentIndex: navigation.currentIndex
+                    highlightMoveDuration: 0
+                    function revealSelection(): void {
+                        if (currentIndex >= 0)
+                            positionViewAtIndex(currentIndex, ListView.Contain);
+                    }
+                    onOrientationChanged: Qt.callLater(revealSelection)
+                    onCurrentIndexChanged: Qt.callLater(revealSelection)
                     reuseItems: true
                     EchoViewPoolGuard {
                         targetView: categories
@@ -295,7 +302,13 @@ Popup {
                             opacity: entry.enabled ? 1 : 0.35
                         }
                         background: Rectangle {
-                            radius: Theme.itemRadius
+                            radius: Theme.store.liquidGlass ? Theme.buttonRadius(width, height) : Theme.itemRadius
+                            EchoGlassButton {
+                                anchors.fill: parent
+                                presented: entry.enabled && (entry.hovered || entry.visualFocus || entry.down || navigation.current === entry.sectionKey)
+                                pressed: entry.down
+                                highlighted: entry.hovered || entry.visualFocus
+                            }
                             color: navigation.current === entry.sectionKey ? Theme.withAlpha(Theme.accent, 0.14) : entry.hovered && entry.enabled ? Theme.floating.hover : "transparent"
                         }
                     }

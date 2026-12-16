@@ -505,8 +505,9 @@ private slots:
         QFETCH(bool, futureVersion);
         QTemporaryDir directory;
         const auto path = directory.filePath("playback.sqlite");
+        const int unsupportedVersion = PlaybackRepository::schema(path).version + 1;
         if (futureVersion)
-            QVERIFY(writeDatabaseVersion(path, 9));
+            QVERIFY(writeDatabaseVersion(path, unsupportedVersion));
         else {
             QFile file(path);
             QVERIFY(file.open(QIODevice::WriteOnly));
@@ -546,7 +547,7 @@ private slots:
                 QSqlQuery query(database);
                 QVERIFY(query.exec("PRAGMA user_version"));
                 QVERIFY(query.next());
-                QCOMPARE(query.value(0).toInt(), 9);
+                QCOMPARE(query.value(0).toInt(), unsupportedVersion);
                 QVERIFY(query.exec("SELECT count(*) FROM sqlite_master WHERE type='table'"));
                 QVERIFY(query.next());
                 QCOMPARE(query.value(0).toInt(), 0);

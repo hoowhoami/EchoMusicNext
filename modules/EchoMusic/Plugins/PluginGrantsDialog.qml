@@ -72,11 +72,21 @@ EchoDialog {
                 font: Theme.font(13, Theme.regularWeight)
                 color: Theme.floatingSecondaryText
             }
-            EchoTextLine {
+            RowLayout {
                 Layout.fillWidth: true
-                text: qsTr("文件与目录")
-                font: Theme.font(13, Theme.boldWeight)
-                color: Theme.floatingText
+                Layout.rightMargin: 24
+                EchoTextLine {
+                    Layout.fillWidth: true
+                    text: qsTr("文件与目录")
+                    font: Theme.font(13, Theme.boldWeight)
+                    color: Theme.floatingText
+                }
+                EchoErrorCopyButton {
+                    objectName: "pluginGrantsErrorCopy"
+                    visible: !dialog.manager.fileGrants.loading && details.length > 0
+                    colors: Theme.floating
+                    details: dialog.manager.fileGrants.errorMessage ? dialog.heading + "\n" + dialog.manager.fileGrants.errorMessage : ""
+                }
             }
             EchoTextLine {
                 Layout.fillWidth: true

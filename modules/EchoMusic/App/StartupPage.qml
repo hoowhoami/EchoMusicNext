@@ -184,6 +184,7 @@ Rectangle {
                 Layout.alignment: Qt.AlignHCenter
                 spacing: 8
                 Text {
+                    id: errorHeading
                     objectName: "startupErrorHeading"
                     lineHeightMode: Text.FixedHeight
                     lineHeight: 28
@@ -220,7 +221,7 @@ Rectangle {
             Flow {
                 objectName: "startupErrorActions"
                 Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min(forceButton.visible ? forceButton.implicitWidth + retryButton.implicitWidth + exitButton.implicitWidth + 32 : retryButton.implicitWidth + exitButton.implicitWidth + 16, page.width - 80)
+                Layout.preferredWidth: Math.min((forceButton.visible ? forceButton.implicitWidth + spacing : 0) + retryButton.implicitWidth + exitButton.implicitWidth + copyButton.implicitWidth + 2 * spacing, page.width - 80)
                 Layout.preferredHeight: implicitHeight
                 Layout.topMargin: 24
                 spacing: 16
@@ -238,6 +239,19 @@ Rectangle {
                     text: qsTr("重试启动")
                     accent: true
                     onClicked: page.startup.retry()
+                }
+                EchoErrorCopyButton {
+                    id: copyButton
+                    objectName: "startupErrorCopy"
+                    compact: page.width < 480
+                    details: [errorHeading.text, page.startup.statusMessage, page.startup.forceEnterHint].filter(Boolean).join("\n")
+                    // The startup window has no shell toast viewport.
+                    glyph: confirmation.running ? "check" : "copy"
+                    onClicked: confirmation.restart()
+                    Timer {
+                        id: confirmation
+                        interval: 1600
+                    }
                 }
                 EchoSoftButton {
                     id: exitButton

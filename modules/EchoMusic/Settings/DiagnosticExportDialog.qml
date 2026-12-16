@@ -178,6 +178,13 @@ EchoDialog {
         Item {
             Layout.fillWidth: true
         }
+        DiagnosticCopyButton {
+            objectName: "diagnosticCopy"
+            visible: !dialog.service.loading && details.length > 0
+            compact: dialog.width < 460
+            event: dialog.event
+            errorMessage: dialog.service.errorString
+        }
         EchoSoftButton {
             text: dialog.service.busy && dialog.exportStarted ? qsTr("取消导出") : qsTr("关闭")
             colors: Theme.floating

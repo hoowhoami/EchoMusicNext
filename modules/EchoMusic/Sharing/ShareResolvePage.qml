@@ -186,6 +186,11 @@ RoutePage {
                         enabled: !page.service.loading
                         onClicked: page.service.retry()
                     }
+                    EchoErrorCopyButton {
+                        objectName: "shareErrorCopy"
+                        width: page.narrow ? parent.width : implicitWidth
+                        details: [page.service.heading, page.service.explanation, qsTr("类型：%1").arg(page.service.resourceLabel), page.service.targetId ? "ID：" + page.service.targetId : ""].filter(Boolean).join("\n")
+                    }
                     EchoButton {
                         objectName: "shareHome"
                         width: page.narrow ? parent.width : implicitWidth

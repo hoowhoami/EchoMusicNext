@@ -3,6 +3,8 @@
 #include "AccountService.h"
 #include "PlaybackService.h"
 #include "PluginManager.h"
+#include "EchoUiPartRegistry.h"
+#include "EchoUiStructure.h"
 #include "PluginRuntime.h"
 #include "RouteController.h"
 #include "ShellController.h"
@@ -225,6 +227,191 @@ Window {
                            QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"));
         QVERIFY2(page.isReady(), qPrintable(page.errorString()));
     }
+    void inspector()
+    {
+        Session session;
+        session.theme.setMode(ThemeStore::Light);
+        QQmlComponent component(&session.engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Controls
+import EchoMusic.Plugins
+import EchoMusic.Theme
+ApplicationWindow {
+    id: win
+    width: 1100; height: 760; visible: true; color: Theme.main
+    property real zoom: 1
+    PluginManagementHeader {
+        width: parent.width; safeMode: false
+        onInspectRequested: owner.open()
+    }
+    readonly property var inspector: owner.item
+    EchoPopupLoader {
+        id: owner
+        hostItem: win.contentItem
+        sourceComponent: Component { PluginUiInspectorDialog { uiScale: win.zoom } }
+    }
+    Item { objectName: "testBranch" }
+})",
+                          QUrl("qrc:/plugin-inspector.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+        session.root.reset(component.create());
+        QVERIFY2(session.root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(session.root.get());
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        auto *root = window->contentItem();
+        auto *branch = visual(root, "testBranch");
+        QVERIFY(branch);
+        for (int i = 0; i < qMax(1000, qEnvironmentVariableIntValue("ECHO_INSPECTOR_NODES")); ++i)
+            (new QQuickItem(branch))->setObjectName(QString("testTarget%1").arg(i));
+        auto click = [window](QQuickItem *item, double fraction = 0.5) {
+            QVERIFY(item && item->isVisible());
+            QTest::mouseClick(
+                window, Qt::LeftButton, {},
+                item->mapToScene(QPointF(item->width() * fraction, item->height() / 2)).toPoint());
+        };
+        QTest::qWait(30);
+        for (int pass = 0; pass < 2; ++pass) {
+            QVERIFY(!visual(root, "uiInspectorNodes"));
+            QElapsedTimer timer;
+            timer.start();
+            click(visual(root, "pluginUiInspectorAction"));
+            QVERIFY(QTest::qWaitFor([&] {
+                auto *v = visual(root, "uiInspectorNodes");
+                return v && v->property("count").toInt() > 0;
+            }));
+            QPointer<QQuickItem> list = visual(root, "uiInspectorNodes");
+            const int count = list->property("count").toInt();
+            qInfo() << "open ms" << timer.restart() << "rows" << count;
+            QTest::qWait(60);
+            auto capture = [&](const QString &tag) {
+                const auto dir = qEnvironmentVariable("ECHO_INSPECTOR_CAPTURES");
+                if (!dir.isEmpty())
+                    QVERIFY(window->grabWindow().save(dir + "/" + tag + QString::number(pass) +
+                                                      ".png"));
+            };
+            capture("open");
+            auto *registry = EchoUiPartRegistry::forEngine(session.engine);
+            auto *structure = registry->findChild<EchoUiStructure *>();
+            auto *toggle = visual(root, "uiInspectorEnabled");
+            QVERIFY(structure && toggle);
+            const auto passes = structure->discoveryPassCount();
+            const auto parts = registry->partCount();
+            QSignalSpy changes(registry, &EchoUiPartRegistry::preferencesChanged);
+            for (int i = 0; i < 8; ++i) {
+                timer.restart();
+                click(toggle);
+                const auto handler = timer.nsecsElapsed();
+                structure->synchronize();
+                qInfo() << "toggle" << registry->enabled() << "handler_us" << handler / 1000
+                        << "sync_us" << timer.nsecsElapsed() / 1000 << "parts" << parts << "scans"
+                        << structure->discoveryPassCount() - passes;
+                QCOMPARE(registry->enabled(), i % 2 == 1);
+                QCOMPARE(toggle->property("checked").toBool(), registry->enabled());
+                QCOMPARE(changes.count(), i + 1);
+                QTest::qWait(20);
+                QCOMPARE(registry->query({{"key", "testTarget999"}}).size(), 1);
+            }
+            QCOMPARE(structure->discoveryPassCount(), passes);
+            QVERIFY(count > 0 && count < 1000);
+            QVERIFY(!visual(root, "uiInspectorContract"));
+            auto *scope = visual(root, "uiInspectorScope");
+            click(scope, 0.75);
+            QTRY_VERIFY(list->property("count").toInt() >= 1000);
+            auto *model = list->property("model").value<QAbstractItemModel *>();
+            QVERIFY(model);
+            QSignalSpy resets(model, &QAbstractItemModel::modelReset);
+            const auto roles = model->roleNames();
+            const auto keyRole = roles.key("nodeKey");
+            const auto labelRole = roles.key("nodeLabel");
+            const auto header = model->match(model->index(0, 0), keyRole, "pluginInstallPackage", 1,
+                                             Qt::MatchExactly);
+            QCOMPARE(header.size(), 1);
+            QCOMPARE(model->data(header.first(), labelRole).toString(), QString("安装插件"));
+            QVERIFY(
+                model->match(model->index(0, 0), keyRole, "uiInspectorSearch", 1, Qt::MatchExactly)
+                    .isEmpty());
+            QTest::qWait(30);
+            timer.restart();
+            click(list);
+            QCoreApplication::processEvents();
+            qInfo() << "select ms" << timer.restart();
+            QTest::qWait(100);
+            QTRY_VERIFY(visual(root, "uiInspectorHost"));
+            QVERIFY(!visual(root, "uiInspectorContract"));
+            capture("selected");
+            for (int i = 0; i < 3; ++i) {
+                const auto before = list->property("count").toInt();
+                timer.restart();
+                (new QQuickItem(branch))
+                    ->setObjectName(QString("freshTarget%1-%2").arg(pass).arg(i));
+                QVERIFY(QTest::qWaitFor([&] { return list->property("count").toInt() > before; }));
+                qInfo() << "insert ms" << timer.elapsed();
+            }
+            QCOMPARE(resets.count(), 0);
+            QPointer<QObject> popup = window->property("inspector").value<QObject *>();
+            QVERIFY(popup);
+            auto *search = visual(root, "uiInspectorSearch");
+            click(search);
+            for (const char key : QByteArray("testtarget999"))
+                QTest::keyClick(window, key);
+            QTRY_COMPARE(model->rowCount(), 1);
+            QTRY_VERIFY(!visual(root, "uiInspectorHost"));
+            QTest::keyClick(window, Qt::Key_9);
+            QTRY_COMPARE(model->rowCount(), 0);
+            click(visual(search, "clearTextAction"));
+            QTRY_VERIFY(model->rowCount() >= 1000);
+            QTest::qWait(30);
+            click(list);
+            QTRY_VERIFY(visual(root, "uiInspectorDetailsTabs"));
+            click(visual(root, "uiInspectorDetailsTabs"), 0.75);
+            QPointer<QQuickItem> raw = visual(root, "uiInspectorContract");
+            QVERIFY(raw);
+            const auto data =
+                QJsonDocument::fromJson(raw->property("text").toString().toUtf8()).object();
+            QVERIFY(data.contains("uniqueSelector"));
+            QVERIFY(data.contains("capabilities"));
+            QVERIFY(data.contains("contributions"));
+            QTest::qWait(25);
+            capture("raw");
+            click(visual(root, "uiInspectorDetailsTabs"), 0.25);
+            QTRY_VERIFY(!raw);
+            click(visual(root, "uiInspectorPick"));
+            QVERIFY(!popup->property("modal").toBool());
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(popup && popup->property("modal").toBool());
+            click(scope, 0.25);
+            QTRY_COMPARE(model->rowCount(), count);
+            click(visual(root, "uiInspectorPick"));
+            click(visual(root, "pluginInstallPackage"));
+            QTRY_VERIFY(popup && popup->property("modal").toBool());
+            QTRY_VERIFY(!popup->property("selectedId").toString().isEmpty());
+            QTRY_VERIFY(visual(root, "uiInspectorHost"));
+            QTest::qWait(30);
+            QCOMPARE(scope->property("currentIndex").toInt(), 0);
+            QCOMPARE(model->property("selected").toMap().value("key").toString(),
+                     QString("pluginInstallPackage"));
+            capture("picked");
+            if (pass == 1) {
+                session.theme.setMode(ThemeStore::Dark);
+                window->setProperty("zoom", 1.25);
+                window->resize(560, 700);
+                QTRY_VERIFY(visual(root, "uiInspectorBack")->isVisible());
+                QTest::qWait(50);
+                capture("compact");
+                QVERIFY(!list->isVisible());
+                click(visual(root, "uiInspectorBack"));
+                QTRY_VERIFY(list->isVisible());
+                QTest::qWait(50);
+                capture("narrow");
+            }
+            click(visual(root, "dialogCloseButton"));
+            QTRY_VERIFY(!list && !popup);
+        }
+        QVERIFY(warnings.isEmpty());
+    }
     void completePageKeepsDividerAndFilters()
     {
         Session session;
@@ -326,6 +513,18 @@ Window {
                             QTRY_COMPARE(bounds(visual(loading, name), loading),
                                          bounds(visual(page, name), page));
                         }
+                    }
+                    if (!marketplace && pageWidth == 1200) {
+                        auto *action = visual(page, "pluginUiInspectorAction");
+                        QTest::mouseClick(
+                            window, Qt::LeftButton, {},
+                            action->mapToScene(action->boundingRect().center()).toPoint());
+                        QTRY_VERIFY(visual(window->contentItem(), "uiInspectorNodes"));
+                        QPointer<QQuickItem> nodes =
+                            visual(window->contentItem(), "uiInspectorNodes");
+                        QTRY_VERIFY(nodes->property("count").toInt() > 0);
+                        QVERIFY(QMetaObject::invokeMethod(page, "closeDialogs"));
+                        QTRY_VERIFY(!nodes);
                     }
                     QVERIFY2(warnings.isEmpty(), "Complete production page emitted a QML warning");
                     const auto captures = qEnvironmentVariable("ECHO_PLUGIN_LOADING_CAPTURES");

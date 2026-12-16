@@ -56,8 +56,8 @@ Item {
         anchors.rightMargin: 12
         anchors.bottom: parent.bottom
         anchors.bottomMargin: 16
-        width: 36
-        height: 36
+        width: Theme.store.liquidGlass ? 44 : 36
+        height: width
         readonly property Surface surface: item as Surface
         onLoaded: body.surface.sync()
         sourceComponent: Surface {}
@@ -88,6 +88,7 @@ Item {
         EchoIconButton {
             id: button
             objectName: "backToTopButton"
+            floatingAction: false
             anchors.fill: parent
             glyph: "arrow-up"
             text: qsTr("回到顶部")
@@ -100,31 +101,13 @@ Item {
                     event.accepted = true;
                 }
             }
-            scale: down && owner.animate ? 0.96 : 1
-            Behavior on scale {
-                enabled: owner.animate
-                NumberAnimation {
-                    duration: Theme.fastDuration
-                    easing.type: Easing.BezierSpline
-                    easing.bezierCurve: Theme.easeStandard
-                }
-            }
-            transform: Translate {
-                y: owner.animate && (button.hovered || button.visualFocus) ? -1 : 0
-                Behavior on y {
-                    enabled: owner.animate
-                    NumberAnimation {
-                        duration: Theme.fastDuration
-                        easing.type: Easing.BezierSpline
-                        easing.bezierCurve: Theme.easeStandard
-                    }
-                }
-            }
+            visualScale: owner.animate && down ? Theme.store.liquidGlass ? 1 - .08 * Theme.glassElasticity : .96 : 1
             contentItem: EchoIcon {
+                visualScale: button.visualScale
                 name: button.glyph
                 color: button.foreground
                 transform: Translate {
-                    y: owner.animate && button.hovered ? -2 : 0
+                    y: owner.animate && !Theme.store.liquidGlass ? button.hovered ? -3 : button.visualFocus ? -1 : 0 : 0
                     Behavior on y {
                         enabled: owner.animate
                         NumberAnimation {
@@ -135,17 +118,52 @@ Item {
                     }
                 }
             }
-            background: EchoActionBackground {
+            background: Item {
+                id: plate
+                scale: button.visualScale
+                transform: Translate {
+                    y: owner.animate && !Theme.store.liquidGlass && (button.hovered || button.visualFocus) ? -1 : 0
+                    Behavior on y {
+                        enabled: owner.animate
+                        NumberAnimation {
+                            duration: Theme.fastDuration
+                            easing.type: Easing.BezierSpline
+                            easing.bezierCurve: Theme.easeStandard
+                        }
+                    }
+                }
+                EchoGlassSurface {
+                    id: lens
+                    objectName: "backToTopGlass"
+                    target: plate
+                    hoverTarget: button
+                    artwork: owner.scrollView
+                    radius: button.width / 2
+                    pressed: button.down
+                    lifted: button.hovered || button.visualFocus
+                    tint: Theme.withAlpha(Theme.shell, 0.54)
+                    Rectangle {
+                        anchors.fill: parent
+                        radius: width / 2
+                        visible: lens.ready && button.hovered
+                        color: Theme.glassHoverTint
+                    }
+                }
+                EchoActionBackground {
+                    anchors.fill: parent
+                    visible: !lens.ready
+                    colors: button.colors
+                    pressed: button.down
+                    highlighted: button.hovered || button.visualFocus
+                }
                 EchoDashedFrame {
+                    visible: !lens.ready || button.visualFocus
                     anchors.fill: parent
                     solid: true
                     strokeColor: button.visualFocus ? Theme.accent : Theme.withAlpha(button.colors.text, button.hovered ? 0.36 : 0.22)
-                    radius: Theme.controlRadius
+                    radius: Theme.buttonRadius(width, height)
                     thickness: button.visualFocus ? 2 : 1
                 }
-                colors: button.colors
-                pressed: button.down
-                highlighted: button.hovered || button.visualFocus
             }
             onClicked: owner.returnToTop()
         }

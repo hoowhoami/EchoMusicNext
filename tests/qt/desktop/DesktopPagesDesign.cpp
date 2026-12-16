@@ -1,5 +1,7 @@
 #include "DesktopPagesTest.h"
 #include "DesktopPagesTestFixture.h"
+#include "AppearanceCatalog.h"
+#include "GlassThemeFixture.h"
 #include "DiscoveryRouteCoordinator.h"
 #include "DiscoveryService.h"
 #include <QPainter>
@@ -657,10 +659,13 @@ void DesktopPagesTest::compactWindowLayout()
     session.shell.setMotionEnabled(false);
     session.shell.acceptUserAgreement();
     PlaybackService playback(session.api, session.preferences);
+    NetworkPreferences network(session.preferences, session.api);
+    AboutService about(session.preferences, network);
     DiscoveryService discovery(session.api, playback, session.accounts.account);
     DiscoveryRouteCoordinator routes(discovery, session.router, false);
     session.initialRoute = "home";
-    QVERIFY(session.create(&playback));
+    QVERIFY(session.create(&playback, &network));
+    QVERIFY(session.root->setProperty("aboutService", QVariant::fromValue(&about)));
     const auto retire = qScopeGuard([&] {
         session.router.shutdown();
         session.root.reset();
@@ -688,6 +693,8 @@ void DesktopPagesTest::compactWindowLayout()
     for (auto size : {QSize(1150, 750), QSize(864, 1400), QSize(700, 500), QSize(500, 500),
                       QSize(500, 640), QSize(500, 500)}) {
         if (size == QSize(500, 640)) {
+            QVERIFY(Test::registerGlassTheme(session.theme.extensions(), session.directory));
+            QVERIFY(session.theme.extensions()->chooseTheme(Test::glassThemeKey));
             session.theme.setMode(ThemeStore::Dark);
             for (int i = 0; i < 5; ++i)
                 session.shell.zoomIn();
@@ -737,12 +744,34 @@ void DesktopPagesTest::compactWindowLayout()
         QTRY_VERIFY(item("settingsCategories")->property("contentX").toReal() > 0);
         QVERIFY(session.clickItem("settingsPreviousCategories"));
         QTRY_COMPARE(item("settingsCategories")->property("contentX").toReal(), 0.);
+        session.router.navigate("settings", {{"section", "about"}});
+        QVERIFY(session.settingsSectionReady());
+        auto *categories = item("settingsCategories");
+        QVERIFY(categories);
+        QTRY_VERIFY(categories->property("contentX").toReal() > 0);
+        QTRY_COMPARE(categories->property("currentIndex").toInt(),
+                     categories->property("count").toInt() - 1);
         QVERIFY(capture("settings-" + suffix));
         QVERIFY(session.clickItem("settingsClose"));
         QTRY_VERIFY(!item("settingsClose"));
         auto page = session.openOwnedPopup("playbackPageOwner");
         QVERIFY(page);
-        QTRY_VERIFY(inside(item("playbackCollapseAction")));
+        auto *collapse = item("playbackCollapseAction");
+        QVERIFY(collapse);
+        const auto native = session.windows.nativeCaptionBounds();
+        if (native.isEmpty()) {
+            QTRY_VERIFY(inside(collapse));
+        } else {
+            // At high zoom a 34px target centered on AppKit can extend above
+            // the window. Check the actual artwork and retain the native center.
+            QTRY_VERIFY(inside(visual(collapse, "iconImage")));
+            const auto target = collapse->mapRectToScene(collapse->boundingRect());
+            QVERIFY(qAbs(target.center().y() - native.center().y()) < .5);
+            QVERIFY(qAbs(target.height() - 34 * session.shell.uiScale()) < .5);
+            QVERIFY(target.left() >= native.right() && target.right() <= window->width());
+            if (session.theme.liquidGlass())
+                QTRY_VERIFY(inside(visual(collapse, "glassButtonSurface")));
+        }
         QTRY_VERIFY(inside(item("playbackLyricViewport")));
         QVERIFY(capture("playback-" + suffix));
         QVERIFY(session.clickItem("playbackCollapseAction"));

@@ -37,11 +37,13 @@ RoutePage {
         }
     }
     ColumnLayout {
+        id: pageLayout
         anchors.fill: parent
         anchors.leftMargin: Theme.pageHorizontalInset
         anchors.rightMargin: Theme.pageHorizontalInset
         anchors.topMargin: 26
-        anchors.bottomMargin: 20
+        readonly property int bottomInset: 20
+        anchors.bottomMargin: bottomInset
         spacing: 0
         RowLayout {
             Layout.fillHeight: false
@@ -68,7 +70,7 @@ RoutePage {
                         color: Theme.accent
                     }
                     Label {
-                        text: ((Theme.store.backgroundPreview || Theme.store.extensions.previewing) ? qsTr("预览中 · ") : qsTr("正在使用 · ")) + (Theme.store.extensions.theme ? Theme.store.extensions.theme.title : Theme.store.themeKey === "echo" ? "Echo" : Theme.store.themeKey === "solid" ? qsTr("纯色") : qsTr("自定义"))
+                        text: ((Theme.store.backgroundPreview || Theme.store.extensions.previewing) ? qsTr("预览中 · ") : qsTr("正在使用 · ")) + (!Theme.store.backgroundPreview && Theme.store.extensions.theme ? Theme.store.extensions.theme.title : Theme.store.themeKey === "echo" ? "Echo" : Theme.store.themeKey === "solid" ? qsTr("纯色") : qsTr("自定义"))
                         color: Theme.secondaryText
                         font: Theme.font(12, Theme.regularWeight)
                     }
@@ -110,10 +112,16 @@ RoutePage {
             }
         }
         EchoTabBar {
+            id: browseTabs
             objectName: "themeBrowseTabs"
+            // Keep the scroll extent and the first row unchanged while the
+            // viewport extends behind this floating group.
+            readonly property real overlap: glassBackdrop ? height + 44 : 0
+            glassBackdrop: Theme.store.liquidGlass && viewport.visible && page.pageActive ? viewport.scrollView : null
+            z: 1
             Layout.preferredWidth: 288
             Layout.maximumWidth: page.width - Theme.pageHorizontalInset * 2
-            Layout.bottomMargin: 26
+            Layout.bottomMargin: 26 - overlap
             labels: [qsTr("主题"), qsTr("纯色"), qsTr("自定义")]
             currentIndex: page.tab
             accessibleName: qsTr("主题浏览")
@@ -140,10 +148,11 @@ RoutePage {
                 interactive: visible && page.pageActive
                 clip: true
                 contentWidth: width
-                contentHeight: groups.height
+                contentHeight: groups.height + browseTabs.overlap
                 boundsBehavior: Flickable.StopAtBounds
                 Column {
                     id: groups
+                    y: browseTabs.overlap
                     width: catalog.width
                     spacing: 24
                     Repeater {
@@ -174,6 +183,7 @@ RoutePage {
                                 columns: Math.max(1, Math.floor(width / 218))
                                 cellHeight: (cellWidth - 38) / 1.6 + 20 + 10 + EchoControlSize.heightFor(EchoControlSize.Compact) + 4 + 38.4 + 24
                                 scrollView: catalog
+                                displayMarginEnd: viewport.playerUnderlap > 0 ? viewport.playerUnderlap + pageLayout.bottomInset : 0
                                 contentTop: group.y + y
                                 resourceActive: catalog.visible && page.pageActive
                                 model: group.candidates
@@ -192,7 +202,9 @@ RoutePage {
                                     previewSource: preview
                                     variants: model.variants || ({})
                                     extension: entry !== null
-                                    selected: entryKey === "echo" ? Theme.store.themeKey === "echo" && Theme.store.extensions.selectedTheme.length === 0 : Theme.store.extensions.selectedTheme === entryKey
+                                    objectName: "themeCard-" + entryKey
+                                    hasSettings: model.hasSettings === true
+                                    selected: model.selected === true && (entryKey !== "echo" || Theme.store.themeKey === "echo")
                                     onChosen: entryKey === "echo" ? Theme.store.selectEcho() : Theme.store.extensions.chooseTheme(entryKey)
                                     onPreviewRequested: Theme.store.extensions.previewTheme(entryKey)
                                     onSettingsRequested: extensionSettingsOwner.open({
@@ -211,6 +223,7 @@ RoutePage {
             }
             Flickable {
                 id: paletteScroll
+                clip: Theme.store.liquidGlass
                 x: Theme.pageHorizontalInset
                 y: 2
                 width: Math.max(0, parent.width - Theme.pageHorizontalInset * 2)
@@ -218,11 +231,12 @@ RoutePage {
                 visible: page.tab === 1
                 interactive: visible && page.pageActive
                 contentWidth: width
-                contentHeight: paletteGallery.implicitHeight + 40
+                contentHeight: paletteGallery.implicitHeight + 40 + browseTabs.overlap
                 flickableDirection: Flickable.VerticalFlick
                 boundsBehavior: Flickable.StopAtBounds
                 ThemePaletteGallery {
                     id: paletteGallery
+                    y: browseTabs.overlap
                     width: paletteScroll.width
                     colors: page.solids
                     onCustomize: skinPickerOwner.open()

@@ -19,6 +19,7 @@ class SettingsCatalog : public QAbstractListModel
     Q_PROPERTY(QVariantMap extensionEntry READ extensionEntry NOTIFY changed)
     Q_PROPERTY(QString filter READ filter WRITE setFilter NOTIFY changed)
     Q_PROPERTY(QString current READ current NOTIFY changed)
+    Q_PROPERTY(int currentIndex READ currentIndex NOTIFY changed)
     Q_PROPERTY(QUrl source READ source NOTIFY changed)
     Q_PROPERTY(
         bool playbackAvailable READ playbackAvailable WRITE setPlaybackAvailable NOTIFY changed)
@@ -48,6 +49,7 @@ public:
     {
         return m_current;
     }
+    int currentIndex() const;
     QUrl source() const;
     int count() const
     {

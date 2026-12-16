@@ -15,7 +15,7 @@ Item {
         id: line
         anchors.horizontalCenter: parent.horizontalCenter
         anchors.verticalCenter: parent.verticalCenter
-        width: Math.min(Math.max(0, root.width - 24), Math.max(280, messageText.implicitWidth + retryButton.implicitWidth + 42))
+        width: Math.min(Math.max(0, root.width - 24), Math.max(280, messageText.implicitWidth + retryButton.implicitWidth + copyButton.implicitWidth + 54))
         spacing: 12
         EchoIcon {
             Layout.preferredWidth: 18
@@ -33,6 +33,12 @@ Item {
             wrapMode: Text.Wrap
             color: Theme.secondaryText
             font: Theme.font(12, Theme.regularWeight)
+        }
+        EchoErrorCopyButton {
+            id: copyButton
+            objectName: "loadErrorCopy"
+            compact: true
+            details: qsTr("内容加载失败") + "\n" + root.message
         }
         EchoSoftButton {
             id: retryButton

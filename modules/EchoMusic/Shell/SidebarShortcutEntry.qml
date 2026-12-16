@@ -6,6 +6,7 @@ import EchoMusic.Theme
 
 Item {
     id: entry
+    property EchoGlassSurface glassBackdrop: null
     required property SidebarLayoutModel layout
     required property RouteController router
     required property string routeName
@@ -22,6 +23,8 @@ Item {
     objectName: "sidebarShortcut-" + entryKey
     EchoNavigationButton {
         id: activate
+        glassBackdrop: entry.glassBackdrop
+        resourceActive: entry.resourceActive
         anchors.fill: parent
         selected: entry.router.current && entry.router.current.name === entry.routeName && entry.router.current.resourceId === entry.resourceId
         collapseProgress: entry.collapseProgress

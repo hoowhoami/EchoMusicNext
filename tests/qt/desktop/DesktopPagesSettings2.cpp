@@ -813,6 +813,7 @@ void DesktopPagesTest::settingsFilterAndUnsupportedProviderNeverLoadStub()
     QCOMPARE(catalog.current(), QString("interface"));
     catalog.setFilter("音效");
     QCOMPARE(catalog.rowCount(), 0);
+    QCOMPARE(catalog.currentIndex(), -1);
     QVERIFY(catalog.source().isEmpty());
     catalog.select("spatialAudio");
     QVERIFY(catalog.source().isEmpty());
@@ -827,8 +828,10 @@ void DesktopPagesTest::settingsFilterAndUnsupportedProviderNeverLoadStub()
     catalog.setFilter("在线插件源");
     QCOMPARE(catalog.rowCount(), 2); // Source lists this in plugins and network.
     QCOMPARE(catalog.current(), QString("plugins"));
+    QCOMPARE(catalog.currentIndex(), 0);
     catalog.select("network");
     QCOMPARE(catalog.current(), QString("network"));
+    QCOMPARE(catalog.currentIndex(), 1);
     for (const auto &keyword : {"API 响应体日志", "临时诊断日志", "诊断并重启"}) {
         catalog.setFilter(QString::fromUtf8(keyword));
         QCOMPARE(catalog.rowCount(), 1);

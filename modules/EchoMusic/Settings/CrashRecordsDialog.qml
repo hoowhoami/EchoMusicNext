@@ -90,6 +90,11 @@ EchoDialog {
                                     color: Theme.floatingSecondaryText
                                 }
                             }
+                            DiagnosticCopyButton {
+                                objectName: "crashRecordCopy"
+                                compact: true
+                                event: row.entry
+                            }
                             EchoSoftButton {
                                 objectName: "crashRecordExport"
                                 text: qsTr("详情与导出")
@@ -122,6 +127,13 @@ EchoDialog {
             text: qsTr("共 %1 条记录").arg(dialog.service.count)
             color: Theme.floatingSecondaryText
             font: Theme.font(12, Theme.regularWeight)
+        }
+        DiagnosticCopyButton {
+            objectName: "crashRecordsErrorCopy"
+            visible: errorMessage.length > 0
+            compact: dialog.width < 460
+            event: null
+            errorMessage: dialog.service.errorString
         }
         EchoSoftButton {
             objectName: "refreshCrashRecords"

@@ -437,6 +437,17 @@ EchoDialog {
                                     font: Theme.font(12, Theme.regularWeight)
                                     color: Theme.floatingSecondaryText
                                 }
+                                Loader {
+                                    active: !task.pooled && detail.detailError.length > 0
+                                    visible: active
+                                    sourceComponent: EchoErrorCopyButton {
+                                        objectName: "taskDetailErrorCopy"
+                                        colors: Theme.floating
+                                        compact: true
+                                        size: EchoControlSize.Compact
+                                        details: [task.taskName, detail.detailName, detail.detailDescription, detail.detailStatus, detail.detailError].filter(Boolean).join("\n")
+                                    }
+                                }
                                 Repeater {
                                     model: detail.detailActions
                                     delegate: TaskActionButton {
@@ -480,6 +491,16 @@ EchoDialog {
                                 color: Theme.floating.dangerText
                                 lineHeight: 18
                                 wrap: true
+                            }
+                            Loader {
+                                active: !task.pooled && task.taskError.length > 0
+                                visible: active
+                                sourceComponent: EchoErrorCopyButton {
+                                    objectName: "taskErrorCopy"
+                                    colors: Theme.floating
+                                    compact: true
+                                    details: [task.taskName, task.taskStatusLabel, task.taskProgressLabel, task.taskError].filter(Boolean).join("\n")
+                                }
                             }
                         }
                     }

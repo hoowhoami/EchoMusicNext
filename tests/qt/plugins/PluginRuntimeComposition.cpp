@@ -233,6 +233,16 @@ ApplicationWindow {
     QVERIFY(!rect->isVisible());
     QVERIFY(root->setProperty("base", QColor("#345678")));
     QVERIFY(root->setProperty("textSize", 19.));
+    auto *registry = EchoUiPartRegistry::forEngine(host.engine);
+    QObject inspector;
+    registry->acquireStructure(&inspector, true);
+    registry->setEnabled(false);
+    QTRY_COMPARE(column->property("spacing").toDouble(), 8.);
+    QTRY_VERIFY(rect->isVisible());
+    registry->setEnabled(true);
+    QTRY_COMPARE(column->property("spacing").toDouble(), 16.);
+    QTRY_VERIFY(!rect->isVisible());
+    registry->releaseStructure(&inspector);
     QVERIFY(host.runtime.setEnabled(high, false));
     QTRY_COMPARE(rect->property("color").value<QColor>(), QColor("#ff0000"));
     QTRY_COMPARE(text->width(), 160.);
@@ -352,6 +362,9 @@ EchoSoftButton {
     auto *layout = registry->find(ref->parentId());
     QVERIFY(layout && layout->automatic() && layout->key().startsWith('@'));
     registry->setPreference(layout->address(), {"@host"});
+    // A live instance choice survives toggling, but stays out of account storage.
+    registry->setEnabled(false);
+    registry->setEnabled(true);
     QCOMPARE(registry->preference(layout->address()), QStringList({"@host"}));
     const auto accounts = host.settings.value(SettingsKeys::Plugins::UiComposition).toMap();
     QVERIFY(accounts.contains("0"));
@@ -716,6 +729,7 @@ ApplicationWindow {
  property real uiScale: 1
  PlayerBar { width: parent.width; height: 88; controller: win.shell; router: win.router; uiScale: win.uiScale }
  function openInspector() { owner.open(); }
+ readonly property var inspector: owner.item
  function closeInspector() { owner.close(); }
  EchoPopupLoader { id: owner; hostItem: win.contentItem; sourceComponent: Component { PluginUiInspectorDialog { uiScale: win.uiScale } } }
 })",
@@ -777,8 +791,42 @@ ApplicationWindow {
     QVERIFY(QMetaObject::invokeMethod(root.get(), "openInspector"));
     QTRY_VERIFY(visual(window->contentItem(), "uiInspectorNodes"));
     QPointer<QQuickItem> inspector = visual(window->contentItem(), "uiInspectorNodes");
+    QTRY_VERIFY(inspector->property("count").toInt() > 0);
     for (const auto &node : registry->snapshot())
         QVERIFY(node.toMap().value("surface") != "inspector");
+    auto *dialog = root->property("inspector").value<QObject *>();
+    QVERIFY(dialog);
+    const auto *region = registry->query({{"role", "shell.playerbar"}}).first();
+    const auto address = region->address();
+    QVERIFY(dialog->setProperty("selectedId", region->identity()));
+    const auto activate = [&](const QString &name) {
+        QTRY_VERIFY(visual(window->contentItem(), name));
+        QVERIFY(QMetaObject::invokeMethod(visual(window->contentItem(), name), "clicked"));
+    };
+    activate("uiInspectorSuppress");
+    QTRY_COMPARE(registry->preference(address), QStringList{"!production-wrap:bar"});
+    QTRY_VERIFY(!visual(window->contentItem(), "compositionWrapper"));
+    activate("uiInspectorPrefer");
+    QTRY_COMPARE(registry->preference(address), QStringList{"production-wrap:bar"});
+    QTRY_VERIFY(visual(window->contentItem(), "compositionWrapper"));
+    auto *toggle = visual(window->contentItem(), "uiInspectorEnabled");
+    QVERIFY(toggle);
+    for (bool enabled : {false, true}) {
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+        QCOMPARE(registry->enabled(), enabled);
+        QTRY_COMPARE(bool(visual(window->contentItem(), "compositionWrapper")), enabled);
+        QCOMPARE(dialog->property("selectedId").toString(), region->identity());
+        QCOMPARE(registry->preference(address), QStringList{"production-wrap:bar"});
+        const auto accounts = host.settings.value(SettingsKeys::Plugins::UiComposition).toMap();
+        QCOMPARE(accounts.value("0").toMap().value("enabled").toBool(), enabled);
+    }
+    activate("uiInspectorHost");
+    QTRY_COMPARE(registry->preference(address), QStringList{"@host"});
+    QTRY_VERIFY(!visual(window->contentItem(), "compositionWrapper"));
+    activate("uiInspectorRestore");
+    QTRY_VERIFY(registry->preference(address).isEmpty());
+    QTRY_VERIFY(visual(window->contentItem(), "compositionWrapper"));
     QVERIFY(QMetaObject::invokeMethod(root.get(), "closeInspector"));
     QTRY_VERIFY(inspector.isNull());
     QVERIFY(host.runtime.setEnabled(installation, false));

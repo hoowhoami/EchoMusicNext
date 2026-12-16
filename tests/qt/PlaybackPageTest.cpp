@@ -195,13 +195,19 @@ public:
     }
     static quint64 begin(DynamicCoverController &cover, ApiClient &api)
     {
-        cover.m_active = true;
+        cover.setSurfaceActive(&api, true);
+        if (cover.m_request)
+            return cover.m_request;
         cover.m_revision = api.sessionRevision();
         return cover.m_request = api.capabilities();
     }
     static void finish(DynamicCoverController &cover, quint64 id, const QByteArray &bytes)
     {
         cover.succeeded(id, bytes);
+    }
+    static int activeSurfaces(const DynamicCoverController &cover)
+    {
+        return cover.m_surfaces.size();
     }
     static int cachedResources(const DynamicCoverController &cover)
     {
@@ -3018,6 +3024,14 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     LyricAppearance first(settings);
     QVERIFY(!first.customized());
     QVERIFY(first.fullCoverAutoTrim());
+    QVERIFY(first.fullCoverDynamic());
+    QVERIFY(first.fullCoverOpaque());
+    QVERIFY(!first.fullCoverCustomized());
+    first.setFullCoverOpaque(false);
+    QVERIFY(first.fullCoverCustomized());
+    first.setFullCoverDynamic(false);
+    QVERIFY(first.fullCoverCustomized());
+    QVERIFY(!first.customized());
     first.setFullCoverAutoTrim(false);
     first.setAlignPosition(4);
     first.setFontScale(.1);
@@ -3041,11 +3055,20 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     }
     LyricAppearance reopened(settings);
     QVERIFY(!reopened.fullCoverAutoTrim());
+    QVERIFY(!reopened.fullCoverDynamic());
+    QVERIFY(!reopened.fullCoverOpaque());
     QCOMPARE(reopened.textColor(), QString("#123456"));
     QCOMPARE(reopened.unplayedTextColor(), QString("#654321"));
     QCOMPARE(reopened.fontWeight(), 700);
     reopened.resetSkin();
     QVERIFY(!reopened.customized());
+    QVERIFY(reopened.fullCoverCustomized());
+    reopened.setDynamicAlbumCover(true);
+    reopened.resetFullCover();
+    QVERIFY(reopened.dynamicAlbumCover());
+    QVERIFY(!reopened.fullCoverCustomized());
+    QVERIFY(reopened.fullCoverDynamic() && reopened.fullCoverAutoTrim() &&
+            reopened.fullCoverOpaque());
     QVERIFY(reopened.unplayedTextColor().isEmpty());
     QVERIFY(!reopened.unplayedUseCoverColor());
     QVERIFY(reopened.backgroundStyle() == "mesh");
@@ -3526,7 +3549,7 @@ void PlaybackPageTest::optionalArtworkCancelsStaleTrackAndRestoresBoundedMemoryC
     track.albumId = 22;
     cover.setTrack(track);
     const auto stale = DynamicCoverControllerTestAccess::begin(cover, api);
-    cover.setActive(false);
+    cover.setSurfaceActive(&api, false);
     DynamicCoverControllerTestAccess::finish(
         cover, stale, R"({"album_id":"22","urls":["https://example.invalid/stale.mp4"]})");
     QVERIFY(cover.source().isEmpty());
@@ -3535,34 +3558,37 @@ void PlaybackPageTest::optionalArtworkCancelsStaleTrackAndRestoresBoundedMemoryC
         cover, request,
         R"({"album_id":"22","urls":["https://example.invalid/primary.mp4","https://example.invalid/backup.mp4"]})");
     QCOMPARE(cover.source(), QUrl("https://example.invalid/primary.mp4"));
+    QObject wallpaper;
+    cover.setSurfaceActive(&wallpaper, true);
+    cover.setSurfaceActive(&api, false);
     cover.nextSource(QUrl("https://example.invalid/stale.mp4"));
     QCOMPARE(cover.source(), QUrl("https://example.invalid/primary.mp4"));
     cover.nextSource(cover.source());
     QCOMPARE(cover.source(), QUrl("https://example.invalid/backup.mp4"));
     cover.nextSource(cover.source());
     QVERIFY(cover.source().isEmpty());
-    cover.setActive(false);
+    cover.setSurfaceActive(&wallpaper, false);
     PlaybackTrack other;
     other.id = "2";
     cover.setTrack(other);
     cover.setTrack(track);
-    cover.setActive(true); // Returns from the real controller cache, no network.
+    cover.setSurfaceActive(&api, true); // Returns from the real controller cache, no network.
     QCOMPARE(cover.source(), QUrl("https://example.invalid/primary.mp4"));
-    cover.setActive(false);
+    cover.setSurfaceActive(&api, false);
     cover.nextSource(cover.source());
     QCOMPARE(cover.source(), QUrl("https://example.invalid/primary.mp4"));
     cover.setTrack(other);
     const auto empty = DynamicCoverControllerTestAccess::begin(cover, api);
     DynamicCoverControllerTestAccess::finish(cover, empty, "null");
     QVERIFY(cover.source().isEmpty());
-    cover.setActive(false);
+    cover.setSurfaceActive(&api, false);
     for (int i = 0; i < 70; ++i) {
         track.id = QString::number(100 + i);
         track.songId = 100 + i;
         cover.setTrack(track);
         const auto pending = DynamicCoverControllerTestAccess::begin(cover, api);
         DynamicCoverControllerTestAccess::finish(cover, pending, "null");
-        cover.setActive(false);
+        cover.setSurfaceActive(&api, false);
     }
     QCOMPARE(DynamicCoverControllerTestAccess::cachedResources(cover), 64);
     api.shutdown();
@@ -5107,6 +5133,10 @@ void PlaybackPageTest::fullCoverTrimSettings()
     auto *gear = findVisibleVisual(session.item("fullCoverLyricSkinCard"), "lyricSkinCardSettings");
     QVERIFY(gear && QMetaObject::invokeMethod(gear, "click"));
     QTRY_VERIFY(session.item("fullCoverAutoTrim"));
+    auto *dynamic = session.item("fullCoverDynamic");
+    auto *opaque = session.item("fullCoverOpaque");
+    QVERIFY(dynamic && dynamic->property("checked").toBool());
+    QVERIFY(opaque && opaque->property("checked").toBool());
     auto *row = session.item("fullCoverAutoTrim");
     QVERIFY(row->isVisible() && row->property("checked").toBool());
     QCOMPARE(session.theme.extensions()->selectedSkin(), QString("cover"));
@@ -5128,6 +5158,10 @@ void PlaybackPageTest::fullCoverTrimSettings()
         QDir().mkpath(captures);
         QVERIFY(session.window->grabWindow().save(captures + "/full-cover-settings.png"));
     }
+    QVERIFY(QMetaObject::invokeMethod(dynamic, "toggled", Q_ARG(bool, false)));
+    QVERIFY(QMetaObject::invokeMethod(opaque, "toggled", Q_ARG(bool, false)));
+    QVERIFY(!session.playback.lyricAppearance()->fullCoverDynamic());
+    QVERIFY(!session.playback.lyricAppearance()->fullCoverOpaque());
     QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
                       toggle->mapToScene(toggle->boundingRect().center()).toPoint());
     QTRY_VERIFY(!appearance->fullCoverAutoTrim());
@@ -5135,6 +5169,7 @@ void PlaybackPageTest::fullCoverTrimSettings()
     QVERIFY(reset && reset->isEnabled());
     QVERIFY(QMetaObject::invokeMethod(reset, "click"));
     QTRY_VERIFY(appearance->fullCoverAutoTrim() && row->property("checked").toBool());
+    QVERIFY(appearance->fullCoverDynamic() && appearance->fullCoverOpaque());
     QVERIFY(QMetaObject::invokeMethod(session.item("lyricSkinSettingsBack"), "click"));
     QTRY_VERIFY(!session.item("resetLyricSkin"));
     QTRY_VERIFY(session.item("coverLyricSkinCard"));
@@ -6249,14 +6284,46 @@ void PlaybackPageTest::artworkStylesAndFullCover()
     appearance->setBackgroundStyle("solid");
     QTRY_VERIFY(ready());
     QVERIFY(!capture("full-solid").isNull());
+    session.theme.setWindowFrosted(true);
+    QVERIFY(appearance->fullCoverOpaque());
+    QTRY_VERIFY(!background->property("frosted").toBool());
+    QCOMPARE(background->property("materialOpacity").toReal(), 1.);
+    QVERIFY(session.theme.windowFrosted());
+    session.theme.setTransparency(60);
+    QCOMPARE(background->property("materialOpacity").toReal(), 1.);
+    QVERIFY(!capture("full-opaque").isNull());
+    appearance->setFullCoverOpaque(false);
+    QVERIFY(background->property("frosted").toBool());
+    QVERIFY(!capture("full-frosted").isNull());
+    QCOMPARE(session.theme.transparency(), 60);
+    QVERIFY(session.item("fullCoverTitle")->isVisible());
+    QVERIFY(!session.item("playbackPageCover")->isVisible());
+    session.theme.setTransparency(100);
+    session.theme.setWindowFrosted(false);
+    QVERIFY(!capture("full-transparent").isNull());
+    appearance->setFullCoverOpaque(true);
+    QCOMPARE(background->property("materialOpacity").toReal(), 1.);
+    QVERIFY(session.item("fullCoverTitle")->isVisible());
+    QVERIFY(!session.item("playbackPageCover")->isVisible());
     session.window->resize(720, 800);
     QTRY_VERIFY(session.item("playbackPageCover")->isVisible());
+    QCOMPARE(background->property("materialOpacity").toReal(), 0.);
     session.window->resize(1280, 800);
     QTRY_VERIFY(!session.item("playbackPageCover")->isVisible());
+    QCOMPARE(background->property("materialOpacity").toReal(), 1.);
+    appearance->setFullCoverOpaque(false);
+    QCOMPARE(background->property("materialOpacity").toReal(), 0.);
+    session.theme.setTransparency(0);
     appearance->setBackgroundStyle("sand");
     PlaybackServiceTestAccess::albumScene(session.playback, "loading");
     QVERIFY(session.item("playbackLyricViewport"));
     PlaybackServiceTestAccess::albumScene(session.playback, "empty");
+    QTRY_VERIFY(session.item("fullCoverTitle")->isVisible());
+    QVERIFY(session.item("playbackLyricViewport"));
+    QVERIFY(!session.item("playbackPageCover")->isVisible());
+    QTRY_VERIFY(ready());
+    QVERIFY(!capture("full-empty").isNull());
+    QVERIFY(session.theme.extensions()->chooseSkin("cover"));
     QTRY_VERIFY(!session.item("playbackLyricViewport"));
     QTRY_VERIFY(ready());
     auto *cover = session.item("playbackPageCover");
@@ -6266,7 +6333,6 @@ void PlaybackPageTest::artworkStylesAndFullCover()
             2);
     PlaybackServiceTestAccess::albumScene(session.playback, "ready");
     QTRY_VERIFY(session.item("playbackLyricViewport"));
-    QVERIFY(session.theme.extensions()->chooseSkin("cover"));
     appearance->setBackgroundStyle("flow");
     appearance->setBassPulse(true);
     session.theme.setMotionEnabled(true);
@@ -6568,6 +6634,151 @@ void PlaybackPageTest::backgroundMeshReferenceAndCoverTransitions()
     QVERIFY(warnings.isEmpty());
 }
 
+void PlaybackPageTest::fullCoverVideoFollowsPosterAndSurfaceLifetime()
+{
+    Session session;
+    QVERIFY(session.create());
+    if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+        QSKIP("Full cover requires native RHI");
+    session.theme.setMotionEnabled(true);
+    session.window->resize(960, 600);
+    auto *controller = session.playback.dynamicCover();
+    controller->setNetworkPreferences(nullptr);
+    const auto path = session.directory.filePath("album.png");
+    QVERIFY(bandedCover(80, 80).save(path));
+    PlaybackServiceTestAccess::albumScene(session.playback, "empty");
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+    const auto clip = QFINDTESTDATA("../fixtures/network/silent-video-test.mp4");
+    QVERIFY(!clip.isEmpty());
+    auto *background = session.page()->property("backgroundSurface").value<QQuickItem *>();
+    QVERIFY(background);
+    auto *appearance = session.playback.lyricAppearance();
+    auto capture = [&](const QString &name) {
+        QTest::qWait(330);
+        auto image = session.window->grabWindow();
+        const auto dir = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+        if (!dir.isEmpty())
+            image.save(dir + "/" + name + ".png");
+        return image;
+    };
+    auto pixel = [](const QImage &image, double x, double y) {
+        return image.pixelColor(qRound(image.width() * x), qRound(image.height() * y));
+    };
+    QTRY_VERIFY(background->property("blurReady").toBool());
+    QTRY_VERIFY(session.item("fullCoverTitle")->isVisible());
+    QTest::qWait(550);
+    const auto poster = capture("poster");
+    QVERIFY(!poster.isNull());
+    QVERIFY(pixel(poster, .05, .5).red() > 140);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    DynamicCoverControllerTestAccess::present(*controller, {QUrl::fromLocalFile(clip).toString()});
+    const auto playerFor = [](QObject *surface) {
+        return surface->findChild<QMediaPlayer *>("playbackArtworkVideoPlayer");
+    };
+    QTRY_VERIFY(playerFor(background));
+    QPointer<QMediaPlayer> player = playerFor(background);
+    QTRY_VERIFY(player && player->videoSink() && player->videoSink()->videoFrame().isValid());
+    QVERIFY(!player->audioOutput());
+    const auto frame = capture("video");
+    QVERIFY(!frame.isNull());
+    QVERIFY(pixel(frame, .05, .5).red() < 130);
+    appearance->setFullCoverAutoTrim(false);
+    const auto uncropped = capture("uncropped");
+    QVERIFY(player && player == playerFor(background));
+    // The green stripe at x=14/64 shifts when the poster's bars are removed.
+    QVERIFY(pixel(frame, .10, .45).green() > pixel(uncropped, .10, .45).green() + 20);
+    appearance->setFullCoverAutoTrim(true);
+    // A second independent window uses the same background as a following wallpaper.
+    QQmlComponent component(
+        &session.engine,
+        QUrl("qrc:/qt/qml/EchoMusic/PlaybackPageTests/PlaybackBackgroundHarness.qml"));
+    QScopedPointer<QObject> mirror(component.createWithInitialProperties(
+        {{"playback", QVariant::fromValue(&session.playback)},
+         {"controller", QVariant::fromValue(&session.controller)},
+         {"router", QVariant::fromValue(&session.router)}}));
+    QVERIFY2(mirror, qPrintable(component.errorString()));
+    QTRY_VERIFY(playerFor(mirror.data()));
+    QPointer<QMediaPlayer> other = playerFor(mirror.data());
+    QTRY_VERIFY(other && other->videoSink() && other->videoSink()->videoFrame().isValid());
+    QCOMPARE(DynamicCoverControllerTestAccess::activeSurfaces(*controller), 2);
+    session.theme.setTransparency(100);
+    QVERIFY(appearance->fullCoverOpaque());
+    QCOMPARE(background->property("materialOpacity").toReal(), 1.);
+    auto *mirrorBackground = mirror->property("backgroundSurface").value<QQuickItem *>();
+    QVERIFY(mirrorBackground);
+    QCOMPARE(mirrorBackground->property("materialOpacity").toReal(), 0.);
+    mirror.reset();
+    QTRY_VERIFY(!other);
+    QCOMPARE(DynamicCoverControllerTestAccess::activeSurfaces(*controller), 1);
+    QVERIFY(player && player->isPlaying());
+    appearance->setFullCoverDynamic(false);
+    QTRY_VERIFY(!player);
+    QCOMPARE(DynamicCoverControllerTestAccess::activeSurfaces(*controller), 0);
+    appearance->setFullCoverDynamic(true);
+    QTRY_VERIFY(playerFor(background));
+    PlaybackServiceTestAccess::playing(session.playback, false);
+    QTRY_VERIFY(!playerFor(background));
+    QVERIFY(pixel(capture("paused"), .05, .5).red() > 140);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    QTRY_VERIFY(playerFor(background));
+    session.theme.setMotionEnabled(false);
+    QTRY_VERIFY(!playerFor(background));
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "close"));
+    QCOMPARE(session.theme.transparency(), 100);
+}
+void PlaybackPageTest::fullCoverSurvivesWindowMaterials()
+{
+    Session session;
+    QVERIFY(session.create(false, QStringLiteral("PlaybackBackgroundHarness.qml")));
+    if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+        QSKIP("Full cover requires native RHI");
+    session.theme.setMotionEnabled(false);
+    PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+    QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+    QImage art(512, 512, QImage::Format_RGB32);
+    art.fill(QColor("#d84c28"));
+    const auto path = session.directory.filePath("foreground.png");
+    QVERIFY(art.save(path));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    auto *background = session.root->property("backgroundSurface").value<QQuickItem *>();
+    QVERIFY(background);
+    auto *appearance = session.playback.lyricAppearance();
+    appearance->setBackgroundStyle("flow");
+    QTRY_VERIFY(background->property("blurReady").toBool());
+    QPointer<QQuickItem> album = background->findChild<QQuickItem *>("playbackBackgroundCover");
+    QVERIFY(album);
+    for (const bool frost : {false, true, false}) {
+        session.theme.setWindowFrosted(frost);
+        for (const int transparency : {0, 60, 100}) {
+            session.theme.setTransparency(transparency);
+            QVERIFY(background->property("fullCover").toBool());
+            QTRY_VERIFY(background->property("blurReady").toBool());
+            QVERIFY(album &&
+                    album == background->findChild<QQuickItem *>("playbackBackgroundCover"));
+            const bool dynamic = !frost && transparency < 100;
+            QCOMPARE(background->property("rhythmActive").toBool(), dynamic);
+            QTRY_COMPARE(!!background->findChild<BackgroundMesh *>(), dynamic);
+            session.window->update();
+            QTest::qWait(80);
+            const auto image = session.window->grabWindow();
+            QVERIFY(!image.isNull());
+            const auto sample = [&](double x) {
+                return image.pixelColor(qRound(image.width() * x), image.height() / 2);
+            };
+            const auto left = sample(.04);
+            QCOMPARE(left.alpha(), 255);
+            QVERIFY(qAbs(left.red() - 216) <= 2);
+            const int alpha = frost ? 140 : qRound(255 * (1 - transparency / 100.));
+            QVERIFY(qAbs(sample(.85).alpha() - alpha) <= 2);
+            QVERIFY(qAbs(sample(.34).alpha() - (255 + alpha) / 2) <= 2);
+        }
+    }
+    QCOMPARE(appearance->backgroundStyle(), "flow");
+    session.root->setProperty("resourceActive", false);
+    QTRY_VERIFY(!background->findChild<QQuickItem *>("playbackBackgroundSurface"));
+}
+
 void PlaybackPageTest::transparentBackgroundComposesOnceAndFrostReleasesTextures()
 {
     Session session;
@@ -6806,6 +7017,30 @@ void PlaybackPageTest::liveOptionalArtworkDecodesAndStopsWhenPageCloses()
                                         player->videoSink()->videoFrame().isValid();
                              })(),
                              30000);
+    // Exercise the same real stream through the full-cover texture and transition.
+    const auto still = session.directory.filePath("album.png");
+    QVERIFY(player->videoSink()->videoFrame().toImage().save(still));
+    PlaybackServiceTestAccess::playing(session.playback, false);
+    QTRY_VERIFY(!player);
+    session.window->resize(960, 600);
+    session.theme.setMotionEnabled(true);
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(still).toString());
+    QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    auto *background = session.page()->property("backgroundSurface").value<QQuickItem *>();
+    QVERIFY(background);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        ([&] {
+            player = background->findChild<QMediaPlayer *>("playbackArtworkVideoPlayer");
+            return player && player->videoSink() && player->videoSink()->videoFrame().isValid();
+        })(),
+        30000);
+    QVERIFY(!player->audioOutput());
+    QCOMPARE(player->source().host(), QString("127.0.0.1"));
+    QSignalSpy frames(player->videoSink(), &QVideoSink::videoFrameChanged);
+    QTRY_VERIFY(frames.size() >= 2);
+    QTRY_VERIFY(session.item("fullCoverVideo"));
+    QTRY_COMPARE(session.item("fullCoverVideo")->property("mixAmount").toReal(), 1.);
     QVERIFY(QMetaObject::invokeMethod(session.page(), "close"));
     QTRY_VERIFY(!player || (player->source().isEmpty() &&
                             player->playbackState() == QMediaPlayer::StoppedState));

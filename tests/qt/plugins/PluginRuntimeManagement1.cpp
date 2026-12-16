@@ -2,6 +2,7 @@
 #include <QTimer>
 #include <QClipboard>
 #include <QMimeData>
+#include <QSysInfo>
 #include <QScopeGuard>
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
@@ -64,15 +65,21 @@ void PluginRuntimeTest::marketplaceNetworkFailureClassification()
         QVERIFY(value.contains("ref=main"));
     }
 }
-void PluginRuntimeTest::marketplaceNetworkFailureDetailsUi()
+static auto preserveClipboard(QClipboard *clipboard)
 {
-    Host host;
-    auto *clipboard = QGuiApplication::clipboard();
     auto previous = std::make_unique<QMimeData>();
     if (const auto *mime = clipboard->mimeData())
         for (const auto &format : mime->formats())
             previous->setData(format, mime->data(format));
-    const auto restore = qScopeGuard([&] { clipboard->setMimeData(previous.release()); });
+    return qScopeGuard([clipboard, previous = std::move(previous)]() mutable {
+        clipboard->setMimeData(previous.release());
+    });
+}
+void PluginRuntimeTest::marketplaceNetworkFailureDetailsUi()
+{
+    Host host;
+    auto *clipboard = QGuiApplication::clipboard();
+    const auto restore = preserveClipboard(clipboard);
     QSignalSpy settingsRequested(&host.router, &RouteController::settingsRequested);
     host.theme.setMotionEnabled(false);
     PluginManager manager(host.runtime, host.settings);
@@ -156,7 +163,12 @@ ApplicationWindow {
                         .contains("ref=main"));
             QVERIFY(dialog->property("rawDetails").toString().contains("fixture timeout"));
             QVERIFY(show("pluginNetworkErrorCopy"));
-            QCOMPARE(clipboard->text(), dialog->property("rawDetails").toString());
+            const auto report = clipboard->text();
+            QVERIFY(report.contains(QSysInfo::prettyProductName()));
+            QVERIFY(report.contains("错误类型：") && report.contains("请求地址：https://"));
+            QVERIFY(report.contains("可能的原因\n") && report.contains("ref=main"));
+            QVERIFY(
+                report.endsWith("\n原始错误信息\n" + dialog->property("rawDetails").toString()));
             const auto requests = settingsRequested.size();
             QVERIFY(show("pluginNetworkOpenSettings"));
             QCOMPARE(settingsRequested.size(), requests + 1);
@@ -371,6 +383,14 @@ ApplicationWindow {
                     viewport->setProperty("contentY", 0);
                 }
             }
+    auto *copyError = visual(window->contentItem(), "pluginShareErrorCopy");
+    QVERIFY(copyError && !copyError->isVisible());
+    manager.m_entries.clear();
+    manager.resolveShared();
+    QCOMPARE(manager.shareState(), "failed");
+    QTRY_VERIFY(copyError->isVisible());
+    QVERIFY(copyError->property("details").toString().contains("test.share"));
+    QVERIFY(copyError->property("details").toString().contains("插件源中未找到分享的插件"));
     entry["iconUrl"] = "";
     entry["description"] = "";
     entry["name"] = " alpha";
@@ -1661,7 +1681,8 @@ void PluginRuntimeTest::managementPageUsesProductionModelsAndDialogs()
         package(host.temporary.path(),
                 "export function activate(c) { c.ui.registerSettings('Settings.qml'); "
                 "c.registerCommand('fail', function() { throw new Error('actual callback "
-                "failure'); }); }",
+                "failure\\nfile:///C:/插件/runtime/very-long-path/abcdefghijklmnopqrstuvwxyz/"
+                "MyQualityInjector.qml:3:1: module \"QtQuick.Controls\" <missing>'); }); }",
                 {"lifecycle", "ui.settings", "commands"});
     write(source + "/Settings.qml",
           "import QtQuick\nimport EchoMusic.PluginSdk\nItem { required property "
@@ -1816,17 +1837,103 @@ ApplicationWindow {
     QTRY_COMPARE(headerIcon->property("status").toInt(), 1);
     QVERIFY(headerIcon->width() > 0);
     QVERIFY(headerIcon->height() > 0);
+    QVERIFY(!root->findChild<QObject *>("pluginFailureDialog"));
     QVERIFY(
         QMetaObject::invokeMethod(card, "failureRequested", Q_ARG(QString, host.installation())));
     QPointer<QObject> failureDialog = root->findChild<QObject *>("pluginFailureDialog");
     QVERIFY(failureDialog);
-    QTRY_VERIFY(failureDialog->property("visible").toBool());
+    QTRY_VERIFY(failureDialog->property("opened").toBool());
+    QPointer<QQuickItem> copy = visual(window->contentItem(), "pluginFailureCopy");
+    QVERIFY(copy && !copy->isEnabled());
     auto *failed = host.runtime.executeCommand(host.installation(), "fail");
     QTRY_COMPARE(failed->state(), EchoPluginOperation::Failed);
     QVERIFY(!host.runtime.safeMode());
     QTRY_VERIFY(visual(window->contentItem(), "pluginFailureText"));
     auto *failureText = visual(window->contentItem(), "pluginFailureText");
     QTRY_VERIFY(failureText->property("text").toString().contains("actual callback failure"));
+    const auto message = host.runtime.record(host.installation())
+                             .value("failure")
+                             .toMap()
+                             .value("message")
+                             .toString();
+    QVERIFY(message.contains("\nfile:///C:/插件/") && message.contains("<missing>"));
+    QCOMPARE(failureText->property("text").toString(), message);
+    QVERIFY(copy->isEnabled() && copy->isVisible());
+    auto *clipboard = QGuiApplication::clipboard();
+    const auto restore = preserveClipboard(clipboard);
+    const auto previousVersion = QCoreApplication::applicationVersion();
+    const auto restoreVersion =
+        qScopeGuard([&] { QCoreApplication::setApplicationVersion(previousVersion); });
+    QCoreApplication::setApplicationVersion("1.2.3-beta.4+test");
+    window->setHeight(500);
+    for (int i = 0; i < 5; ++i)
+        settings.zoomIn();
+    QTRY_COMPARE(failureDialog->property("uiScale").toReal(), 1.25);
+    auto *viewport = failureDialog->property("bodyItem").value<QQuickItem *>();
+    QVERIFY(viewport);
+    auto *close = visual(window->contentItem(), "pluginFailureClose");
+    QVERIFY(close && close->parentItem() == copy->parentItem());
+    QTRY_VERIFY(copy->x() + copy->width() <= close->x());
+    QTRY_VERIFY(copy->mapToItem(viewport, QPointF()).y() >= viewport->height());
+    QTRY_VERIFY(viewport->property("contentHeight").toReal() > viewport->height());
+    const auto buttonPosition = copy->mapToScene({});
+    QVERIFY(viewport->setProperty("contentY", viewport->property("contentHeight").toReal() -
+                                                  viewport->height()));
+    QVERIFY(viewport->property("contentY").toReal() > 0);
+    QCOMPARE(copy->mapToScene({}), buttonPosition);
+    const auto time = failureDialog->property("failureTime").toString();
+    QVERIFY(!time.isEmpty() && time != "—");
+    const auto details =
+        QString("插件：Runtime integration\n插件 ID：test.runtime\n插件版本：1.0.0\n"
+                "类型：回调异常\n位置：最近一次插件异常\n时间：%1\n\n错误信息\n")
+            .arg(time) +
+        message;
+    clipboard->setText("before copy");
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                      copy->mapToScene(copy->boundingRect().center()).toPoint());
+    const auto report = clipboard->text();
+    QVERIFY(report.startsWith("客户端版本：1.2.3-beta.4+test\n操作系统：" +
+                              QSysInfo::prettyProductName()));
+    QVERIFY(report.contains("\n系统架构：" + QSysInfo::currentCpuArchitecture()));
+    QVERIFY(report.contains(QSysInfo::buildCpuArchitecture()));
+    QVERIFY(report.endsWith("\n\n" + details));
+    QVERIFY(failureDialog->property("opened").toBool());
+    QVERIFY(failureText->property("selectedText").toString().isEmpty());
+    QVERIFY(viewport->setProperty("contentY", 0));
+    settings.resetZoom();
+    window->setHeight(650);
+    const auto output = qEnvironmentVariable("ECHO_PLUGIN_UI_OUTPUT");
+    if (!output.isEmpty()) {
+        QDir().mkpath(output);
+        for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+            host.theme.setMode(mode);
+            settings.resetZoom();
+            for (int zoom : {100, 125}) {
+                if (zoom == 125)
+                    for (int i = 0; i < 5; ++i)
+                        settings.zoomIn();
+                QTest::qWait(300);
+                QVERIFY(window->grabWindow().save(
+                    output + QString("/failure-%1-%2.png").arg(int(mode)).arg(zoom)));
+            }
+        }
+        settings.resetZoom();
+        host.theme.setMode(ThemeStore::Light);
+    }
+    QVERIFY(QMetaObject::invokeMethod(failureDialog, "close"));
+    QTRY_VERIFY(!failureDialog && !copy);
+    card = visual(window->contentItem(), "pluginCard-test.runtime");
+    QVERIFY(card);
+    QVERIFY(
+        QMetaObject::invokeMethod(card, "failureRequested", Q_ARG(QString, host.installation())));
+    failureDialog = root->findChild<QObject *>("pluginFailureDialog");
+    QTRY_VERIFY(failureDialog && failureDialog->property("opened").toBool());
+    copy = visual(window->contentItem(), "pluginFailureCopy");
+    QVERIFY(copy && copy->isEnabled());
+    clipboard->setText("before keyboard copy");
+    copy->forceActiveFocus();
+    QTest::keyClick(window, Qt::Key_Space);
+    QCOMPARE(clipboard->text(), report);
     auto *clearFailure = visual(window->contentItem(), "pluginClearFailure");
     QVERIFY(clearFailure);
     QVERIFY(QMetaObject::invokeMethod(clearFailure, "clicked"));
@@ -1869,7 +1976,6 @@ ApplicationWindow {
     QTRY_COMPARE(host.runtime.state(host.installation()), PluginRuntime::Disabled);
     // Persisted preference is authoritative; QML consumes its notification.
     QVERIFY(host.settings.value("plugins/safeMode").toBool());
-    const auto output = qEnvironmentVariable("ECHO_PLUGIN_UI_OUTPUT");
     if (!output.isEmpty()) {
         QDir().mkpath(output);
         host.theme.setMode(ThemeStore::Light);

@@ -17,6 +17,7 @@ EchoSoftButton {
     foreground: expanded ? colors.accentText : colors.text
     opacity: enabled ? 1 : 0.5
     contentItem: RowLayout {
+        scale: control.visualScale
         visible: !control.publicPart.replaced
         spacing: 8
         EchoTextLine {
@@ -43,11 +44,13 @@ EchoSoftButton {
         }
     }
     background: EchoActionBackground {
+        scale: control.visualScale
+        pressed: liquid && control.down
         publicPart: control.publicPart
         visible: !control.publicPart.replaced
         colors: control.colors
         accent: control.expanded
         highlighted: !control.expanded && control.enabled && (control.hovered || control.visualFocus)
-        color: control.publicPart.value("background", control.expanded ? Theme.withAlpha(control.colors.accent, 0.12) : highlighted ? control.colors.hover : control.colors.mutedSurface)
+        color: control.publicPart.value("background", control.expanded ? Theme.withAlpha(control.colors.accent, 0.12) : neutralFill)
     }
 }

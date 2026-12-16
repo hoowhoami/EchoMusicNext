@@ -9,7 +9,7 @@ Switch {
     EchoMotionScope {
         id: motion
         target: control
-        animations: [trackColor, trackBorder, knobMove]
+        animations: [trackColor, trackBorder, knobMove, knobStretch]
     }
     EchoUiPart {
         id: formPart
@@ -55,9 +55,17 @@ Switch {
         Rectangle {
             x: control.checked ? parent.width - width - (control.compact ? 3 : 4) : (control.compact ? 3 : 4)
             y: control.compact ? 3 : 4
-            width: control.compact ? 14 : 16
-            height: width
-            radius: width / 2
+            height: control.compact ? 14 : 16
+            width: height * (Theme.store.liquidGlass && control.down && motion.allowed ? 1 + 0.6 * Theme.glassElasticity : 1)
+            radius: height / 2
+            Behavior on width {
+                enabled: motion.allowed && Theme.store.liquidGlass
+                NumberAnimation {
+                    id: knobStretch
+                    duration: Theme.normalDuration
+                    easing.type: Easing.OutBack
+                }
+            }
             color: formPart.value("foreground", "white")
             Behavior on x {
                 enabled: motion.allowed

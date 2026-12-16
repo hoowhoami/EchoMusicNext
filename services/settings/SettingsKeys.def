@@ -105,6 +105,8 @@ ECHO_SETTING(Lyrics, PortraitUseCoverColor, "lyrics/portrait/useCoverColor", Por
 ECHO_SETTING(Lyrics, PortraitUnplayedUseCoverColor, "lyrics/portrait/unplayedUseCoverColor", Portable)
 ECHO_SETTING(Lyrics, PageUnplayedFollowCoverColor, "lyrics/page/unplayedFollowCoverColor", Portable)
 ECHO_SETTING(Lyrics, AppearanceDynamicAlbumCover, "lyrics/appearance/dynamicAlbumCover", Portable)
+ECHO_SETTING(Lyrics, FullCoverDynamic, "lyrics/fullCover/dynamic", Portable)
+ECHO_SETTING(Lyrics, FullCoverOpaque, "lyrics/fullCover/opaque", Portable)
 ECHO_SETTING(Lyrics, FullCoverAutoTrim, "lyrics/fullCover/autoTrim", Portable)
 ECHO_SETTING(Lyrics, AppearanceAlignPosition, "lyrics/appearance/alignPosition", Portable)
 ECHO_SETTING(Lyrics, AppearanceBackgroundStyle, "lyrics/appearance/backgroundStyle", Portable)

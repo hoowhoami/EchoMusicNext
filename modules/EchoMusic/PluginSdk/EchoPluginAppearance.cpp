@@ -114,6 +114,20 @@ bool EchoPluginAppearance::validateVisuals(const QVariantMap &values, QString &e
                     valid = number(value, 0, 64);
                 else if (name == "backdropFillOpacity")
                     valid = number(value, 0, 1);
+                else if (name == "style")
+                    valid = value.metaType().id() == QMetaType::QString &&
+                            (value.toString() == "standard" || value.toString() == "liquidGlass");
+                else if (QStringList{"refraction", "dispersion", "blur", "highlight", "elasticity",
+                                     "thickness"}
+                             .contains(name)) {
+                    const auto type = value.metaType().id();
+                    valid = (type == QMetaType::Int || type == QMetaType::Double ||
+                             type == QMetaType::LongLong || type == QMetaType::UInt) &&
+                            number(value, 0,
+                                   name == "blur"        ? 16
+                                   : name == "thickness" ? 64
+                                                         : 1);
+                }
             } else if (group.key() == "surface")
                 valid = QStringList{"shell", "main",     "sidebar",  "player",
                                     "card",  "elevated", "floating", "dialog"}
@@ -277,6 +291,17 @@ EchoPluginAppearanceHandle *EchoPluginAppearance::add(const QJSValue &d, const Q
     if (!QStringList{"default", "solid", "dynamic"}.contains(e->type) ||
         !QStringList{"system", "light", "dark"}.contains(e->defaultMode))
         return discard("Invalid theme type or defaultMode");
+    const auto material = d.property("material");
+    QVariantMap sharedMaterial;
+    if (!material.isUndefined()) {
+        if (kind != "theme" || !material.isObject() || material.isCallable() ||
+            material.isArray() || material.toVariant().metaType().id() != QMetaType::QVariantMap)
+            return discard("Theme material must be an object");
+        sharedMaterial = material.toVariant().toMap();
+        QString error;
+        if (!validateVisuals({{"material", sharedMaterial}}, error))
+            return discard(error);
+    }
     for (const auto &variant : QStringList{"light", "dark"}) {
         auto v = d.property(variant);
         if (!v.isUndefined() && (!v.isObject() || v.isArray() || v.isCallable()))
@@ -285,6 +310,11 @@ EchoPluginAppearanceHandle *EchoPluginAppearance::add(const QJSValue &d, const Q
         QString error;
         if (!validateVisuals(values, error) || !resolveAsset(values, m_scope.package(), error))
             return discard(error);
+        if (!sharedMaterial.isEmpty()) {
+            auto merged = sharedMaterial;
+            merged.insert(values.value("material").toMap());
+            values.insert("material", merged);
+        }
         e->definition.insert(variant, values);
     }
     const auto componentFields =
@@ -428,17 +458,17 @@ QVariantList appearanceChoices(ThemeStore &theme, const QString &kind)
     for (int i = 0; i < model->rowCount(); ++i) {
         const auto index = model->index(i, 0);
         auto *entry = model->data(index, Qt::UserRole + 6).value<AppearanceEntry *>();
-        rows.append(QVariantMap{{"key", model->data(index, Qt::UserRole + 1)},
-                                {"title", model->data(index, Qt::UserRole + 2)},
-                                {"description", model->data(index, Qt::UserRole + 3)},
-                                {"preview", model->data(index, Qt::UserRole + 4)},
-                                {"selected", !entry && kind == "theme"
-                                                 ? QVariant(theme.themeKey() == "echo" &&
-                                                            catalog->selectedTheme().isEmpty())
-                                                 : model->data(index, Qt::UserRole + 5)},
-                                {"builtin", !entry},
-                                {"type", entry ? entry->type : "default"},
-                                {"error", entry ? entry->error : QString()}});
+        const auto key = model->data(index, Qt::UserRole + 1).toString();
+        rows.append(QVariantMap{
+            {"key", key},
+            {"title", model->data(index, Qt::UserRole + 2)},
+            {"description", model->data(index, Qt::UserRole + 3)},
+            {"preview", model->data(index, Qt::UserRole + 4)},
+            {"selected", model->data(index, Qt::UserRole + 5).toBool() &&
+                             (kind != "theme" || key != "echo" || theme.themeKey() == "echo")},
+            {"builtin", !entry},
+            {"type", entry ? entry->type : "default"},
+            {"error", entry ? entry->error : QString()}});
     }
     return rows;
 }

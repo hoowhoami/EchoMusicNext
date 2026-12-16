@@ -13,6 +13,7 @@ Item {
     required property Component delegate
     property int columns: 1
     property real cellHeight: 72
+    property int displayMarginEnd: 0
     property bool resourceActive: true
     readonly property real cellWidth: width / Math.max(1, columns)
     readonly property real localTop: scrollView.contentY - contentTop
@@ -89,6 +90,7 @@ Item {
         interactive: false
         keyNavigationEnabled: false
         reuseItems: true
+        displayMarginEnd: section.displayMarginEnd
         cacheBuffer: cellHeight * 2
         // Cached cells keep their original section coordinates. The outer
         // page clips them; a second clip here would cut off card hover lift

@@ -2,6 +2,7 @@
 #include "NetworkPreferences.h"
 #include <QJsonDocument>
 #include <QJsonArray>
+#include <utility>
 namespace EchoMusic
 {
 DynamicCoverController::DynamicCoverController(ApiClient &api, QObject *parent)
@@ -15,13 +16,15 @@ DynamicCoverController::DynamicCoverController(ApiClient &api, QObject *parent)
 
         m_cache.clear();
         publish();
-        if (m_active)
+        if (!m_surfaces.isEmpty())
             request();
     });
     connect(&api, &ApiClient::closed, this, [this] {
         cancel();
         m_urls.clear();
-        m_active = false;
+        for (const auto &connection : std::as_const(m_surfaces))
+            disconnect(connection);
+        m_surfaces.clear();
         publish();
     });
 }
@@ -49,8 +52,9 @@ void DynamicCoverController::setNetworkPreferences(NetworkPreferences *network)
 void DynamicCoverController::publish()
 {
     if (m_network) {
-        const QUrl target =
-            m_active && m_index >= 0 && m_index < m_urls.size() ? QUrl(m_urls[m_index]) : QUrl();
+        const QUrl target = !m_surfaces.isEmpty() && m_index >= 0 && m_index < m_urls.size()
+                                ? QUrl(m_urls[m_index])
+                                : QUrl();
         if (target != m_resourceOrigin) {
             if (!m_resource.isEmpty())
                 m_network->releaseMedia(m_resource);
@@ -84,22 +88,30 @@ void DynamicCoverController::setTrack(const PlaybackTrack &track)
     publish();
     request();
 }
-void DynamicCoverController::setActive(bool active)
+void DynamicCoverController::setSurfaceActive(QObject *surface, bool active)
 {
-    if (m_active == active)
+    if (!surface || m_surfaces.contains(surface) == active)
         return;
-    m_active = active;
+    // A playback page and several wallpapers may consume the same signed URL.
+    // Retiring one view must not revoke the remaining decoders' input.
     if (active) {
+        m_surfaces.insert(surface,
+                          connect(surface, &QObject::destroyed, this,
+                                  [this](QObject *owner) { setSurfaceActive(owner, false); }));
+        if (m_surfaces.size() != 1)
+            return;
         request();
-        publish();
     } else {
+        disconnect(m_surfaces.take(surface));
+        if (!m_surfaces.isEmpty())
+            return;
         cancel();
-        publish();
     }
+    publish();
 }
 void DynamicCoverController::request()
 {
-    if (!m_active || m_request || !m_track.localPath.isEmpty() || !m_track.songId)
+    if (m_surfaces.isEmpty() || m_request || !m_track.localPath.isEmpty() || !m_track.songId)
         return;
     // Cache up to 64 artwork resources for five minutes, including misses.
     // Credentials and signed artwork URLs stay out of preferences and queue SQL.
@@ -121,7 +133,7 @@ void DynamicCoverController::request()
 }
 void DynamicCoverController::succeeded(quint64 id, const QByteArray &bytes)
 {
-    if (!id || id != m_request || m_revision != m_api.sessionRevision() || !m_active)
+    if (!id || id != m_request || m_revision != m_api.sessionRevision() || m_surfaces.isEmpty())
         return;
     m_request = 0;
     const auto document = QJsonDocument::fromJson(bytes);
@@ -156,7 +168,7 @@ void DynamicCoverController::nextSource(const QUrl &failedSource)
 {
     // A retiring decoder may report an error after a track/backup change.
     // Only the surface which owns the current URL may advance its fallback.
-    if (m_active && !failedSource.isEmpty() && failedSource == source() &&
+    if (!m_surfaces.isEmpty() && !failedSource.isEmpty() && failedSource == source() &&
         m_index < m_urls.size()) {
         ++m_index;
         publish();

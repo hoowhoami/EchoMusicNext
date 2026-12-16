@@ -21,7 +21,7 @@ EchoUiGrid {
     readonly property alias cover: albumCover
     readonly property bool narrow: body.pageWidth <= 768
     property bool fullCover: false
-    readonly property bool centered: playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
+    readonly property bool centered: !fullCover && playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
     readonly property real lyricReserve: Math.max(96, controlsTopReserve + 16)
     readonly property bool shortBody: centered ? height < 260 : height - lyricReserve < 400
     readonly property real narrowCover: shortBody ? Math.max(48, Math.min(140, centered ? height - 12 : height - lyricReserve - 128)) : 160

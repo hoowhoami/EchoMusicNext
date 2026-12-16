@@ -323,6 +323,11 @@ RoutePage {
                         enabled: !page.working
                         onClicked: page.manager.refreshCatalog(true)
                     }
+                    EchoErrorCopyButton {
+                        objectName: "pluginShareErrorCopy"
+                        visible: page.resolveState === "failed" && !page.working
+                        details: [qsTr("分享的插件打不开"), qsTr("插件 ID：%1").arg(page.manager.shareTarget.id || "—"), qsTr("插件源：%1").arg(page.manager.shareSourceUrl), page.manager.shareError].join("\n")
+                    }
                     EchoButton {
                         accent: false
                         text: qsTr("插件管理")
