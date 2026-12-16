@@ -89,12 +89,14 @@ TaskbarLyricPreferences::TaskbarLyricPreferences(EchoMusic::SettingsStore &setti
                    false)
             .toBool());
     setPlayedColor(
-        settings.value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayedColor,
-                       QString())
+        settings
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::PlayedColor,
+                   QString())
             .toString());
     setUnplayedColor(
-        settings.value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::UnplayedColor,
-                       QString())
+        settings
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::UnplayedColor,
+                   QString())
             .toString());
     setFollowCoverColor(
         settings
