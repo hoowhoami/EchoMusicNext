@@ -32,7 +32,7 @@ Item {
                 surfaceKey: "wallpaper:" + display.key
                 playback: owner.playbackService
                 screen: display.modelData
-                fps: display.config.fps ?? 60
+                fps: display.controller.effectiveFps(display.config.fps ?? 60, display.controller.refreshRates[display.key] ?? 0)
             }
         }
     }

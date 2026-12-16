@@ -30,6 +30,7 @@ SettingsSection {
             required property int index
             readonly property string key: section.controller.displayKey(modelData.name, modelData.serialNumber || "", modelData.manufacturer, modelData.model)
             readonly property var config: section.controller.displays[key] || ({})
+            readonly property real refreshRate: section.controller.refreshRates[key] ?? 0
             heading: modelData.name || qsTr("显示器 %1").arg(index + 1)
             description: qsTr("壁纸帧率")
             EchoSelect {
@@ -38,11 +39,11 @@ SettingsSection {
                 objectName: "wallpaperFps"
                 Accessible.name: output.heading + " " + output.description
                 enabled: output.config.enabled !== false
-                options: [15, 24, 30, 60, 90, 120, 0].map(rate => ({
+                options: section.controller.frameRates(output.refreshRate).map(rate => ({
                             label: rate ? qsTr("%1 FPS").arg(rate) : qsTr("不限制"),
                             value: rate
                         }))
-                value: output.config.fps ?? 60
+                value: section.controller.effectiveFps(output.config.fps ?? 60, output.refreshRate)
                 onValueEdited: nextValue => section.controller.configureDisplay(output.key, true, nextValue)
             }
             EchoSwitch {

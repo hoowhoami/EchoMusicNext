@@ -5,6 +5,7 @@
 #include <QTimer>
 #ifdef Q_OS_WIN
 #include <qt_windows.h>
+#include <QPointer>
 #endif
 #ifdef ECHO_WALL_XCB
 #if QT_CONFIG(xcb)
@@ -58,7 +59,24 @@ bool platformAvailable()
 #endif
 }
 #ifdef Q_OS_WIN
-bool attachDesktop(QQuickWindow *window)
+// WorkerW children use physical client coordinates. A newly created HWND can
+// still be on the primary monitor even when Qt requested a different output.
+bool positionDesktop(HWND handle, HWND worker, QScreen *screen, HWND after, UINT flags)
+{
+    auto *native = screen->nativeInterface<QNativeInterface::QWindowsScreen>();
+    MONITORINFO monitor{sizeof(MONITORINFO)};
+    if (!native || !GetMonitorInfoW(native->handle(), &monitor))
+        return false;
+    const auto r = monitor.rcMonitor;
+    RECT current{};
+    if ((flags & SWP_NOZORDER) && GetWindowRect(handle, &current) && EqualRect(&current, &r))
+        return true;
+    POINT origin{r.left, r.top};
+    return ScreenToClient(worker, &origin) &&
+           SetWindowPos(handle, after, origin.x, origin.y, r.right - r.left, r.bottom - r.top,
+                        SWP_NOACTIVATE | flags);
+}
+bool attachDesktop(QQuickWindow *window, QScreen *screen)
 {
     auto desktop = FindWindowW(L"Progman", nullptr);
     if (!desktop)
@@ -82,19 +100,38 @@ bool attachDesktop(QQuickWindow *window)
     if (!worker)
         return false;
     auto handle = reinterpret_cast<HWND>(window->winId());
-    MONITORINFO monitor{sizeof(MONITORINFO)};
-    if (!GetMonitorInfoW(MonitorFromWindow(handle, MONITOR_DEFAULTTONEAREST), &monitor))
-        return false;
-    auto r = monitor.rcMonitor;
-    POINT origin{r.left, r.top};
-    ScreenToClient(worker, &origin);
     SetWindowLongPtrW(handle, GWL_STYLE,
                       (GetWindowLongPtrW(handle, GWL_STYLE) & ~WS_POPUP) | WS_CHILD);
     SetLastError(0);
     if (!SetParent(handle, worker) && GetLastError() != 0)
         return false;
-    return SetWindowPos(handle, worker == desktop ? icons : HWND_TOP, origin.x, origin.y,
-                        r.right - r.left, r.bottom - r.top, SWP_NOACTIVATE | SWP_FRAMECHANGED);
+    if (!positionDesktop(handle, worker, screen, worker == desktop ? icons : HWND_TOP,
+                         SWP_FRAMECHANGED))
+        return false;
+
+    // Explorer and Qt may reposition the child while the desktop settles.
+    // Coalesce bursts, never reactivate a hidden window or change its Z order.
+    for (int delay : {0, 300, 1000}) {
+        auto *timer = new QTimer(window);
+        timer->setSingleShot(true);
+        timer->setInterval(delay);
+        QObject::connect(timer, &QTimer::timeout, window,
+                         [window, target = QPointer<QScreen>(screen), handle, worker] {
+                             if (target && window->isVisible() && GetParent(handle) == worker &&
+                                 QGuiApplication::screens().contains(target.data()))
+                                 positionDesktop(handle, worker, target.data(), nullptr,
+                                                 SWP_NOZORDER);
+                         });
+        const auto schedule = [timer] { timer->start(); };
+        QObject::connect(screen, &QScreen::geometryChanged, timer, schedule);
+        QObject::connect(screen, &QScreen::availableGeometryChanged, timer, schedule);
+        QObject::connect(screen, &QScreen::virtualGeometryChanged, timer, schedule);
+        QObject::connect(screen, &QScreen::logicalDotsPerInchChanged, timer, schedule);
+        QObject::connect(qGuiApp, &QGuiApplication::screenAdded, timer, schedule);
+        QObject::connect(qGuiApp, &QGuiApplication::screenRemoved, timer, schedule);
+        timer->start();
+    }
+    return true;
 }
 #endif
 #ifdef WALL_X11
@@ -134,6 +171,18 @@ const QMap<QString, int> limits = {{"enabled", 1}, {"hidePaused", 1}, {"follow",
 WallpaperController::WallpaperController(SettingsStore &settings, bool persist, QObject *parent)
     : QObject(parent), m_settings(settings), m_persist(persist), m_available(platformAvailable())
 {
+    const auto observe = [this](QScreen *screen) {
+        connect(screen, &QScreen::refreshRateChanged, this,
+                &WallpaperController::refreshRatesChanged);
+    };
+    for (auto *screen : QGuiApplication::screens())
+        observe(screen);
+    connect(qGuiApp, &QGuiApplication::screenAdded, this, [this, observe](QScreen *screen) {
+        observe(screen);
+        emit refreshRatesChanged();
+    });
+    connect(qGuiApp, &QGuiApplication::screenRemoved, this,
+            &WallpaperController::refreshRatesChanged);
     const auto saved =
         persist ? settings.value(SettingsKeys::Wallpaper::Preferences).toMap() : QVariantMap{};
     for (auto it = limits.cbegin(); it != limits.cend(); ++it) {
@@ -150,6 +199,38 @@ QString WallpaperController::displayKey(const QString &name, const QString &seri
                                         const QString &manufacturer, const QString &model) const
 {
     return manufacturer + "|" + model + "|" + (serial.isEmpty() ? name : serial);
+}
+QVariantMap WallpaperController::refreshRates() const
+{
+    QVariantMap rates;
+    for (const auto *screen : QGuiApplication::screens())
+        rates.insert(displayKey(screen->name(), screen->serialNumber(), screen->manufacturer(),
+                                screen->model()),
+                     screen->refreshRate());
+    return rates;
+}
+QList<int> WallpaperController::frameRates(qreal refreshRate) const
+{
+    const int hz = qIsFinite(refreshRate) && refreshRate > 0 ? qRound(refreshRate) : 0;
+    QList<int> choices;
+    for (int fps : {15, 24, 30, 60, 90, 120})
+        if (!hz || fps <= hz)
+            choices.append(fps);
+    if (choices.isEmpty())
+        choices.append(hz);
+    choices.append(0);
+    return choices;
+}
+int WallpaperController::effectiveFps(int preferred, qreal refreshRate) const
+{
+    const auto choices = frameRates(refreshRate);
+    if (preferred == 0)
+        return 0;
+    int result = choices.first();
+    for (int fps : choices)
+        if (fps > 0 && fps <= preferred)
+            result = fps;
+    return result;
 }
 void WallpaperController::shutdown()
 {
@@ -202,8 +283,10 @@ bool WallpaperController::mount(QQuickWindow *window)
     window->setTransientParent(nullptr);
     auto *screen = window->screen();
     window->setGeometry(screen->geometry());
+#ifndef Q_OS_WIN
     connect(screen, &QScreen::geometryChanged, window,
             [window](const QRect &geometry) { window->setGeometry(geometry); });
+#endif
     bool ok = false;
 #ifdef ECHO_WALL_LAYER
     if (QGuiApplication::platformName().startsWith("wayland")) {
@@ -225,7 +308,7 @@ bool WallpaperController::mount(QQuickWindow *window)
         ok = attachX11(window);
 #endif
 #ifdef Q_OS_WIN
-    ok = attachDesktop(window);
+    ok = attachDesktop(window, screen);
 #endif
 #ifdef Q_OS_MACOS
     ok = mountMacWallpaper(window);

@@ -6,6 +6,7 @@
 #include <QFontInfo>
 #include <QQmlIncubationController>
 #include <QStyleHints>
+#include <QScreen>
 #include "ShortcutActions.h"
 
 #ifdef Q_OS_MACOS
@@ -2045,6 +2046,13 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
     QCOMPARE(wallpaper->options()["dim"].toInt(), 0);
     {
         WallpaperController prefs(session.preferences, true);
+        QCOMPARE(prefs.frameRates(59.94), (QList<int>{15, 24, 30, 60, 0}));
+        QCOMPARE(prefs.frameRates(75), prefs.frameRates(60));
+        QCOMPARE(prefs.frameRates(0), (QList<int>{15, 24, 30, 60, 90, 120, 0}));
+        QCOMPARE(prefs.effectiveFps(120, 59.94), 60);
+        QCOMPARE(prefs.effectiveFps(120, 120), 120);
+        QCOMPARE(prefs.effectiveFps(0, 60), 0);
+        QCOMPARE(prefs.effectiveFps(60, 50), 30);
         prefs.configureDisplay("test-a", true, 0);
         prefs.configureDisplay("test-b", false, 24);
         prefs.setOption("dim", 35);
@@ -2067,8 +2075,18 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
             restored.setEnabled(true);
             QPointer<QQuickItem> output;
             QTRY_VERIFY((output = visual(section, "wallpaperFps")));
-            QTRY_COMPARE(output->property("currentText").toString(), QStringLiteral("60 FPS"));
-            QVERIFY(QMetaObject::invokeMethod(output, "choose", Q_ARG(int, 6)));
+            const auto *screen = QGuiApplication::screens().first();
+            const auto key = restored.displayKey(screen->name(), screen->serialNumber(),
+                                                 screen->manufacturer(), screen->model());
+            const auto hz = screen->refreshRate();
+            QCOMPARE(restored.refreshRates().value(key).toReal(), hz);
+            const auto choices = restored.frameRates(hz);
+            restored.configureDisplay(key, true, 120);
+            QTRY_COMPARE(output->property("currentText").toString(),
+                         QString("%1 FPS").arg(restored.effectiveFps(120, hz)));
+            QCOMPARE(restored.displays()[key].toMap()["fps"].toInt(), 120);
+            const int unlimited = int(choices.indexOf(0));
+            QVERIFY(QMetaObject::invokeMethod(output, "choose", Q_ARG(int, unlimited)));
             QTRY_COMPARE(output->property("currentText").toString(), QStringLiteral("不限制"));
             restored.setEnabled(false);
             QTRY_VERIFY(!visual(section, "wallpaperFps"));
@@ -2103,7 +2121,8 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
         QVERIFY(!native["hidesOnDeactivate"].toBool());
 #endif
         QVERIFY(findWindow("desktopLyricWindow")->isVisible());
-        QCOMPARE(wall->property("fps").toInt(), 60);
+        QCOMPARE(wall->property("fps").toInt(),
+                 wallpaper->effectiveFps(60, wall->screen()->refreshRate()));
         QCOMPARE(wall->property("follow"), QVariant(true));
         wallpaper->setOption("follow", 0);
         const auto key =
@@ -2163,7 +2182,8 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
         QTRY_VERIFY(surface->property("phase").toReal() > 0);
         for (const int fps : {60, 30, 0}) {
             wallpaper->configureDisplay(key, true, fps);
-            QCOMPARE(wall->property("fps").toInt(), fps);
+            QCOMPARE(wall->property("fps").toInt(),
+                     wallpaper->effectiveFps(fps, wall->screen()->refreshRate()));
             QCOMPARE(playback.lyricAppearance()->backgroundFps(), 30);
             QSignalSpy updates(wall, SIGNAL(renderTimeChanged()));
             QSignalSpy frames(surface, SIGNAL(phaseChanged()));

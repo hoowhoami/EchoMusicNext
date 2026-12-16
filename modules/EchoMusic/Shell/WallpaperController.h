@@ -14,6 +14,7 @@ class WallpaperController final : public QObject
     Q_PROPERTY(bool available READ available CONSTANT)
     Q_PROPERTY(QString error READ error NOTIFY changed)
     Q_PROPERTY(QVariantMap options READ options NOTIFY changed)
+    Q_PROPERTY(QVariantMap refreshRates READ refreshRates NOTIFY refreshRatesChanged)
     Q_PROPERTY(QVariantMap displays READ displays NOTIFY displaysChanged)
 public:
     WallpaperController(SettingsStore &settings, bool persist, QObject *parent = nullptr);
@@ -40,6 +41,9 @@ public:
     {
         return m_displays;
     }
+    QVariantMap refreshRates() const;
+    Q_INVOKABLE QList<int> frameRates(qreal refreshRate) const;
+    Q_INVOKABLE int effectiveFps(int preferred, qreal refreshRate) const;
     Q_INVOKABLE void setOption(const QString &key, int value);
     Q_INVOKABLE void configureDisplay(const QString &key, bool enabled, int fps);
     Q_INVOKABLE QString displayKey(const QString &name, const QString &serial,
@@ -49,6 +53,7 @@ signals:
     void enabledChanged();
     void changed();
     void displaysChanged();
+    void refreshRatesChanged();
     void mountFailed(const QString &message);
 
 protected:
