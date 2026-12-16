@@ -48,9 +48,22 @@ QHash<int, QByteArray> EchoPluginReadModel::roleNames() const
 {
     return m_source.roleNames();
 }
+EchoPluginLyricModel::EchoPluginLyricModel(EchoPluginContext &scope, QObject *parent)
+    : EchoPluginReadModel(*scope.host().playback.lyrics(), parent), m_scope(scope)
+{
+}
+int EchoPluginLyricModel::snapIndexAt(qint64 positionMs, qint64 durationMs) const
+{
+    return m_scope.active() ? m_scope.host().playback.lyrics()->snapIndexAt(positionMs, durationMs)
+                            : -1;
+}
+qint64 EchoPluginLyricModel::singingStartAt(int row) const
+{
+    return m_scope.active() ? m_scope.host().playback.lyrics()->singingStartAt(row) : -1;
+}
 EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &host)
     : QObject(&scope), m_scope(scope), m_host(host), m_audioSource(scope), m_favorites(scope),
-      m_queue(*host.queue(), this), m_lyrics(*host.lyrics(), this), m_climax(*host.climax(), this)
+      m_queue(*host.queue(), this), m_lyrics(scope, this), m_climax(*host.climax(), this)
 {
     connect(&m_climax, &EchoPluginReadModel::changed, this, [this] {
         if (m_scope.active() &&

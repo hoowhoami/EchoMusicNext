@@ -110,6 +110,8 @@
 
 `player.snapshot/lyricsInfo/lyricSnapshot/on/control`提供曲目、模式、质量、音效、收藏、FM和歌词时间上下文；`appearance.snapshot/fonts`提供语义外观和完整字体链。`windows.snapshot/command`调用现有浮窗控制器；共享`EchoPluginPlaybackControls/EchoPluginProgress/EchoPluginLyricsView`可用于整页皮肤及Mini。作者签名与例子见[外观文档](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md)，执行证据与平台边界见[本轮记录](internal/verification/2026-10-21-plugin-p0.md)。
 
+自绘进度条可声明 `playback.lyrics.snap`，通过 `page.player.lyrics` 或 `ctx.lyrics.model` 查询与宿主相同的落点。`snapIndexAt(Math.round(ms), durationMs)` 返回从 0 开始的行号，未命中返回 -1。命中后用 `singingStartAt(row)` 取得原始起唱毫秒，逐字歌词取首字，无需再加显示偏移。查询不读取开关、不执行跳转。键盘定位保留原值。
+
 `playback.climax` feature提供只读`player.climax`模型，`count`与`row(i)`直接读取宿主进度条使用的高潮标记。每行`start/end`为0–1比例，二者相等表示单点；无数据时count为0，越界row返回空对象。异步到达、真实时长变化导致重新归一化、切歌/账号/MV音源清空时，模型`changed`和`player.on(id, "climaxchange", callback, immediate)`通知更新；回调可读取模型和快照`durationMs`。模型转发原生增量通知，内容变化即使数量相同也通知；标记未变不重复通知。读取不需要`kugouApi`，不追加网络请求；事件租约随dispose/停用/账号作用域退休。
 
 共享`EchoPluginLyricsView.secondaryColor`默认读取全局歌词副行颜色；`player.lyricsInfo.secondaryColor`为空表示沿用视图默认，`secondaryFollowCoverColor`为true时使用当前封面取色。作者可显式绑定`secondaryColor`自定义共享视图的译文/音译颜色，主歌词`playedColor/unplayedColor`保持独立。
@@ -217,11 +219,13 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 
 `ctx.ui.navigation` 接入真实 RouteController 的内置页面、当前首页、设置入口、参数、历史与观察；原 `ui.navigate` 保留本插件注册页语义。`ctx.settings` 提供 playback/shell/appearance/lyrics/mini/desktop/network 的有限目录、分域类型化读写及合并快照订阅，调用原状态所有者保存，不访问任意 QSettings 或凭证。 `playback.compatibilityMode` 固定为 `true`，目录标记为只读；更新只读项会以 `InvalidArgument` 拒绝整个补丁。`volumeFadeMs` 接受 0–3000 毫秒；`defaultMvQuality` 为 `fhd/hd/qhd/sd/ld`，分别对应1080P/720P/540P/432P/270P，默认1080P。
 
+使用 `settings.host`、`settings.lyricControls` 和 `hostSettings` 授权后，`ctx.settings.read("lyrics")` 和 `observe(id, "lyrics", callback)` 提供两个只读布尔值。`snapToLyric` 控制指针定位时的句首吸附，`playerBarLyrics` 控制播放栏动态歌词。含任一字段的更新整份拒绝。见[自绘进度条示例](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md#歌词开关与自绘进度条)。
+
 工具栏 definition 注册返回可 patch/refresh/invoke/cancel/dispose 的句柄，动态显隐/禁用/徽标、tooltip、默认位置/order、hover 及 Promise 忙态进入实际标题栏、播放栏和更多菜单；用户布局偏好仍优先。旧四参数注册共用此实现。
 
 `ctx.cover` 生成原生 SVG 主题图标封面，`ctx.ui.cover.setFallback` 接入共享 EchoCover 的空值/错误处理。多贡献按优先级及稳定键仲裁，加载失败继续下一层，撤下恢复下一贡献或当前宿主占位；保留原解码密度、裁切、过渡及池化资源释放。SVG 自定义图形限制为静态、自包含图形。
 
-feature 为 `ui.navigation/settings.host/settings.network/ui.actions/cover.themed/ui.cover`；涉及读取与改变宿主的操作分别需要 navigation/hostSettings/cover 声明和首次授权，管理页可撤销。账号变化及 scope 退役撤销观察、动作与封面注册并取消在途交付；已完成的用户设置持久保留。完整签名及用法见[作者指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md)。
+feature 为 `ui.navigation/settings.host/settings.lyricControls/settings.network/ui.actions/cover.themed/ui.cover`；涉及读取与改变宿主的操作分别需要 navigation/hostSettings/cover 声明和首次授权，管理页可撤销。账号变化及 scope 退役撤销观察、动作与封面注册并取消在途交付；已完成的用户设置持久保留。完整签名及用法见[作者指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md)。
 
 `appearance.metadata` 为 `appearance.snapshot.themeMetadata` 增加当前实际生效主题的
 `{ key, title, description }`；预览期间返回预览主题，内置颜色返回 `null`。字段只读，

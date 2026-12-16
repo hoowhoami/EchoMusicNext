@@ -14,7 +14,7 @@ class EchoPluginContext;
 class PlaybackService;
 /// Read-only projections forward incremental model notifications; plugin code
 /// cannot invoke mutation slots on the host's queue/lyric/climax models.
-class EchoPluginReadModel final : public QAbstractListModel
+class EchoPluginReadModel : public QAbstractListModel
 {
     Q_OBJECT
     QML_ELEMENT
@@ -32,6 +32,21 @@ signals:
 
 private:
     QAbstractItemModel &m_source;
+};
+/// Shares the host progress bar's onset index. Callers choose when to apply
+/// the preference (e.g. pointer gestures but not keyboard input).
+class EchoPluginLyricModel final : public EchoPluginReadModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    QML_UNCREATABLE("Owned by EchoPluginPlayer")
+public:
+    EchoPluginLyricModel(EchoPluginContext &scope, QObject *parent);
+    Q_INVOKABLE int snapIndexAt(qint64 positionMs, qint64 durationMs) const;
+    Q_INVOKABLE qint64 singingStartAt(int row) const;
+
+private:
+    EchoPluginContext &m_scope;
 };
 class EchoPluginPlayer final : public QObject
 {
@@ -57,7 +72,7 @@ class EchoPluginPlayer final : public QObject
     Q_PROPERTY(double volume READ volume NOTIFY changed)
     Q_PROPERTY(double speed READ speed NOTIFY changed)
     Q_PROPERTY(EchoMusic::EchoPluginReadModel *queue READ queue CONSTANT)
-    Q_PROPERTY(EchoMusic::EchoPluginReadModel *lyrics READ lyrics CONSTANT)
+    Q_PROPERTY(EchoMusic::EchoPluginLyricModel *lyrics READ lyrics CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginReadModel *climax READ climax CONSTANT)
 public:
     EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &host);
@@ -100,7 +115,7 @@ public:
     {
         return &m_queue;
     }
-    EchoPluginReadModel *lyrics()
+    EchoPluginLyricModel *lyrics()
     {
         return &m_lyrics;
     }
@@ -142,6 +157,8 @@ private:
     PlaybackService &m_host;
     EchoPluginAudioSource m_audioSource;
     EchoPluginFavorites m_favorites;
-    EchoPluginReadModel m_queue, m_lyrics, m_climax;
+    EchoPluginReadModel m_queue;
+    EchoPluginLyricModel m_lyrics;
+    EchoPluginReadModel m_climax;
 };
 } // namespace EchoMusic

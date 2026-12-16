@@ -14,11 +14,11 @@ class EchoPluginLyrics final : public QObject
     QML_ELEMENT
     QML_UNCREATABLE("Owned by EchoPluginContext")
     Q_PROPERTY(QJSValue snapshot READ snapshot NOTIFY changed)
-    Q_PROPERTY(EchoMusic::EchoPluginReadModel *model READ model CONSTANT)
+    Q_PROPERTY(EchoMusic::EchoPluginLyricModel *model READ model CONSTANT)
 public:
     explicit EchoPluginLyrics(EchoPluginContext &scope);
     QJSValue snapshot() const;
-    EchoPluginReadModel *model() const;
+    EchoPluginLyricModel *model() const;
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *registerResolver(const QString &id,
                                                                     const QJSValue &definition);
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *

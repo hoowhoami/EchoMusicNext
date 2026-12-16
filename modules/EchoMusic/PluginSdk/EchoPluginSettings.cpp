@@ -3,6 +3,7 @@
 #include "PlaybackService.h"
 #include "PlaybackPreferences.h"
 #include "LyricAppearance.h"
+#include "LyricTextController.h"
 #include "ShellSettings.h"
 #include "FloatingPlayerController.h"
 #include "ThemeStore.h"
@@ -50,6 +51,15 @@ const QMap<QString, QStringList> fields{
       "showNextLinePreview", "playedColor", "unplayedColor", "followCoverColor",
       "unplayedFollowCoverColor", "fontSize", "secondaryFontSize", "lineGap", "fontWeight",
       "backgroundBlur"}}};
+// Keep the controller's switches out of the appearance patch allowlist.
+// The host settings UI owns their setters, even with hostSettings permission.
+constexpr struct
+{
+    const char *key;
+    bool (LyricTextController::*read)() const;
+} lyricControls[] = {{"snapToLyric", &LyricTextController::snapToLyric},
+                     {"playerBarLyrics", &LyricTextController::playerBarLyrics}};
+
 bool writablePreference(const QString &domain, const QString &key, const QMetaProperty &property)
 {
     // Network and these appearance fields save through explicit owner commands.
@@ -165,6 +175,8 @@ EchoPluginSettings::EchoPluginSettings(EchoPluginContext &scope) : QObject(&scop
     if (scope.host().permissions)
         connect(scope.host().permissions, &PluginPermissionStore::changed, this, gate);
     connect(&scope, &EchoPluginContext::activeChanged, this, gate);
+    connect(scope.host().playback.lyricText(), &LyricTextController::changed, this,
+            &EchoPluginSettings::sourceChanged);
     const auto signal = metaObject()->method(metaObject()->indexOfSignal("sourceChanged()"));
     for (auto it = fields.begin(); it != fields.end(); ++it) {
         auto *source = owner(it.key());
@@ -214,6 +226,11 @@ QVariantList EchoPluginSettings::catalog() const
             if (index >= 0)
                 properties.append(descriptor(it.key(), key, source->metaObject()->property(index)));
         }
+        if (it.key() == "lyrics") {
+            for (const auto &control : lyricControls)
+                properties.append(
+                    QVariantMap{{"key", control.key}, {"type", "boolean"}, {"writable", false}});
+        }
         out.append(QVariantMap{{"domain", it.key()}, {"properties", properties}});
     }
     return out;
@@ -228,6 +245,11 @@ QVariantMap EchoPluginSettings::snapshot(const QString &domain) const
             if (v.isValid())
                 out[name] = name == "mode" ? QVariant(v.toInt()) : v;
         }
+    if (domain == "lyrics") {
+        const auto *text = m_scope.host().playback.lyricText();
+        for (const auto &control : lyricControls)
+            out[control.key] = (text->*control.read)();
+    }
     return out;
 }
 EchoPluginOperation *EchoPluginSettings::read(const QString &domain)

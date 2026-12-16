@@ -22,7 +22,8 @@ EchoPluginContext *hostAccess(Host &host, bool approve = true, const QString &id
           QJsonObject{{"hostVersion", ">=0.1.0"},
                       {"sdkVersion", ">=1.0.0 <2.0.0"},
                       {"features", QJsonArray{"ui.navigation", "settings.host", "ui.actions",
-                                              "cover.themed", "ui.cover"}}}}});
+                                              "cover.themed", "ui.cover", "settings.lyricControls",
+                                              "playback.lyrics.snap"}}}}});
     host.runtime.importDirectory(source);
     if (!QTest::qWaitFor(
             [&] {
@@ -227,6 +228,130 @@ void PluginRuntimeTest::hostSettingsPersistenceSubscriptionsAndRevocation()
     QVERIFY(!accountWatch->active());
     QTRY_COMPARE(pending->state(), EchoPluginOperation::Canceled);
     QVERIFY(host.playback.preferences()->autoNext());
+}
+void PluginRuntimeTest::lyricControlsAndProgressSnapping()
+{
+    Host host;
+    auto *scope = hostAccess(host);
+    QVERIFY(scope);
+    auto *settings = scope->settings();
+    auto *text = host.playback.lyricText();
+    const QStringList keys{"snapToLyric", "playerBarLyrics"};
+    QSet<QString> found;
+    for (const auto &entry : settings->catalog()) {
+        if (entry.toMap().value("domain") != "lyrics")
+            continue;
+        for (const auto &item : entry.toMap().value("properties").toList()) {
+            const auto property = item.toMap();
+            const auto key = property.value("key").toString();
+            if (!keys.contains(key))
+                continue;
+            QCOMPARE(property.value("type"), "boolean");
+            QCOMPARE(property.value("writable"), QVariant(false));
+            found.insert(key);
+        }
+    }
+    QCOMPARE(found.size(), 2);
+    auto *read = settings->read("lyrics");
+    auto readRoot = host.engine.newQObject(read);
+    QTRY_COMPARE(read->state(), EchoPluginOperation::Succeeded);
+    const auto initial = read->result().toMap();
+    for (const auto &key : keys) {
+        QCOMPARE(initial.value(key), QVariant(false));
+        QCOMPARE(settings->update("lyrics", {{key, true}, {"fontScale", 1.2}})->errorCode(),
+                 "InvalidArgument");
+    }
+    QCOMPARE(host.playback.lyricAppearance()->fontScale(), initial.value("fontScale").toDouble());
+    auto *watch = registration(
+        host, settings->observe(
+                  "controls", "lyrics",
+                  js(host, "(function(v){probe.values=v;probe.calls=(probe.calls||0)+1;})")));
+    QVERIFY(watch);
+    auto watchRoot = host.engine.newQObject(watch);
+    QTRY_COMPARE(js(host, "probe.calls").toInt(), 1);
+    QVERIFY(js(host, "probe.values.snapToLyric===false && probe.values.playerBarLyrics===false")
+                .toBool());
+    text->setSnapToLyric(true);
+    QTRY_COMPARE(js(host, "probe.calls").toInt(), 2);
+    QVERIFY(js(host, "probe.values.snapToLyric===true && probe.values.playerBarLyrics===false")
+                .toBool());
+    text->setPlayerBarLyrics(true);
+    text->setSnapToLyric(false);
+    QTRY_COMPARE(js(host, "probe.calls").toInt(), 3);
+    QVERIFY(js(host, "probe.values.snapToLyric===false && probe.values.playerBarLyrics===true")
+                .toBool());
+    auto *updated = settings->update("lyrics", {{"fontScale", 1.2}});
+    auto updatedRoot = host.engine.newQObject(updated);
+    QTRY_COMPARE(updated->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(updated->result().toMap().value("playerBarLyrics"), QVariant(true));
+    QTRY_COMPARE(js(host, "probe.calls").toInt(), 4);
+    text->setSnapToLyric(true);
+    for (const auto &row : host.runtime.permissions()->records())
+        if (row.toMap().value("capability") == "hostSettings")
+            QVERIFY(host.runtime.permissions()->revoke(row.toMap().value("id").toString()));
+    QVERIFY(!watch->active());
+    QSignalSpy revoked(settings, &EchoPluginSettings::sourceChanged);
+    text->setPlayerBarLyrics(false);
+    QCoreApplication::processEvents();
+    QCOMPARE(revoked.count(), 0);
+    QCOMPARE(js(host, "probe.calls").toInt(), 4);
+
+    // The read-only model exposes timing without disclosing either setting.
+    auto *model = host.playback.lyrics();
+    const QJsonArray lines{
+        QJsonObject{{"text", "first"},
+                    {"start_ms", 1000},
+                    {"duration_ms", 2000},
+                    {"words", QJsonArray{QJsonObject{
+                                  {"text", "first"}, {"start_ms", 1700}, {"duration_ms", 300}}}}},
+        QJsonObject{{"text", "second"},
+                    {"start_ms", 5000},
+                    {"duration_ms", 1000},
+                    {"words", QJsonArray{}}}};
+    QVERIFY(model->replace({{"lines", lines}, {"offset_ms", 500}}));
+    model->setPosition(2000);
+    QSignalSpy moved(model, &LyricModel::currentChanged);
+    auto view = ecosystemWindow(host, R"(
+import QtQml
+import EchoMusic.PluginSdk
+QtObject {
+    required property EchoPluginPlayer player
+    readonly property int row: player.lyrics.snapIndexAt(2500, 20000)
+    readonly property real target: player.lyrics.singingStartAt(row)
+    readonly property int count: player.lyrics.count
+})",
+                                {{"player", QVariant::fromValue(scope->player())}});
+    QVERIFY(view);
+    QCOMPARE(view->property("count").toInt(), 2);
+    QCOMPARE(view->property("row").toInt(), 1);
+    QCOMPARE(view->property("target").toDouble(), 5000.);
+    QVERIFY(js(host,
+               "c.lyrics.model === c.player.lyrics && c.player.lyrics.row(0).lineText === 'first'")
+                .toBool());
+    QVERIFY(js(host, "typeof c.player.queue.snapIndexAt === 'undefined' && typeof "
+                     "c.player.climax.snapIndexAt === 'undefined'")
+                .toBool());
+    auto *lyrics = scope->player()->lyrics();
+    QCOMPARE(lyrics->snapIndexAt(0, 20000), -1);
+    QCOMPARE(lyrics->snapIndexAt(20000, 20000), -1);
+    QCOMPARE(lyrics->snapIndexAt(2499, 20000), 0);
+    QCOMPARE(lyrics->singingStartAt(0), 1700);
+    QCOMPARE(lyrics->singingStartAt(-1), -1);
+    QCOMPARE(lyrics->snapIndexAt(15000, 20000), 1);
+    QCOMPARE(lyrics->snapIndexAt(15001, 20000), -1);
+    QCOMPARE(moved.count(), 0);
+    model->setFilter(true, "^second$");
+    QCOMPARE(lyrics->snapIndexAt(2500, 20000), 0);
+    model->clear();
+    QCOMPARE(view->property("count").toInt(), 0);
+    QCOMPARE(lyrics->snapIndexAt(2500, 20000), -1);
+    QVERIFY(model->replace({{"lines", lines}, {"scrollable", false}}));
+    QCOMPARE(lyrics->snapIndexAt(2500, 20000), -1);
+    QVERIFY(model->replace({{"lines", lines}}));
+    QCOMPARE(lyrics->snapIndexAt(1700, 20000), 0);
+    scope->beginRetire();
+    QCOMPARE(lyrics->snapIndexAt(1700, 20000), -1);
+    QCOMPARE(lyrics->singingStartAt(0), -1);
 }
 void PluginRuntimeTest::hostNetworkSettingsPersistencePermissionsAndRetirement()
 {

@@ -135,6 +135,7 @@ private slots:
     void dataManagementProductionDialogAndRetirement();
     void hostNavigationRoutesHistoryCancellationAndAccount();
     void hostSettingsPersistenceSubscriptionsAndRevocation();
+    void lyricControlsAndProgressSnapping();
     void hostNetworkSettingsPersistencePermissionsAndRetirement();
     void builtGithubAccelerateStartupAndTakeover();
     void hostActionsDynamicAsyncAndLifecycle();

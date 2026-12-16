@@ -35,7 +35,7 @@ QVariantMap EchoPluginLyrics::information() const
     result["errorMessage"] = source->errorMessage();
     return result;
 }
-EchoPluginReadModel *EchoPluginLyrics::model() const
+EchoPluginLyricModel *EchoPluginLyrics::model() const
 {
     return m_scope.player()->lyrics();
 }
