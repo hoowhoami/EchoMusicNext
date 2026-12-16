@@ -4,6 +4,7 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopedValueRollback>
 #include <QTimer>
 #include <QLocale>
 #include <algorithm>
@@ -42,6 +43,10 @@ SavedAccountModel::SavedAccountModel(ApiClient &api, AccountService &account,
             fail();
     });
     connect(&storage, &StorageService::failed, this, [this] {
+        const auto isImport = [](const Operation &op) { return op.kind == Kind::Import; };
+        const bool failedImport =
+            (m_operation && isImport(*m_operation)) ||
+            std::any_of(m_queue.cbegin(), m_queue.cend(), isImport);
         m_ready = false;
         cancelSwitch();
         m_validationDeadline.stop();
@@ -49,6 +54,8 @@ SavedAccountModel::SavedAccountModel(ApiClient &api, AccountService &account,
         m_operation.reset();
         m_error = tr("账号存储无法初始化，请重启后重试");
         emit changed();
+        if (failedImport)
+            emit importFinished(false);
         pump();
     });
     connect(&api, &ApiClient::sessionChanged, this, [this] {
@@ -104,14 +111,18 @@ SavedAccountModel::SavedAccountModel(ApiClient &api, AccountService &account,
             m_lastSession = session;
             if (!session.isEmpty() && !m_restoring && !m_closing) {
                 Operation op;
-                op.kind = Kind::Save;
+                // An imported session adopts through the same account.changed
+                // echo; track it so its SQLite commit can complete the import.
+                op.kind = m_adoptingImport ? Kind::Import : Kind::Save;
+                op.active = m_adoptingImport;
                 op.session = session;
                 const auto authorization = QJsonDocument::fromJson(session).object();
                 op.record = {m_account.userId(),
                              m_account.nickname(),
                              m_account.avatarUrl(),
                              authorization.value("token").toString(),
-                             QDateTime::currentMSecsSinceEpoch(),
+                             m_adoptingImport ? m_importedTimestamp
+                                              : QDateTime::currentMSecsSinceEpoch(),
                              {},
                              authorization.value("refresh_credential").toString(),
                              authorization.value("expires_at_seconds").toInteger()};
@@ -362,6 +373,53 @@ bool SavedAccountModel::forgetAccount(quint64 userId)
     enqueue(std::move(op));
     return true;
 }
+bool SavedAccountModel::findAccount(quint64 userId, StoredAccount &record) const
+{
+    const auto *found = find(userId);
+    if (!found)
+        return false;
+    record = *found;
+    return true;
+}
+bool SavedAccountModel::importAccount(const StoredAccount &record, bool overwrite)
+{
+    if (m_closing || !m_ready || busy() || !record.userId || record.token.isEmpty())
+        return false;
+    const auto *existing = find(record.userId);
+    if (existing && !overwrite)
+        return false;
+    Operation op;
+    op.kind = Kind::Import;
+    op.record = record;
+    if (existing) {
+        op.record.lastUsedAt = existing->lastUsedAt;
+        op.record.avatarIdentityKind = existing->avatarIdentityKind;
+    } else if (op.record.lastUsedAt <= 0) {
+        op.record.lastUsedAt = QDateTime::currentMSecsSinceEpoch();
+    }
+    enqueue(std::move(op));
+    return true;
+}
+bool SavedAccountModel::adoptImportedSession(const QByteArray &payload)
+{
+    if (m_closing || !m_ready || busy())
+        return false;
+    const auto id = QJsonDocument::fromJson(payload).object().value("user_id").toInteger();
+    if (id <= 0)
+        return false;
+    StoredAccount existing;
+    const bool preserveTimestamp =
+        findAccount(quint64(id), existing) && m_account.userId() == quint64(id);
+    QScopedValueRollback adopting(m_adoptingImport, true);
+    QScopedValueRollback importedTimestamp(
+        m_importedTimestamp, preserveTimestamp ? existing.lastUsedAt
+                                               : QDateTime::currentMSecsSinceEpoch());
+    const bool adopted = m_account.adoptLoginAuthorization(payload);
+    // An unchanged session emits no persistence echo; complete the import now.
+    if (adopted && !busy())
+        emit importFinished(true);
+    return adopted;
+}
 void SavedAccountModel::logout()
 {
     if (m_closing)
@@ -417,6 +475,8 @@ void SavedAccountModel::pump()
     auto &op = *m_operation;
     if (op.kind == Kind::Save) {
         m_storage.saveAccount(op.id, op.record, op.session == m_account.storedSession());
+    } else if (op.kind == Kind::Import) {
+        m_storage.saveAccount(op.id, op.record, op.active);
     } else if (op.kind == Kind::Switch) {
         if (!op.restoring) {
             op.validationRequest = m_api.validateAccount(op.record.userId, op.record.token,
@@ -492,6 +552,7 @@ void SavedAccountModel::sqlReady(quint64 id, const StoredAccounts &accounts, qui
     const auto name =
         op.record.nickname.isEmpty() ? QString::number(op.record.userId) : op.record.nickname;
     const bool currentNotice = !m_closing && op.generation == m_generation;
+    const bool imported = op.kind == Kind::Import;
     if (op.kind == Kind::Switch && !op.restoring && currentNotice) {
         m_switchErrors.remove(op.record.userId);
         m_expiredAccounts.remove(op.record.userId);
@@ -505,15 +566,20 @@ void SavedAccountModel::sqlReady(quint64 id, const StoredAccounts &accounts, qui
             emit notice(tr("已移除账号"), false);
     }
     finish();
+    if (imported)
+        emit importFinished(true);
 }
 void SavedAccountModel::fail()
 {
     m_error = tr("无法保存或读取本地账号，请重试");
+    const bool failedImport = m_operation && m_operation->kind == Kind::Import;
     if (!m_closing && m_operation && m_operation->generation == m_generation &&
         ((m_operation->kind == Kind::Switch && !m_operation->restoring) ||
          m_operation->explicitRemoval))
         emit notice(m_error, true);
     finish();
+    if (failedImport)
+        emit importFinished(false);
 }
 void SavedAccountModel::finish()
 {

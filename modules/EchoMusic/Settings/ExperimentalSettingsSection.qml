@@ -198,6 +198,18 @@ SettingsSection {
     }
     SettingsDivider {}
     SettingsRow {
+        heading: qsTr("导入用户信息")
+        description: qsTr("粘贴鉴权头或账号 JSON，可直接复用登录状态")
+        EchoSoftButton {
+            objectName: "settingsImportUserInfo"
+            text: qsTr("导入")
+            enabled: section.experimental !== null && !section.experimental.busy && !section.experimental.resetPending
+            colors: Theme.floating
+            onClicked: importUserInfoOwner.open()
+        }
+    }
+    SettingsDivider {}
+    SettingsRow {
         heading: qsTr("重置设备身份")
         description: qsTr("清除本机 guid、mid、dfid，并在重启后重新生成设备身份")
         statusText: section.experimental && section.experimental.resetPending ? qsTr("设备身份已清除，请重启应用后再登录") : ""
@@ -565,6 +577,15 @@ SettingsSection {
         objectName: "settingsUserInfoOwner"
         hostItem: section
         sourceComponent: SettingsUserInfoDialog {
+            service: section.experimental
+            uiScale: section.settings.uiScale
+        }
+    }
+    EchoPopupLoader {
+        id: importUserInfoOwner
+        objectName: "settingsImportUserInfoOwner"
+        hostItem: section
+        sourceComponent: SettingsImportUserInfoDialog {
             service: section.experimental
             uiScale: section.settings.uiScale
         }

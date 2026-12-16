@@ -252,6 +252,22 @@ EchoWheelForwarder {
         capturePosition();
         scheduleRestore();
     }
+    // Inline item-view headers can change height without a model change. Qt
+    // moves originY with them but leaves contentY behind for a frame. Preserve
+    // the header edge without publishing that transient offset as scroll state.
+    function preserveOrigin(delta: real): void {
+        if (!scrollView || !delta || state.adjusting)
+            return;
+        state.adjusting = true;
+        try {
+            scrollView.contentY -= delta;
+        } finally {
+            state.adjusting = false;
+        }
+        state.restoringView = state.recovering || !pageActive || !visible;
+        capturePosition();
+        scheduleRestore();
+    }
     // Explicit native positioning (locate/back-to-top) wins over a pending
     // view restore just like scrollTo; ordinary layout notifications do not.
     function commitPosition(): void {

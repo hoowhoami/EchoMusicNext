@@ -1,10 +1,12 @@
 #pragma once
+#include "AccountImport.h"
 #include "AccountService.h"
 #include "SavedAccountModel.h"
 #include "RelaunchService.h"
 #include "SettingsStore.h"
 #include <QtQml/qqmlregistration.h>
 #include <functional>
+#include <optional>
 
 namespace EchoMusic
 {
@@ -28,6 +30,10 @@ public:
     bool resetPending() const;
     Q_INVOKABLE QVariantList userInfo() const;
     Q_INVOKABLE void copyAuthorization();
+    Q_INVOKABLE void copyUserInfo();
+    Q_INVOKABLE void importUserInfo(const QString &text);
+    Q_INVOKABLE void confirmImportUserInfo();
+    Q_INVOKABLE void cancelImportUserInfo();
     Q_INVOKABLE void resetDeviceIdentity();
     void setMaintenanceGuard(std::function<bool()> guard)
     {
@@ -37,8 +43,14 @@ signals:
     void changed();
     void identityChanged();
     void notice(const QString &message, bool failure);
+    void importOverwriteRequested(const QString &accountLabel);
+    void importCompleted();
 
 private:
+    QString importSuccessMessage(bool loggedIn, bool existed) const;
+    void applyImport(bool overwrite);
+    void failImport(const QString &message);
+    void finishImport(bool success);
     void finishLogout();
     ApiClient &m_api;
     AccountService &m_account;
@@ -46,6 +58,8 @@ private:
     EchoMusic::SettingsStore &m_settings;
     RelaunchService &m_relaunch;
     std::function<bool()> m_guard;
-    bool m_busy = false, m_waitingForLogout = false;
+    bool m_busy = false, m_waitingForLogout = false, m_waitingForImport = false;
+    std::optional<AccountImport> m_pendingImport;
+    QString m_importSuccessMessage;
 };
 } // namespace EchoMusic

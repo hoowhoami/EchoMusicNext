@@ -46,6 +46,7 @@ qt_add_qml_module(
     FontFamilySettingsRow.qml
     ExperimentalSettingsSection.qml
     SettingsUserInfoDialog.qml
+    SettingsImportUserInfoDialog.qml
     CrashRecordsDialog.qml
     DiagnosticExportDialog.qml
     PluginSettingsSection.qml
