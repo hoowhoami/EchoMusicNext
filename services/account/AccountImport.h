@@ -21,7 +21,7 @@ struct AccountImport
     bool hasExpiresAtSeconds = false;
 };
 
-/// User-facing explanation shared by parsing and the failed adoption fallback.
+/// Shared diagnostic for incomplete JSON and header imports.
 QString accountImportIncompleteError();
 
 /// Accepts `key=value;...` auth headers (optionally prefixed with

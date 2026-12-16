@@ -1362,8 +1362,8 @@ add_test(
         marketplaceNetworkFailureDetailsUi managementPageUsesProductionModelsAndDialogs
         marketplaceInstallsActualPackageAndRejectsTampering safeModeSwitch
         pluginCardStateChangesPreserveDelegateAndScroll pluginViewSwitchKeepsHeaderAnchor
-        pluginCardPresentationStates
-        pluginCatalogRecyclingRetainsScrollGeometry taskProgressPreservesExpandedDialogGeometry
+        pluginCardPresentationStates pluginCatalogRecyclingRetainsScrollGeometry
+        taskProgressPreservesExpandedDialogGeometry
 )
 add_test(
     NAME plugin-archive-download
@@ -2203,6 +2203,7 @@ endif()
 
 # Direct SQL consumers declare their own compile/link requirements.
 target_link_libraries(echo-settings-backup-test PRIVATE Qt6::Sql)
+target_link_libraries(echo-experimental-settings-test PRIVATE Qt6::Sql)
 target_link_libraries(echo-account-persistence-test PRIVATE Qt6::Sql)
 target_link_libraries(echo-library-pages-test PRIVATE Qt6::Sql)
 target_link_libraries(echo-playback-test PRIVATE Qt6::Sql)

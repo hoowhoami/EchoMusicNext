@@ -45,6 +45,7 @@ signals:
     void notice(const QString &message, bool failure);
     void importOverwriteRequested(const QString &accountLabel);
     void importCompleted();
+    void importFailed();
 
 private:
     QString importSuccessMessage(bool loggedIn, bool existed) const;

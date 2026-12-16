@@ -93,6 +93,7 @@ void ExperimentalSettingsService::failImport(const QString &message)
     m_pendingImport.reset();
     m_importSuccessMessage.clear();
     emit changed();
+    emit importFailed();
     emit notice(message, true);
 }
 void ExperimentalSettingsService::importUserInfo(const QString &text)
@@ -153,16 +154,12 @@ void ExperimentalSettingsService::applyImport(bool overwrite)
         // session; a non-current catalog entry is replaced by imported state.
         record.nickname = imported.hasNickname ? imported.nickname : existing.nickname;
         record.avatarUrl = imported.hasAvatarUrl ? imported.avatarUrl : existing.avatarUrl;
-        record.refreshCredential =
-            imported.hasRefreshCredential || !overwritesCurrent
-                ? imported.refreshCredential
-                : existing.refreshCredential;
-        record.expiresAtSeconds =
-            imported.hasExpiresAtSeconds || !overwritesCurrent
-                ? imported.expiresAtSeconds
-                : existing.expiresAtSeconds;
-        record.lastUsedAt = existing.lastUsedAt;
-        record.avatarIdentityKind = existing.avatarIdentityKind;
+        record.refreshCredential = imported.hasRefreshCredential || !overwritesCurrent
+                                       ? imported.refreshCredential
+                                       : existing.refreshCredential;
+        record.expiresAtSeconds = imported.hasExpiresAtSeconds || !overwritesCurrent
+                                      ? imported.expiresAtSeconds
+                                      : existing.expiresAtSeconds;
     } else {
         record.nickname = imported.nickname;
         record.avatarUrl = imported.avatarUrl;
@@ -174,35 +171,22 @@ void ExperimentalSettingsService::applyImport(bool overwrite)
     m_waitingForImport = true;
     m_importSuccessMessage = importSuccessMessage(loggedIn, existed);
     emit changed();
-    if (loggedIn && m_account.userId() != record.userId) {
-        // Keep the active session untouched; only append or replace the saved
-        // catalog entry in SQLite and wait for its commit.
-        if (!m_saved.importAccount(record, overwrite))
-            failImport(tr("当前有任务正在处理，请稍后重试"));
-        return;
-    }
-    const QJsonObject payload{{"user_id", qint64(record.userId)},
-                              {"token", record.token},
-                              {"refresh_credential", record.refreshCredential},
-                              {"expires_at_seconds", record.expiresAtSeconds},
-                              {"nickname", record.nickname},
-                              {"avatar_url", record.avatarUrl}};
-    if (!m_saved.adoptImportedSession(QJsonDocument(payload).toJson(QJsonDocument::Compact)))
-        failImport(EchoMusic::accountImportIncompleteError());
+    if (!m_saved.importAccount(record, overwrite))
+        failImport(tr("当前有任务正在处理，请稍后重试"));
 }
 void ExperimentalSettingsService::finishImport(bool success)
 {
     if (!m_waitingForImport)
         return;
+    if (!success) {
+        failImport(tr("无法保存或读取本地账号，请重试"));
+        return;
+    }
     m_waitingForImport = false;
     m_busy = false;
     const auto message = std::exchange(m_importSuccessMessage, QString());
     m_pendingImport.reset();
     emit changed();
-    if (!success) {
-        emit notice(tr("无法保存或读取本地账号，请重试"), true);
-        return;
-    }
     emit notice(message, false);
     emit importCompleted();
 }

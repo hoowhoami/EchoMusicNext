@@ -2,6 +2,7 @@
 #include "SavedAccountModel.h"
 #include "StorageService.h"
 #include <QAbstractItemModelTester>
+#include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <QSignalSpy>
@@ -357,13 +358,26 @@ private slots:
         account.loadProfileOnce();
         account.loadProfileOnce();
         const auto profileRequests = ApiClientTestAccess::requests(api);
-        QCOMPARE(profileRequests.size(), 3);
+        QCOMPARE(profileRequests.size(), 4);
         QSet<QString> names;
         for (const auto &request : profileRequests) {
-            names.insert(request.value("operation").toString());
-            QCOMPARE(request.value("identity").toObject().value("userid").toInteger(), qint64(2));
+            const auto operation = request.value("operation").toString();
+            names.insert(operation);
+            const auto identity = request.value("identity").toObject();
+            if (operation == "user_batch_union_vipinfo") {
+                // Product lookup targets the profile by ID with device-only auth.
+                const auto query = request.value("query").toObject();
+                QCOMPARE(query.value("user_ids").toArray(), QJsonArray{2});
+                QCOMPARE(identity.value("authentication").toString(), QString("device_only"));
+                QCOMPARE(identity.value("userid").toInteger(), qint64(0));
+                QVERIFY(identity.value("token").toString().isEmpty());
+                QVERIFY(identity.value("t1").toString().isEmpty());
+            } else {
+                QCOMPARE(identity.value("userid").toInteger(), qint64(2));
+            }
         }
-        QCOMPARE(names, (QSet<QString>{"user_detail", "user_vip_detail", "user_info"}));
+        QCOMPARE(names, (QSet<QString>{"user_detail", "user_vip_detail", "user_info",
+                                       "user_batch_union_vipinfo"}));
         model.beginDurationQueries();
         int gradeCalls = 0;
         for (const auto &request : ApiClientTestAccess::requests(api)) {
@@ -505,6 +519,88 @@ private slots:
             QCOMPARE(q.value(0).toULongLong(), account.userId());
         }
         QSqlDatabase::removeDatabase(connection);
+    }
+    void importedCredentialsRetirePreviousValidationError()
+    {
+        QTemporaryDir dir;
+        ApiClient api;
+        QVERIFY(api.setNetworkTransport(1));
+        AccountService account(api);
+        StorageService storage;
+        SavedAccountModel model(api, account, storage);
+        storage.initialize(dir.filePath("accounts.sqlite"));
+        QTRY_VERIFY(model.ready());
+        QVERIFY(account.adoptQrAuthorization(authorization(1)));
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(account.adoptQrAuthorization(authorization(2)));
+        QTRY_VERIFY(!model.busy());
+        QVERIFY(model.switchAccount(1));
+        const auto request = ApiClientTestAccess::candidate(api);
+        QVERIFY(request);
+        ApiClientTestAccess::deliver(api, request, 5, R"({"kind":"authentication"})");
+        QTRY_VERIFY(!model.busy());
+        const auto role = [&](int key) { return model.data(model.index(1), key); };
+        QVERIFY(role(SavedAccountModel::LoginExpiredRole).toBool());
+        QVERIFY(!role(SavedAccountModel::SwitchErrorRole).toString().isEmpty());
+        const auto revision = api.sessionRevision();
+        QSignalSpy imported(&model, &SavedAccountModel::importFinished);
+        QVERIFY(model.importAccount({1, "Test", {}, "replacement", 0}, true));
+        QVERIFY(role(SavedAccountModel::LoginExpiredRole).toBool());
+        QTRY_COMPARE(imported.size(), 1);
+        QVERIFY(imported.first().first().toBool());
+        QCOMPARE(api.sessionRevision(), revision);
+        QCOMPARE(account.userId(), quint64(2));
+        QVERIFY(!role(SavedAccountModel::LoginExpiredRole).toBool());
+        QVERIFY(role(SavedAccountModel::SwitchErrorRole).toString().isEmpty());
+        QVERIFY(model.switchAccount(1));
+        const auto retry = ApiClientTestAccess::candidate(api);
+        QVERIFY(retry);
+        const auto identity = ApiClientTestAccess::request(api, retry).value("identity").toObject();
+        QCOMPARE(identity.value("token").toString(), QString("replacement"));
+        ApiClientTestAccess::validate(api, 1);
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(account.userId(), quint64(1));
+    }
+    void currentImportRetiresQueuedOldProfileSave()
+    {
+        QTemporaryDir dir;
+        ApiClient api;
+        AccountService account(api);
+        StorageService storage;
+        SavedAccountModel model(api, account, storage);
+        storage.initialize(dir.filePath("accounts.sqlite"));
+        QTRY_VERIFY(model.ready());
+        QVERIFY(account.adoptQrAuthorization(authorization(1)));
+        QTRY_VERIFY(!model.busy());
+        QSignalSpy writes(&storage, &StorageService::saveAccountRequested);
+        QVERIFY(model.importAccount({1, "Test", {}, "replacement", 0}, true));
+        account.applyAvatar("https://example.test/old-session.png");
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(writes.size(), 1);
+        StoredAccount stored;
+        QVERIFY(model.findAccount(1, stored));
+        QCOMPARE(stored.token, QString("replacement"));
+    }
+    void laterLoginWinsOverPendingImport()
+    {
+        QTemporaryDir dir;
+        ApiClient api;
+        AccountService account(api);
+        StorageService storage;
+        SavedAccountModel model(api, account, storage);
+        storage.initialize(dir.filePath("accounts.sqlite"));
+        QTRY_VERIFY(model.ready());
+        QSignalSpy imported(&model, &SavedAccountModel::importFinished);
+        QSignalSpy ready(&storage, &StorageService::accountsReady);
+        QVERIFY(model.importAccount({1, "Test", {}, "import", 0}, false));
+        QCOMPARE(account.userId(), quint64(0));
+        QVERIFY(account.adoptQrAuthorization(authorization(2)));
+        QTRY_VERIFY(!model.busy());
+        QCOMPARE(imported.size(), 1);
+        QVERIFY(!imported.first().first().toBool());
+        QCOMPARE(account.userId(), quint64(2));
+        QVERIFY(!ready.isEmpty());
+        QCOMPARE(ready.last().at(2).toULongLong(), quint64(2));
     }
     void successfulValidationCommitsOnceAndReusesProfile()
     {

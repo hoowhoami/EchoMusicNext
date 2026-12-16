@@ -38,8 +38,7 @@ bool isPresent(const QJsonValue &value)
            !(value.isString() && value.toString().isEmpty());
 }
 
-template <typename... Values>
-QJsonValue pickValue(const Values &...values)
+template <typename... Values> QJsonValue pickValue(const Values &...values)
 {
     QJsonValue picked;
     const auto consider = [&](const QJsonValue &value) {
@@ -106,11 +105,11 @@ bool parseJsonImport(const QString &raw, EchoMusic::AccountImport &result, QStri
     const auto profile = objectAt(record, QStringLiteral("profile"));
     const auto data = objectAt(record, QStringLiteral("data"));
     const auto info = objectAt(record, QStringLiteral("info"));
-    const auto primary = nonEmpty(userInfo)         ? userInfo
-                         : nonEmpty(profile)        ? profile
-                         : nonEmpty(info)           ? info
-                         : nonEmpty(data)           ? data
-                                                    : record;
+    const auto primary = nonEmpty(userInfo)  ? userInfo
+                         : nonEmpty(profile) ? profile
+                         : nonEmpty(info)    ? info
+                         : nonEmpty(data)    ? data
+                                             : record;
     const auto account = objectAt(record, QStringLiteral("account"));
     const auto firstObject = [&](const QString &key) {
         const auto fromRecord = objectAt(record, key);
@@ -132,38 +131,33 @@ bool parseJsonImport(const QString &raw, EchoMusic::AccountImport &result, QStri
 
     const auto idValue = pickValue(
         record.value("userid"), record.value("userId"), record.value("user_id"),
-        record.value("uid"), record.value("id"), primary.value("userid"),
-        primary.value("userId"), primary.value("user_id"), primary.value("uid"),
-        primary.value("id"), account.value("userid"), account.value("userId"),
-        account.value("user_id"), account.value("uid"), account.value("id"),
-        detail.value("userid"), detail.value("userId"), detail.value("user_id"),
-        detail.value("uid"), detail.value("id"));
+        record.value("uid"), record.value("id"), primary.value("userid"), primary.value("userId"),
+        primary.value("user_id"), primary.value("uid"), primary.value("id"),
+        account.value("userid"), account.value("userId"), account.value("user_id"),
+        account.value("uid"), account.value("id"), detail.value("userid"), detail.value("userId"),
+        detail.value("user_id"), detail.value("uid"), detail.value("id"));
     qint64 userId = 0;
     const bool hasValidId = !idValue.isUndefined() && parsePositiveInt(idValue, userId);
 
-    const auto token = stringValue(pickValue(record.value("token"), primary.value("token"),
-                                             account.value("token")));
+    const auto token = stringValue(
+        pickValue(record.value("token"), primary.value("token"), account.value("token")));
     if (!hasValidId || token.isEmpty()) {
         setError(error, EchoMusic::accountImportIncompleteError());
         return false;
     }
 
-    const auto username = stringValue(pickValue(primary.value("username"),
-                                                primary.value("userName"),
-                                                record.value("username"),
-                                                record.value("userName"),
-                                                account.value("username")));
-    const auto nickname = stringValue(pickValue(primary.value("nickname"),
-                                                primary.value("userName"),
-                                                primary.value("username"),
-                                                record.value("nickname"),
-                                                record.value("userName"), QJsonValue(username)));
+    const auto username = stringValue(
+        pickValue(primary.value("username"), primary.value("userName"), record.value("username"),
+                  record.value("userName"), account.value("username")));
+    const auto nickname = stringValue(
+        pickValue(primary.value("nickname"), primary.value("userName"), primary.value("username"),
+                  record.value("nickname"), record.value("userName"), QJsonValue(username)));
     const auto avatar = stringValue(pickValue(primary.value("pic"), primary.value("userPic"),
                                               primary.value("avatar"), profile.value("avatarUrl"),
                                               profile.value("avatar"), record.value("pic"),
                                               record.value("userPic"), record.value("avatar")));
-    const auto refreshCredential = stringValue(pickValue(record.value("t1"), primary.value("t1"),
-                                                         account.value("t1")));
+    const auto refreshCredential =
+        stringValue(pickValue(record.value("t1"), primary.value("t1"), account.value("t1")));
     qint64 expires = 0;
     const auto expiresValue =
         pickValue(primary.value("expires"), record.value("expires"), account.value("expires"));
@@ -261,8 +255,7 @@ bool parseAccountImport(const QString &text, AccountImport &result, QString *err
         raw.remove(0, 1);
     raw = raw.trimmed();
     if (raw.isEmpty()) {
-        setError(error,
-                 QCoreApplication::translate("AccountImport", "请先粘贴要导入的用户信息"));
+        setError(error, QCoreApplication::translate("AccountImport", "请先粘贴要导入的用户信息"));
         return false;
     }
     if (raw.startsWith('{'))

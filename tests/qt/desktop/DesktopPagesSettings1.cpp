@@ -1485,6 +1485,44 @@ void DesktopPagesTest::productionExperimentalIdentitySettings()
     overwriteCancel->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(session.window, Qt::Key_Space);
     QTRY_VERIFY(overwriteDialog.isNull());
+    // A rejected confirmation must return to the editable draft. Opening the
+    // confirmation again must create a new pending import for that same text.
+    const auto draft = importText->property("text").toString();
+    const auto connection = QUuid::createUuid().toString();
+    const auto removeConnection = qScopeGuard([&] { QSqlDatabase::removeDatabase(connection); });
+    auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+    db.setDatabaseName(session.directory.filePath("settings.sqlite"));
+    QVERIFY(db.open());
+    QSqlQuery query(db);
+    QVERIFY(query.exec("CREATE TRIGGER reject_import BEFORE UPDATE ON accounts "
+                       "BEGIN SELECT RAISE(ABORT,'test'); END"));
+    QSignalSpy failures(&experimental, &ExperimentalSettingsService::importFailed);
+    QSignalSpy completed(&experimental, &ExperimentalSettingsService::importCompleted);
+    for (const bool reject : {true, false}) {
+        importSubmit->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(session.window, Qt::Key_Space);
+        QTRY_VERIFY((overwriteDialog = overwriteOwner->property("item").value<QObject *>()));
+        QTRY_VERIFY(overwriteDialog->property("opened").toBool());
+        auto *confirm = visual(session.window->contentItem(), "settingsImportOverwriteConfirm");
+        QVERIFY(confirm);
+        confirm->forceActiveFocus(Qt::TabFocusReason);
+        QTest::keyClick(session.window, Qt::Key_Space);
+        QTRY_VERIFY(overwriteDialog.isNull());
+        if (reject) {
+            QVERIFY(query.exec("DROP TRIGGER reject_import"));
+            QCOMPARE(failures.size(), 1);
+            QVERIFY(completed.isEmpty());
+            QVERIFY(importDialog && importDialog->property("opened").toBool());
+            QCOMPARE(importText->property("text").toString(), draft);
+        }
+    }
+    QTRY_COMPARE(completed.size(), 1);
+    QTRY_VERIFY(importDialog.isNull());
+    importButton->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Space);
+    QTRY_VERIFY((importDialog = importOwner->property("item").value<QObject *>()));
+    QTRY_VERIFY(importDialog->property("opened").toBool());
+    QVERIFY(importDialog->property("text").toString().isEmpty());
     auto *importCancel = visual(session.window->contentItem(), "settingsImportUserInfoCancel");
     QVERIFY(importCancel);
     importCancel->forceActiveFocus(Qt::TabFocusReason);

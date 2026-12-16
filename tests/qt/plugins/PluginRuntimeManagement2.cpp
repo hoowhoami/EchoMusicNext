@@ -463,7 +463,8 @@ void PluginRuntimeTest::pluginViewSwitchKeepsHeaderAnchor()
     Host host;
     host.theme.setMotionEnabled(false);
     QStringList warnings;
-    connect(&host.engine, &QQmlEngine::warnings, &host.engine, [&](const QList<QQmlError> &errors) {
+    QObject observer;
+    connect(&host.engine, &QQmlEngine::warnings, &observer, [&](const QList<QQmlError> &errors) {
         for (const auto &error : errors)
             warnings.append(error.toString());
     });
@@ -501,10 +502,10 @@ Window { id:win; required property PluginManager manager; required property Rout
   context:win.router.current; settings:win.settings }
 })",
                       QUrl());
-    std::unique_ptr<QObject> root(
-        component.createWithInitialProperties({{"manager", QVariant::fromValue(&manager)},
-                                               {"router", QVariant::fromValue(&host.router)},
-                                               {"settings", QVariant::fromValue(&host.shellSettings)}}));
+    std::unique_ptr<QObject> root(component.createWithInitialProperties(
+        {{"manager", QVariant::fromValue(&manager)},
+         {"router", QVariant::fromValue(&host.router)},
+         {"settings", QVariant::fromValue(&host.shellSettings)}}));
     QVERIFY2(root, qPrintable(component.errorString()));
     auto *window = qobject_cast<QQuickWindow *>(root.get());
     QVERIFY(window && QTest::qWaitForWindowExposed(window));
@@ -517,16 +518,25 @@ Window { id:win; required property PluginManager manager; required property Rout
     const auto fixedHeaderHeight = visual(page, "pluginManagementHeader")->height();
     QVERIFY(fixedHeaderHeight > 0);
 
-    // The marketplace header grows. A still-visible inline header must stay
-    // anchored through the page scroll owner instead of sliding under the
-    // fixed page chrome until a later scroll restore arrives.
+    // Sample the first synchronized frame after polish. A later restore can
+    // hide a one-frame overlap from an eventual contentY comparison.
+    std::optional<qreal> firstSearchTop;
+    QObject frameObserver;
+    connect(
+        window, &QQuickWindow::beforeSynchronizing, &frameObserver,
+        [&] {
+            if (firstSearchTop || !page->property("marketplace").toBool())
+                return;
+            auto *search = visual(list, "pluginMarketplaceSearch");
+            firstSearchTop =
+                search && search->isVisible() ? search->mapToItem(page, QPointF{}).y() : -1.;
+        },
+        Qt::DirectConnection);
     host.router.replaceQuery({{"view", "marketplace"}});
-    QTRY_VERIFY(page->property("marketplace").toBool());
+    QTRY_VERIFY(firstSearchTop.has_value());
+    QCOMPARE_GE(*firstSearchTop, fixedHeaderHeight - .5);
+    QCOMPARE_LT(*firstSearchTop, page->height());
     QTRY_COMPARE(list->property("contentY").toReal(), list->property("originY").toReal());
-    auto *search = visual(list, "pluginMarketplaceSearch");
-    QVERIFY(search);
-    QVERIFY(search->mapToItem(page, QPointF{}).y() >= fixedHeaderHeight - .5);
-    QVERIFY(search->mapToItem(page, QPointF{}).y() < page->height());
 
     // Returning restores the same anchor without a negative content origin.
     host.router.replaceQuery({{"view", "installed"}});

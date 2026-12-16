@@ -4,7 +4,6 @@
 #include <QDateTime>
 #include <QJsonDocument>
 #include <QJsonObject>
-#include <QScopedValueRollback>
 #include <QTimer>
 #include <QLocale>
 #include <algorithm>
@@ -44,9 +43,8 @@ SavedAccountModel::SavedAccountModel(ApiClient &api, AccountService &account,
     });
     connect(&storage, &StorageService::failed, this, [this] {
         const auto isImport = [](const Operation &op) { return op.kind == Kind::Import; };
-        const bool failedImport =
-            (m_operation && isImport(*m_operation)) ||
-            std::any_of(m_queue.cbegin(), m_queue.cend(), isImport);
+        const bool failedImport = (m_operation && isImport(*m_operation)) ||
+                                  std::any_of(m_queue.cbegin(), m_queue.cend(), isImport);
         m_ready = false;
         cancelSwitch();
         m_validationDeadline.stop();
@@ -111,18 +109,14 @@ SavedAccountModel::SavedAccountModel(ApiClient &api, AccountService &account,
             m_lastSession = session;
             if (!session.isEmpty() && !m_restoring && !m_closing) {
                 Operation op;
-                // An imported session adopts through the same account.changed
-                // echo; track it so its SQLite commit can complete the import.
-                op.kind = m_adoptingImport ? Kind::Import : Kind::Save;
-                op.active = m_adoptingImport;
+                op.kind = Kind::Save;
                 op.session = session;
                 const auto authorization = QJsonDocument::fromJson(session).object();
                 op.record = {m_account.userId(),
                              m_account.nickname(),
                              m_account.avatarUrl(),
                              authorization.value("token").toString(),
-                             m_adoptingImport ? m_importedTimestamp
-                                              : QDateTime::currentMSecsSinceEpoch(),
+                             QDateTime::currentMSecsSinceEpoch(),
                              {},
                              authorization.value("refresh_credential").toString(),
                              authorization.value("expires_at_seconds").toInteger()};
@@ -273,7 +267,7 @@ void SavedAccountModel::cancelSwitch()
     else
         publishSwitchState();
 }
-bool SavedAccountModel::adoptSwitch()
+bool SavedAccountModel::adoptSavedSession()
 {
     const auto record = m_operation->record;
     const auto profile = m_operation->profile;
@@ -391,34 +385,14 @@ bool SavedAccountModel::importAccount(const StoredAccount &record, bool overwrit
     Operation op;
     op.kind = Kind::Import;
     op.record = record;
-    if (existing) {
-        op.record.lastUsedAt = existing->lastUsedAt;
-        op.record.avatarIdentityKind = existing->avatarIdentityKind;
-    } else if (op.record.lastUsedAt <= 0) {
-        op.record.lastUsedAt = QDateTime::currentMSecsSinceEpoch();
-    }
+    const auto current = m_account.userId();
+    op.selectImport = !current || current == record.userId;
+    // Restoring a signed-out session counts as use. Replacing credentials
+    // while already signed in must not reorder the saved accounts.
+    op.record.lastUsedAt =
+        current && existing ? existing->lastUsedAt : QDateTime::currentMSecsSinceEpoch();
     enqueue(std::move(op));
     return true;
-}
-bool SavedAccountModel::adoptImportedSession(const QByteArray &payload)
-{
-    if (m_closing || !m_ready || busy())
-        return false;
-    const auto id = QJsonDocument::fromJson(payload).object().value("user_id").toInteger();
-    if (id <= 0)
-        return false;
-    StoredAccount existing;
-    const bool preserveTimestamp =
-        findAccount(quint64(id), existing) && m_account.userId() == quint64(id);
-    QScopedValueRollback adopting(m_adoptingImport, true);
-    QScopedValueRollback importedTimestamp(
-        m_importedTimestamp, preserveTimestamp ? existing.lastUsedAt
-                                               : QDateTime::currentMSecsSinceEpoch());
-    const bool adopted = m_account.adoptLoginAuthorization(payload);
-    // An unchanged session emits no persistence echo; complete the import now.
-    if (adopted && !busy())
-        emit importFinished(true);
-    return adopted;
 }
 void SavedAccountModel::logout()
 {
@@ -476,7 +450,7 @@ void SavedAccountModel::pump()
     if (op.kind == Kind::Save) {
         m_storage.saveAccount(op.id, op.record, op.session == m_account.storedSession());
     } else if (op.kind == Kind::Import) {
-        m_storage.saveAccount(op.id, op.record, op.active);
+        m_storage.saveAccount(op.id, op.record, op.selectImport);
     } else if (op.kind == Kind::Switch) {
         if (!op.restoring) {
             op.validationRequest = m_api.validateAccount(op.record.userId, op.record.token,
@@ -497,7 +471,7 @@ void SavedAccountModel::pump()
                 finish();
                 return;
             }
-            if (!adoptSwitch()) {
+            if (!adoptSavedSession()) {
                 fail();
                 return;
             }
@@ -531,14 +505,18 @@ void SavedAccountModel::sqlReady(quint64 id, const StoredAccounts &accounts, qui
     if (!m_operation || id != m_operation->id)
         return;
     auto &pending = *m_operation;
-    if (pending.kind == Kind::Switch && !pending.restoring) {
+    const bool imported = pending.kind == Kind::Import;
+    if ((pending.kind == Kind::Switch && !pending.restoring) || pending.selectImport) {
         if (pending.rollingBack) {
             publish(accounts);
             finish();
+            if (imported)
+                emit importFinished(false);
             return;
         }
+        const auto generation = pending.generation;
         if (pending.cancelled || pending.generation != m_generation || m_closing ||
-            !adoptSwitch()) {
+            active != pending.record.userId || !adoptSavedSession()) {
             // The SQL transaction may have committed while the dialog closed.
             // Serialize restoration before subsequent login/logout writes.
             m_operation->rollingBack = true;
@@ -546,13 +524,24 @@ void SavedAccountModel::sqlReady(quint64 id, const StoredAccounts &accounts, qui
             m_storage.selectAccount(id, current);
             return;
         }
+        if (imported) {
+            // Profile reads for the previous session can finish during the
+            // commit. Their queued snapshots still contain the old token.
+            m_queue.removeIf([generation, user = pending.record.userId](const Operation &queued) {
+                return queued.kind == Kind::Save && queued.generation == generation &&
+                       queued.record.userId == user;
+            });
+        }
+    }
+    if (imported) {
+        m_switchErrors.remove(pending.record.userId);
+        m_expiredAccounts.remove(pending.record.userId);
     }
     publish(accounts);
     auto &op = *m_operation;
     const auto name =
         op.record.nickname.isEmpty() ? QString::number(op.record.userId) : op.record.nickname;
     const bool currentNotice = !m_closing && op.generation == m_generation;
-    const bool imported = op.kind == Kind::Import;
     if (op.kind == Kind::Switch && !op.restoring && currentNotice) {
         m_switchErrors.remove(op.record.userId);
         m_expiredAccounts.remove(op.record.userId);

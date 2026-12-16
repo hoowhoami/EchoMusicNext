@@ -4,7 +4,10 @@
 #include <QGuiApplication>
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QScopeGuard>
 #include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -79,9 +82,8 @@ private slots:
         QVERIFY(!parsed.hasAvatarUrl);
 
         QVERIFY(parseAccountImport(
-            QStringLiteral(
-                R"({"userid":4,"token":"token-4","nickname":"用户 4","pic":"avatar-4",)"
-                R"("lastUsedAt":1,"vip":{"membership":"x"}})"),
+            QStringLiteral(R"({"userid":4,"token":"token-4","nickname":"用户 4","pic":"avatar-4",)"
+                           R"("lastUsedAt":1,"vip":{"membership":"x"}})"),
             parsed, &error));
         QCOMPARE(parsed.userId, quint64(4));
         QCOMPARE(parsed.token, QStringLiteral("token-4"));
@@ -91,9 +93,8 @@ private slots:
         QVERIFY(!parsed.hasExpiresAtSeconds);
 
         QVERIFY(parseAccountImport(
-            QStringLiteral(
-                R"({"data":{"user_id":"77","token":"token-77","userName":"别名",)"
-                R"("avatar":"avatar-url","expires":123456}})"),
+            QStringLiteral(R"({"data":{"user_id":"77","token":"token-77","userName":"别名",)"
+                           R"("avatar":"avatar-url","expires":123456}})"),
             parsed, &error));
         QCOMPARE(parsed.userId, quint64(77));
         QCOMPARE(parsed.token, QStringLiteral("token-77"));
@@ -107,18 +108,15 @@ private slots:
         QCOMPARE(parsed.token, QStringLiteral("token-7"));
         QVERIFY(!parsed.hasNickname);
 
-        QVERIFY(parseAccountImport(QStringLiteral("\uFEFFuserid=8; token=token-8"), parsed,
-                                   &error));
+        QVERIFY(
+            parseAccountImport(QStringLiteral("\uFEFFuserid=8; token=token-8"), parsed, &error));
         QCOMPARE(parsed.userId, quint64(8));
         QCOMPARE(parsed.token, QStringLiteral("token-8"));
 
-        for (const auto &text : {QString(),
-                                 QStringLiteral("userid=1"),
-                                 QStringLiteral("token=only-token"),
-                                 QStringLiteral("userid=0; token=x"),
-                                 QStringLiteral(R"({"userid":1})"),
-                                 QStringLiteral("[]"),
-                                 QStringLiteral("{bad json}")}) {
+        for (const auto &text :
+             {QString(), QStringLiteral("userid=1"), QStringLiteral("token=only-token"),
+              QStringLiteral("userid=0; token=x"), QStringLiteral(R"({"userid":1})"),
+              QStringLiteral("[]"), QStringLiteral("{bad json}")}) {
             parsed = {};
             error.clear();
             QVERIFY(!parseAccountImport(text, parsed, &error));
@@ -131,9 +129,9 @@ private slots:
         ImportFixture fixture;
         QVERIFY(fixture.initialize());
 
-        fixture.service.importUserInfo(QStringLiteral(
-            "userid=51; token=imported-token; t1=imported-t1; nickname=导入账号; "
-            "pic=https://example.com/a.png; expires=123456"));
+        fixture.service.importUserInfo(
+            QStringLiteral("userid=51; token=imported-token; t1=imported-t1; nickname=导入账号; "
+                           "pic=https://example.com/a.png; expires=123456"));
         QTRY_VERIFY(!fixture.service.busy());
         QTRY_COMPARE(fixture.completed.size(), 1);
         QCOMPARE(fixture.overwrite.size(), 0);
@@ -156,6 +154,72 @@ private slots:
         QCOMPARE(record.nickname, QStringLiteral("导入账号"));
         QCOMPARE(record.avatarUrl, QStringLiteral("https://example.com/a.png"));
         QVERIFY(record.lastUsedAt > 0);
+    }
+    void failedImportCanRetrySameInput_data()
+    {
+        QTest::addColumn<bool>("overwrite");
+        QTest::newRow("signed-out") << false;
+        QTest::newRow("current-account") << true;
+    }
+    void failedImportCanRetrySameInput()
+    {
+        QFETCH(bool, overwrite);
+        ImportFixture fixture;
+        QVERIFY(fixture.initialize());
+        if (overwrite) {
+            QVERIFY(fixture.account.adoptLoginAuthorization(
+                R"({"user_id":51,"token":"old-token","refresh_credential":"old-refresh"})"));
+            QTRY_VERIFY(!fixture.saved.busy());
+        }
+        const auto prior = userInfoValues(fixture.service);
+        const auto revision = fixture.api.sessionRevision();
+        QSignalSpy adopted(&fixture.account, &AccountService::sessionAdopted);
+        QSignalSpy writes(&fixture.storage, &StorageService::saveAccountRequested);
+        QSignalSpy failures(&fixture.service, &ExperimentalSettingsService::importFailed);
+        const auto connection = QStringLiteral("import-failure");
+        const auto cleanup = qScopeGuard([&] { QSqlDatabase::removeDatabase(connection); });
+        auto db = QSqlDatabase::addDatabase("QSQLITE", connection);
+        db.setDatabaseName(fixture.directory.filePath("state.sqlite"));
+        QVERIFY(db.open());
+        QSqlQuery query(db);
+        // Abort the selection update after the credential upsert, so a failed
+        // attempt must roll back both fields and leave the live API untouched.
+        QVERIFY(query.exec("CREATE TRIGGER reject_import BEFORE UPDATE ON account_selection "
+                           "BEGIN SELECT RAISE(ABORT,'test'); END"));
+        const auto submit = [&] {
+            fixture.service.importUserInfo("userid=51; token=replacement");
+            if (overwrite)
+                fixture.service.confirmImportUserInfo();
+        };
+        submit();
+        QTRY_VERIFY(!fixture.service.busy());
+        QCOMPARE(failures.size(), 1);
+        QVERIFY(fixture.completed.isEmpty());
+        QVERIFY(fixture.notices.last().at(1).toBool());
+        QVERIFY(adopted.isEmpty());
+        QCOMPARE(fixture.api.sessionRevision(), revision);
+        QCOMPARE(userInfoValues(fixture.service), prior);
+        QCOMPARE(fixture.saved.count(), overwrite ? 1 : 0);
+        QVERIFY(query.exec("SELECT token FROM accounts WHERE user_id=51"));
+        QCOMPARE(query.next(), overwrite);
+        if (overwrite)
+            QCOMPARE(query.value(0).toString(), QString("old-token"));
+        query.finish();
+        QVERIFY(query.exec("DROP TRIGGER reject_import"));
+        submit();
+        QVERIFY(fixture.service.busy());
+        QVERIFY(adopted.isEmpty());
+        QCOMPARE(fixture.api.sessionRevision(), revision);
+        QTRY_COMPARE(fixture.completed.size(), 1);
+        QCOMPARE(adopted.size(), 1);
+        QCOMPARE(writes.size(), 2);
+        QCOMPARE(fixture.api.currentAccountUserId(), quint64(51));
+        QCOMPARE(userInfoValues(fixture.service).value("token"), QString("replacement"));
+        QVERIFY(query.exec("SELECT token,refresh_credential FROM accounts JOIN account_selection "
+                           "ON user_id=account_id WHERE user_id=51"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toString(), QString("replacement"));
+        QCOMPARE(query.value(1).toString(), overwrite ? QString("old-refresh") : QString());
     }
     void importUserInfoExistingAccountRequiresOverwrite()
     {
@@ -202,8 +266,8 @@ private slots:
         // switching the active session; overwriting it requires confirmation.
         fixture.completed.clear();
         fixture.notices.clear();
-        fixture.service.importUserInfo(QStringLiteral(
-            "userid=7; token=old-7; t1=t1-7; nickname=账号7; pic=avatar7"));
+        fixture.service.importUserInfo(
+            QStringLiteral("userid=7; token=old-7; t1=t1-7; nickname=账号7; pic=avatar7"));
         QTRY_VERIFY(!fixture.service.busy());
         QTRY_VERIFY(!fixture.saved.busy());
         QCOMPARE(fixture.completed.size(), 1);
@@ -290,11 +354,10 @@ private slots:
         const auto revision = fixture.api.sessionRevision();
         fixture.notices.clear();
 
-        for (const auto &text : {QString(), QStringLiteral("userid=1"),
-                                 QStringLiteral("token=only-token"),
-                                 QStringLiteral("userid=0; token=x"),
-                                 QStringLiteral(R"({"userid":42})"),
-                                 QStringLiteral("{bad json}")}) {
+        for (const auto &text :
+             {QString(), QStringLiteral("userid=1"), QStringLiteral("token=only-token"),
+              QStringLiteral("userid=0; token=x"), QStringLiteral(R"({"userid":42})"),
+              QStringLiteral("{bad json}")}) {
             fixture.service.importUserInfo(text);
             QVERIFY(!fixture.notices.isEmpty());
             QCOMPARE(fixture.notices.last().at(1).toBool(), true);

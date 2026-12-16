@@ -30,6 +30,10 @@ EchoDialog {
                 accountLabel: accountLabel
             });
         }
+        function onImportFailed() {
+            // A retry must submit the retained draft for a new confirmation.
+            overwriteOwner.close();
+        }
         function onImportCompleted() {
             overwriteOwner.close();
             dialog.close();
