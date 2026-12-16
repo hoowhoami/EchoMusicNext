@@ -1335,7 +1335,7 @@ add_test(
     NAME plugin-runtime-distribution
     COMMAND
         echo-plugin-runtime-test crossRepositoryCatalogInstallAndFailureIsolation
-        flatDirectoriesDataManagementAndReinstallIsolation
+        flatDirectoriesDataManagementAndReinstallIsolation processLaunchFlagAcrossPluginScopes
         platformManifestValidationAndDependencies platformInstallationUpdateAndStartup
         platformCatalogCacheAndProductionCard
 )
@@ -1481,18 +1481,21 @@ set_tests_properties(
     plugin-runtime-lyric-snapshots PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 45
 )
 
-add_test(
-    NAME plugin-application-smoke
-    COMMAND
-        ${CMAKE_COMMAND} "-DAPP=$<TARGET_FILE:echomusicnext>"
-        "-DPLUGIN=${PROJECT_SOURCE_DIR}/tests/fixtures/plugins/application"
-        "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/plugin-smoke-logs" -P
-        "${CMAKE_CURRENT_SOURCE_DIR}/PluginApplicationSmoke.cmake"
-)
-set_tests_properties(
-    plugin-application-smoke PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT
-                                        ${ECHO_SMOKE_TEST_TIMEOUT}
-)
+foreach(smoke IN ITEMS plugin-application-smoke plugin-autostart-smoke)
+    add_test(
+        NAME ${smoke}
+        COMMAND
+            ${CMAKE_COMMAND} "-DAPP=$<TARGET_FILE:echomusicnext>"
+            "-DAUTOSTART=$<STREQUAL:${smoke},plugin-autostart-smoke>"
+            "-DPLUGIN=${PROJECT_SOURCE_DIR}/tests/fixtures/plugins/application"
+            "-DLOG_DIR=${CMAKE_CURRENT_BINARY_DIR}/${smoke}-logs" -P
+            "${CMAKE_CURRENT_SOURCE_DIR}/PluginApplicationSmoke.cmake"
+    )
+    set_tests_properties(
+        ${smoke} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT
+                            ${ECHO_SMOKE_TEST_TIMEOUT}
+    )
+endforeach()
 
 # Real ABI2 library exercises the host catalog and audio actor without network.
 add_library(echo-dsp-test-provider SHARED DspTestProvider.cpp)

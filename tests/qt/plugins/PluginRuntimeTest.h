@@ -12,6 +12,7 @@ private slots:
     void pluginCatalogRecyclingRetainsScrollGeometry();
     void pluginCardPresentationStates();
     void taskProgressPreservesExpandedDialogGeometry();
+    void processLaunchFlagAcrossPluginScopes();
     void platformManifestValidationAndDependencies();
     void platformInstallationUpdateAndStartup();
     void platformCatalogCacheAndProductionCard();

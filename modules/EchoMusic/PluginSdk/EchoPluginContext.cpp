@@ -9,6 +9,7 @@
 #include "PlaybackService.h"
 #include "AccountService.h"
 #include "ApiClient.h"
+#include "StartupIntegration.h"
 #include <QTimer>
 #include <QRegularExpression>
 #include <QThread>
@@ -121,6 +122,10 @@ QColor EchoPluginContext::accent() const
 bool EchoPluginContext::dark() const
 {
     return m_host.theme.dark();
+}
+bool EchoPluginContext::autoStarted() const
+{
+    return StartupIntegration::autoStarted();
 }
 bool EchoPluginContext::supports(const QString &feature) const
 {

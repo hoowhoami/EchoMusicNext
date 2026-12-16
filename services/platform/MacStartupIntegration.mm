@@ -1,8 +1,30 @@
 #include "StartupIntegration.h"
 #include <QCoreApplication>
+#import <AppKit/AppKit.h>
 #import <ServiceManagement/ServiceManagement.h>
 namespace EchoMusic
 {
+// Qt owns the application delegate. Inspect only the initial open event while
+// AppKit is dispatching it, before a plugin can be activated or the app reopened.
+void StartupIntegration::observeMacLaunch()
+{
+    @autoreleasepool {
+        __block id observer = nil;
+        observer = [NSNotificationCenter.defaultCenter
+            addObserverForName:NSApplicationDidFinishLaunchingNotification
+                        object:nil
+                         queue:nil
+                    usingBlock:^(NSNotification *) {
+                      NSAppleEventDescriptor *event =
+                          NSAppleEventManager.sharedAppleEventManager.currentAppleEvent;
+                      if (event.eventID == kAEOpenApplication &&
+                          [event paramDescriptorForKeyword:keyAEPropData].enumCodeValue ==
+                              keyAELaunchedAsLogInItem)
+                          markAutoStarted();
+                      [NSNotificationCenter.defaultCenter removeObserver:observer];
+                    }];
+    }
+}
 bool macLoginItemEnabled()
 {
     return SMAppService.mainAppService.status == SMAppServiceStatusEnabled;

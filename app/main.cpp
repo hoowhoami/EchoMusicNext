@@ -8,6 +8,7 @@
 #include "LogService.h"
 #include "CrashDiagnostics.h"
 #include "SingleInstance.h"
+#include "StartupIntegration.h"
 #include "RelaunchService.h"
 #include "WindowsAppIdentity.h"
 #include "SceneGraphConfiguration.h"
@@ -72,6 +73,9 @@ int main(int argc, char *argv[])
     // D3D redirection policy belongs to the attached main HWND. A process
     // switch would also disable raster backing stores for widget dialogs.
     // Qt Widgets supplies native tray menus; the application UI stays Qt Quick.
+#ifdef Q_OS_MACOS
+    EchoMusic::StartupIntegration::observeMacLaunch();
+#endif
     DiagnosticApplication app(argc, argv);
     EchoMusic::ApplicationTranslations translations;
     translations.load(QLocale::system());
@@ -87,6 +91,8 @@ int main(int argc, char *argv[])
     app.setQuitOnLastWindowClosed(false);
     QCommandLineParser parser;
     parser.setApplicationDescription(QStringLiteral("EchoMusicNext desktop application"));
+    parser.addOption({EchoMusic::StartupIntegration::autoStartOption,
+                      QStringLiteral("Started by the system login item")});
     parser.addOption({QStringLiteral("safe-mode"),
                       QStringLiteral("Discover plugins without executing their code")});
     parser.addOption({QStringLiteral("export-plugin-sdk"),
@@ -114,6 +120,8 @@ int main(int argc, char *argv[])
                       QStringLiteral("error, warn, info, debug or verbose"),
                       QStringLiteral("level"), QStringLiteral("info")});
     parser.process(app);
+    if (parser.isSet(EchoMusic::StartupIntegration::autoStartOption))
+        EchoMusic::StartupIntegration::markAutoStarted();
     if (parser.isSet(QStringLiteral("export-plugin-sdk"))) {
         QTextStream(stdout) << QJsonDocument(EchoMusic::pluginSdkContract()).toJson();
         return 0;
@@ -166,6 +174,8 @@ int main(int argc, char *argv[])
             return 1;
         }
     }
+    if (!smoke)
+        EchoMusic::StartupIntegration(true).upgradeLoginItem();
     // Windows labels a media session by resolving its AppUserModelID through a
     // Start Menu shortcut, and the taskbar groups buttons by the same id. Keep
     // every shortcut that can launch this build on the published identity.

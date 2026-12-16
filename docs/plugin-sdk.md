@@ -10,6 +10,12 @@
 
 在插件仓库运行 `npm run sdk:check -- --host /absolute/executable` 检查作者绑定；`sdk:sync` 验证后更新宿主快照。宿主普通构建不会修改插件仓库。
 
+## 本次是否由系统自启动
+
+插件可在 `activate(ctx)` 读取只读布尔值 `ctx.autoStarted`。依赖此字段时，在 `requires.features` 声明 `app.autoStarted`。Windows 和 Linux 的登录项传入 `--autostart`，macOS 使用登录项启动事件。显式传入该参数也会得到 `true`。
+
+这个值只描述当前进程。切换自启动设置、显示主窗、再次打开应用或重载插件都不会改写它。无启动标记时返回 `false`，包括普通启动和应用内重启。插件不能据此判断用户当前是否在使用应用。
+
 ## 信任与生命周期
 
 插件是可信的进程内 QML / JS 扩展，不是安全沙盒。插件应仅通过声明的宿主接口访问业务能力，不持有另一份可写播放器或账号状态。

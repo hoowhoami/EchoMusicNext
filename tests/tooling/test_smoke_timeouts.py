@@ -34,6 +34,7 @@ class SmokeTimeoutTest(unittest.TestCase):
             application.write_text(
                 f"#!{sys.executable}\nimport time\n"
                 f"for phase in {phases!r}:\n    print('Bootstrap phase: ' + phase, flush=True)\n"
+                "print('Plugin autoStarted=false', flush=True)\n"
                 "print('Plugin application fixture activated', flush=True)\n"
                 "time.sleep(31)\n"
                 "print('Application shutdown started')\n"

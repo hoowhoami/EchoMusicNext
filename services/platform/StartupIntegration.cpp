@@ -1,6 +1,7 @@
 #include "StartupIntegration.h"
 #include <QCoreApplication>
 #include <QDir>
+#include <QDebug>
 #include <QFile>
 #include <QFileInfo>
 #include <QSaveFile>
@@ -21,8 +22,11 @@ QString linuxEntryPath()
            "/autostart/EchoMusicNext.desktop";
 }
 #endif
-} // namespace
-QString StartupIntegration::desktopEntry(const QString &executable)
+QString autoStartSuffix()
+{
+    return QStringLiteral(" --") + StartupIntegration::autoStartOption;
+}
+QString makeDesktopEntry(const QString &executable, bool marked)
 {
     if (executable.isEmpty() || executable.contains('=') || executable.contains(QChar::Null))
         return {};
@@ -36,8 +40,56 @@ QString StartupIntegration::desktopEntry(const QString &executable)
         .replace("$", "\\$")
         .replace("%", "%%");
     escaped.replace("\\", "\\\\").replace("\n", "\\n").replace("\r", "\\r").replace("\t", "\\t");
-    return "[Desktop Entry]\nType=Application\nName=EchoMusicNext\nExec=\"" + escaped +
-           "\"\nTerminal=false\nX-GNOME-Autostart-enabled=true\n";
+    return "[Desktop Entry]\nType=Application\nName=EchoMusicNext\nExec=\"" + escaped + "\"" +
+           (marked ? autoStartSuffix() : QString()) +
+           "\nTerminal=false\nX-GNOME-Autostart-enabled=true\n";
+}
+QString quotedWindowsPath(QString executable)
+{
+    return "\"" + executable.replace('/', '\\') + "\"";
+}
+#ifndef Q_OS_MACOS
+enum class LoginItem
+{
+    Other,
+    Legacy,
+    Marked
+};
+LoginItem loginItem()
+{
+    const auto executable = QCoreApplication::applicationFilePath();
+#ifdef Q_OS_WIN
+    QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
+                      QSettings::NativeFormat);
+    const auto value = startup.value("EchoMusicNext").toString();
+    if (value == StartupIntegration::windowsCommand(executable))
+        return LoginItem::Marked;
+    if (value == quotedWindowsPath(executable))
+        return LoginItem::Legacy;
+#else
+    QFile file(linuxEntryPath());
+    if (!file.open(QIODevice::ReadOnly))
+        return LoginItem::Other;
+    const auto expected = StartupIntegration::desktopEntry(executable).toUtf8();
+    if (expected.isEmpty())
+        return LoginItem::Other;
+    const auto value = file.read(expected.size() + 1);
+    if (value == expected)
+        return LoginItem::Marked;
+    if (value == makeDesktopEntry(executable, false).toUtf8())
+        return LoginItem::Legacy;
+#endif
+    return LoginItem::Other;
+}
+#endif
+} // namespace
+QString StartupIntegration::desktopEntry(const QString &executable)
+{
+    return makeDesktopEntry(executable, true);
+}
+QString StartupIntegration::windowsCommand(const QString &executable)
+{
+    return quotedWindowsPath(executable) + autoStartSuffix();
 }
 bool StartupIntegration::enabled() const
 {
@@ -45,16 +97,20 @@ bool StartupIntegration::enabled() const
         return false;
 #ifdef Q_OS_MACOS
     return macLoginItemEnabled();
-#elif defined(Q_OS_WIN)
-    QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
-                      QSettings::NativeFormat);
-    return startup.value("EchoMusicNext").toString() ==
-           "\"" + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) + "\"";
 #else
-    QFile file(linuxEntryPath());
-    if (!file.open(QIODevice::ReadOnly))
-        return false;
-    return file.readAll() == desktopEntry(QCoreApplication::applicationFilePath()).toUtf8();
+    return loginItem() != LoginItem::Other;
+#endif
+}
+void StartupIntegration::upgradeLoginItem()
+{
+#ifndef Q_OS_MACOS
+    // Only upgrade our exact old registration for this binary. A missing or
+    // customized entry is not permission to register or overwrite anything.
+    if (m_native && loginItem() == LoginItem::Legacy) {
+        const auto error = setEnabled(true);
+        if (!error.isEmpty())
+            qWarning().noquote() << error;
+    }
 #endif
 }
 QString StartupIntegration::setEnabled(bool enabled)
@@ -68,9 +124,7 @@ QString StartupIntegration::setEnabled(bool enabled)
     QSettings startup("HKEY_CURRENT_USER\\Software\\Microsoft\\Windows\\CurrentVersion\\Run",
                       QSettings::NativeFormat);
     if (enabled)
-        startup.setValue("EchoMusicNext",
-                         "\"" + QDir::toNativeSeparators(QCoreApplication::applicationFilePath()) +
-                             "\"");
+        startup.setValue("EchoMusicNext", windowsCommand(QCoreApplication::applicationFilePath()));
     else
         startup.remove("EchoMusicNext");
     startup.sync();

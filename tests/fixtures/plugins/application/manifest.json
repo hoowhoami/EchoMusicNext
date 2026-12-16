@@ -10,6 +10,7 @@
     "sdkVersion": ">=1.0.0 <2.0.0",
     "features": [
       "lifecycle",
+      "app.autoStarted",
       "playback.controls",
       "storage",
       "ui.titlebar"

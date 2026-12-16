@@ -1,5 +1,6 @@
 #include "RelaunchService.h"
 #include "SingleInstance.h"
+#include "StartupIntegration.h"
 #include <QCoreApplication>
 #include <QFile>
 #include <QDir>
@@ -105,7 +106,7 @@ private slots:
                 if (file.open(QIODevice::ReadOnly)) {
                     const auto bytes = file.readAll();
                     if (bytes.contains("audio player runtime shut down") &&
-                        bytes.contains("logging stopped; draining accepted entries") &&
+                        bytes.contains("Logging stopped; draining accepted entries") &&
                         !bytes.contains("Smoke timed out"))
                         return true;
                 }
@@ -178,6 +179,15 @@ private slots:
         QVERIFY(!relaunch.busy());
         QCOMPARE(quit.size(), 0);
     }
+    void loginItemCommandsMarkOnlyTheLaunchArgument()
+    {
+        QCOMPARE(StartupIntegration::windowsCommand("C:/Program Files/音乐/EchoMusicNext.exe"),
+                 QStringLiteral("\"C:\\Program Files\\音乐\\EchoMusicNext.exe\" --autostart"));
+        const auto entry = StartupIntegration::desktopEntry("/opt/My App/100%/music");
+        QCOMPARE(entry.section('\n', 3, 3),
+                 QStringLiteral("Exec=\"/opt/My App/100%%/music\" --autostart"));
+        QVERIFY(!StartupIntegration::autoStarted());
+    }
     void developmentModeKeepsProcessAndOneShotArgumentsAreRemoved()
     {
         RelaunchService relaunch({}, {}, false);
@@ -190,7 +200,7 @@ private slots:
         QCOMPARE(RelaunchService::persistentArguments(
                      {"app", "--plugin-dir", "/one-shot", "--safe-mode", "--log-dir=/local logs",
                       "--open-url", "echomusicnext://plugin?one-shot", "--log-level", "debug",
-                      "--smoke-test"}),
+                      "--smoke-test", "--autostart"}),
                  QStringList({"--safe-mode", "--log-dir=/local logs", "--log-level", "debug"}));
     }
 };

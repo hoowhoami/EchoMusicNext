@@ -102,6 +102,7 @@ class EchoPluginContext final : public QObject
     Q_PROPERTY(QString installationId READ installationId CONSTANT)
     Q_PROPERTY(QString activationGeneration READ activationGeneration CONSTANT)
     Q_PROPERTY(QString contextId READ contextId CONSTANT)
+    Q_PROPERTY(bool autoStarted READ autoStarted CONSTANT)
     Q_PROPERTY(bool active READ active NOTIFY activeChanged)
     Q_PROPERTY(EchoMusic::EchoPluginGraphics *graphics READ graphics CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginAudio *audio READ audio CONSTANT)
@@ -305,6 +306,8 @@ public:
     QFont font() const;
     QColor accent() const;
     bool dark() const;
+    /// Process launch fact shared by every activation and presentation scope.
+    bool autoStarted() const;
     Q_INVOKABLE bool supports(const QString &feature) const;
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *onDispose(const QJSValue &callback);
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *setTimer(const QString &id, int intervalMs,

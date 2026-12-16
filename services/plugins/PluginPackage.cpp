@@ -211,6 +211,7 @@ QStringList PluginPackage::supportedFeatures()
                          "playback.clock",
                          "appearance.overrides",
                          "app.icons",
+                         "app.autoStarted",
                          "files.audioMetadata",
                          "graphics.rhi",
                          "graphics.resources",

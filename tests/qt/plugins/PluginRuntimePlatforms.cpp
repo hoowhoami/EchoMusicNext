@@ -63,6 +63,42 @@ QByteArray storedArchive(const QJsonObject &manifest)
 }
 } // namespace
 
+void PluginRuntimeTest::processLaunchFlagAcrossPluginScopes()
+{
+    Host host;
+    const auto source = package(host.temporary.path(), R"(
+        export function activate(ctx) {
+            if (!ctx.supports('app.autoStarted') || ctx.autoStarted !== false)
+                throw new Error('Unexpected startup state in an ordinary process');
+        }
+    )",
+                                {"lifecycle", "app.autoStarted"});
+    QSignalSpy finished(&host.runtime, &PluginRuntime::managementFinished);
+    QVERIFY(host.runtime.installDirectory(source));
+    QTRY_COMPARE(finished.count(), 1);
+    QCOMPARE(host.runtime.state(host.installation()), PluginRuntime::Active);
+    const auto installation = host.installation();
+    auto *scope = host.runtime.context(installation);
+    QVERIFY(scope);
+    const auto generation = scope->activationGeneration();
+    QVERIFY(!scope->setProperty("autoStarted", true));
+    QVERIFY(!scope->autoStarted());
+    {
+        QObject owner;
+        const auto *presentation = scope->createPresentation(&owner, "test.startup");
+        QVERIFY(presentation);
+        QCOMPARE(presentation->autoStarted(), scope->autoStarted());
+    }
+    finished.clear();
+    QVERIFY(host.runtime.reload(installation));
+    QTRY_COMPARE(finished.count(), 1);
+    QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    auto *reloaded = host.runtime.context(installation);
+    QVERIFY(reloaded);
+    QVERIFY(reloaded->activationGeneration() != generation);
+    QVERIFY(!reloaded->autoStarted());
+}
+
 void PluginRuntimeTest::platformManifestValidationAndDependencies()
 {
     QTemporaryDir temporary;
