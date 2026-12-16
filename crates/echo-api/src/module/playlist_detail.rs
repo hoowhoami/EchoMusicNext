@@ -97,9 +97,10 @@ struct WireTag {
     tag_name: String,
 }
 #[derive(Deserialize)]
-#[serde(deny_unknown_fields)]
-pub struct Query {
-    pub global_ids: Vec<String>,
+#[serde(untagged, deny_unknown_fields)]
+pub enum Query {
+    Global { global_ids: Vec<String> },
+    Special { creator_id: u64, special_id: u64 },
 }
 fn flag(value: Option<u32>) -> Option<bool> {
     value.and_then(crate::util::numeric::boolean)
@@ -156,8 +157,16 @@ pub fn convert(bytes: &[u8]) -> Result<Vec<PlaylistDetail>, ApiError> {
         .collect()
 }
 #[derive(Serialize)]
-struct Collection<'a> {
-    global_collection_id: &'a str,
+#[serde(untagged)]
+enum Collection<'a> {
+    Global {
+        global_collection_id: &'a str,
+    },
+    Special {
+        userid: u64,
+        specialid: u64,
+        number: u32,
+    },
 }
 #[derive(Serialize)]
 struct Body<'a> {
@@ -165,35 +174,59 @@ struct Body<'a> {
     userid: u64,
     token: &'a str,
 }
+
+fn prepare(identity: &Identity, query: &Query) -> Result<(&'static str, Vec<u8>), ApiError> {
+    let (path, data) = match query {
+        Query::Global { global_ids }
+            if (1..=100).contains(&global_ids.len())
+                && global_ids
+                    .iter()
+                    .all(|v| !v.is_empty() && v.len() <= 256 && !v.contains(',')) =>
+        {
+            (
+                "/v3/get_list_info",
+                global_ids
+                    .iter()
+                    .map(|id| Collection::Global {
+                        global_collection_id: id,
+                    })
+                    .collect(),
+            )
+        }
+        // Only the nested userid names the creator. The envelope and signature
+        // still use the caller's account (or the anonymous device).
+        Query::Special {
+            creator_id,
+            special_id,
+        } if *creator_id > 0 && *special_id > 0 => (
+            "/v1/get_list_info",
+            vec![Collection::Special {
+                userid: *creator_id,
+                specialid: *special_id,
+                number: 0,
+            }],
+        ),
+        _ => return Err(ApiError::new("input", "公开歌单标识无效")),
+    };
+    Ok((
+        path,
+        request::encode(&Body {
+            data,
+            userid: identity.userid,
+            token: &identity.token,
+        })?,
+    ))
+}
 pub async fn execute(
     client: &ApiClient,
     identity: &Identity,
     query: Query,
 ) -> Result<Vec<u8>, ApiError> {
-    if query.global_ids.is_empty()
-        || query.global_ids.len() > 100
-        || query
-            .global_ids
-            .iter()
-            .any(|v| v.is_empty() || v.len() > 256 || v.contains(','))
-    {
-        return Err(ApiError::new("input", "公开歌单标识无效"));
-    }
-    let body = request::encode(&Body {
-        data: query
-            .global_ids
-            .iter()
-            .map(|id| Collection {
-                global_collection_id: id,
-            })
-            .collect(),
-        userid: identity.userid,
-        token: &identity.token,
-    })?;
+    let (path, body) = prepare(identity, &query)?;
     let bytes = client
         .request(
             identity,
-            "/v3/get_list_info",
+            path,
             Some("pubsongs.kugou.com"),
             reqwest::Method::POST,
             BTreeMap::new(),
@@ -201,4 +234,48 @@ pub async fn execute(
         )
         .await?;
     request::encode(&convert(&bytes)?)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use serde_json::json;
+    #[test]
+    fn playlist_detail_selects_one_identity_and_keeps_account_separate() {
+        let identity: Identity = serde_json::from_value(
+            json!({"userid":42,"token":"test","dfid":"device","mid":"device"}),
+        )
+        .unwrap();
+        let query =
+            serde_json::from_value(json!({"creator_id":589524259,"special_id":8266680})).unwrap();
+        let (path, bytes) = prepare(&identity, &query).unwrap();
+        assert_eq!(path, "/v1/get_list_info");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap(),
+            json!({"data":[{"userid":589524259,"specialid":8266680,"number":0}],"userid":42,"token":"test"})
+        );
+        let global = serde_json::from_value(json!({"global_ids":["one","two"]})).unwrap();
+        let (path, bytes) = prepare(&identity, &global).unwrap();
+        assert_eq!(path, "/v3/get_list_info");
+        assert_eq!(
+            serde_json::from_slice::<serde_json::Value>(&bytes).unwrap()["data"],
+            json!([{"global_collection_id":"one"},{"global_collection_id":"two"}])
+        );
+        assert!(
+            serde_json::from_value::<Query>(
+                json!({"global_ids":["one"],"creator_id":1,"special_id":2})
+            )
+            .is_err()
+        );
+        assert!(
+            prepare(
+                &identity,
+                &Query::Special {
+                    creator_id: 0,
+                    special_id: 1
+                }
+            )
+            .is_err()
+        );
+    }
 }

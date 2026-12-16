@@ -111,12 +111,15 @@ struct Fixture
     ShellController shell{settings, router};
     WindowController window{settings, false};
     ShareResolveService shares;
-    explicit Fixture(bool sharingNetwork = true)
+    explicit Fixture(bool sharingNetwork = true, bool liveAnonymous = false)
         : shares(api, commands, router, shell, window, sharingNetwork)
     {
         shares.registerRoutes(router);
-        api.setNetworkTransport(1); // No network adapter: controlled native-domain callbacks only.
-        api.setAccount(900001, "offline-test-fixture");
+        if (!liveAnonymous) {
+            api.setNetworkTransport(
+                1); // No network adapter: controlled native-domain callbacks only.
+            api.setAccount(900001, "offline-test-fixture");
+        }
         playback.songCommands()->attachSharing(commands);
         shell.attachPlayback(playback);
         details.attachShell(shell);
@@ -124,7 +127,9 @@ struct Fixture
         for (const auto &name :
              {"home", "playlist-detail", "artist-detail", "album-detail", "listen-together"})
             router.registerPage({name,
-                                 QStringLiteral("/test/") + name,
+                                 QString(name) == "playlist-detail"
+                                     ? QStringLiteral("/main/playlist/:id")
+                                     : QStringLiteral("/test/") + name,
                                  QUrl("qrc:/native-domain-test.qml"),
                                  {},
                                  true,
@@ -586,6 +591,97 @@ private slots:
         QCOMPARE(f.router.current()->query().value("roomType").toString(), QString("0"));
         QVERIFY(!f.playback.listenTogether()->joined());
         QCOMPARE(f.playback.queue()->rowCount(), 0);
+    }
+    void specialPlaylistResolvesToTheReturnedCollection()
+    {
+        Fixture f;
+        const QMap<QString, QString> query{{"userid", "589524259"}, {"specialid", "8266680"}};
+        QVERIFY(f.open(ShareResource::Playlist, "gcid_3zb7tta9zqz087", query));
+        const auto stale = ShareResolveServiceTestAccess::request(f.shares);
+        QVERIFY(stale);
+        QVERIFY(f.open(ShareResource::Playlist, "3zb7tta9zqz087", query));
+        const auto request = ShareResolveServiceTestAccess::request(f.shares);
+        QVERIFY(request && request != stale);
+        ShareResolveServiceTestAccess::acceptList(f.shares, stale,
+                                                  {QJsonObject{{"global_id", "wrong"}}});
+        QCOMPARE(f.router.current()->name(), "share-resolve");
+        ShareResolveServiceTestAccess::acceptList(
+            f.shares, request, {QJsonObject{{"global_id", "collection_3_589524259_26_0"}}});
+        QCOMPARE(f.router.current()->name(), "playlist-detail");
+        QCOMPARE(f.router.current()->resourceId(), "collection_3_589524259_26_0");
+        QVERIFY(f.open(ShareResource::Playlist, "8266680", query));
+        ShareResolveServiceTestAccess::acceptList(
+            f.shares, ShareResolveServiceTestAccess::request(f.shares),
+            {QJsonObject{{"global_id", ""}, {"creator_global_id", "collection_creator"}}});
+        QCOMPARE(f.router.current()->resourceId(), "collection_creator");
+        QVERIFY(f.open(ShareResource::Playlist, "gcid_short", query));
+        ShareResolveServiceTestAccess::acceptList(f.shares,
+                                                  ShareResolveServiceTestAccess::request(f.shares),
+                                                  {QJsonObject{{"public_id", 8266680}}});
+        QCOMPARE(f.router.current()->name(), "share-resolve");
+        QVERIFY(!f.shares.loading());
+        QVERIFY(
+            f.open(ShareResource::Playlist, "gcid_other", {{"userid", "-1"}, {"specialid", "42"}}));
+        QCOMPARE(ShareResolveServiceTestAccess::pending(f.shares), 0);
+        QVERIFY(f.open(ShareResource::Playlist, "collection_existing", query));
+        ShareResolveServiceTestAccess::acceptList(f.shares,
+                                                  ShareResolveServiceTestAccess::request(f.shares),
+                                                  {QJsonObject{{"global_id", "different"}}});
+        QCOMPARE(f.router.current()->resourceId(), "collection_existing");
+    }
+    void liveSpecialPlaylistShare()
+    {
+        if (!qEnvironmentVariableIsSet("ECHO_LIVE_SPECIAL_PLAYLIST"))
+            QSKIP("Opt-in public read with an anonymous device");
+        Fixture f(true, true);
+        NetworkPreferences network(f.settings, f.api);
+        const auto previous = QNetworkProxy::applicationProxy();
+        const auto restore = qScopeGuard([&] { QNetworkProxy::setApplicationProxy(previous); });
+        network.installApplicationTransport();
+        SharingExtensions::Provider provider;
+        provider.key = "generic:shareResolver:playlist";
+        provider.revision = "1";
+        provider.resolver = true;
+        provider.valid = [] { return true; };
+        provider.invoke = [](const QVariantMap &, QObject *, SharingExtensions::Reply reply) {
+            reply({shareTargetValue({ShareResource::Playlist,
+                                     "3zb7tta9zqz087",
+                                     {{"userid", "589524259"}, {"specialid", "8266680"}}}),
+                   {}});
+        };
+        QVERIFY(f.commands.extensions()->add(provider));
+        QSignalSpy succeeded(&f.api, &ApiClient::succeeded);
+        QSignalSpy failed(&f.api, &ApiClient::failed);
+        QVERIFY(f.shares.openText("https://m.kugou.com/songlist/gcid_3zb7tta9zqz087/"
+                                  "?src_cid=3zb7tta9zqz087&uid=589524259&chl=message&iszlist=1"));
+        QTRY_VERIFY_WITH_TIMEOUT(!succeeded.isEmpty() || !failed.isEmpty(), 25000);
+        QVERIFY2(failed.isEmpty(), qPrintable(f.shares.explanation()));
+        QCOMPARE(f.router.current()->name(), "playlist-detail");
+        const auto global = f.router.current()->resourceId();
+        QCOMPARE(global, "collection_3_589524259_26_0");
+        succeeded.clear();
+        QVERIFY(f.api.playlistDetails({{global}}));
+        QTRY_VERIFY_WITH_TIMEOUT(!succeeded.isEmpty(), 25000);
+        const auto detail = QJsonDocument::fromJson(succeeded.takeFirst().at(1).toByteArray())
+                                .array()
+                                .at(0)
+                                .toObject();
+        QCOMPARE(detail.value("public_id").toInteger(), 8266680);
+        const auto total = detail.value("song_count").toInt();
+        QVERIFY(total > 0);
+        int received = 0;
+        for (int page = 1; received < total && page <= 100; ++page) {
+            QVERIFY(f.api.publicPlaylistTracks({global}, page, 200));
+            QTRY_VERIFY_WITH_TIMEOUT(!succeeded.isEmpty(), 25000);
+            const auto rows = QJsonDocument::fromJson(succeeded.takeFirst().at(1).toByteArray())
+                                  .object()
+                                  .value("items")
+                                  .toArray();
+            QVERIFY(!rows.isEmpty());
+            received += rows.size();
+        }
+        QCOMPARE(received, total);
+        qInfo() << "Resolved public playlist" << global << received;
     }
     void missingResourcesUseTheShareLandingPage_data()
     {

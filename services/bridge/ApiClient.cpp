@@ -832,6 +832,10 @@ quint64 ApiClient::playlistDetails(const QList<PublicCollectionId> &ids, Request
 {
     return m_library->playlistDetails(ids, options);
 }
+quint64 ApiClient::playlistBySpecialId(qint64 creatorId, qint64 specialId)
+{
+    return m_library->playlistBySpecialId(creatorId, specialId);
+}
 quint64 ApiClient::publicPlaylistTracks(const PublicCollectionId &id, quint32 page,
                                         quint32 pageSize, RequestOptions options)
 {

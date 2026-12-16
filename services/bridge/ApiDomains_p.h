@@ -131,6 +131,8 @@ struct ApiClient::LibraryClient
     quint64 purchasedSongs(quint32 page, quint32 pageSize);
     quint64 purchasedAlbums(quint32 page, quint32 pageSize);
     quint64 playlistDetails(const QList<PublicCollectionId> &ids, RequestOptions options);
+    /// Resolve a public special ID and its creator. Neither is an account cloud list ID.
+    quint64 playlistBySpecialId(qint64 creatorId, qint64 specialId);
     quint64 publicPlaylistTracks(const PublicCollectionId &id, quint32 page, quint32 pageSize,
                                  RequestOptions options);
     quint64 cloudPlaylistTracks(CloudPlaylistId id, quint32 page, quint32 pageSize);

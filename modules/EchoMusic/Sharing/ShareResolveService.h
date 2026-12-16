@@ -64,6 +64,7 @@ private:
         SongLyrics,
         SongAlbum,
         Playlist,
+        SpecialPlaylist,
         Artist,
         Album,
         RoomState,

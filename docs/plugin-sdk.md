@@ -22,6 +22,10 @@
 
 排查命令路由时开启宿主 Debug 日志，`echo.plugins.commands` 的 `dispatch` 记录操作 ID、插件 ID、安装身份、作用域、激活代次与命令名；不记录命令参数或结果。可据 `command=play` 等记录确认实际执行者。
 
+## 歌单分享
+
+歌单解析器可在 `target.query` 传入创建者 `userid` 和公开歌单 `specialid`，两者均为正整数的十进制字符串。宿主查询正式集合 ID 后打开详情。直接查询支持 `kugou.playlistSpecialId`，详见[分享指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sharing-clipboard.md)。
+
 ## 界面与频谱
 
 现有接口支持页面、设置、标题栏及播放栏贡献，以及播放命令、私有存储、网络、任务、依赖和插件间服务。公开区域的局部样式/结构扩展、主题中心候选与完整播放页皮肤使用不同的注册协议；文件、网络和其它扩展的可用性以宿主导出契约为准。

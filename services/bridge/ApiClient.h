@@ -370,6 +370,8 @@ public:
     quint64 playlistImportStatus(quint64 taskId);
     quint64 playlistImportResult(CloudPlaylistId id, quint32 page = 1, quint32 pageSize = 100);
     quint64 playlistDetails(const QList<PublicCollectionId> &ids, RequestOptions options = {});
+    /// Resolve a public special ID and its creator. Neither is an account cloud list ID.
+    quint64 playlistBySpecialId(qint64 creatorId, qint64 specialId);
     quint64 publicPlaylistTracks(const PublicCollectionId &id, quint32 page = 1,
                                  quint32 pageSize = 30, RequestOptions options = {});
     quint64 cloudPlaylistTracks(CloudPlaylistId id, quint32 page = 1, quint32 pageSize = 300);

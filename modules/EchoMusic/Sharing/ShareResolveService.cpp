@@ -204,7 +204,21 @@ void ShareResolveService::begin(const QVariantMap &query)
         break;
     }
     case ShareResource::Playlist:
-        watch(m_api.playlistDetails({{target.id}}), Kind::Playlist);
+        // A resolver may supply a web short code as the target id. Only the
+        // creator/special pair can turn it into a routable collection identity.
+        if (!target.id.startsWith("collection_") && target.query.contains("specialid")) {
+            const auto creator = target.query.value("userid").toLongLong();
+            const auto special = target.query.value("specialid").toLongLong();
+            if (creator <= 0 || special <= 0) {
+                fail("invalid");
+                return;
+            }
+            watch(m_api.playlistBySpecialId(creator, special), Kind::SpecialPlaylist);
+        } else if (target.id.startsWith("gcid_")) {
+            fail("invalid");
+        } else {
+            watch(m_api.playlistDetails({{target.id}}), Kind::Playlist);
+        }
         break;
     case ShareResource::Artist:
     case ShareResource::Album: {
@@ -330,6 +344,17 @@ void ShareResolveService::accept(quint64 id, const QByteArray &bytes)
                 finishSong(result == ShareSongRecovery::PageResult::Complete);
         }
         break;
+    case Kind::SpecialPlaylist: {
+        const auto detail = document.array().at(0).toObject();
+        auto global = detail.value("global_id").toString().trimmed();
+        if (global.isEmpty())
+            global = detail.value("creator_global_id").toString().trimmed();
+        if (global.isEmpty())
+            fail("not-found");
+        else
+            resolved("playlist-detail", {}, global);
+        break;
+    }
     case Kind::Playlist:
         if (document.array().isEmpty())
             fail("not-found");

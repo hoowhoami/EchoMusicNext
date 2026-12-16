@@ -81,6 +81,25 @@ void PluginRuntimeTest::ecosystemBusinessRequestsAndSharedVerification()
         host.api, id, R"({"kind":"songs","page":{"page":2,"page_size":20,"total":0,"items":[]}})");
     QCOMPARE(search->state(), EchoPluginOperation::Succeeded);
     QVERIFY(!search->result().toMap().contains("identity"));
+    auto *special = scope->kugou()->request("playlistDetails",
+                                            {{"creatorId", "589524259"}, {"specialId", "8266680"}});
+    catalogRoots.append(host.engine.newQObject(special));
+    const auto specialRequest = ApiClientTestAccess::pending(host.api, "playlist_detail");
+    QVERIFY(specialRequest);
+    const auto body = ApiClientTestAccess::request(host.api, specialRequest);
+    QCOMPARE(body["query"].toObject(),
+             (QJsonObject{{"creator_id", 589524259}, {"special_id", 8266680}}));
+    QCOMPARE(body["identity"].toObject()["userid"].toInteger(), 42);
+    ApiClientTestAccess::complete(host.api, specialRequest,
+                                  R"([{"global_id":"collection_3_589524259_26_0"}])");
+    QCOMPARE(special->state(), EchoPluginOperation::Succeeded);
+    for (const auto &invalid :
+         {QVariantMap{{"specialId", "8266680"}},
+          QVariantMap{{"ids", QVariantList{"global"}}, {"creatorId", "1"}, {"specialId", "2"}}}) {
+        auto *op = scope->kugou()->request("playlistDetails", invalid);
+        catalogRoots.append(host.engine.newQObject(op));
+        QCOMPARE(op->errorCode(), "InvalidArgument");
+    }
     auto *images = scope->kugou()->request(
         "audioImages",
         {{"resources", QVariantList{QVariantMap{{"hash", QString(32, 'a')},

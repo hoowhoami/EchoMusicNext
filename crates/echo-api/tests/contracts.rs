@@ -562,6 +562,14 @@ fn cloud_lists_preserve_scope_versions_and_null_last_page() {
 fn public_playlist_detail_uses_global_ids_and_exact_missing_shape() {
     use echo_api::module::playlist_detail;
 
+    let special =
+        playlist_detail::convert(&sample("playlist_detail/special-20261216.json")).unwrap();
+    assert_eq!(special.len(), 1);
+    assert_eq!(special[0].global_id, "collection_3_589524259_26_0");
+    assert_eq!(special[0].public_id, Some(8266680));
+    assert_eq!(special[0].creator_id, Some(589524259));
+    assert_eq!(special[0].creator_list_id, Some(26));
+    assert_eq!(special[0].song_count, Some(269));
     let first = playlist_detail::convert(&sample("playlist_detail/public-list.json")).unwrap();
     assert_eq!(first[0].public_id, Some(6409645));
     assert_eq!(first[0].song_count, Some(154));

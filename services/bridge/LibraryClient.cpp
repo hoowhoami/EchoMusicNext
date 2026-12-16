@@ -117,6 +117,15 @@ quint64 ApiClient::LibraryClient::playlistDetails(const QList<PublicCollectionId
         options);
 }
 
+quint64 ApiClient::LibraryClient::playlistBySpecialId(qint64 creatorId, qint64 specialId)
+{
+    if (creatorId <= 0 || specialId <= 0)
+        return 0;
+    return api.submit(
+        {{"operation", "playlist_detail"},
+         {"query", QJsonObject{{"creator_id", creatorId}, {"special_id", specialId}}}});
+}
+
 quint64 ApiClient::LibraryClient::publicPlaylistTracks(const PublicCollectionId &id, quint32 page,
                                                        quint32 pageSize, RequestOptions options)
 {

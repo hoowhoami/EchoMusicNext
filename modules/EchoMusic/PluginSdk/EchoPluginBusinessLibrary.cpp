@@ -77,8 +77,16 @@ bool library(const QString &method, Arguments &a, ApiClient &api, std::function<
         };
     }
     if (method == "playlistDetails") {
-        if (!arguments.contains("ids"))
-            a.valid = false;
+        if (!arguments.contains("ids")) {
+            const auto creator = a.number("creatorId");
+            const auto special = a.number("specialId");
+            if (!creator || !special)
+                a.valid = false;
+            command = [&api, creator, special] {
+                return api.playlistBySpecialId(qint64(creator), qint64(special));
+            };
+            return true;
+        }
         auto ids = [&] {
             QList<ApiClient::PublicCollectionId> out;
             for (const auto &entry : a.array("ids")) {

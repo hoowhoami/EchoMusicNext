@@ -270,6 +270,7 @@ QStringList PluginPackage::supportedFeatures()
                          "ui.scroll",
                          "lyrics.effects",
                          "kugou.api",
+                         "kugou.playlistSpecialId",
                          "kugou.verification",
                          "storage",
                          "storage.sqlite",
