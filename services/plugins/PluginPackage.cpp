@@ -223,6 +223,7 @@ QStringList PluginPackage::supportedFeatures()
                          "graphics.sharedResources",
                          "graphics.vertexStreams",
                          "graphics.textureSources",
+                         "graphics.backdropTexture",
                          "text.glyphs",
                          "graphics.glyphRun.canvas",
                          "graphics.glyphAtlases",
@@ -348,7 +349,7 @@ QStringList PluginPackage::supportedCapabilities()
             "tcp",           "webServer",       "webSocket",  "windows",
             "process",       "serverIntercept", "navigation", "hostSettings",
             "cover",         "appearance",      "appIcons",   "clipboardRead",
-            "sharing"};
+            "backdropRead",  "sharing"};
 }
 namespace
 {

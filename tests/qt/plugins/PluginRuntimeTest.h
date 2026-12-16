@@ -117,6 +117,8 @@ private slots:
     void graphicsCubeVolumeSlicesAndRecovery();
     void graphicsSharedResourcesScopesDevicesAndRecovery();
     void graphicsQtTextureSourcesLifecycle();
+    void graphicsBackdropTexture_data();
+    void graphicsBackdropTexture();
     void graphicsNativeGlyphAtlasLifecycle();
     void graphicsStaticGlyphAtlasReuseAndReentrancy();
     void graphicsFoliaGlyphAtlasConnection();

@@ -4,6 +4,7 @@
 #include "EchoPluginDialog.h"
 #include "PluginSdkContract.h"
 #include "EchoPluginContext.h"
+#include "EchoBackdropTexture.h"
 #include "EchoPluginTask.h"
 #include "EchoPluginUiParts.h"
 #include "EchoUiContribution.h"
@@ -69,6 +70,7 @@ QJsonObject pluginSdkContract()
                                         &FloatTexture::staticMetaObject,
                                         &NativeShaderEffect::staticMetaObject,
                                         &EchoGpuSurface::staticMetaObject,
+                                        &EchoBackdropTexture::staticMetaObject,
                                         &GlyphRun::staticMetaObject,
                                         &EchoGpuGlyphAtlas::staticMetaObject,
                                         &EchoPluginGraphics::staticMetaObject,

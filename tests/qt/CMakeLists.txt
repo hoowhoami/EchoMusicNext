@@ -2608,11 +2608,11 @@ add_test(
         graphicsActiveQmlLifecycleAndAccount graphicsVertexFloatTexturePixels
         graphicsNativePipelineBlendModes graphicsDepthTargetsMsaaAndRecovery
         graphicsDeclaredLimitsAndRetirement graphicsNativeInitialOutputIsTransparent
-        graphicsQtTextureSourcesLifecycle graphicsSharedResourcesScopesDevicesAndRecovery
-        graphicsNativeGlyphAtlasLifecycle graphicsMultipleTargetsMipRenderingAndLifetime
-        graphicsIndirectGpuArgumentsAndRetirement graphicsTextureArraysTransfersAndLifetime
-        appearancePreviewCatalogAndFloatingIsolation appearanceMaterialsAndRouteLifecycle
-        floatingWindowsNativeStateAuthorizationAndObservation
+        graphicsQtTextureSourcesLifecycle graphicsBackdropTexture
+        graphicsSharedResourcesScopesDevicesAndRecovery graphicsNativeGlyphAtlasLifecycle
+        graphicsMultipleTargetsMipRenderingAndLifetime graphicsIndirectGpuArgumentsAndRetirement
+        graphicsTextureArraysTransfersAndLifetime appearancePreviewCatalogAndFloatingIsolation
+        appearanceMaterialsAndRouteLifecycle floatingWindowsNativeStateAuthorizationAndObservation
 )
 set_tests_properties(
     plugin-runtime-graphics PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60

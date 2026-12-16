@@ -2,6 +2,7 @@
 #include "EchoUiFocusLease.h"
 #include "EchoPluginUiParts.h"
 #include "EchoPluginContext.h"
+#include "EchoBackdropTexture.h"
 #include <QQmlContext>
 #include "EchoUiPartRegistration.h"
 #include "EchoUiPartRegistry.h"
@@ -209,6 +210,7 @@ void EchoUiPartMount::construct()
                                           (m_part->persistent() ? "mount:" : "@mount:") +
                                               m_part->address() + ':' + m_id);
                         EchoUiScope::get(item)->setResourceKey(m_part->resourceKey());
+                        EchoBackdropTexture::registerMount(m_presentation, item);
                         m_item = item;
                         item->setProperty("_echoPartMountToken", m_token);
                         place();

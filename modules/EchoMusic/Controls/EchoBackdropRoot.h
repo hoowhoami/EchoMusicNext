@@ -11,6 +11,10 @@ class EchoBackdropRoot : public QQuickItem
 {
     Q_OBJECT
     QML_ELEMENT
+    // Explicitly opt in to local plugin sampling. Login and other protected
+    // scenes have no underlay and remain unavailable even with a grant.
+    Q_PROPERTY(QQuickItem *pluginUnderlay READ pluginUnderlay WRITE setPluginUnderlay NOTIFY
+                   pluginUnderlayChanged)
     Q_PROPERTY(bool samplingActive READ samplingActive WRITE setSamplingActive NOTIFY
                    samplingActiveChanged)
 public:
@@ -21,12 +25,25 @@ public:
         return m_samplingActive;
     }
     void setSamplingActive(bool active);
+    QQuickItem *pluginUnderlay() const
+    {
+        return m_pluginUnderlay;
+    }
+    void setPluginUnderlay(QQuickItem *item)
+    {
+        if (m_pluginUnderlay == item)
+            return;
+        m_pluginUnderlay = item;
+        emit pluginUnderlayChanged();
+    }
 signals:
     void samplingActiveChanged();
+    void pluginUnderlayChanged();
 
 private:
     void registerWindow(QQuickWindow *window);
     QPointer<QQuickWindow> m_window;
+    QPointer<QQuickItem> m_pluginUnderlay;
     bool m_samplingActive = true;
 };
 /// Per-surface, per-window geometry adapter. Observes both item ancestry chains

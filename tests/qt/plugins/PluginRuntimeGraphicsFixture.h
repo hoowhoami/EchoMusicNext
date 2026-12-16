@@ -10,15 +10,29 @@ struct GraphicsFixture
     EchoPluginContext *scope = nullptr;
     EchoPluginGraphics *gpu = nullptr;
     QList<QJSValue> roots;
-    explicit GraphicsFixture(const QVariantMap &limits = {})
+    explicit GraphicsFixture(const QVariantMap &limits = {}, const QByteArray &backdrop = {})
     {
+        QStringList features{"lifecycle",
+                             "operations",
+                             "graphics.rhi",
+                             "graphics.indirect",
+                             "graphics.textureArrays",
+                             "graphics.textureDimensions",
+                             "graphics.sharedResources",
+                             "graphics.vertexStreams",
+                             "graphics.textureSources",
+                             "graphics.glyphAtlases",
+                             "text.glyphs",
+                             "graphics.glyphRun.canvas"};
+        QStringList capabilities{"graphics"};
+        if (!backdrop.isEmpty()) {
+            features << "graphics.backdropTexture" << "ui.parts" << "ui.composition";
+            capabilities << "backdropRead";
+        }
         const auto source = package(host.temporary.path(), "export function activate(c) {}",
-                                    {"lifecycle", "operations", "graphics.rhi", "graphics.indirect",
-                                     "graphics.textureArrays", "graphics.textureDimensions",
-                                     "graphics.sharedResources", "graphics.vertexStreams",
-                                     "graphics.textureSources", "graphics.glyphAtlases",
-                                     "text.glyphs", "graphics.glyphRun.canvas"},
-                                    {"graphics"});
+                                    features, capabilities);
+        if (!backdrop.isEmpty())
+            write(source + "/Backdrop.qml", backdrop);
         if (!limits.isEmpty()) {
             const auto manifestFile = source + "/manifest.json";
             QFile file(manifestFile);

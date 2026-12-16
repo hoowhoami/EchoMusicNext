@@ -22,9 +22,11 @@
 
 排查命令路由时开启宿主 Debug 日志，`echo.plugins.commands` 的 `dispatch` 记录操作 ID、插件 ID、安装身份、作用域、激活代次与命令名；不记录命令参数或结果。可据 `command=play` 等记录确认实际执行者。
 
-## 歌单分享
+## 歌单分享与局部背景
 
 歌单解析器可在 `target.query` 传入创建者 `userid` 和公开歌单 `specialid`，两者均为正整数的十进制字符串。宿主查询正式集合 ID 后打开详情。直接查询支持 `kugou.playlistSpecialId`，详见[分享指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sharing-clipboard.md)。
+
+主窗口挂载组件可通过 `graphics.backdropTexture` 和独立的 `backdropRead` 授权，用 `BackdropTexture.texture` 绑定 ShaderEffect 或导入 GPU 画布。浮层可采主场景，场景内挂载采主题背景层，未开放的场景返回空。详见[纹理源与回退](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/gpu-texture-sources.md)。
 
 ## 界面与频谱
 

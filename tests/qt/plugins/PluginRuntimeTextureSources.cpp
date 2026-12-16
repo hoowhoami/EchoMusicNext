@@ -1,4 +1,7 @@
 #include "PluginRuntimeGraphicsFixture.h"
+#include "EchoBackdropTexture.h"
+#include "EchoPluginUiParts.h"
+#include "EchoUiPartMount.h"
 #include <QQmlComponent>
 #include <QSignalSpy>
 
@@ -170,4 +173,198 @@ Rectangle {
     QVERIFY(f.host.runtime.setEnabled(installation, false));
     QTRY_COMPARE(f.host.runtime.state(installation), PluginRuntime::Disabled);
     QTRY_COMPARE(memory->native.used.load(), 0);
+}
+
+void PluginRuntimeTest::graphicsBackdropTexture_data()
+{
+    QTest::addColumn<bool>("overlay");
+    QTest::newRow("foreground-mount") << true;
+    QTest::newRow("inline-composition") << false;
+}
+
+void PluginRuntimeTest::graphicsBackdropTexture()
+{
+    QFETCH(bool, overlay);
+    GraphicsFixture f({}, R"(
+import QtQuick
+import EchoMusic.PluginSdk
+Rectangle {
+    id: view
+    required property EchoPluginContext plugin
+    required property EchoUiPartRef part
+    color: "magenta"
+    BackdropTexture {
+        id: glass
+        objectName: "glassSample"
+        anchors.fill: parent
+        graphics: view.plugin.graphics
+    }
+    Loader {
+        anchors.fill: parent
+        active: glass.texture !== null
+        sourceComponent: ShaderEffect {
+            property var source: glass.texture
+        }
+    }
+})");
+    QVERIFY(f.gpu);
+    QQmlComponent component(&f.host.engine);
+    component.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+Window {
+    id: hostWindow
+    width: 176; height: 100; flags: Qt.Tool | Qt.WindowDoesNotAcceptFocus
+    property bool allowSampling: true
+    EchoBackdropRoot {
+        id: scene
+        anchors.fill: parent
+        pluginUnderlay: hostWindow.allowSampling ? artwork : null
+        Rectangle {
+            id: artwork
+            anchors.fill: parent; color: "yellow"
+            Rectangle { objectName: "inlineColor"; x: 16; y: 20; width: 64; height: 40; color: "red" }
+        }
+        Rectangle { objectName: "overlayColor"; x: 16; y: 20; width: 64; height: 40; color: "blue" }
+        Item { objectName: "inlineMount"; x: 16; y: 20; width: 64; height: 40 }
+    }
+    Item { objectName: "overlayMount"; x: 16; y: 20; width: 64; height: 40 }
+})",
+                      QUrl("qrc:/backdrop.qml"));
+    std::unique_ptr<QObject> root(component.create());
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    f.host.mainWindow = window;
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    auto *parts = f.scope->ui()->parts();
+    const QVariantMap selector{{"key", overlay ? "overlayMount" : "inlineMount"}};
+    if (overlay) {
+        auto *target = parts->query(selector);
+        QVERIFY(target);
+        QVERIFY2(parts->mount("glass", target, "foreground", "Backdrop.qml"),
+                 qPrintable(parts->errorMessage()));
+    } else {
+        QVERIFY2(parts->contribute("glass", selector,
+                                   {{"operation", "insert"},
+                                    {"position", "foreground"},
+                                    {"component", "Backdrop.qml"}}),
+                 qPrintable(parts->errorMessage()));
+    }
+    auto *content = window->contentItem();
+    QTRY_VERIFY(visual(content, "glassSample"));
+    QPointer<EchoBackdropTexture> glass =
+        qobject_cast<EchoBackdropTexture *>(visual(content, "glassSample"));
+    QVERIFY(glass && glass->graphics() && !glass->texture());
+    const auto memory = f.gpu->memoryBudget();
+    const auto baseline = memory->targets.used.load();
+    auto *store = f.host.runtime.permissions();
+    connect(store, &PluginPermissionStore::confirmationRequested, store,
+            [store](const QString &id, const QVariantMap &) { store->decide(id, true); });
+    QVERIFY(f.success(f.scope->permissions()->request("backdropRead", "local reflection")));
+    if (!qEnvironmentVariableIsSet("ECHO_TEST_NATIVE_GPU")) {
+        window->grabWindow();
+        QVERIFY(!glass->texture());
+        QCOMPARE(memory->targets.used.load(), baseline);
+        return;
+    }
+    QTRY_VERIFY(glass->texture());
+    QVERIFY(glass->texture()->childItems().isEmpty());
+    window->setProperty("allowSampling", false);
+    QTRY_VERIFY(!glass->texture());
+    QCOMPARE(memory->targets.used.load(), baseline);
+    window->setProperty("allowSampling", true);
+    QTRY_VERIFY(glass->texture());
+    glass->setRotation(30);
+    QTRY_VERIFY(!glass->texture());
+    glass->setRotation(0);
+    QTRY_VERIFY(glass->texture());
+    glass->setOpacity(0);
+    QVERIFY(!glass->texture());
+    glass->setOpacity(1);
+    QTRY_VERIFY(glass->texture());
+    auto *target = visual(content, selector.value("key").toString());
+    QVERIFY(target);
+    const auto pixel = [&] {
+        const auto frame = window->grabWindow();
+        const auto center = target->mapToScene(target->boundingRect().center());
+        return frame.pixelColor((center * window->effectiveDevicePixelRatio()).toPoint());
+    };
+    QTRY_COMPARE(pixel(), QColor(overlay ? Qt::blue : Qt::red));
+    target->setX(96);
+    QTRY_COMPARE(pixel(), QColor(Qt::yellow));
+    target->setX(16);
+    QTRY_COMPARE(pixel(), QColor(overlay ? Qt::blue : Qt::red));
+    if (overlay) {
+        auto *other = parts->query({{"key", "inlineMount"}});
+        QVERIFY(other);
+        auto *nested = parts->mount("nested", other, "foreground", "Backdrop.qml");
+        QVERIFY(nested);
+        // Even a second presentation of this plugin must not enter the source.
+        QTRY_COMPARE(pixel(), QColor(Qt::red));
+        nested->dispose();
+        QTRY_COMPARE(pixel(), QColor(Qt::blue));
+    }
+    const auto dpr = window->effectiveDevicePixelRatio();
+    QCOMPARE(memory->targets.used.load() - baseline,
+             qint64(std::ceil(64 * dpr) * std::ceil(40 * dpr)) * 8);
+    {
+        EchoGpuSurface surface;
+        surface.setParentItem(content);
+        surface.setX(96);
+        surface.setSize({64, 40});
+        surface.setGraphics(f.gpu);
+        QQuickWindow other;
+        surface.setParentItem(other.contentItem());
+        QVERIFY(!surface.importTextureSource(glass->texture()));
+        surface.setParentItem(content);
+        QPointer<EchoGpuResource> image = surface.importTextureSource(glass->texture());
+        QVERIFY2(image && image->readOnly(), qPrintable(f.gpu->errorMessage()));
+        QVERIFY(f.gpu->shareResource(image).isEmpty());
+        auto *pipeline = f.pipeline("source.frag");
+        auto *vertices = f.vertices();
+        auto *sampler = f.gpu->createSampler();
+        QVERIFY(pipeline && vertices && sampler);
+        const QVariantMap pass{
+            {"pipeline", pipeline->id()},
+            {"bindings",
+             QVariantList{QVariantMap{{"binding", 0}, {"kind", "uniform"}, {"resource", "frame"}},
+                          QVariantMap{{"binding", 2},
+                                      {"kind", "texture"},
+                                      {"resource", image->id()},
+                                      {"sampler", sampler->id()}}}},
+            {"draws", QVariantList{QVariantMap{{"count", 4}, {"vertexBuffer", vertices->id()}}}}};
+        QVERIFY(surface.submit({{"passes", QVariantList{pass}}}));
+        QTRY_VERIFY(image->ready());
+        QVERIFY(f.pixels(surface, nullptr, {}, overlay ? 0 : 255, 0, overlay ? 255 : 0));
+        auto *color = visual(content, overlay ? "overlayColor" : "inlineColor");
+        QVERIFY(color);
+        color->setProperty("color", QColor(Qt::green));
+        QTRY_COMPARE(pixel(), QColor(Qt::green));
+        QTRY_VERIFY(f.pixels(surface, nullptr, {}, 0, 255, 0));
+        glass->setVisible(false);
+        QVERIFY(!glass->texture());
+        QVERIFY(!image || !image->active());
+    }
+    QTRY_COMPARE(memory->targets.used.load(), baseline);
+    glass->setVisible(true);
+    QTRY_VERIFY(glass->texture());
+    QPointer<QQuickItem> previous = glass->texture();
+    window->hide();
+    QTRY_VERIFY(!previous);
+    QTRY_COMPARE(memory->targets.used.load(), baseline);
+    window->show();
+    QVERIFY(QTest::qWaitForWindowExposed(window));
+    QTRY_VERIFY(visual(content, "glassSample"));
+    glass = qobject_cast<EchoBackdropTexture *>(visual(content, "glassSample"));
+    QTRY_VERIFY(glass && glass->texture());
+    QVERIFY(store->revoke(store->records().first().toMap().value("id").toString()));
+    QVERIFY(!glass->texture());
+    QCOMPARE(memory->targets.used.load(), baseline);
+    QVERIFY(f.success(f.scope->permissions()->request("backdropRead", "local reflection")));
+    QTRY_VERIFY(glass->texture());
+    QVERIFY(QMetaObject::invokeMethod(&f.host.api, "sessionChanged", Q_ARG(quint64, 1)));
+    QTRY_VERIFY(!glass || !glass->texture());
+    QTRY_COMPARE(memory->targets.used.load(), baseline);
 }

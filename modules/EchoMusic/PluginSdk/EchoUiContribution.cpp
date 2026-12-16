@@ -2,6 +2,7 @@
 #include "EchoUiLayout.h"
 #include "EchoPluginUiParts.h"
 #include "EchoPluginContext.h"
+#include "EchoBackdropTexture.h"
 #include "EchoPluginViewContext.h"
 #include "EchoUiPartRegistry.h"
 #include "EchoUiPartRegistration.h"
@@ -225,6 +226,7 @@ QQuickItem *EchoUiPluginContentFactory::create(QQuickItem *parent, EchoUiContent
     auto *object = m_component.beginCreate(m_scope->engine().rootContext());
     auto *item = qobject_cast<QQuickItem *>(object);
     if (item) {
+        EchoBackdropTexture::registerMount(scope, item);
         m_view = item;
         item->setProperty("_echoUiFactory", QVariant::fromValue<QObject *>(this));
         item->setProperty("_echoPluginOwner", m_scope->id());

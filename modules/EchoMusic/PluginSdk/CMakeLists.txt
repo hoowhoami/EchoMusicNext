@@ -22,6 +22,8 @@ qt_add_qml_module(
     EchoPluginGraphics.cpp
     EchoPluginGraphicsSharing.cpp
     EchoGpuTextureSource.cpp
+    EchoBackdropTexture.h
+    EchoBackdropTexture.cpp
     graphics/GpuSharedResources.cpp
     graphics/GpuTextureSources.cpp
     graphics/GpuVertexLayout.cpp

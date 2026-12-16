@@ -1,5 +1,6 @@
 #include "EchoGpuSurface.h"
 #include "EchoPluginContext.h"
+#include "EchoBackdropTexture.h"
 #include <QQmlContext>
 #include <QQuickWindow>
 
@@ -21,6 +22,9 @@ namespace
 {
 EchoPluginContext *sourceScope(QQuickItem *item)
 {
+    if (auto *backdrop = qobject_cast<EchoBackdropTexture *>(item->parentItem());
+        backdrop && backdrop->texture() == item && backdrop->graphics())
+        return &backdrop->graphics()->scope();
     for (auto *parent = item; parent; parent = parent->parentItem()) {
         if (auto *scope =
                 qobject_cast<EchoPluginContext *>(parent->property("plugin").value<QObject *>()))

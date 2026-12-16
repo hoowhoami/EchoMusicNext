@@ -234,6 +234,7 @@ ApplicationWindow {
     component MainShell: EchoBackdropRoot {
         id: frame
         objectName: "shellFrame"
+        pluginUnderlay: !mainWindow.accountController.loginOpen && !mainWindow.verificationBlocking && !playbackPagePresent && !startupLoader.active ? windowArtwork : null
         readonly property bool playbackCoversShell: mainWindow.restoringPlaybackPresentation && mainWindow.windowService.playbackPageOpen || playbackPageLoader.item !== null && (playbackPageLoader.item as PlaybackPage).visible && ((playbackPageLoader.item as PlaybackPage).opened || Theme.store.windowFrosted && (playbackPageLoader.item as PlaybackPage).enteringPage)
         // Qt blocks input for the modal playback page only once the popup has
         // finished entering, and a press during that window would otherwise be
