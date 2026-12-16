@@ -230,8 +230,20 @@ Item {
                     viewActive: page.context.active
                 }
                 header: Item {
+                    id: pluginListHeader
                     width: list.width
                     height: headerContent.implicitHeight + 20 + (heading.visible ? 14 : 0)
+                    property real previousHeight: 0
+                    onHeightChanged: {
+                        // Qt updates originY when an inline header changes size,
+                        // but contentY stays behind for a frame. Keep a header
+                        // that is still on screen anchored through the page
+                        // scroll owner; a header scrolled offscreen follows the
+                        // natural item movement.
+                        if (list.headerItem === pluginListHeader && previousHeight > 0 && height !== previousHeight && list.contentY < list.originY + height)
+                            viewport.preserveOrigin(height - previousHeight);
+                        previousHeight = height;
+                    }
                     ColumnLayout {
                         id: headerContent
                         x: Theme.pageHorizontalInset

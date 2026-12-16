@@ -1361,7 +1361,8 @@ add_test(
         managementHeaderAndLoadingContentStayAligned marketplaceNetworkFailureClassification
         marketplaceNetworkFailureDetailsUi managementPageUsesProductionModelsAndDialogs
         marketplaceInstallsActualPackageAndRejectsTampering safeModeSwitch
-        pluginCardStateChangesPreserveDelegateAndScroll pluginCardPresentationStates
+        pluginCardStateChangesPreserveDelegateAndScroll pluginViewSwitchKeepsHeaderAnchor
+        pluginCardPresentationStates
         pluginCatalogRecyclingRetainsScrollGeometry taskProgressPreservesExpandedDialogGeometry
 )
 add_test(

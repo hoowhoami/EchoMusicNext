@@ -457,3 +457,82 @@ void PluginRuntimeTest::lostManifestCacheReloadsExactPublicationFromDisk()
     QVERIFY(!manager.catalogLoading());
     manager.shutdown();
 }
+
+void PluginRuntimeTest::pluginViewSwitchKeepsHeaderAnchor()
+{
+    Host host;
+    host.theme.setMotionEnabled(false);
+    QStringList warnings;
+    connect(&host.engine, &QQmlEngine::warnings, &host.engine, [&](const QList<QQmlError> &errors) {
+        for (const auto &error : errors)
+            warnings.append(error.toString());
+    });
+    PluginManager manager(host.runtime, host.settings);
+    manager.m_loaded = manager.m_catalogComplete = true;
+    const auto sourceId = manager.m_sources.first().toMap().value("id");
+    for (int i = 0; i < 12; ++i) {
+        const auto id = "anchor-" + QString::number(i);
+        manager.m_entries.append(QVariantMap{{"key", id},
+                                             {"id", id},
+                                             {"name", "锚点插件 " + QString::number(i)},
+                                             {"version", "1.0.0"},
+                                             {"author", "作者"},
+                                             {"compatible", true},
+                                             {"sourceId", sourceId}});
+    }
+    manager.rebuild();
+    host.router.registerPage({"plugin-management",
+                              "/plugins",
+                              QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"),
+                              {"view"},
+                              true,
+                              false,
+                              false,
+                              {}});
+    QVERIFY(host.router.navigate("plugin-management", {{"view", "installed"}}));
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import EchoMusic.Plugins
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window { id:win; required property PluginManager manager; required property RouteController router
+ required property ShellSettings settings; width:900; height:700; visible:true; color:Theme.main
+ PluginManagementPage { anchors.fill:parent; manager:win.manager; router:win.router
+  context:win.router.current; settings:win.settings }
+})",
+                      QUrl());
+    std::unique_ptr<QObject> root(
+        component.createWithInitialProperties({{"manager", QVariant::fromValue(&manager)},
+                                               {"router", QVariant::fromValue(&host.router)},
+                                               {"settings", QVariant::fromValue(&host.shellSettings)}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && QTest::qWaitForWindowExposed(window));
+    auto *page = visual(window->contentItem(), "pluginManagementPage");
+    auto *list = visual(window->contentItem(), "pluginCardList");
+    QVERIFY(page && list);
+    QVERIFY(QMetaObject::invokeMethod(list, "positionViewAtBeginning"));
+    QTest::qWait(20);
+    QCOMPARE(list->property("contentY").toReal(), list->property("originY").toReal());
+    const auto fixedHeaderHeight = visual(page, "pluginManagementHeader")->height();
+    QVERIFY(fixedHeaderHeight > 0);
+
+    // The marketplace header grows. A still-visible inline header must stay
+    // anchored through the page scroll owner instead of sliding under the
+    // fixed page chrome until a later scroll restore arrives.
+    host.router.replaceQuery({{"view", "marketplace"}});
+    QTRY_VERIFY(page->property("marketplace").toBool());
+    QTRY_COMPARE(list->property("contentY").toReal(), list->property("originY").toReal());
+    auto *search = visual(list, "pluginMarketplaceSearch");
+    QVERIFY(search);
+    QVERIFY(search->mapToItem(page, QPointF{}).y() >= fixedHeaderHeight - .5);
+    QVERIFY(search->mapToItem(page, QPointF{}).y() < page->height());
+
+    // Returning restores the same anchor without a negative content origin.
+    host.router.replaceQuery({{"view", "installed"}});
+    QTRY_COMPARE(list->property("contentY").toReal(), list->property("originY").toReal());
+    QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
+    root.reset();
+    QCoreApplication::sendPostedEvents(nullptr, QEvent::DeferredDelete);
+    manager.shutdown();
+}
