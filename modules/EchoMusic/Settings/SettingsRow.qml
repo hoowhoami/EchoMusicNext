@@ -4,7 +4,7 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 
-RowLayout {
+GridLayout {
     id: row
     Layout.fillHeight: false
     property string heading: ""
@@ -15,7 +15,9 @@ RowLayout {
     default property alias controls: actions.data
     Layout.fillWidth: true
     Layout.minimumWidth: 0
-    spacing: 24
+    columns: width < 160 + actions.implicitWidth ? 1 : 2
+    columnSpacing: 24
+    rowSpacing: 4
     ColumnLayout {
         Layout.fillHeight: false
         Layout.fillWidth: true
@@ -52,6 +54,7 @@ RowLayout {
     }
     RowLayout {
         id: actions
+        Layout.alignment: Qt.AlignRight
         Layout.fillHeight: false
         Layout.fillWidth: false
         spacing: row.controlGap

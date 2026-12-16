@@ -217,6 +217,8 @@ private:
     AppIconService m_appIcons;
     friend class NativeMenusTestAccess;
     void activateTray(int reason);
+    void observeScreen(QScreen *screen);
+    void adaptToScreen();
     void captureNormalGeometry();
     void updateNormalGeometry();
     void updateIncubationController();
@@ -256,6 +258,9 @@ private:
     QString m_pendingSettingsSection;
     bool m_systemMoveActive = false;
     QTimer m_saveTimer;
+    QMetaObject::Connection m_workAreaConnection;
+    QTimer m_screenTimer;
+    bool m_workAreaChanged = false, m_screenPending = false;
     QTimer m_geometryTimer;
     QTimer m_contentReadyTimer;
     QRect m_normal;

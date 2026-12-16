@@ -26,6 +26,7 @@ class ShellSettings final : public QObject
     Q_PROPERTY(bool mvBarrageEnabled READ mvBarrageEnabled WRITE setMvBarrageEnabled NOTIFY changed)
     Q_PROPERTY(QVariantMap mvBarrageConfig READ mvBarrageConfig NOTIFY changed)
     Q_PROPERTY(qreal uiScale READ uiScale NOTIFY uiScaleChanged)
+    Q_PROPERTY(qreal maximumUiScale READ maximumUiScale NOTIFY maximumUiScaleChanged)
     Q_PROPERTY(bool showFullscreenButton READ showFullscreenButton WRITE setShowFullscreenButton
                    NOTIFY changed)
     Q_PROPERTY(
@@ -72,7 +73,7 @@ public:
     }
     bool sidebarCollapsed() const
     {
-        return (m_narrow && !m_narrowExpanded) || m_collapsed;
+        return m_narrow ? !m_narrowExpanded : m_collapsed;
     }
     bool keepAliveEnabled() const
     {
@@ -88,8 +89,13 @@ public:
     }
     qreal uiScale() const
     {
-        return m_scale;
+        return qMin(m_scale, m_maximumScale);
     }
+    qreal maximumUiScale() const
+    {
+        return m_maximumScale;
+    }
+    Q_INVOKABLE void updateWindowSize(qreal width, qreal height);
     Q_INVOKABLE void updateViewport(qreal width);
     Q_INVOKABLE void toggleSidebar();
     Q_INVOKABLE void zoomIn();
@@ -122,6 +128,7 @@ signals:
     void userAgreementAcceptedChanged();
     void changed();
     void uiScaleChanged();
+    void maximumUiScaleChanged();
 
 private:
     void save(const QString &key, const QVariant &value);
@@ -140,6 +147,7 @@ private:
     void setBarrageOption(bool lyric, BarrageOption, double value);
     int m_cacheMax = 20;
     qreal m_scale = 1;
+    qreal m_maximumScale = 1;
     QString m_artistSongSort = QStringLiteral("new");
     QString m_artistAlbumSort = QStringLiteral("new");
     void setScale(qreal scale);

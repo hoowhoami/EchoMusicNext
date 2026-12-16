@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
@@ -9,6 +10,7 @@ import EchoMusic.Music
 // The loading cover uses the same circular shape.
 SongDetailHeader {
     id: header
+    compactExpandedActions: width < 680
     required property ArtistDetailContext detailContext
     property string shareId: ""
     readonly property var info: detailContext.detail
@@ -38,6 +40,7 @@ SongDetailHeader {
             visible: header.detailContext.interactionAvailable || !!header.detailContext.actions.sharing
             spacing: 8
             EchoSoftButton {
+                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                 objectName: "artistFollowButton"
                 visible: header.detailContext.interactionAvailable
                 text: header.detailContext.followPending ? (header.detailContext.followed ? qsTr("取消中...") : qsTr("关注中...")) : header.detailContext.followed ? qsTr("已关注") : qsTr("关注")
@@ -47,6 +50,7 @@ SongDetailHeader {
                 onClicked: header.detailContext.toggleFollow()
             }
             EchoSoftButton {
+                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                 objectName: "artistBlockButton"
                 visible: header.detailContext.interactionAvailable
                 text: header.detailContext.blockBusy ? (header.detailContext.blocked ? qsTr("取消中...") : qsTr("屏蔽中...")) : header.detailContext.blocked ? qsTr("取消屏蔽") : qsTr("屏蔽歌手")
@@ -56,6 +60,7 @@ SongDetailHeader {
                 onClicked: header.detailContext.toggleBlock()
             }
             EchoSoftButton {
+                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                 objectName: "detailShareButton"
                 visible: !!header.detailContext.actions.sharing
                 text: qsTr("分享")

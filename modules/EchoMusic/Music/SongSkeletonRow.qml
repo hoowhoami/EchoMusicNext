@@ -36,7 +36,7 @@ Item {
         RowLayout {
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            spacing: row.geometry.coverSpacing
+            spacing: row.geometry.compactTrack(row.width, row.showAlbum) ? 6 : row.geometry.coverSpacing
             Item {
                 Layout.preferredWidth: row.geometry.coverSize
                 Layout.preferredHeight: row.geometry.coverSize
@@ -88,7 +88,7 @@ Item {
             }
         }
         Item {
-            visible: row.showAlbum
+            visible: row.showAlbum && row.geometry.fitsAlbum(row.width)
             Layout.preferredWidth: row.geometry.albumWidth
             Layout.fillHeight: true
             EchoSkeleton {
@@ -100,6 +100,7 @@ Item {
             }
         }
         Item {
+            visible: row.geometry.fitsDuration(row.width)
             Layout.preferredWidth: row.geometry.durationWidth
             Layout.fillHeight: true
             EchoSkeleton {

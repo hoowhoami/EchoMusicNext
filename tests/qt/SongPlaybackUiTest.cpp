@@ -917,13 +917,27 @@ Window {
         QTRY_VERIFY(!frames.isEmpty());
         QTRY_VERIFY(title->property("truncated").toBool());
         QCOMPARE(tip->property("popup").value<QObject *>(), nullptr);
+        const auto hoverState = [&] {
+            return QString("title at %1,%2 size %3x%4; pointer in title %5,%6; requested %7 "
+                           "eligible %8")
+                .arg(label->mapToScene({0, 0}).x())
+                .arg(label->mapToScene({0, 0}).y())
+                .arg(label->width())
+                .arg(label->height())
+                .arg(label->mapFromGlobal(QCursor::pos()).x())
+                .arg(label->mapFromGlobal(QCursor::pos()).y())
+                .arg(tip->property("requestedVisible").toBool())
+                .arg(tip->property("eligible").toBool());
+        };
         const auto hoverTitle = [&] {
+            // Elision and the title slot can settle on different polish frames.
+            QVERIFY(Test::settleNativeItem(label));
             Test::moveNativePointer(
                 window, label->mapToScene({label->width() / 2, label->height() / 2}).toPoint());
         };
         hoverTitle();
         QObject *popup = nullptr;
-        QTRY_VERIFY((popup = tip->property("popup").value<QObject *>()));
+        QTRY_VERIFY2((popup = tip->property("popup").value<QObject *>()), qPrintable(hoverState()));
         QTRY_VERIFY(tip->property("visible").toBool());
         QCOMPARE(popup->property("text").toString(), fullTitle);
         const auto captures = qEnvironmentVariable("ECHO_SONG_TITLE_TOOLTIP_CAPTURES");
@@ -950,7 +964,7 @@ Window {
         window->update();
         QTRY_VERIFY(!restored.isEmpty());
         hoverTitle();
-        QTRY_VERIFY((popup = tip->property("popup").value<QObject *>()));
+        QTRY_VERIFY2((popup = tip->property("popup").value<QObject *>()), qPrintable(hoverState()));
         QTRY_VERIFY(tip->property("visible").toBool());
         retired = popup;
         row->setProperty("resourceActive", false);
@@ -1073,6 +1087,28 @@ Window {
             QDir().mkpath(report);
             QVERIFY(window->grabWindow().save(
                 report + QString("/seven-rows-%1-%2.png").arg(dark ? "dark" : "light").arg(scale)));
+        }
+        auto *first = find(window->contentItem(), "fitRow-0");
+        auto *album = find(first, "songAlbumLink");
+        auto *duration = find(first, "songDurationText");
+        auto *favorite = find(first, "songFavoriteAction");
+        auto *title = find(first, "songTitleText");
+        QVERIFY(album && duration && favorite && title);
+        for (int width : {420, 272, 640}) {
+            window->resize(qRound(width * scale), window->height());
+            QTRY_COMPARE(album->isVisible(), width >= 540);
+            QTRY_COMPARE(duration->isVisible(), width >= 360);
+            QVERIFY(favorite->isVisible());
+            QTRY_VERIFY(title->width() >= 60);
+            QTRY_VERIFY(favorite->mapToItem(first, QPointF(favorite->width(), 0)).x() <=
+                        first->width() + 1);
+            const auto frame = window->grabWindow();
+            QVERIFY(!frame.isNull());
+            if (!report.isEmpty())
+                QVERIFY(frame.save(report + QString("/rows-%1-%2-%3.png")
+                                                .arg(width)
+                                                .arg(dark ? "dark" : "light")
+                                                .arg(scale)));
         }
         QCOMPARE(warnings.size(), 0);
     }

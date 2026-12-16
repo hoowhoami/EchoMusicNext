@@ -13,6 +13,7 @@ private:
 private slots:
     void sidebarGroupStatePersistsAndRailDoesNotHideEntries();
     void sidebarGroupsOwnOrderAndPluginEditors();
+    void compactWindowLayout();
     void designLayoutAndSurfaces_data();
     void designLayoutAndSurfaces();
     void mainWindowUnloadRestoresProductionUi_data();

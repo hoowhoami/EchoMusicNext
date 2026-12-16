@@ -36,12 +36,21 @@ EchoUiPartHost {
     // PlayerBar: flex 1 / 1.5 / 1 with capped sides. LyricPlayerControls:
     // minmax(0, 1fr) / intrinsic controls / minmax(0, 1fr), uncapped.
     readonly property real sideWidth: lyricStyle ? Math.max(0, (width - 56 - centerActions.implicitWidth) / 2) : Math.min(320, Math.max(120, (width - 60) / 3.5))
+    // The compact bar uses the full upper edge for seeking and budgets
+    // the actual button widths and gaps independently of the current count.
+    readonly property bool compactBar: width < 560
+    onWidthChanged: capacityUpdate.restart()
+    readonly property bool constrainedCenter: compactBar || !lyricStyle
+    readonly property real compactRight: width >= 382 ? 82 : 42
+    readonly property real compactLeft: Math.max(0, Math.min(174, width - compactRight - 32 - 122))
     implicitHeight: 88
     function updateCapacity() {
         if (retiring || !manageCapacity || !visible || width <= 0)
             return;
-        actions.setCapacity(ShellActionModel.Left, Math.max(0, Math.floor((metadata.width - (lyricStyle ? 36 : 44)) / 28)));
-        actions.setCapacity(ShellActionModel.Center, lyricStyle ? 2147483647 : Math.max(0, Math.floor(center.width / 36)));
+        actions.setCapacity(ShellActionModel.Left, Math.max(0, Math.floor((metadata.width + 12) / 40)));
+        // Bound the intrinsic lyric row independently of the current projection.
+        const centerBudget = constrainedCenter ? center.width : width - 56 - 2 * 100;
+        actions.setCapacity(ShellActionModel.Center, Math.max(0, Math.floor((centerBudget + centerActions.spacing - 2) / (36 + centerActions.spacing))));
         // This region already excludes the center. Reserve only the More button,
         // right inset and actual 4px strip gaps.
         actions.setCapacity(ShellActionModel.Right, Math.max(0, Math.floor((trailing.width - rightRow.anchors.rightMargin - more.implicitWidth) / (36 + rightActions.spacing))));
@@ -62,10 +71,6 @@ EchoUiPartHost {
             return;
         if (lyricStyle)
             controller.setLyricPageActive(visible);
-        // The lyric center is max-content, independent of the narrower shell
-        // bar's previous overflowOwner.item projection. Only the visible bar owns capacity.
-        if (visible && lyricStyle && manageCapacity)
-            actions.setCapacity(ShellActionModel.Center, 2147483647);
         capacityUpdate.restart();
     }
     onManageCapacityChanged: capacityUpdate.restart()
@@ -87,7 +92,7 @@ EchoUiPartHost {
         visible: bar.lyricStyle
     }
     PlaybackProgress {
-        visible: bar.lyricStyle
+        visible: bar.lyricStyle || bar.compactBar
         anchors.top: parent.top
         width: parent.width
         height: 16
@@ -99,11 +104,11 @@ EchoUiPartHost {
         partRole: "layout.playerbar"
         partKey: "row1"
         anchors.fill: parent
-        anchors.leftMargin: bar.lyricStyle ? 16 : 18
-        anchors.rightMargin: bar.lyricStyle ? 16 : 18
-        anchors.topMargin: bar.lyricStyle ? 16 : 10
-        anchors.bottomMargin: bar.lyricStyle ? 0 : 10
-        spacing: 12
+        anchors.leftMargin: bar.compactBar ? 8 : bar.lyricStyle ? 16 : 18
+        anchors.rightMargin: anchors.leftMargin
+        anchors.topMargin: bar.lyricStyle || bar.compactBar ? 16 : 10
+        anchors.bottomMargin: bar.lyricStyle || bar.compactBar ? 0 : 10
+        spacing: bar.compactBar ? 8 : 12
         EchoUiRow {
             partRole: "layout.playerbar"
             partKey: "row2"
@@ -113,16 +118,16 @@ EchoUiPartHost {
             // Both side regions reserve equal space; Qt must not expand the
             // metadata layout and take width from the centered playback area.
             Layout.fillWidth: false
-            Layout.preferredWidth: bar.sideWidth
-            Layout.minimumWidth: bar.lyricStyle ? 0 : 120
+            Layout.preferredWidth: bar.compactBar ? bar.compactLeft : bar.sideWidth
+            Layout.minimumWidth: bar.compactBar || bar.lyricStyle ? 0 : 120
             Layout.maximumWidth: bar.lyricStyle ? Infinity : 320
-            spacing: 12
+            spacing: bar.compactBar ? 6 : 12
             EchoCover {
                 id: playerCover
                 coverScope: "playerbar"
                 visible: !bar.lyricStyle
-                Layout.preferredWidth: 56
-                Layout.preferredHeight: 56
+                Layout.preferredWidth: bar.compactBar && bar.compactLeft < 120 ? 40 : 56
+                Layout.preferredHeight: Layout.preferredWidth
                 source: bar.playback ? bar.playback.cover : ""
                 // The same current-track artwork supplies the playback-page
                 // flight. Decode for its maximum 380 DIP destination once.
@@ -184,9 +189,9 @@ EchoUiPartHost {
         Item {
             id: center
             objectName: "playerbarCenterArea"
-            Layout.fillWidth: !bar.lyricStyle
-            Layout.preferredWidth: bar.lyricStyle ? centerActions.implicitWidth : -1
-            Layout.minimumWidth: bar.lyricStyle ? centerActions.implicitWidth : 150
+            Layout.fillWidth: bar.constrainedCenter
+            Layout.preferredWidth: bar.constrainedCenter ? -1 : centerActions.implicitWidth
+            Layout.minimumWidth: bar.compactBar ? 0 : bar.lyricStyle ? centerActions.implicitWidth : 150
             Layout.alignment: Qt.AlignVCenter
             Layout.preferredHeight: centerRows.implicitHeight
             onWidthChanged: capacityUpdate.restart()
@@ -214,7 +219,7 @@ EchoUiPartHost {
                 }
                 PlaybackProgress {
                     objectName: "playerbarProgressRow"
-                    visible: !bar.lyricStyle
+                    visible: !bar.lyricStyle && !bar.compactBar
                     x: (center.width - width) / 2
                     width: Math.max(0, Math.min(center.width, 480) - 8)
                     height: implicitHeight
@@ -228,8 +233,8 @@ EchoUiPartHost {
             objectName: "playerbarRightArea"
             Layout.alignment: Qt.AlignVCenter
             Layout.fillWidth: false
-            Layout.preferredWidth: bar.sideWidth
-            Layout.minimumWidth: bar.lyricStyle ? 0 : 120
+            Layout.preferredWidth: bar.compactBar ? bar.compactRight : bar.sideWidth
+            Layout.minimumWidth: bar.compactBar ? bar.compactRight : bar.lyricStyle ? 0 : 120
             Layout.maximumWidth: bar.lyricStyle ? Infinity : 320
             Layout.preferredHeight: 40
             onWidthChanged: capacityUpdate.restart()

@@ -93,7 +93,7 @@ Item {
                     coverComponent: skeleton.artworkComponent ? skeleton.artworkComponent : skeleton.coverIconPath.length ? fixedArtwork : unknownArtwork
                     detailsComponent: skeleton.subtitle.length ? null : unknownDetails
                     uniformMetadataRows: skeleton.uniformMetadataRows
-                    compactExpandedActions: skeleton.typeLabel === "PLAYLIST" && width < 680
+                    compactExpandedActions: width < (["PLAYLIST", "ARTIST"].includes(skeleton.typeLabel) ? 680 : 560)
                     secondaryDetailsComponent: skeleton.uniformMetadataRows ? null : unknownCount
                     descriptionLeadingComponent: skeleton.uniformMetadataRows ? unknownCount : null
                 }
@@ -194,7 +194,7 @@ Item {
                     Layout.leftMargin: skeleton.inset
                     Layout.rightMargin: skeleton.inset
                     Layout.topMargin: 20
-                    Layout.preferredHeight: item ? item.implicitHeight : 0
+                    Layout.preferredHeight: (item as Item)?.implicitHeight ?? 0
                 }
                 ColumnLayout {
                     visible: skeleton.textContent

@@ -46,7 +46,6 @@ int child(const QString &file, const QString &phase)
     // Match Main.qml's flags and Cocoa initial visibility before attach.
     window.setFlags(windows.mainWindowFlags());
     window.resize(1150, 750);
-    window.setMinimumSize({1100, 650});
     window.show();
     windows.attach(&window);
     const auto initial = window.geometry();
@@ -121,6 +120,23 @@ class WindowGeometryTest final : public QObject
         return result;
     }
 private slots:
+    void workAreaChangeRecoversOrdinaryFrame()
+    {
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        QQuickWindow window;
+        WindowController windows(settings, false);
+        window.setFlags(windows.mainWindowFlags() | Qt::FramelessWindowHint);
+        windows.attach(&window);
+        windows.showWindow();
+        const auto area = window.screen()->availableGeometry();
+        QCOMPARE(window.minimumSize(), QSize(500, 500).boundedTo(area.size()));
+        window.setGeometry(area.adjusted(-80, -90, 140, 50));
+        QVERIFY(QMetaObject::invokeMethod(window.screen(), "availableGeometryChanged",
+                                          Q_ARG(QRect, area)));
+        QTRY_VERIFY(area.contains(window.geometry()));
+        windows.shutdown();
+    }
     void backgroundRetirementReleasesNativeMaterialViews_data()
     {
         QTest::addColumn<QString>("phase");

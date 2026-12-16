@@ -209,26 +209,56 @@ Popup {
                 onClicked: dialog.close()
             }
         }
-        RowLayout {
+        GridLayout {
             id: bodyRow
+            readonly property bool compact: dialog.width < 560
+            columns: compact ? 1 : 2
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.leftMargin: dialog.width <= 640 ? 8 : 16
             Layout.topMargin: 4
             Layout.bottomMargin: dialog.width <= 640 ? 10 : 16
-            spacing: 0
+            columnSpacing: 0
+            rowSpacing: 0
             Item {
-                Layout.preferredWidth: dialog.width <= 640 ? 120 : 188
-                Layout.fillHeight: true
+                Layout.preferredWidth: bodyRow.compact ? 0 : dialog.width <= 640 ? 120 : 188
+                Layout.fillWidth: bodyRow.compact
+                Layout.preferredHeight: bodyRow.compact ? 46 : -1
+                Layout.fillHeight: !bodyRow.compact
+                EchoIconButton {
+                    objectName: "settingsPreviousCategories"
+                    visible: bodyRow.compact
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.left: parent.left
+                    glyph: "chevron-left"
+                    text: qsTr("上一组设置")
+                    enabled: !categories.atXBeginning
+                    colors: Theme.floating
+                    onClicked: categories.contentX = Math.max(categories.originX, categories.contentX - 119)
+                }
+                EchoIconButton {
+                    objectName: "settingsNextCategories"
+                    visible: bodyRow.compact
+                    anchors.verticalCenter: parent.verticalCenter
+                    anchors.right: parent.right
+                    anchors.rightMargin: 8
+                    glyph: "chevron-right"
+                    text: qsTr("下一组设置")
+                    colors: Theme.floating
+                    enabled: !categories.atXEnd
+                    onClicked: categories.contentX = Math.min(categories.originX + categories.contentWidth - categories.width, categories.contentX + 119)
+                }
                 ListView {
                     id: categories
                     objectName: "settingsCategories"
                     anchors.fill: parent
-                    anchors.leftMargin: 4
-                    anchors.rightMargin: 16
+                    anchors.leftMargin: bodyRow.compact ? 36 : 4
+                    anchors.rightMargin: bodyRow.compact ? 44 : 16
                     anchors.topMargin: 4
                     anchors.bottomMargin: 4
                     clip: true
+                    orientation: bodyRow.compact ? ListView.Horizontal : ListView.Vertical
+                    onOrientationChanged: positionViewAtBeginning()
                     model: navigation
                     reuseItems: true
                     EchoViewPoolGuard {
@@ -239,11 +269,14 @@ Popup {
                     boundsBehavior: Flickable.StopAtBounds
                     delegate: EchoActionButton {
                         id: entry
+                        required property int index
+                        onActiveFocusChanged: if (activeFocus)
+                            categories.positionViewAtIndex(index, ListView.Contain)
                         required property string sectionKey
                         required property string sectionLabel
                         required property string sectionGlyph
                         required property bool sectionAvailable
-                        width: categories.width
+                        width: bodyRow.compact ? 116 : categories.width
                         height: 38
                         leftPadding: dialog.width <= 640 ? 8 : 12
                         rightPadding: leftPadding
@@ -269,6 +302,7 @@ Popup {
                 }
                 EchoDivider {
                     anchors.right: parent.right
+                    visible: !bodyRow.compact
                     height: parent.height
                     orientation: Qt.Vertical
                     lineColor: Theme.floating.subtleBorder

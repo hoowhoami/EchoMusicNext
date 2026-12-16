@@ -22,9 +22,12 @@ EchoUiGrid {
     readonly property bool narrow: body.pageWidth <= 768
     property bool fullCover: false
     readonly property bool centered: playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
+    readonly property real lyricReserve: Math.max(96, controlsTopReserve + 16)
+    readonly property bool shortBody: centered ? height < 260 : height - lyricReserve < 400
+    readonly property real narrowCover: shortBody ? Math.max(48, Math.min(140, centered ? height - 12 : height - lyricReserve - 128)) : 160
     columns: narrow || centered ? 1 : 2
     columnSpacing: 32
-    rowSpacing: 16
+    rowSpacing: shortBody ? 6 : 16
     EchoUiColumn {
         id: coverSide
         visible: !body.fullCover
@@ -35,7 +38,7 @@ EchoUiGrid {
         Layout.minimumWidth: 0
         Layout.maximumWidth: Layout.preferredWidth
         Layout.preferredWidth: body.narrow ? body.width : Math.max(280, Math.min((body.width + 64) * 0.35, 420))
-        Layout.preferredHeight: body.narrow ? 16 + 160 + 24 + 33 + 6 + 21 : -1
+        Layout.preferredHeight: body.narrow ? body.shortBody ? body.narrowCover + 6 : 260 : -1
         Layout.fillHeight: !body.narrow
         spacing: 0
         Item {
@@ -46,10 +49,10 @@ EchoUiGrid {
             id: albumCover
             opacity: body.pageMotion.hostOpacity
             artworkOpacity: body.pageMotion.coverFlight ? 0 : 1
-            Layout.topMargin: body.narrow ? 16 : 24
+            Layout.topMargin: body.narrow ? body.shortBody ? 6 : 16 : 24
             objectName: "playbackPageCover"
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: body.narrow ? 160 : Math.min(380, Math.max(220, parent.width * 0.8))
+            Layout.preferredWidth: body.narrow ? body.narrowCover : Math.max(48, Math.min(380, body.height - 132, Math.max(220, parent.width * 0.8)))
             Layout.preferredHeight: Layout.preferredWidth
             playback: body.playback
             colors: body.colors
@@ -78,6 +81,7 @@ EchoUiGrid {
         }
         EchoTextTagRow {
             objectName: "playbackPageTitle"
+            visible: !body.narrow || !body.shortBody
             // Single-line metadata keeps its final line box even when
             // empty text has no Flow width during the first layout.
             Layout.preferredHeight: lineHeight
@@ -101,6 +105,7 @@ EchoUiGrid {
         }
         EchoTextTagRow {
             objectName: "playbackPageArtist"
+            visible: !body.narrow || !body.shortBody
             Layout.preferredHeight: lineHeight
             opacity: body.pageMotion.hostOpacity * body.pageMotion.contentOpacity
             transform: Translate {
@@ -175,7 +180,7 @@ EchoUiGrid {
             anchors.topMargin: body.fullCover ? heading.height + 24 : 0
             // Keep the lower page clear without letting the reserve
             // alter the GridLayout row or the cover's geometry.
-            anchors.bottomMargin: Math.max(96, body.controlsTopReserve + 16)
+            anchors.bottomMargin: body.lyricReserve
             opacity: body.pageMotion.hostOpacity * body.pageMotion.contentOpacity
             transform: Translate {
                 y: body.pageMotion.contentOffset

@@ -1,4 +1,5 @@
 #include "ArtistDetailService.h"
+#include "NativeWindow.h"
 #include "NetworkPreferences.h"
 #include "PlaybackService.h"
 #include "ShellSettings.h"
@@ -621,6 +622,8 @@ Window {
                 if (scale > 1.)
                     for (int i = 0; i < 5; ++i)
                         shell.zoomIn();
+                // Intermediate colors can coincide during a light/dark crossfade.
+                QTRY_VERIFY(!theme.colorTransitionActive());
                 for (auto *cover : {initialCover, headerCover}) {
                     initialPage->setVisible(cover == initialCover);
                     detailViewport->setVisible(cover == headerCover);
@@ -870,6 +873,33 @@ Window {
         // Returning from albums restores the action row on the next polish.
         // Capture geometry only after that layout is presented.
         QTRY_COMPARE(artistVisual(header, "songDetailActions")->height(), 36.);
+        QVERIFY(!window->grabWindow().isNull());
+        const auto originalSize = window->size();
+        for (int width : {420, 320}) {
+            window->resize(qRound(width * shell.uiScale()), 500);
+            QTRY_COMPARE(header->width(), qreal(width));
+            QTRY_VERIFY(header->property("actionsBelowCover").toBool());
+            auto *locate = artistVisual(pageItem, "artistLocate");
+            QVERIFY(locate);
+            QTRY_VERIFY(locate->mapToItem(pageItem, QPointF(locate->width(), 0)).x() <=
+                        pageItem->width());
+            auto *actions = artistVisual(header, "songDetailActions");
+            auto *slot = artistVisual(header, "songDetailCoverSlot");
+            QVERIFY(actions && slot);
+            QTRY_VERIFY(actions->mapToItem(header, QPointF()).y() >=
+                        slot->mapToItem(header, QPointF(0, slot->height())).y());
+            QTRY_VERIFY(actions->mapToItem(header, QPointF()).x() >= 0);
+            QTRY_VERIFY(actions->mapToItem(header, QPointF(actions->width(), 0)).x() <=
+                        header->width());
+            QVERIFY(Test::settleNativeItem(actions));
+            QVERIFY(!window->grabWindow().isNull());
+            if (!skeletonArtifacts.isEmpty())
+                QVERIFY(window->grabWindow().save(skeletonArtifacts +
+                                                  QString("/artist-%1.png").arg(width)));
+        }
+        window->resize(originalSize);
+        QTRY_COMPARE(header->width(), originalSize.width() / shell.uiScale());
+        QTRY_COMPARE(artistVisual(header, "songDetailCoverSlot")->width(), 150.);
         QVERIFY(!window->grabWindow().isNull());
         const auto coverSize = avatarCover->size();
         auto *factsRow = artistVisual(header, "artistFactsRow");

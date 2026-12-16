@@ -2165,6 +2165,8 @@ void DesktopPagesTest::sidebarResizeKeepsContinuousGeometryAndIdentity()
             session.shell.resetZoom();
             while (session.shell.uiScale() < scale - .001)
                 session.shell.zoomIn();
+            if (session.shell.sidebarCollapsed())
+                session.shell.toggleSidebar();
             // Exercise both full-width and half-width trailing add slots.
             for (bool odd : {false, true}) {
                 if (odd)

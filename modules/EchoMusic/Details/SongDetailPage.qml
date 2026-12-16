@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Shell
 import EchoMusic.Controls
@@ -205,12 +206,14 @@ RoutePage {
                     RowLayout {
                         spacing: 8
                         EchoSoftButton {
+                            display: heading.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             text: qsTr("添加到")
                             glyph: "list"
                             enabled: page.detail.songs.count > 0 && !page.detail.loading
                             onClicked: page.detail.actions.addSong(page.detail.songId)
                         }
                         EchoSoftButton {
+                            display: heading.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             text: qsTr("分享")
                             glyph: "share"
                             enabled: page.detail.songs.count > 0

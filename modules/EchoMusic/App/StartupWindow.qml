@@ -10,10 +10,13 @@ ApplicationWindow {
     required property StartupController startup
     required property WindowController windowService
     required property ShellSettings shellSettings
+    onWidthChanged: if (shellSettings)
+        shellSettings.updateWindowSize(width, height)
+    onHeightChanged: if (shellSettings)
+        shellSettings.updateWindowSize(width, height)
     width: 1150
     height: 750
-    minimumWidth: 700
-    minimumHeight: 550
+    Component.onCompleted: shellSettings.updateWindowSize(width, height)
     visible: true
     title: "EchoMusicNext"
     flags: Qt.platform.os === "osx" ? Qt.Window | Qt.ExpandedClientAreaHint | Qt.NoTitleBarBackgroundHint : Qt.Window | Qt.FramelessWindowHint

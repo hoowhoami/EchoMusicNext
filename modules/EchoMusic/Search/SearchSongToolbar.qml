@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
@@ -56,6 +57,7 @@ Rectangle {
                 id: playButton
                 objectName: toolbar.objectNamePrefix + "searchPlayAll"
                 visible: toolbar.songs
+                display: toolbar.width < 460 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                 text: qsTr("播放")
                 glyph: "play"
                 accent: true
@@ -66,7 +68,7 @@ Rectangle {
             EchoInputBackground {
                 visible: toolbar.songs
                 Layout.preferredWidth: Math.min(180, Math.max(112, toolbar.width - typeTabs.implicitWidth - playButton.implicitWidth - 36 - actionsRow.spacing * 4))
-                Layout.minimumWidth: 112
+                Layout.minimumWidth: toolbar.width < 380 ? 80 : 112
                 Layout.preferredHeight: 36
                 radius: Theme.controlRadius
                 focused: filter.activeFocus
@@ -76,6 +78,7 @@ Rectangle {
                     anchors.rightMargin: 6
                     spacing: 6
                     EchoIcon {
+                        visible: toolbar.width >= 380
                         name: "search"
                         Layout.preferredWidth: 14
                         Layout.preferredHeight: 14
@@ -92,7 +95,7 @@ Rectangle {
                         font: Theme.font(12, Theme.regularWeight)
                         color: Theme.text
                         placeholderTextColor: Theme.secondaryText
-                        placeholderText: qsTr("筛选当前结果")
+                        placeholderText: toolbar.width < 380 ? qsTr("筛选") : qsTr("筛选当前结果")
                         background: null
                         selectionColor: Theme.accent
                         Accessible.name: qsTr("筛选当前搜索结果")

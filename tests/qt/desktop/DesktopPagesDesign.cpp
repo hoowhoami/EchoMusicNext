@@ -448,8 +448,9 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         QVERIFY(editor);
         QTRY_VERIFY(editor->property("opened").toBool());
         QCOMPARE(editor->property("initialSection").toString(), QString("shortcuts"));
-        QCOMPARE(editor->property("x").toReal(), mainRect.left() + 12 * scale);
-        QVERIFY(editor->property("x").toReal() + editor->property("width").toReal() * scale <=
+        QCOMPARE(editor->property("placementX").toReal(), mainRect.left() + 12 * scale);
+        QVERIFY(editor->property("placementX").toReal() +
+                    editor->property("width").toReal() * scale <=
                 session.window->width() - 12 * scale + .01);
         QVERIFY(!item("sidebarEditorGroups"));
         QVERIFY(!item("sidebarEditorBack"));
@@ -499,7 +500,8 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         QTRY_VERIFY(editor && editor->property("opened").toBool());
         QVERIFY(session.settleScene());
         const auto editorGeometry = [&editor] {
-            return QRectF(editor->property("x").toReal(), editor->property("y").toReal(),
+            return QRectF(editor->property("placementX").toReal(),
+                          editor->property("placementY").toReal(),
                           editor->property("width").toReal(), editor->property("height").toReal());
         };
         const auto stableEditorGeometry = editorGeometry();
@@ -507,9 +509,9 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         auto *footerTrigger = item("sidebarLayoutTrigger");
         const auto footerRect = footerTrigger->mapRectToScene(footerTrigger->boundingRect());
         QCOMPARE(editor->property("anchorRect").toRectF(), footerRect);
-        QCOMPARE(editor->property("x").toReal(), mainRect.left() + 12 * scale);
+        QCOMPARE(editor->property("placementX").toReal(), mainRect.left() + 12 * scale);
         const auto popupBottom =
-            editor->property("y").toReal() + editor->property("height").toReal() * scale;
+            editor->property("placementY").toReal() + editor->property("height").toReal() * scale;
         QVERIFY(popupBottom <= footerRect.bottom() + .01 && popupBottom >= footerRect.top() - .01);
         auto *popupContent = editor->property("contentItem").value<QQuickItem *>();
         QVERIFY(popupContent);
@@ -591,17 +593,21 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         layout->restoreGroups();
         session.window->resize(width, 450);
         QVERIFY(session.settleScene());
+        const auto shortScale = session.shell.uiScale();
+        QCOMPARE(shortScale, qMin(scale, session.window->height() / 400.));
         const auto shortWindowGeometry = editorGeometry();
-        QVERIFY(shortWindowGeometry.height() * scale <= session.window->height() - 24 * scale);
-        QVERIFY(shortWindowGeometry.top() >= 12 * scale);
-        QVERIFY(shortWindowGeometry.top() + shortWindowGeometry.height() * scale <=
-                session.window->height() - 12 * scale);
+        QVERIFY(shortWindowGeometry.height() * shortScale <=
+                session.window->height() - 24 * shortScale);
+        QVERIFY(shortWindowGeometry.top() >= 12 * shortScale);
+        QVERIFY(shortWindowGeometry.top() + shortWindowGeometry.height() * shortScale <=
+                session.window->height() - 12 * shortScale);
         for (const auto *tab : {"tab-2", "tab-1", "tab-0"}) {
             QVERIFY(session.clickItem(visual(popupContent, tab)));
             QVERIFY(session.settleScene());
             QCOMPARE(editorGeometry(), shortWindowGeometry);
         }
         session.window->resize(width, 900);
+        QTRY_COMPARE(session.shell.uiScale(), scale);
         QVERIFY(QMetaObject::invokeMethod(editor, "close"));
         QTRY_VERIFY(editor.isNull());
         auto *boundaryItem = item("sidebarBoundary");
@@ -642,4 +648,124 @@ void DesktopPagesTest::designLayoutAndSurfaces()
         for (const auto &warning : row.first().value<QList<QQmlError>>())
             qWarning().noquote() << warning.toString();
     QVERIFY2(warnings.isEmpty(), "Production design surfaces must load without QML warnings");
+}
+
+void DesktopPagesTest::compactWindowLayout()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    session.shell.setMotionEnabled(false);
+    session.shell.acceptUserAgreement();
+    PlaybackService playback(session.api, session.preferences);
+    DiscoveryService discovery(session.api, playback, session.accounts.account);
+    DiscoveryRouteCoordinator routes(discovery, session.router, false);
+    session.initialRoute = "home";
+    QVERIFY(session.create(&playback));
+    const auto retire = qScopeGuard([&] {
+        session.router.shutdown();
+        session.root.reset();
+        session.auxiliary.reset();
+        session.window = nullptr;
+    });
+    auto *window = session.window;
+    const auto item = [&](const QString &name) { return visual(window->contentItem(), name); };
+    const auto inside = [&](QQuickItem *control) {
+        return control && control->isVisible() && control->width() > 0 && control->height() > 0 &&
+               window->contentItem()
+                   ->boundingRect()
+                   .adjusted(-1, -1, 1, 1)
+                   .contains(control->mapRectToScene(QRectF(QPointF(), control->size())));
+    };
+    const auto capture = [&](QString name) {
+        if (!session.settleScene())
+            return false;
+        const auto image = window->grabWindow();
+        const auto dir = qEnvironmentVariable("ECHO_DESIGN_CAPTURE_DIR");
+        return !image.isNull() && (dir.isEmpty() || image.save(dir + "/" + name + ".png"));
+    };
+    QCOMPARE(window->minimumSize(), QSize(500, 500).boundedTo(window->screen()->availableSize()));
+    QTRY_VERIFY(item("homePage"));
+    for (auto size : {QSize(1150, 750), QSize(864, 1400), QSize(700, 500), QSize(500, 500),
+                      QSize(500, 640), QSize(500, 500)}) {
+        if (size == QSize(500, 640)) {
+            session.theme.setMode(ThemeStore::Dark);
+            for (int i = 0; i < 5; ++i)
+                session.shell.zoomIn();
+        }
+        const auto suffix =
+            QString::number(size.height()) + (session.shell.uiScale() > 1 ? "-125" : "");
+        window->resize(size);
+        QVERIFY(session.settleScene());
+        QTRY_COMPARE(session.shell.sidebarCollapsed(), size.width() < 1000);
+        QTRY_VERIFY(inside(item("playerbarMoreAction")));
+        QVERIFY(capture(QString("home-%1-%2").arg(size.width()).arg(suffix)));
+        for (auto name :
+             {"titlebarBackAction", "titlebarForwardAction", "titlebarMoreAction", "searchInput",
+              "sidebarCollapseTrigger", "playerbar-action-previous", "playerbar-action-play-toggle",
+              "playerbar-action-next", "mainPanelSurface", "playerPanelSurface"})
+            QTRY_VERIFY2(inside(item(name)), name);
+        auto *center = item("playerbarCenterActions");
+        auto *left = item("playerbarLeftArea");
+        auto *right = item("playerbarRightArea");
+        QVERIFY(center && left && right);
+        QTRY_VERIFY(center->mapToItem(left, QPointF()).x() >= left->width() - 1);
+        QTRY_VERIFY(center->mapToItem(right, QPointF(center->width(), 0)).x() <= 1);
+        if (size.width() != 500)
+            continue;
+        QVERIFY(session.clickItem("sidebarCollapseTrigger"));
+        QTRY_VERIFY(inside(item("sidebarDismissArea")));
+        QVERIFY(capture("nav-" + suffix));
+        QVERIFY(session.clickItem("sidebarLayoutTrigger"));
+        QTRY_VERIFY(inside(item("sidebarEditorGroups")));
+        QVERIFY(capture("editor-" + suffix));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("sidebarEditorGroups"));
+        QVERIFY(session.clickItem("sidebarDismissArea"));
+        QTRY_VERIFY(session.shell.sidebarCollapsed());
+        QVERIFY(session.clickItem("searchInput"));
+        QTRY_VERIFY(item("searchInput")->hasActiveFocus());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QVERIFY(session.clickItem("playerbarMoreAction"));
+        QTRY_VERIFY(inside(item("playerbarOverflowList")));
+        QVERIFY(capture("more-" + suffix));
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!item("playerbarOverflowList"));
+        session.router.navigate("settings");
+        QVERIFY(session.settingsSectionReady());
+        QVERIFY(inside(item("settingsClose")));
+        QVERIFY(session.clickItem("settingsNextCategories"));
+        QTRY_VERIFY(item("settingsCategories")->property("contentX").toReal() > 0);
+        QVERIFY(session.clickItem("settingsPreviousCategories"));
+        QTRY_COMPARE(item("settingsCategories")->property("contentX").toReal(), 0.);
+        QVERIFY(capture("settings-" + suffix));
+        QVERIFY(session.clickItem("settingsClose"));
+        QTRY_VERIFY(!item("settingsClose"));
+        auto page = session.openOwnedPopup("playbackPageOwner");
+        QVERIFY(page);
+        QTRY_VERIFY(inside(item("playbackCollapseAction")));
+        QTRY_VERIFY(inside(item("playbackLyricViewport")));
+        QVERIFY(capture("playback-" + suffix));
+        QVERIFY(session.clickItem("playbackCollapseAction"));
+        QTRY_VERIFY(page.isNull());
+    }
+    // Exercise the non-native caption budget even on a Cocoa build.
+    auto *windowActions = item("titlebarWindowActions");
+    QVERIFY(windowActions && windowActions->setProperty("nativeCaption", false));
+    QTRY_VERIFY(inside(item("windowCloseAction")));
+    QTRY_VERIFY(inside(item("windowMaximizeAction")));
+    QTRY_VERIFY(inside(item("windowMinimizeAction")));
+    QVERIFY(capture("caption-500-125"));
+    session.accounts.controller.openLogin();
+    QTRY_VERIFY(inside(item("loginBackButton")));
+    auto *login = item("loginViewport");
+    QVERIFY(login);
+    QTRY_VERIFY(login->property("contentHeight").toReal() > login->height());
+    login->setProperty("contentY", login->property("contentHeight").toReal() - login->height());
+    QTRY_VERIFY(inside(item("loginMethodsTitle")));
+    QVERIFY(capture("login-500-125"));
+    QVERIFY(session.clickItem("loginBackButton"));
+    QTRY_VERIFY(!session.accounts.controller.loginOpen());
+    session.shell.resetZoom();
+    window->resize(1150, 750);
+    QTRY_VERIFY(!session.shell.sidebarCollapsed());
 }

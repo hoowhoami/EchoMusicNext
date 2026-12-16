@@ -2361,12 +2361,33 @@ Window {
         QVERIFY(shell.sidebarCollapsed());
         shell.toggleSidebar();
         QVERIFY(!shell.sidebarCollapsed());
-        shell.updateViewport(900);
-        shell.updateViewport(699);
+        shell.updateViewport(1000);
+        QVERIFY(!shell.sidebarCollapsed());
+        shell.toggleSidebar();
+        shell.updateViewport(999);
         QVERIFY(shell.sidebarCollapsed());
+        shell.toggleSidebar();
+        QVERIFY(!shell.sidebarCollapsed());
+        shell.updateViewport(1000);
+        QVERIFY(shell.sidebarCollapsed());
+        ShellSettings restoredSidebar(settings);
+        QVERIFY(restoredSidebar.sidebarCollapsed());
         shell.resetZoom();
         shell.zoomIn();
         QCOMPARE(shell.uiScale(), 1.05);
+        shell.updateWindowSize(500, 500);
+        for (int i = 0; i < 10; ++i)
+            shell.zoomIn();
+        QCOMPARE(shell.uiScale(), 1.25);
+        shell.updateWindowSize(1150, 750);
+        shell.zoomIn();
+        QCOMPARE(shell.uiScale(), 1.30);
+        shell.updateWindowSize(500, 500);
+        QCOMPARE(shell.uiScale(), 1.25);
+        shell.updateWindowSize(1150, 750);
+        QCOMPARE(shell.uiScale(), 1.30);
+        shell.resetZoom();
+        shell.zoomIn();
         shell.zoomOut();
         QCOMPARE(shell.uiScale(), 1.0);
         shell.setKeepAliveMax(1000);
@@ -2459,13 +2480,11 @@ Window {
         auto *playerSurface = findVisual(frame, "playerPanelSurface");
         QVERIFY(mainSurface && playerSurface);
         theme.setPanelOpacity(37);
-        QQuickItem *mainMaterial = nullptr, *playerMaterial = nullptr;
-        QTRY_VERIFY((mainMaterial = findVisual(frame, "themeMainPanelMaterial")));
+        QQuickItem *playerMaterial = nullptr;
+        QVERIFY(!findVisual(frame, "themeMainPanelMaterial"));
         QTRY_VERIFY((playerMaterial = findVisual(frame, "themePlayerPanelMaterial")));
-        QTRY_COMPARE(mainMaterial->property("color").value<QColor>(), theme.panelColor());
         QTRY_COMPARE(playerMaterial->property("color").value<QColor>(), theme.panelColor());
-        QVERIFY(qAbs(mainMaterial->property("color").value<QColor>().alphaF() - 0.37) < 0.01);
-        QCOMPARE(mainSurface->property("color").value<QColor>(), QColor(Qt::transparent));
+        QVERIFY(qAbs(playerMaterial->property("color").value<QColor>().alphaF() - 0.37) < 0.01);
         QCOMPARE(playerSurface->property("color").value<QColor>(), QColor(Qt::transparent));
         QVERIFY(qAbs(mainSurface->opacity() - 1) < 0.01); // Surface alpha never fades content.
         QVERIFY(qAbs(playerSurface->opacity() - 1) < 0.01);
@@ -2477,12 +2496,12 @@ Window {
              *action = findVisual(page, "appearanceAction");
         QVERIFY(heading && action);
         QTRY_VERIFY(qAbs(action->x() + action->width() - heading->width()) < 2);
-        QTRY_COMPARE(page->width(), frame->width() - 236);
+        QTRY_COMPARE(page->width(), mainSurface->width());
         shell.zoomIn();
         QTRY_VERIFY(qAbs(frame->width() * shell.uiScale() - window->width()) < 0.01);
-        QTRY_COMPARE(mainMaterial->mapToScene(QPointF()), mainSurface->mapToScene(QPointF()));
+        QTRY_COMPARE(qRound(mainSurface->mapToScene(QPointF(mainSurface->width(), 0)).x()),
+                     window->width());
         QTRY_COMPARE(playerMaterial->mapToScene(QPointF()), playerSurface->mapToScene(QPointF()));
-        QTRY_COMPARE(mainMaterial->size(), mainSurface->size());
         QTRY_COMPARE(playerMaterial->size(), playerSurface->size());
         theme.setMode(ThemeStore::Dark);
         auto *background = findVisual(frame, "themeWindowBackground");
@@ -2500,8 +2519,8 @@ Window {
         // The native macOS application menu uses the window service signal;
         // exercise that production connection, including lazy dialog creation.
         emit windows.settingsRequested(QString{});
-        QPointer<QObject> settingsDialog = root->findChild<QObject *>("settingsDialog");
-        QVERIFY(settingsDialog);
+        QPointer<QObject> settingsDialog;
+        QTRY_VERIFY((settingsDialog = root->findChild<QObject *>("settingsDialog")));
         QTRY_VERIFY(settingsDialog->property("opened").toBool());
         QObject *mode = nullptr;
         QTRY_VERIFY((mode = root->findChild<QObject *>("appearanceMode")));
@@ -4322,6 +4341,7 @@ Window {
             QVERIFY(!image.isNull());
             QVERIFY(image.save(directory + "/" + name + ".png"));
         };
+        QTRY_VERIFY(item("playerbarProgressRow"));
         auto *playerBar = item("playerbar");
         auto *playerCenter = item("playerbarCenterArea");
         auto *progressRow = item("playerbarProgressRow");
@@ -4869,7 +4889,14 @@ Window {
         QVERIFY(rightZone && moreZone);
         QTRY_COMPARE(rightZone->property("count").toInt(),
                      4); // Saved placement includes an overflowing Queue.
-        QTRY_COMPARE(moreZone->property("count").toInt(), 1);
+// Cast and wallpaper are both built-in More entries. Windows also
+// registers the taskbar lyrics action.
+#ifdef Q_OS_WIN
+        constexpr int moreCount = 3;
+#else
+        constexpr int moreCount = 2;
+#endif
+        QTRY_COMPARE(moreZone->property("count").toInt(), moreCount);
         capture("playerbar-editor");
         for (const auto mode : {ThemeStore::Light, ThemeStore::Dark})
             for (const bool zoomed : {false, true}) {
@@ -4910,13 +4937,17 @@ Window {
                 QCOMPARE(item("playerLayoutChip-host/play-toggle"), keptPlay.data());
             }
         shell.resetZoom();
+        QTRY_COMPARE(playerMenu->property("width").toReal(), 860.0);
+        QTRY_COMPARE(playerMenu->property("scale").toReal(), 1.);
         auto *qualityChip = item("playerLayoutChip-host/quality");
         QVERIFY(qualityChip);
         Test::FrameSpy editorFrames(window);
         window->update();
         QTRY_VERIFY(!editorFrames.isEmpty());
-        const auto dragStart = qualityChip->mapToScene({17, 17}).toPoint();
-        const auto dragEnd = moreZone->mapToScene({moreZone->width() - 30, 40}).toPoint();
+        QVERIFY(Test::settleNativeItem(qualityChip));
+        QVERIFY(Test::settleNativeItem(moreZone));
+        const auto dragStart = qualityChip->mapToScene({2, 17}).toPoint();
+        const auto dragEnd = moreZone->mapToScene({5, 47}).toPoint();
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, dragStart);
         QTest::mouseMove(window, dragStart + QPoint(10, 0), 20);
         QTest::mouseMove(window, dragStart + QPoint(20, 0), 20);
@@ -4928,9 +4959,9 @@ Window {
         QCOMPARE(dragGhost->parentItem(), item("playerLayoutBoard"));
         QTest::mouseMove(window, dragEnd, 40);
         QVERIFY(dragGhost->isVisible());
-        QCoreApplication::processEvents();
+        QTRY_VERIFY(item("playerLayoutGap-4") && item("playerLayoutGap-4")->isVisible());
         QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, dragEnd);
-        QTRY_COMPARE(moreZone->property("count").toInt(), 2);
+        QTRY_COMPARE(moreZone->property("count").toInt(), moreCount + 1);
         QTRY_COMPARE(rightZone->property("count").toInt(), 3);
         // The departing Right view may pool its old quality delegate. Select
         // the actual destination's control rather than that retained QObject.
@@ -4988,20 +5019,32 @@ Window {
         QVERIFY(countNamed("titlebarMoreRow") < 30);
         auto *virtualHandle = findVisibleVisual(list, "shellDragHandle-host/tasks");
         QVERIFY(virtualHandle);
+        // The menu owns the vertical gesture and snapshot across delegate reuse.
+        auto *reorder = item("titlebarMoreReorder");
+        QVERIFY(reorder && Test::settleNativeItem(virtualHandle));
         const auto virtualStart = virtualHandle->mapToScene({10, 10}).toPoint();
         const auto savedOrder = preferences.value("shell/titlebar/order");
         QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, virtualStart);
-        QTest::mouseMove(window, virtualStart + QPoint(10, 0), 20);
-        QTest::mouseMove(window, virtualStart + QPoint(20, 0), 20);
-        QTRY_VERIFY(item("host/tasks"));
-        auto *editingPointer = findVisual(virtualHandle, "shellDragPointer-host/tasks");
-        QVERIFY(editingPointer);
-        QTRY_COMPARE(editingPointer->property("cursorShape").toInt(), int(Qt::ArrowCursor));
+        QTest::mouseMove(window, virtualStart + QPoint(0, 16), 20);
+        QTest::mouseMove(window, virtualStart + QPoint(0, 45), 20);
+        QTRY_VERIFY(reorder->property("dragging").toBool());
+        QTRY_VERIFY(item("titlebarMoreDragCard"));
         QTRY_COMPARE(window->cursor().shape(), Qt::ArrowCursor);
         list->setProperty("contentY", list->property("contentHeight").toReal() - list->height());
-        QTRY_VERIFY(
-            !item("host/tasks")); // Pooling cancels the original gesture before roles change.
-        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, virtualStart + QPoint(20, 0));
+        QTRY_VERIFY(list->property("atYEnd").toBool());
+        QTRY_VERIFY(reorder->property("dragging").toBool());
+        QVERIFY(countNamed("titlebarMoreRow") < 30);
+        // Return to the original slot. The pooled delegate must not commit
+        // another action under the same pointer.
+        list->setProperty("contentY", list->property("originY"));
+        QTRY_VERIFY(list->property("atYBeginning").toBool());
+        QTRY_VERIFY(item("shellDragHandle-host/tasks"));
+        QVERIFY(Test::settleNativeItem(list));
+        QTest::mouseMove(window, virtualStart);
+        QTRY_COMPARE(reorder->property("toIndex"), reorder->property("fromIndex"));
+        QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, virtualStart);
+        QTRY_VERIFY(!reorder->property("busy").toBool());
+        QTRY_VERIFY(!item("titlebarMoreDragCard"));
         QCOMPARE(preferences.value("shell/titlebar/order"), savedOrder);
         QCoreApplication::processEvents();
         QVERIFY(countNamed("titlebarMoreRow") < 30);
@@ -5017,12 +5060,12 @@ Window {
         registration.content.name = "导入任务";
         registration.content.percent = 42;
         int taskActionCalls = 0;
-        registration.content.actions.push_back(
-            {"result", "查看结果", TaskAction::Ghost, true, true, [&] { ++taskActionCalls; }});
+        registration.content.actions.push_back({"result", "查看本次导入结果", TaskAction::Ghost,
+                                                true, true, [&] { ++taskActionCalls; }});
         registration.content.actions.push_back(
             {"cancel", "取消当前任务", TaskAction::Primary, true, false, [] {}});
         registration.content.actions.push_back(
-            {"report", "查看报告", TaskAction::Danger, true, false, [] {}});
+            {"report", "查看完整导入报告", TaskAction::Danger, true, false, [] {}});
         for (int i = 0; i < 5000; ++i)
             registration.content.items.push_back(
                 {QString::number(i), "条目 " + QString::number(i), "说明", {}, "等待", {}});
@@ -5072,17 +5115,17 @@ Window {
         capture("task-center");
         // Compact windows wrap actions while keeping every button within the task row.
         const auto normalWidth = window->width();
-        const auto normalMinimumWidth = window->minimumWidth();
-        window->setMinimumWidth(
-            320); // Exercise the source wrapped actions below the product baseline.
-        window->setWidth(320);
+        window->setWidth(500);
+        for (int i = 0; i < 5; ++i)
+            shell.zoomIn();
+        QCOMPARE(shell.uiScale(), 1.25);
         QTRY_VERIFY(taskDialog->property("width").toReal() < 500);
         QTRY_COMPARE(reportAction->y() - cancelAction->y() - cancelAction->height(), 8.0);
         QTRY_COMPARE(cancelAction->x() + cancelAction->width(), actionRow->width());
         QTRY_COMPARE(reportAction->x() + reportAction->width(), actionRow->width());
         capture("task-center-compact");
         window->setWidth(normalWidth);
-        window->setMinimumWidth(normalMinimumWidth);
+        shell.resetZoom();
         QTRY_COMPARE(taskDialog->property("width").toReal(), 600.0);
         QTRY_COMPARE(reportAction->y(), cancelAction->y());
         click(taskAction);
@@ -5585,6 +5628,21 @@ Window {
     }
     void disconnectedAndSmallDisplays()
     {
+        const QRect portrait(1920, 0, 864, 1496);
+        const QRect landscape(0, 0, 1920, 1040);
+        QCOMPARE(WindowController::restoreBounds({}, {portrait}, portrait),
+                 QRect(1920, 373, 864, 750));
+        QCOMPARE(WindowController::restoreBounds({2040, 80, 1150, 750}, {portrait}, portrait),
+                 QRect(1920, 80, 864, 750));
+        QCOMPARE(WindowController::restoreBounds({1820, 80, 1150, 750}, {landscape, portrait},
+                                                 landscape),
+                 QRect(1920, 80, 864, 750));
+        QCOMPARE(WindowController::restoreBounds({-5, -15, 421, 380}, {landscape}, landscape),
+                 QRect(0, 0, 500, 500));
+        const QRect tiny(-480, 30, 480, 430);
+        QCOMPARE(WindowController::restoreBounds({}, {tiny}, tiny), tiny);
+        const QRect split(400, 40, 500, 640);
+        QCOMPARE(WindowController::restoreBounds(split, {landscape}, landscape), split);
         const QRect small(0, 0, 800, 600);
         const auto recovered =
             WindowController::restoreBounds(QRect(4000, 4000, 1150, 750), {small}, small);

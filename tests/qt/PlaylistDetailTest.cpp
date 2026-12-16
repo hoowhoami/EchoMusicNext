@@ -1547,7 +1547,19 @@ Window {
         drainIncubation();
         QVERIFY(retainedRow);
         QVERIFY(retainedRow->isVisible());
-        QVERIFY(!playlistVisual(window->contentItem(), "songSkeletonRow"));
+        // CatalogSongList keeps cold placeholders in pooled delegates.
+        // A refresh must never replace a visible, populated row with one.
+        const auto visibleSkeleton = [](auto &&visit, QQuickItem *item) -> bool {
+            if (!item->isVisible())
+                return false;
+            if (item->objectName() == "songSkeletonRow")
+                return true;
+            for (auto *child : item->childItems())
+                if (visit(visit, child))
+                    return true;
+            return false;
+        };
+        QVERIFY(!visibleSkeleton(visibleSkeleton, window->contentItem()));
         QCOMPARE(songs.selectedCount(), 1);
         QCOMPARE(modelChanges.count(), 0);
         window->setProperty("busy", false);

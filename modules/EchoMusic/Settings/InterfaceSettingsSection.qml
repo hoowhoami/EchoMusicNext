@@ -61,7 +61,7 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("界面缩放")
-        description: qsTr("立即调整整个界面并自动保存。") + (Qt.platform.os === "osx" ? "⌘" : "Ctrl") + qsTr(" + 加号 / 减号缩放，0 重置")
+        description: qsTr("立即调整整个界面并自动保存。") + (Qt.platform.os === "osx" ? "⌘" : "Ctrl") + qsTr(" + 加号 / 减号缩放，0 重置") + (section.settings.uiScale >= section.settings.maximumUiScale && section.settings.maximumUiScale < Math.pow(1.2, 8) ? qsTr("。已达到当前窗口的缩放上限，可放大窗口继续缩放。") : "")
         EchoSoftButton {
             objectName: "settingsZoomOut"
             text: "−"
@@ -84,7 +84,7 @@ SettingsSection {
             colors: Theme.floating
             implicitWidth: EchoControlSize.heightFor(EchoControlSize.Standard)
             Accessible.name: qsTr("放大界面")
-            enabled: section.settings.uiScale < Math.pow(1.2, 8) - 0.001
+            enabled: section.settings.uiScale < section.settings.maximumUiScale - 0.001
             onClicked: section.settings.zoomIn()
         }
         EchoSoftButton {

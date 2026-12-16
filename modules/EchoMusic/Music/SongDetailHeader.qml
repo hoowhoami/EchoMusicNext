@@ -36,7 +36,8 @@ Item {
     property bool showPlaybackActions: true
     /// Pages control the visibility of the shared header actions.
     property bool showBatchAction: true
-    property bool compactExpandedActions: false
+    property bool compactExpandedActions: width < 560
+    readonly property bool actionsBelowCover: width < 530
     property Component leadingActions
     property bool loading: false
     // Shared detail pages retain both metadata rows at the compact size,
@@ -45,7 +46,8 @@ Item {
     property real expandedHeight: uniformMetadataRows ? 176 : 176 + (hasDescriptionRow ? 28 : 0)
     readonly property real progress: Math.max(0, Math.min(1, scrollTop / (expandedHeight - 56)))
     property real coverSize: expandedHeight - 26
-    readonly property real coverScale: 1 - progress * (1 - 32 / coverSize)
+    readonly property real expandedCover: actionsBelowCover ? Math.min(coverSize - 48, Math.max(64, (width - 48) * .26)) : coverSize
+    readonly property real coverScale: (expandedCover * (1 - progress) + 32 * progress) / coverSize
     signal playRequested
     signal batchRequested
     signal selectRequested
@@ -83,12 +85,13 @@ Item {
             }
         }
         ColumnLayout {
-            // The metadata column follows scaled artwork height.
+            // Preserve the header and sticky scroll heights when the action
+            // row extends underneath the smaller artwork.
             // Collapsed columns share a 32px slot at y=12.
             Layout.fillWidth: true
             Layout.minimumWidth: 0
             Layout.fillHeight: false
-            Layout.preferredHeight: header.coverSize * header.coverScale
+            Layout.preferredHeight: header.coverSize * (1 - header.progress) + 32 * header.progress
             Layout.alignment: Qt.AlignTop
             Layout.topMargin: 10 + 2 * header.progress
             Layout.bottomMargin: 16 * (1 - header.progress)
@@ -114,7 +117,7 @@ Item {
                 // titles. Opacity fades without changing the reserved width.
                 EchoTag {
                     objectName: header.objectNamePrefix + "songDetailTypeTag"
-                    visible: header.typeLabel.length > 0
+                    visible: header.typeLabel.length > 0 && (!header.actionsBelowCover || header.progress < .72)
                     text: header.typeLabel.toUpperCase()
                     tone: EchoTag.Accent
                     font: Theme.spacedFont(10, Theme.semiboldWeight, .3)
@@ -277,43 +280,50 @@ Item {
                     Layout.preferredHeight: 0
                 }
             }
-            RowLayout {
-                objectName: header.objectNamePrefix + "songDetailActions"
+            Item {
                 enabled: header.progress <= .4
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.preferredHeight: actions.implicitHeight
                 Layout.fillHeight: false
                 visible: header.progress < .72
                 opacity: Math.max(0, 1 - header.progress * 3.5)
-                spacing: 8
-                Loader {
-                    visible: header.leadingActions !== null
-                    sourceComponent: header.leadingActions
-                    Layout.fillHeight: false
-                }
-                EchoSoftButton {
-                    objectName: header.objectNamePrefix + "catalogPlayAll"
-                    display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                    visible: header.showPlaybackActions
-                    text: qsTr("播放")
-                    glyph: "play"
-                    accent: true
-                    enabled: header.playable
-                    onClicked: header.playRequested()
-                }
-                EchoSoftButton {
-                    objectName: header.objectNamePrefix + "catalogBatch"
-                    display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                    visible: header.showPlaybackActions && header.showBatchAction
-                    text: qsTr("批量")
-                    glyph: "list"
-                    enabled: header.playable
-                    onClicked: header.batchRequested()
-                }
-                Loader {
-                    sourceComponent: header.additionalActions
-                }
-                Item {
-                    Layout.fillWidth: true
+                RowLayout {
+                    id: actions
+                    objectName: header.objectNamePrefix + "songDetailActions"
+                    anchors.fill: parent
+                    anchors.leftMargin: header.actionsBelowCover ? -coverSlot.width - headerRow.spacing : 0
+                    spacing: header.width < 380 ? 4 : 8
+                    Loader {
+                        visible: header.leadingActions !== null
+                        sourceComponent: header.leadingActions
+                        Layout.fillHeight: false
+                    }
+                    EchoSoftButton {
+                        objectName: header.objectNamePrefix + "catalogPlayAll"
+                        display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        visible: header.showPlaybackActions
+                        text: qsTr("播放")
+                        glyph: "play"
+                        accent: true
+                        enabled: header.playable
+                        onClicked: header.playRequested()
+                    }
+                    EchoSoftButton {
+                        objectName: header.objectNamePrefix + "catalogBatch"
+                        display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                        visible: header.showPlaybackActions && header.showBatchAction
+                        text: qsTr("批量")
+                        glyph: "list"
+                        enabled: header.playable
+                        onClicked: header.batchRequested()
+                    }
+                    Loader {
+                        sourceComponent: header.additionalActions
+                    }
+                    Item {
+                        Layout.fillWidth: true
+                    }
                 }
             }
         }

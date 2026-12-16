@@ -901,6 +901,8 @@ target_link_libraries(
             Qt6::Sql
             Qt6::Test
 )
+add_test(NAME compact-window COMMAND echo-desktop-pages-test compactWindowLayout)
+set_tests_properties(compact-window PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
 add_test(
     NAME background-playback
     COMMAND

@@ -7,6 +7,9 @@ import EchoMusic.Controls
 
 ItemDelegate {
     id: row
+    // The column set changes in steps, so total width alone cannot tell us
+    // whether auxiliary labels would crowd out the song and artist names.
+    readonly property bool tightRow: geometry.compactTrack(width, showAlbum)
     component RetainedTagLoader: Loader {
         required property bool needed
         active: false
@@ -20,7 +23,7 @@ ItemDelegate {
         required property int tagIndex
         readonly property var badge: (row.privilegeTags || [])[tagIndex] || ({})
         objectName: "songPrivilegeTag"
-        visible: tagIndex < (row.privilegeTags || []).length
+        visible: !row.tightRow && tagIndex < (row.privilegeTags || []).length
         text: badge.label || ""
         tone: EchoTag.Custom
         customTone: badge.color || "transparent"
@@ -246,7 +249,7 @@ ItemDelegate {
             RowLayout {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                spacing: row.geometry.coverSpacing
+                spacing: row.tightRow ? 6 : row.geometry.coverSpacing
                 EchoCover {
                     coverScope: "song"
                     objectName: "songCover"
@@ -303,7 +306,7 @@ ItemDelegate {
                                     }
                                 }
                                 RetainedTagLoader {
-                                    needed: row.qualityLabel.length > 0
+                                    needed: !row.tightRow && row.qualityLabel.length > 0
                                     sourceComponent: EchoTag {
                                         objectName: "songQualityTag"
                                         text: row.qualityLabel
@@ -312,7 +315,7 @@ ItemDelegate {
                                     }
                                 }
                                 RetainedTagLoader {
-                                    needed: row.showOriginal && row.original
+                                    needed: !row.tightRow && row.showOriginal && row.original
                                     sourceComponent: EchoTag {
                                         objectName: "songOriginalTag"
                                         text: qsTr("原唱")
@@ -383,7 +386,7 @@ ItemDelegate {
                                 id: contextLabel
                                 objectName: "songSearchContext"
                                 Layout.leftMargin: artistNames.visible ? 8 : 0
-                                needed: (row.searchAuxiliary.text || row.searchPresentation.tag_content || "").length > 0
+                                needed: !row.tightRow && (row.searchAuxiliary.text || row.searchPresentation.tag_content || "").length > 0
                                 Layout.fillWidth: true
                                 Layout.minimumWidth: 0
                                 Layout.preferredHeight: artistNames.implicitHeight
@@ -408,8 +411,8 @@ ItemDelegate {
                 RowLayout {
                     id: rowActions
                     readonly property bool focusWithin: mvAction.activeFocus || detailsAction.activeFocus || favoriteAction.activeFocus
-                    Layout.rightMargin: 10
-                    spacing: 6
+                    Layout.rightMargin: row.tightRow ? 0 : 10
+                    spacing: row.tightRow ? 0 : 6
                     RowAction {
                         id: mvAction
                         objectName: "songMvAction"
@@ -457,7 +460,7 @@ ItemDelegate {
             AbstractButton {
                 id: albumLink
                 objectName: "songAlbumLink"
-                visible: row.showAlbum
+                visible: row.showAlbum && row.geometry.fitsAlbum(row.width)
                 Layout.preferredWidth: row.geometry.albumWidth
                 Layout.preferredHeight: albumLabel.implicitHeight
                 text: row.albumText.trim().length ? row.albumText : "-"
@@ -480,6 +483,7 @@ ItemDelegate {
             }
             Text {
                 objectName: "songDurationText"
+                visible: row.geometry.fitsDuration(row.width)
                 Layout.preferredWidth: row.geometry.durationWidth
                 leftPadding: 8
                 text: row.trailingText

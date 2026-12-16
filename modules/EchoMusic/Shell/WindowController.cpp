@@ -29,6 +29,17 @@ namespace
 {
 Q_LOGGING_CATEGORY(pointerLog, "echo.shell.pointer")
 Q_LOGGING_CATEGORY(windowLog, "echo.shell.window")
+constexpr QSize defaultWindowSize(1150, 750);
+constexpr QSize minimumWindowSize(500, 500);
+
+QRect fitWindow(QRect bounds, const QRect &area)
+{
+    bounds.setSize(bounds.size().expandedTo(minimumWindowSize).boundedTo(area.size()));
+    bounds.moveLeft(qBound(area.left(), bounds.x(), area.right() - bounds.width() + 1));
+    bounds.moveTop(qBound(area.top(), bounds.y(), area.bottom() - bounds.height() + 1));
+    return bounds;
+}
+
 Qt::WindowState restoreState(Qt::WindowStates states)
 {
     if (states.testFlag(Qt::WindowFullScreen))
@@ -149,6 +160,9 @@ WindowController::WindowController(EchoMusic::SettingsStore &settings, bool pers
     m_saveTimer.setSingleShot(true);
     m_saveTimer.setInterval(250);
     connect(&m_saveTimer, &QTimer::timeout, this, &WindowController::save);
+    m_screenTimer.setSingleShot(true);
+    m_screenTimer.setInterval(0);
+    connect(&m_screenTimer, &QTimer::timeout, this, &WindowController::adaptToScreen);
     m_geometryTimer.setSingleShot(true);
     m_geometryTimer.setInterval(0);
     connect(&m_geometryTimer, &QTimer::timeout, this, &WindowController::updateNormalGeometry);
@@ -168,26 +182,66 @@ WindowController::~WindowController()
 QRect WindowController::restoreBounds(const QRect &saved, const QList<QRect> &areas,
                                       const QRect &primary)
 {
-    // Recover single-screen placements within 128 DIP. Preserve intersecting
-    // multi-screen placements and reject disconnected ones.
-    if (saved.isValid()) {
-        if (areas.size() == 1) {
-            const auto area = areas.first();
-            const auto size =
-                QSize(qMin(saved.width(), area.width()), qMin(saved.height(), area.height()));
-            auto x = qMax(saved.x(), area.x()), y = qMax(saved.y(), area.y());
-            if (x > area.x() + area.width() - 128)
-                x = area.x() + area.width() - size.width();
-            if (y > area.y() + area.height() - 128)
-                y = area.y() + area.height() - size.height();
-            return {QPoint(qMax(x, area.x()), qMax(y, area.y())), size};
+    // Mixed-DPI virtual desktops can have gaps. Pick one real work area,
+    // including when an old rectangle only touches the edge of another screen.
+    QRect target;
+    qint64 largest = 0;
+    for (const auto &area : areas) {
+        const auto overlap = saved.intersected(area);
+        const auto pixels = qint64(overlap.width()) * overlap.height();
+        if (overlap.isValid() && pixels > largest) {
+            largest = pixels;
+            target = area;
         }
-        for (const auto &area : areas)
-            if (saved.intersects(area))
-                return saved;
     }
-    const QSize size(qMin(1150, primary.width()), qMin(750, primary.height()));
-    return {primary.center() - QPoint(size.width() / 2, size.height() / 2), size};
+    if (target.isValid())
+        return fitWindow(saved, target);
+    const auto size = defaultWindowSize.boundedTo(primary.size());
+    return {primary.topLeft() + QPoint((primary.width() - size.width()) / 2,
+                                       (primary.height() - size.height()) / 2),
+            size};
+}
+
+void WindowController::observeScreen(QScreen *screen)
+{
+    disconnect(m_workAreaConnection);
+    if (!screen)
+        return;
+    m_workAreaConnection = connect(screen, &QScreen::availableGeometryChanged, this, [this] {
+        m_workAreaChanged = true;
+        m_screenTimer.start();
+    });
+}
+
+void WindowController::adaptToScreen()
+{
+    if (!m_window || !m_window->screen() || m_shuttingDown)
+        return;
+    const auto area = m_window->screen()->availableGeometry();
+    if (!area.isValid())
+        return;
+    m_window->setMinimumSize(minimumWindowSize.boundedTo(area.size()));
+    // Qt owns the restore frame while maximized/fullscreen. Wait for the
+    // ordinary state, including after a screen was disconnected in the tray.
+    if (m_window->windowState() != Qt::WindowNoState || m_background)
+        return;
+    const auto bounds = m_window->geometry();
+    QList<QRect> areas;
+    for (auto *screen : QGuiApplication::screens())
+        areas.append(screen->availableGeometry());
+    const bool layoutChanged = std::exchange(m_workAreaChanged, false) || areas != m_screenAreas;
+    m_screenAreas = areas;
+    m_screenPending = false;
+    // A normal drag across a screen edge is intentional. Only constrain it
+    // when the window no longer fits, or the desktop layout itself changed.
+    if (!layoutChanged && bounds.width() <= area.width() && bounds.height() <= area.height() &&
+        bounds.intersects(area))
+        return;
+    const auto fitted = fitWindow(bounds, area);
+    if (QGuiApplication::platformName().startsWith("wayland"))
+        m_window->resize(fitted.size());
+    else if (fitted != bounds)
+        m_window->setGeometry(fitted);
 }
 bool WindowController::startSystemMove()
 {
@@ -257,6 +311,9 @@ void WindowController::detach()
     if (!m_window)
         return;
     updateNormalGeometry();
+    m_screenTimer.stop();
+    disconnect(m_workAreaConnection);
+    m_workAreaChanged = m_screenPending = false;
     m_geometryTimer.stop();
     m_saveTimer.stop();
     m_contentReadyTimer.stop();
@@ -370,25 +427,34 @@ void WindowController::attach(QQuickWindow *window)
             : m_remember && m_persist
                 ? m_settings.value(EchoMusic::SettingsKeys::Window::NormalGeometry).toRect()
                 : QRect{};
+        const auto area = primary->availableGeometry();
         if (QGuiApplication::platformName().startsWith("wayland")) {
-            window->setMinimumSize({1100, 650});
-            window->resize({qMax(1100, saved.isValid() ? saved.width() : 1150),
-                            qMax(650, saved.isValid() ? saved.height() : 750)});
+            // The compositor owns placement. Only offer a bounded initial size.
+            const auto available =
+                window->screen() ? window->screen()->availableSize() : area.size();
+            window->setMinimumSize(minimumWindowSize.boundedTo(available));
+            window->resize((saved.isValid() ? saved.size() : defaultWindowSize)
+                               .expandedTo(minimumWindowSize)
+                               .boundedTo(available));
         } else {
             QList<QRect> areas;
             for (auto *screen : QGuiApplication::screens())
                 areas.append(screen->availableGeometry());
-            // A background rebuild is the same user session. Keep an intentional
-            // oversized/edge placement while the screen layout is unchanged;
-            // cold starts and changed layouts still use disconnected recovery.
+            // Preserve intentional edge placements on a same-session rebuild.
             const auto bounds = m_normal.isValid() && m_screenAreas == areas
                                     ? m_normal
-                                    : restoreBounds(saved, areas, primary->availableGeometry());
-            window->setMinimumSize({qMin(1100, bounds.width()), qMin(650, bounds.height())});
+                                    : restoreBounds(saved, areas, area);
+            window->setMinimumSize(minimumWindowSize.boundedTo(bounds.size()));
             window->setGeometry(bounds);
             m_screenAreas = areas;
         }
     }
+    observeScreen(window->screen());
+    connect(window, &QWindow::screenChanged, this, [this](QScreen *screen) {
+        observeScreen(screen);
+        m_screenPending = true;
+        m_screenTimer.start();
+    });
     m_normal = window->geometry();
     m_restoring = false;
     connect(window, &QWindow::xChanged, this, &WindowController::captureNormalGeometry);
@@ -400,6 +466,8 @@ void WindowController::attach(QQuickWindow *window)
         if (m_window && !m_systemMoveActive && QGuiApplication::platformName() == "cocoa")
             configureMacWindow(m_window);
 #endif
+        if (m_screenPending || m_workAreaChanged)
+            m_screenTimer.start();
         captureNormalGeometry();
         emit changed();
     });
@@ -999,8 +1067,14 @@ void WindowController::showWindow()
         // frame synchronously, including Qt's restore frame, before applying a
         // saved maximized/fullscreen mode or returning to the render loop.
         m_window->showNormal();
-        if (normalGeometry.isValid())
-            m_window->setGeometry(normalGeometry);
+        if (normalGeometry.isValid()) {
+            if (QGuiApplication::platformName().startsWith("wayland"))
+                m_window->resize(normalGeometry.size());
+            else
+                m_window->setGeometry(normalGeometry);
+        }
+        if (m_screenPending || m_workAreaChanged)
+            m_screenTimer.start();
     }
     if (m_backgroundState == Qt::WindowMaximized) {
         // Maximize must start caption-less (prepareWindowTransition's maximizing

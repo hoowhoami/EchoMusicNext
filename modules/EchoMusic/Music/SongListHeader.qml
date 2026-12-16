@@ -66,6 +66,7 @@ Item {
             Layout.fillWidth: true
             spacing: 6
             Item {
+                visible: header.width >= 400
                 Layout.preferredWidth: 52
             }
             SortChoice {
@@ -90,7 +91,8 @@ Item {
         }
         Item {
             visible: header.showAlbum
-            Layout.preferredWidth: header.geometry.albumWidth
+            // Keep the sorting commands available even without the data columns.
+            Layout.preferredWidth: header.geometry.fitsAlbum(header.width) ? header.geometry.albumWidth : 52
             Layout.fillHeight: true
             SortChoice {
                 anchors.verticalCenter: parent.verticalCenter
@@ -100,7 +102,7 @@ Item {
             }
         }
         Item {
-            Layout.preferredWidth: header.geometry.durationWidth
+            Layout.preferredWidth: header.geometry.fitsDuration(header.width) ? header.geometry.durationWidth : 52
             Layout.fillHeight: true
             SortChoice {
                 x: 8

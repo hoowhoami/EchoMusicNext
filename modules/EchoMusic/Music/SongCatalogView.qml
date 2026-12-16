@@ -184,9 +184,11 @@ Item {
                     EchoDetailTabs {
                         onReturnRequested: viewport.returnToTop()
                         visible: page.secondaryBody !== null
+                        spacing: page.width < 460 ? 12 : 32
+                        Layout.minimumWidth: 0
                         Layout.fillHeight: true
                         labels: [page.songTabLabel, page.secondaryTabLabel]
-                        counts: [page.songTabBadgeCount !== undefined ? page.songTabBadgeCount : page.collection.totalCount, page.secondaryTabCount]
+                        counts: page.width < 410 ? [] : [page.songTabBadgeCount !== undefined ? page.songTabBadgeCount : page.collection.totalCount, page.secondaryTabCount]
                         currentIndex: page.secondaryActive ? 1 : 0
                         onPicked: index => page.tabPicked(index)
                     }
@@ -205,7 +207,7 @@ Item {
                     EchoTextField {
                         visible: !page.secondaryActive
                         objectName: "discoverySongFilter"
-                        Layout.preferredWidth: 160
+                        Layout.preferredWidth: page.width < 410 ? 112 : 160
                         Layout.minimumWidth: 80
                         Layout.alignment: page.compactSongToolbar ? Qt.AlignTop : Qt.AlignVCenter
                         placeholderText: qsTr("搜索歌曲...")

@@ -37,6 +37,9 @@ Item {
         spacing: metadata.compact ? 4 : 12
         Loader {
             active: metadata.leadingText.length > 0
+            Layout.minimumWidth: 0
+            Layout.fillWidth: true
+            Layout.maximumWidth: Math.min(implicitWidth, Math.max(0, metadata.width - row.spacing))
             visible: active
             sourceComponent: EchoTextTagRow {
                 objectName: metadata.leadingObjectName
@@ -126,7 +129,7 @@ Item {
             objectName: metadata.secondaryObjectName
             visible: text.length > 0
             Layout.fillWidth: metadata.authors.length === 0 || metadata.secondaryMinimumWidth >= 0
-            Layout.minimumWidth: metadata.secondaryMinimumWidth >= 0 ? metadata.secondaryMinimumWidth : metadata.authors.length > 0 ? Math.ceil(implicitWidth) : 0
+            Layout.minimumWidth: metadata.compact ? 0 : metadata.secondaryMinimumWidth >= 0 ? metadata.secondaryMinimumWidth : metadata.authors.length > 0 ? Math.ceil(implicitWidth) : 0
             Layout.preferredWidth: Math.ceil(implicitWidth)
             Layout.maximumWidth: Math.ceil(implicitWidth)
             text: metadata.secondaryText
@@ -136,7 +139,7 @@ Item {
         }
         RowLayout {
             objectName: metadata.labelsObjectName
-            visible: metadata.labels.length > 0
+            visible: metadata.labels.length > 0 && (!metadata.compact || metadata.width >= implicitWidth + 128)
             spacing: metadata.compact ? 4 : 8
             Repeater {
                 model: metadata.labels

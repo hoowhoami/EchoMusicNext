@@ -16,6 +16,18 @@ QtObject {
     readonly property font artistFont: Theme.font(12, Theme.mediumWeight)
     readonly property real albumWidth: 142
     readonly property real durationWidth: 68
+    // Use the row viewport after page insets. Keep room for the cover,
+    // row actions and a readable title even with a long ordinal.
+    function fitsAlbum(available: real): bool {
+        return available >= indexWidth + 500;
+    }
+    function fitsDuration(available: real): bool {
+        return available >= indexWidth + 320;
+    }
+    function compactTrack(available: real, showAlbum: bool): bool {
+        const trackWidth = available - indexWidth - (showAlbum && fitsAlbum(available) ? albumWidth : 0) - (fitsDuration(available) ? durationWidth : 0);
+        return trackWidth < 400;
+    }
     readonly property font numberFont: digitMetrics.font
     readonly property FontMetrics digitMetrics: FontMetrics {
         font: Theme.font(12, Theme.regularWeight)

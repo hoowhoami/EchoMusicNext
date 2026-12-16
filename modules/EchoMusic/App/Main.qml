@@ -12,12 +12,12 @@ import EchoMusic.Library
 import EchoMusic.Plugins
 import EchoMusic.Playback
 import EchoMusic.Details
-import EchoMusic.Music
 
 ApplicationWindow {
     id: mainWindow
     property StartupController startup: null
     Component.onCompleted: {
+        shellSettings.updateWindowSize(width, height);
         // Freeze the creation-time mode. Later user opens keep their ordinary
         // entry transition; window reconstruction and minimize recovery restore.
         restoringPlaybackPresentation = restoringPlaybackPresentation;
@@ -144,10 +144,12 @@ ApplicationWindow {
     // Frost hides it from the first entering frame; ordinary transparency waits
     // for the cover flight. Restore both content and artwork before exit.
     readonly property bool playbackCoversShell: mainShell !== null && mainShell.playbackCoversShell
+    onWidthChanged: if (shellSettings)
+        shellSettings.updateWindowSize(width, height)
+    onHeightChanged: if (shellSettings)
+        shellSettings.updateWindowSize(width, height)
     width: 1150
     height: 750
-    minimumWidth: 1100
-    minimumHeight: 650
     // On Windows native surface policy must precede the first DComp swapchain.
     // A one-shot readiness signal shows the window; ordinary hide/restore stays
     // with WindowController rather than a permanently bound visible=true.
@@ -317,36 +319,67 @@ ApplicationWindow {
                 enabled: !mainWindow.accountController.loginOpen && !mainWindow.verificationBlocking
                 anchors.fill: parent
                 spacing: 0
-                Rectangle {
-                    Layout.preferredWidth: sidebar.implicitWidth
-                    z: 1
+                // Keep the rail in the layout. When the workspace is narrow
+                // the very same navigation tree expands over the page.
+                readonly property bool overlayNavigation: width < 600
+                readonly property bool navigationOpen: overlayNavigation && !sidebar.collapsed
+                Item {
+                    Layout.preferredWidth: shellContent.overlayNavigation ? 80 : sidebar.implicitWidth
                     Layout.fillHeight: true
-                    color: "transparent"
-                    EchoWindowDragArea {
-                        width: parent.width
-                        height: Math.max(46, 35 / mainWindow.shellSettings.uiScale)
-                        onMoveRequested: mainWindow.windowService.startSystemMove()
-                        onDoubleClickRequested: mainWindow.windowService.toggleMaximized()
-                    }
-                    Sidebar {
-                        id: sidebar
-                        anchors.fill: parent
-                        router: mainWindow.router
-                        settings: mainWindow.shellSettings
-                        uiScale: mainWindow.shellSettings.uiScale
-                        accountController: mainWindow.accountController
-                        libraryController: mainWindow.libraryController
-                    }
-                    EchoDivider {
-                        objectName: "sidebarBoundary"
-                        x: parent.width - width / 2
+                    z: 1
+                    MouseArea {
+                        objectName: "sidebarDismissArea"
+                        visible: shellContent.navigationOpen
+                        x: sidebar.width
+                        width: Math.max(0, shellContent.width - x)
                         height: parent.height
-                        orientation: Qt.Vertical
-                        lineColor: Theme.subtleBorder
+                        acceptedButtons: Qt.AllButtons
+                        onClicked: mainWindow.shellSettings.toggleSidebar()
+                        onWheel: wheel => wheel.accepted = true
+                        Rectangle {
+                            anchors.fill: parent
+                            color: Theme.withAlpha(Theme.text, .12)
+                        }
+                    }
+                    Connections {
+                        target: mainWindow.router
+                        function onRouteChanged() {
+                            if (shellContent.navigationOpen)
+                                mainWindow.shellSettings.toggleSidebar();
+                        }
+                    }
+                    Rectangle {
+                        width: shellContent.overlayNavigation ? sidebar.implicitWidth : parent.width
+                        height: parent.height
+                        color: shellContent.overlayNavigation && width > 80 ? Theme.main : "transparent"
+                        EchoWindowDragArea {
+                            width: parent.width
+                            height: Math.max(46, 35 / mainWindow.shellSettings.uiScale)
+                            onMoveRequested: mainWindow.windowService.startSystemMove()
+                            onDoubleClickRequested: mainWindow.windowService.toggleMaximized()
+                        }
+                        Sidebar {
+                            id: sidebar
+                            anchors.fill: parent
+                            router: mainWindow.router
+                            settings: mainWindow.shellSettings
+                            uiScale: mainWindow.shellSettings.uiScale
+                            accountController: mainWindow.accountController
+                            libraryController: mainWindow.libraryController
+                        }
+                        EchoDivider {
+                            objectName: "sidebarBoundary"
+                            x: parent.width - width / 2
+                            height: parent.height
+                            orientation: Qt.Vertical
+                            lineColor: Theme.subtleBorder
+                        }
                     }
                 }
                 EchoUiColumn {
                     id: workspace
+                    enabled: !shellContent.navigationOpen
+                    Layout.minimumWidth: 0
                     partRole: "layout.shell"
                     partKey: "workspace"
                     Layout.fillWidth: true

@@ -56,7 +56,8 @@ EchoAnchoredPopup {
         border.width: 1
         border.color: Theme.withAlpha(Theme.floatingText, 0.12)
     }
-    preferredWidth: sidebarGeometry.available ? Math.min(editorWidth, Math.max(0, (placementRect.x + placementRect.width - edge - sidebarRight) / uiScale - 12)) : editorWidth
+    readonly property real besideWidth: (placementRect.x + placementRect.width - edge - sidebarRight) / uiScale - 12
+    preferredWidth: sidebarGeometry.available && besideWidth >= 320 ? Math.min(editorWidth, besideWidth) : editorWidth
     sideOffset: sidebarGeometry.available ? (sidebarRight - anchorRect.x - anchorRect.width) / uiScale + 12 : 8
     maximumHeight: globalEditor ? 360 : 620
     padding: 16
@@ -76,6 +77,8 @@ EchoAnchoredPopup {
             spacing: 8
             Label {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                elide: Text.ElideRight
                 text: panel.globalEditor ? qsTr("侧栏布局") : qsTr("编辑%1").arg(panel.groupData ? panel.groupData.title : "")
                 color: Theme.floatingText
                 font: Theme.font(15, Theme.boldWeight)

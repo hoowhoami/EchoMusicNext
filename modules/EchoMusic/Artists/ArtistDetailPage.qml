@@ -13,6 +13,7 @@ RoutePage {
     readonly property ArtistDetailContext detail: service.contextFor(context)
     readonly property string activeTab: context.query.tab === "albums" ? "albums" : "songs"
     readonly property real expandedHeaderHeight: (heading.item as SongDetailHeader)?.expandedHeight ?? 176
+    readonly property bool compactToolbar: width < 540
     readonly property real songToolbarRowHeight: 56
     readonly property real toolbarHeight: page.songToolbarRowHeight + (page.activeTab === "songs" ? 44 : 0)
     objectName: "artistDetailPage"
@@ -243,17 +244,20 @@ RoutePage {
                     Layout.fillHeight: false
                     Layout.leftMargin: Theme.pageHorizontalInset
                     Layout.rightMargin: Theme.pageHorizontalInset
-                    spacing: 8
+                    spacing: page.compactToolbar ? 4 : 8
                     EchoDetailTabs {
+                        Layout.minimumWidth: 0
+                        spacing: page.compactToolbar ? 10 : 32
                         onReturnRequested: viewport.returnToTop()
                         Layout.preferredHeight: 56
                         labels: [qsTr("歌曲"), qsTr("专辑")]
-                        counts: [page.detail.songs.totalCount > 0 ? String(page.detail.songs.totalCount) : "", page.detail.albums.totalCount > 0 ? String(page.detail.albums.totalCount) : ""]
+                        counts: page.compactToolbar ? [] : [page.detail.songs.totalCount > 0 ? String(page.detail.songs.totalCount) : "", page.detail.albums.totalCount > 0 ? String(page.detail.albums.totalCount) : ""]
                         objectNames: ["artistTabSongs", "artistTabAlbums"]
                         currentIndex: page.activeTab === "songs" ? 0 : 1
                         onPicked: index => page.selectTab(index === 0 ? "songs" : "albums")
                     }
                     Item {
+                        visible: page.width >= 400
                         Layout.fillWidth: true
                     }
                     Loader {
@@ -263,7 +267,7 @@ RoutePage {
                                 objectName: "artistSongSort"
                                 model: [qsTr("最新"), qsTr("最热")]
                                 currentIndex: page.detail.sort === "hot" ? 1 : 0
-                                implicitWidth: 108
+                                implicitWidth: page.compactToolbar ? 88 : 108
                                 onActivated: index => page.detail.setSort(index === 1 ? "hot" : "new")
                             }
                         }
@@ -271,11 +275,11 @@ RoutePage {
                     EchoTextField {
                         objectName: "artistSongFilter"
                         visible: page.activeTab === "songs"
-                        Layout.preferredWidth: 160
-                        Layout.minimumWidth: 80
-                        placeholderText: qsTr("搜索歌曲...")
+                        Layout.preferredWidth: page.compactToolbar ? Math.max(72, Math.min(160, page.width - 250)) : 160
+                        Layout.minimumWidth: page.compactToolbar ? 64 : 80
+                        placeholderText: page.compactToolbar ? qsTr("搜索") : qsTr("搜索歌曲...")
                         text: page.detail.songs.query
-                        clearable: true
+                        clearable: !page.compactToolbar || text.length > 0
                         onTextEdited: page.detail.songs.query = text
                     }
                     SongLocateButton {

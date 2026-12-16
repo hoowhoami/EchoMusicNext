@@ -45,6 +45,7 @@ ShellSettings::ShellSettings(EchoMusic::SettingsStore &settings, QObject *parent
     m_artistAlbumSort =
         settings.value(EchoMusic::SettingsKeys::Artists::AlbumSort).toString() == "hot" ? "hot"
                                                                                         : "new";
+    m_maximumScale = std::pow(1.2, 8);
     const auto scale = settings.value(EchoMusic::SettingsKeys::Interface::UiScale, 1.0).toDouble();
     m_scale = std::isfinite(scale) ? std::clamp(scale, std::pow(1.2, -8), std::pow(1.2, 8)) : 1.0;
 }
@@ -62,9 +63,24 @@ void ShellSettings::save(const QString &key, const QVariant &value)
     m_settings.setValue(key, value);
     emit changed();
 }
+void ShellSettings::updateWindowSize(qreal width, qreal height)
+{
+    if (width <= 0 || height <= 0)
+        return;
+    // Keep a usable logical canvas. Resizing only constrains the effective
+    // zoom. The saved choice becomes active again when the window grows.
+    const auto limit = std::clamp(qMin(width, height) / 400., std::pow(1.2, -8), std::pow(1.2, 8));
+    if (limit == m_maximumScale)
+        return;
+    const auto before = uiScale();
+    m_maximumScale = limit;
+    emit maximumUiScaleChanged();
+    if (before != uiScale())
+        emit uiScaleChanged();
+}
 void ShellSettings::updateViewport(qreal width)
 {
-    const bool narrow = width < 700;
+    const bool narrow = width < 1000;
     if (m_narrow == narrow)
         return;
     m_narrow = narrow;
@@ -73,13 +89,12 @@ void ShellSettings::updateViewport(qreal width)
 }
 void ShellSettings::toggleSidebar()
 {
-    if (m_narrow && !m_narrowExpanded) {
-        m_narrowExpanded = true;
-        m_collapsed = false;
-    } else {
-        m_narrowExpanded = false;
-        m_collapsed = !m_collapsed;
+    if (m_narrow) {
+        m_narrowExpanded = !m_narrowExpanded;
+        emit changed();
+        return;
     }
+    m_collapsed = !m_collapsed;
     save(EchoMusic::SettingsKeys::Interface::SidebarCollapsed, m_collapsed);
 }
 void ShellSettings::setKeepAliveEnabled(bool enabled)
@@ -145,11 +160,12 @@ void ShellSettings::setArtistAlbumSort(const QString &sort)
 }
 void ShellSettings::zoomIn()
 {
-    setScale((qRound(m_scale * 100) + 5) / 100.0);
+    if (uiScale() < m_maximumScale)
+        setScale(qMin(m_maximumScale, (qRound(uiScale() * 100) + 5) / 100.0));
 }
 void ShellSettings::zoomOut()
 {
-    setScale((qRound(m_scale * 100) - 5) / 100.0);
+    setScale((qRound(uiScale() * 100) - 5) / 100.0);
 }
 void ShellSettings::resetZoom()
 {

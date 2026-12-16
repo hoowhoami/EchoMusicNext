@@ -246,14 +246,28 @@ void ShellActionModel::resolve()
         return a.action.key < b.action.key;
     });
     auto remaining = m_capacity;
-    for (auto &entry : m_entries) {
-        const auto zone = preferred(entry);
+    // Reserve the transport controls before filling other slots, while
+    // retaining the user's order and explicit More placement in every view.
+    for (auto &entry : m_entries)
         entry.effective = More;
-        if (entry.action.visible && entry.owner && zone != More && remaining.value(zone) > 0) {
+    const auto allocate = [&](Entry &entry) {
+        const auto zone = preferred(entry);
+        if (entry.effective == More && entry.action.visible && entry.owner && zone != More &&
+            remaining.value(zone) > 0) {
             entry.effective = zone;
             --remaining[zone];
         }
+    };
+    if (m_surface == Playerbar) {
+        for (const auto &key : {QStringLiteral("host/play-toggle"), QStringLiteral("host/previous"),
+                                QStringLiteral("host/next")}) {
+            const int row = rowFor(key);
+            if (row >= 0)
+                allocate(m_entries[row]);
+        }
     }
+    for (auto &entry : m_entries)
+        allocate(entry);
 }
 void ShellActionModel::persist()
 {

@@ -16,7 +16,9 @@ EchoUiPartHost {
     required property ShellController controller
     required property ShellSettings settings
     signal focusSearchRequested
-    implicitHeight: Math.max(46, 35 / uiScale)
+    readonly property real captionHeight: Math.max(46, 35 / uiScale)
+    readonly property bool stacked: width < 332 + windowActions.implicitWidth
+    implicitHeight: captionHeight + (stacked ? 40 : 0)
     // Feature-owned search UI is composed by App, not imported into Shell.
     required property Component searchControl
     function focusSearch() {
@@ -26,7 +28,7 @@ EchoUiPartHost {
         // Use the fixed nav/window budget, never the current toolbar count.
         // Measuring the growing toolbar would make capacity oscillate.
         const fixed = 350 + windowActions.implicitWidth + 34 + 12 + 4 + 64;
-        controller.titlebarActions.setCapacity(ShellActionModel.Toolbar, width < 400 ? 0 : Math.max(0, Math.floor((width - 28 - fixed) / 38)));
+        controller.titlebarActions.setCapacity(ShellActionModel.Toolbar, stacked ? 0 : Math.max(0, Math.floor((width - 28 - fixed) / 38)));
     }
     onWidthChanged: updateCapacity()
     Component.onCompleted: updateCapacity()
@@ -40,59 +42,66 @@ EchoUiPartHost {
     EchoUiRow {
         partRole: "layout.titlebar"
         partKey: "row1"
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: bar.captionHeight
         anchors.leftMargin: 16
         anchors.rightMargin: 12
         spacing: 4
-        EchoUiRow {
-            id: navigation
-            partRole: "layout.titlebar"
-            partKey: "navigation"
-            Layout.fillHeight: false
-            visible: bar.width >= 400
-            Layout.preferredWidth: 350
-            Layout.maximumWidth: 350
-            Layout.minimumWidth: 0
+        Item {
+            Layout.preferredWidth: bar.stacked ? 0 : 350
+            Layout.maximumWidth: Layout.preferredWidth
+            Layout.minimumWidth: bar.stacked ? 0 : 210
+            Layout.preferredHeight: bar.captionHeight
             Layout.fillWidth: true
-            spacing: 4
-            EchoIconButton {
-                hoverWhenDisabled: true
-                objectName: "titlebarBackAction"
-                glyph: "chevron-left"
-                text: qsTr("后退")
-                enabled: bar.router.canGoBack
-                onClicked: bar.router.back()
-                padding: 6
-            }
-            EchoIconButton {
-                hoverWhenDisabled: true
-                objectName: "titlebarForwardAction"
-                glyph: "chevron-right"
-                text: qsTr("前进")
-                enabled: bar.router.canGoForward
-                onClicked: bar.router.forward()
-                padding: 6
-            }
-            EchoIconButton {
-                hoverWhenDisabled: true
-                glyph: "refresh"
-                text: qsTr("刷新")
-                onClicked: bar.router.refresh()
-            }
-            Loader {
-                Layout.fillWidth: true
-                Layout.minimumWidth: 80
-                Layout.maximumWidth: 220
-                Layout.preferredHeight: 30
-                Layout.leftMargin: 8
-                Layout.rightMargin: 8
-                sourceComponent: bar.searchControl
+            // Keep the focused editor and its popup anchor alive when wrapping.
+            EchoUiRow {
+                id: navigation
+                partRole: "layout.titlebar"
+                partKey: "navigation"
+                y: bar.stacked ? bar.captionHeight : 0
+                width: bar.stacked ? bar.width - 28 : parent.width
+                height: bar.stacked ? 40 : bar.captionHeight
+                spacing: 4
+                EchoIconButton {
+                    hoverWhenDisabled: true
+                    objectName: "titlebarBackAction"
+                    glyph: "chevron-left"
+                    text: qsTr("后退")
+                    enabled: bar.router.canGoBack
+                    onClicked: bar.router.back()
+                    padding: 6
+                }
+                EchoIconButton {
+                    hoverWhenDisabled: true
+                    objectName: "titlebarForwardAction"
+                    glyph: "chevron-right"
+                    text: qsTr("前进")
+                    enabled: bar.router.canGoForward
+                    onClicked: bar.router.forward()
+                    padding: 6
+                }
+                EchoIconButton {
+                    hoverWhenDisabled: true
+                    glyph: "refresh"
+                    text: qsTr("刷新")
+                    onClicked: bar.router.refresh()
+                }
+                Loader {
+                    Layout.fillWidth: true
+                    Layout.minimumWidth: 80
+                    Layout.maximumWidth: bar.stacked ? Infinity : 220
+                    Layout.preferredHeight: 30
+                    Layout.leftMargin: 8
+                    Layout.rightMargin: 8
+                    sourceComponent: bar.searchControl
+                }
             }
         }
         ListView {
             id: toolbar
             objectName: "titlebarToolbar"
-            visible: bar.width >= 400 && count > 0
+            visible: !bar.stacked && count > 0
             Layout.preferredWidth: count * 38
             Layout.preferredHeight: 34
             orientation: ListView.Horizontal
@@ -205,14 +214,12 @@ EchoUiPartHost {
             id: more
             hoverWhenDisabled: true
             objectName: "titlebarMoreAction"
-            visible: bar.width >= 400
             Layout.leftMargin: 12
             glyph: "dots"
             text: qsTr("更多")
             onClicked: moreMenuOwner.toggle()
         }
         Rectangle {
-            visible: bar.width >= 400
             Layout.preferredWidth: 1
             Layout.preferredHeight: 20
             Layout.leftMargin: 1.5
@@ -224,7 +231,6 @@ EchoUiPartHost {
             objectName: "titlebarWindowActions"
             service: bar.windowService
             settings: bar.settings
-            compact: bar.width < 400
             onImplicitWidthChanged: bar.updateCapacity()
         }
     }
