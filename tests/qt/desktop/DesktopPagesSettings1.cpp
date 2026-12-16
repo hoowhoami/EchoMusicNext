@@ -1369,6 +1369,11 @@ void DesktopPagesTest::productionExperimentalIdentitySettings()
         session.root.reset();
         session.window = nullptr;
     });
+    // Main.qml stays hidden on Windows until WindowController shows it; the
+    // fixture bypasses mountUi, so present it before opening modal settings.
+    session.windows.showWindow();
+    session.accounts.storage.initialize(session.directory.filePath("settings.sqlite"));
+    QTRY_VERIFY(session.accounts.saved.ready());
     QVERIFY(Test::prepareNativeInput(session.window));
     session.theme.setFloatingFrosted(false);
     session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
@@ -1380,6 +1385,9 @@ void DesktopPagesTest::productionExperimentalIdentitySettings()
     QTRY_VERIFY(settings->property("opened").toBool());
     auto *catalog = settings->property("catalog").value<SettingsCatalog *>();
     QVERIFY(catalog);
+    catalog->setFilter(QStringLiteral("导入用户信息"));
+    QCOMPARE(catalog->count(), 1);
+    QCOMPARE(catalog->current(), QString("experimental"));
     catalog->setFilter(QStringLiteral("鉴权头"));
     QCOMPARE(catalog->count(), 1);
     QCOMPARE(catalog->current(), QString("experimental"));
@@ -1388,18 +1396,23 @@ void DesktopPagesTest::productionExperimentalIdentitySettings()
     QVERIFY(viewport);
     QQuickItem *view = nullptr;
     QTRY_VERIFY((view = visual(session.window->contentItem(), "settingsViewUserInfo")));
+    auto *importButton = visual(session.window->contentItem(), "settingsImportUserInfo");
     auto *reset = visual(session.window->contentItem(), "settingsResetDeviceIdentity");
+    QVERIFY(importButton);
     QVERIFY(reset);
     QCOMPARE(view->height(), 36.);
+    QCOMPARE(importButton->height(), 36.);
     QCOMPARE(reset->height(), 36.);
     QVERIFY(reset->property("danger").toBool());
     // 合并后的实验性功能页在身份区之后还有备份与数据行；把行滚动进视口，
     // 不能假设页面底部仍是身份设置。
     QVERIFY(session.revealItem(reset));
     auto *infoOwner = settings->findChild<QObject *>("settingsUserInfoOwner");
+    auto *importOwner = settings->findChild<QObject *>("settingsImportUserInfoOwner");
     auto *resetOwner = settings->findChild<QObject *>("settingsResetDeviceIdentityOwner");
-    QVERIFY(infoOwner && resetOwner);
+    QVERIFY(infoOwner && importOwner && resetOwner);
     QVERIFY(!infoOwner->property("item").value<QObject *>());
+    QVERIFY(!importOwner->property("item").value<QObject *>());
     QVERIFY(!resetOwner->property("item").value<QObject *>());
     const auto snapshot = [&](const QString &suffix) {
         const auto dir = qEnvironmentVariable("ECHO_UI_SNAPSHOT_DIR");
@@ -1451,6 +1464,33 @@ void DesktopPagesTest::productionExperimentalIdentitySettings()
     QTRY_VERIFY(confirmation.isNull());
     QCOMPARE(session.accounts.account.userId(), quint64(42));
     QVERIFY(!experimental.resetPending());
+    importButton->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Space);
+    QPointer<QObject> importDialog;
+    QTRY_VERIFY((importDialog = importOwner->property("item").value<QObject *>()));
+    QTRY_VERIFY(importDialog->property("opened").toBool());
+    auto *importText = visual(session.window->contentItem(), "settingsImportUserInfoText");
+    auto *importSubmit = visual(session.window->contentItem(), "settingsImportUserInfoSubmit");
+    QVERIFY(importText && importSubmit);
+    importText->setProperty("text", QStringLiteral("userid=42; token=synthetic-import-token"));
+    importSubmit->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Space);
+    auto *overwriteOwner = importDialog->findChild<QObject *>("settingsImportOverwriteOwner");
+    QVERIFY(overwriteOwner);
+    QPointer<QObject> overwriteDialog;
+    QTRY_VERIFY((overwriteDialog = overwriteOwner->property("item").value<QObject *>()));
+    QTRY_VERIFY(overwriteDialog->property("opened").toBool());
+    auto *overwriteCancel = visual(session.window->contentItem(), "settingsImportOverwriteCancel");
+    QVERIFY(overwriteCancel);
+    overwriteCancel->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Space);
+    QTRY_VERIFY(overwriteDialog.isNull());
+    auto *importCancel = visual(session.window->contentItem(), "settingsImportUserInfoCancel");
+    QVERIFY(importCancel);
+    importCancel->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Space);
+    QTRY_VERIFY(importDialog.isNull());
+    QCOMPARE(session.accounts.account.userId(), quint64(42));
     reset->forceActiveFocus(Qt::TabFocusReason);
     QTest::keyClick(session.window, Qt::Key_Space);
     QTRY_VERIFY((confirmation = resetOwner->property("item").value<QObject *>()));

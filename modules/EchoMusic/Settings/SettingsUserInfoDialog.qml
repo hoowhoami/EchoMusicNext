@@ -94,6 +94,12 @@ EchoDialog {
             Layout.fillWidth: true
         }
         EchoSoftButton {
+            objectName: "settingsCopyUserInfo"
+            text: qsTr("复制用户信息")
+            colors: Theme.floating
+            onClicked: dialog.service.copyUserInfo()
+        }
+        EchoSoftButton {
             objectName: "settingsCopyAuthorization"
             text: qsTr("复制鉴权头")
             accent: true

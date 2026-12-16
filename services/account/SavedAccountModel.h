@@ -61,6 +61,13 @@ public:
     /// Closing the switcher retires its candidate, including late SQL readback.
     Q_INVOKABLE void cancelSwitch();
     Q_INVOKABLE bool forgetAccount(quint64 userId);
+    /// C++-only credential lookup; credentials never become model roles.
+    bool findAccount(quint64 userId, StoredAccount &record) const;
+    /// Persist an imported account without changing the selected session.
+    bool importAccount(const StoredAccount &record, bool overwrite);
+    /// Adopt imported credentials for the active session (or restore a signed-out
+    /// session), preserving an existing current account's recency timestamp.
+    bool adoptImportedSession(const QByteArray &payload);
     Q_INVOKABLE void logout();
     Q_INVOKABLE void beginDurationQueries();
     Q_INVOKABLE void endDurationQueries();
@@ -73,6 +80,7 @@ public:
 signals:
     void changed();
     void switched();
+    void importFinished(bool success);
     void notice(const QString &message, bool warning);
     void closed();
 
@@ -81,6 +89,7 @@ private:
     enum class Kind
     {
         Save,
+        Import,
         Switch,
         Remove,
         Deselect
@@ -91,6 +100,8 @@ private:
         Kind kind = Kind::Save;
         StoredAccount record;
         QByteArray session;
+        // Only Kind::Save/Import uses this; an imported session stays selected.
+        bool active = false;
         bool restoring = false, explicitRemoval = false;
         quint64 validationRequest = 0;
         bool committing = false, cancelled = false, rollingBack = false;
@@ -128,5 +139,10 @@ private:
     quint64 m_presentedUser = 0;
     bool m_ready = false, m_restoring = false, m_closing = false, m_drained = false;
     bool m_startupHeld = false;
+    // Bracket adoptImportedSession only. The account.changed persistence echo
+    // becomes the import result, and an existing current account keeps its
+    // recency timestamp instead of being bumped by the credential rewrite.
+    bool m_adoptingImport = false;
+    qint64 m_importedTimestamp = 0;
 };
 } // namespace EchoMusic

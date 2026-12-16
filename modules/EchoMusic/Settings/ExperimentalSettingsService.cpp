@@ -2,6 +2,9 @@
 #include "ExperimentalSettingsService.h"
 #include <QClipboard>
 #include <QGuiApplication>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <utility>
 
 namespace EchoMusic
 {
@@ -13,6 +16,8 @@ ExperimentalSettingsService::ExperimentalSettingsService(ApiClient &api, Account
       m_relaunch(relaunch)
 {
     connect(&saved, &SavedAccountModel::changed, this, &ExperimentalSettingsService::finishLogout);
+    connect(&saved, &SavedAccountModel::importFinished, this,
+            &ExperimentalSettingsService::finishImport);
     connect(&api, &ApiClient::sessionChanged, this, &ExperimentalSettingsService::identityChanged);
 }
 QVariantList ExperimentalSettingsService::userInfo() const
@@ -41,6 +46,165 @@ void ExperimentalSettingsService::copyAuthorization()
     }
     clipboard->setText(header);
     emit notice(tr("鉴权头已复制"), false);
+}
+void ExperimentalSettingsService::copyUserInfo()
+{
+    if (m_busy || resetPending())
+        return;
+    if (!m_account.userId()) {
+        emit notice(tr("当前没有可用的用户信息，请先登录"), true);
+        return;
+    }
+    auto *clipboard = QGuiApplication::clipboard();
+    if (!clipboard) {
+        emit notice(tr("复制失败，请重试"), true);
+        return;
+    }
+    QJsonObject payload{{"userid", qint64(m_account.userId())}};
+    if (!m_account.nickname().isEmpty())
+        payload["nickname"] = m_account.nickname();
+    if (!m_account.avatarUrl().isEmpty())
+        payload["pic"] = m_account.avatarUrl();
+    if (m_account.expiresAtSeconds())
+        payload["expires"] = qint64(m_account.expiresAtSeconds());
+    const auto credentials = m_api.diagnosticIdentityEntries();
+    for (const auto &value : credentials) {
+        const auto entry = value.toMap();
+        const auto label = entry.value("label").toString();
+        const auto text = entry.value("value").toString();
+        if (label == QStringLiteral("token") && !text.isEmpty())
+            payload["token"] = text;
+        else if (label == QStringLiteral("t1") && !text.isEmpty())
+            payload["t1"] = text;
+    }
+    clipboard->setText(QString::fromUtf8(QJsonDocument(payload).toJson(QJsonDocument::Indented)));
+    emit notice(tr("用户信息已复制"), false);
+}
+QString ExperimentalSettingsService::importSuccessMessage(bool loggedIn, bool existed) const
+{
+    if (!loggedIn)
+        return tr("已恢复登录");
+    return existed ? tr("账号信息已覆盖") : tr("账号已添加到账号列表");
+}
+void ExperimentalSettingsService::failImport(const QString &message)
+{
+    m_waitingForImport = false;
+    m_busy = false;
+    m_pendingImport.reset();
+    m_importSuccessMessage.clear();
+    emit changed();
+    emit notice(message, true);
+}
+void ExperimentalSettingsService::importUserInfo(const QString &text)
+{
+    if (m_busy || resetPending() || m_relaunch.busy()) {
+        emit notice(tr("当前有任务正在处理，请稍后重试"), true);
+        return;
+    }
+    m_pendingImport.reset();
+    AccountImport parsed;
+    QString error;
+    if (!parseAccountImport(text, parsed, &error)) {
+        emit notice(error, true);
+        return;
+    }
+    m_pendingImport = parsed;
+    applyImport(false);
+}
+void ExperimentalSettingsService::confirmImportUserInfo()
+{
+    if (!m_pendingImport)
+        return;
+    applyImport(true);
+}
+void ExperimentalSettingsService::cancelImportUserInfo()
+{
+    m_pendingImport.reset();
+}
+void ExperimentalSettingsService::applyImport(bool overwrite)
+{
+    if (!m_pendingImport)
+        return;
+    if (m_busy || resetPending() || m_relaunch.busy()) {
+        emit notice(tr("当前有任务正在处理，请稍后重试"), true);
+        return;
+    }
+    if (!m_saved.ready() || m_saved.busy() || (m_guard && !m_guard())) {
+        failImport(tr("当前有任务正在处理，请稍后重试"));
+        return;
+    }
+    const auto imported = *m_pendingImport;
+    StoredAccount existing;
+    const bool existed = m_saved.findAccount(imported.userId, existing);
+    if (existed && !overwrite) {
+        emit importOverwriteRequested(
+            imported.nickname.isEmpty()
+                ? tr("账号 %1").arg(imported.userId)
+                : tr("账号 %1（%2）").arg(imported.userId).arg(imported.nickname));
+        return;
+    }
+    StoredAccount record;
+    record.userId = imported.userId;
+    record.token = imported.token;
+    const bool overwritesCurrent = m_account.userId() == imported.userId;
+    if (existed) {
+        // Display fields survive a partial overwrite. Only the active account
+        // keeps omitted credentials, matching the upstream merge of its live
+        // session; a non-current catalog entry is replaced by imported state.
+        record.nickname = imported.hasNickname ? imported.nickname : existing.nickname;
+        record.avatarUrl = imported.hasAvatarUrl ? imported.avatarUrl : existing.avatarUrl;
+        record.refreshCredential =
+            imported.hasRefreshCredential || !overwritesCurrent
+                ? imported.refreshCredential
+                : existing.refreshCredential;
+        record.expiresAtSeconds =
+            imported.hasExpiresAtSeconds || !overwritesCurrent
+                ? imported.expiresAtSeconds
+                : existing.expiresAtSeconds;
+        record.lastUsedAt = existing.lastUsedAt;
+        record.avatarIdentityKind = existing.avatarIdentityKind;
+    } else {
+        record.nickname = imported.nickname;
+        record.avatarUrl = imported.avatarUrl;
+        record.refreshCredential = imported.refreshCredential;
+        record.expiresAtSeconds = imported.expiresAtSeconds;
+    }
+    const bool loggedIn = m_account.userId() != 0;
+    m_busy = true;
+    m_waitingForImport = true;
+    m_importSuccessMessage = importSuccessMessage(loggedIn, existed);
+    emit changed();
+    if (loggedIn && m_account.userId() != record.userId) {
+        // Keep the active session untouched; only append or replace the saved
+        // catalog entry in SQLite and wait for its commit.
+        if (!m_saved.importAccount(record, overwrite))
+            failImport(tr("当前有任务正在处理，请稍后重试"));
+        return;
+    }
+    const QJsonObject payload{{"user_id", qint64(record.userId)},
+                              {"token", record.token},
+                              {"refresh_credential", record.refreshCredential},
+                              {"expires_at_seconds", record.expiresAtSeconds},
+                              {"nickname", record.nickname},
+                              {"avatar_url", record.avatarUrl}};
+    if (!m_saved.adoptImportedSession(QJsonDocument(payload).toJson(QJsonDocument::Compact)))
+        failImport(EchoMusic::accountImportIncompleteError());
+}
+void ExperimentalSettingsService::finishImport(bool success)
+{
+    if (!m_waitingForImport)
+        return;
+    m_waitingForImport = false;
+    m_busy = false;
+    const auto message = std::exchange(m_importSuccessMessage, QString());
+    m_pendingImport.reset();
+    emit changed();
+    if (!success) {
+        emit notice(tr("无法保存或读取本地账号，请重试"), true);
+        return;
+    }
+    emit notice(message, false);
+    emit importCompleted();
 }
 void ExperimentalSettingsService::resetDeviceIdentity()
 {
