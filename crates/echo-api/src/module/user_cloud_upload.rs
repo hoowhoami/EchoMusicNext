@@ -149,12 +149,24 @@ fn host(value: &str) -> Result<String, ApiError> {
     let value = if value.contains("://") {
         value.to_owned()
     } else {
-        format!("http://{value}")
+        format!("https://{value}")
     };
     let url =
         reqwest::Url::parse(&value).map_err(|_| ApiError::new("decode", "无效的云盘上传地址"))?;
+    let name = url.host_str().unwrap_or_default();
+    let node = name
+        .strip_suffix(".service.kugou.com")
+        .or_else(|| name.strip_suffix(".kugou.com"));
     if !matches!(url.scheme(), "http" | "https")
-        || !url.host_str().is_some_and(|v| v.ends_with(".kugou.com"))
+        || !node.is_some_and(|label| {
+            label.starts_with("bss")
+                && !label.ends_with('-')
+                && label.len() <= 63
+                && label
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || c == b'-')
+        })
+        || !matches!(url.port(), None | Some(443))
         || !url.username().is_empty()
         || url.password().is_some()
         || url.query().is_some()
@@ -163,7 +175,7 @@ fn host(value: &str) -> Result<String, ApiError> {
     {
         return Err(ApiError::new("decode", "无效的云盘上传地址"));
     }
-    Ok(value.trim_end_matches('/').to_owned())
+    Ok(format!("https://{name}"))
 }
 fn add_transfer(
     params: &mut BTreeMap<String, String>,
@@ -278,7 +290,7 @@ pub async fn execute(
             p.insert("extendname".into(), ext);
             p.insert("authorization".into(), authorization.clone());
             (
-                "http://bssulbig.kugou.com/v2/multipart/initiate/music".into(),
+                "https://bssulbig.kugou.com/v2/multipart/initiate/music".into(),
                 reqwest::Method::POST,
                 p,
                 authorization,
@@ -338,6 +350,32 @@ pub async fn execute(
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn upload_hosts_are_https_bss_origins() {
+        for (input, expected) in [
+            ("bssulbig.kugou.com", "https://bssulbig.kugou.com"),
+            (
+                "http://BSS-01.service.kugou.com/",
+                "https://bss-01.service.kugou.com",
+            ),
+            ("https://bss.kugou.com:443", "https://bss.kugou.com"),
+        ] {
+            assert_eq!(host(input).unwrap(), expected);
+        }
+        for input in [
+            "gateway.kugou.com",
+            "bss.bad.kugou.com",
+            "bss.kugou.com.evil.com",
+            "evilbss.kugou.com",
+            "bss.kugou.com:8080",
+            "ftp://bss.kugou.com",
+            "https://user@bss.kugou.com",
+            "bss.kugou.com/path",
+            "bss.kugou.com#fragment",
+        ] {
+            assert!(host(input).is_err(), "{input}");
+        }
+    }
     #[cfg(feature = "local-api-fixtures")]
     fn fixture(name: &str) -> serde_json::Value {
         serde_json::from_str(
