@@ -116,11 +116,14 @@ Item {
     // chain (density = DPR × scale). The attached properties re-sync wherever
     // layout carries this cover; callers that animate `scale` still snap at
     // their rest state.
-    readonly property bool snapEnabled: EchoPixelSnap.enabled
-    readonly property point snapScene: EchoPixelSnap.scenePosition
-    readonly property real snapDpr: EchoPixelSnap.devicePixelRatio
-    readonly property real snapDensityX: EchoPixelSnap.densityX
-    readonly property real snapDensityY: EchoPixelSnap.densityY
+    // A continuously transformed poster must keep exactly the same
+    // fractional boundaries as its tint, clipping and perspective layers.
+    property bool alignToPixels: true
+    readonly property bool snapEnabled: alignToPixels && EchoPixelSnap.enabled
+    readonly property point snapScene: snapEnabled ? EchoPixelSnap.scenePosition : Qt.point(0, 0)
+    readonly property real snapDpr: snapEnabled ? EchoPixelSnap.devicePixelRatio : 1
+    readonly property real snapDensityX: snapEnabled ? EchoPixelSnap.densityX : 1
+    readonly property real snapDensityY: snapEnabled ? EchoPixelSnap.densityY : 1
     Item {
         id: alignedSurface
         objectName: "coverAlignedSurface"

@@ -7760,6 +7760,55 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     QCOMPARE(zoom(), 1.2);
     QVERIFY(home());
     QTRY_VERIFY(!canvas->property("moving").toBool());
+    // Cross both axes repeatedly without lifting the pointer. Neither
+    // component of the trailing motion should snap to zero at a turn.
+    {
+        session.theme.setMotionEnabled(true);
+        CoverInputIsolation isolated(session.window);
+        const auto start = canvas->mapToScene({canvas->width() * .52, canvas->height() * .32});
+        auto sendDrag = [&](QEvent::Type type, const QPointF &at, ulong timestamp) {
+            QMouseEvent event(type, at, session.window->mapToGlobal(at),
+                              type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                              type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
+                              Qt::NoModifier);
+            event.setTimestamp(timestamp);
+            QCoreApplication::sendEvent(session.window, &event);
+        };
+        sendDrag(QEvent::MouseButtonPress, start, 1000);
+        QPointF previous;
+        qreal peak = 0;
+        qreal maximumStep = 0;
+        for (int i = 1; i <= 96; ++i) {
+            const auto angle = qDegreesToRadians(3.75 * i);
+            const auto delta = QPointF(68 * qSin(angle), 68 * (1 - qCos(angle)));
+            sendDrag(QEvent::MouseMove, start + delta, 1000 + i * 10);
+            const auto pull = canvas->property("pull").toPointF();
+            if (i > 6) {
+                QVERIFY(canvas->property("held").toBool());
+                QVERIFY(QLineF(canvas->mapFromScene(start) - canvas->mapFromScene(start + delta),
+                               QPointF(px(), py()))
+                            .length() < 1.);
+                maximumStep = qMax(maximumStep, QLineF(previous, pull).length());
+            }
+            peak = qMax(peak, QLineF(QPointF(), pull).length());
+            previous = pull;
+            QTest::qWait(9);
+        }
+        // A short reversal and release should continue from the existing
+        // pull rather than clearing it when inertial camera motion begins.
+        sendDrag(QEvent::MouseMove, start - QPointF(4, 0), 1970);
+        const auto reversed = canvas->property("pull").toPointF();
+        QVERIFY(QLineF(previous, reversed).length() < 5.);
+        sendDrag(QEvent::MouseButtonRelease, start - QPointF(4, 0), 1980);
+        QCOMPARE(canvas->property("pull").toPointF(), reversed);
+        qInfo() << "wall circular drag: peak pull / largest step" << peak << maximumStep;
+        QVERIFY(peak > 3.);
+        QVERIFY(maximumStep < 5.);
+        QCOMPARE(wall->property("selection").toInt(), -1);
+        QTRY_VERIFY(!canvas->property("moving").toBool());
+        session.theme.setMotionEnabled(false);
+        QVERIFY(home());
+    }
     // Do not move the system cursor while exercising the native renderer.
     auto *pressure = findVisual(first, "photoWallCoverInteraction");
     QVERIFY(pressure);
@@ -7836,8 +7885,29 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     auto *trailing = session.item("photoWallTile-1");
     QVERIFY(trailing);
     QVERIFY(trailing->property("sway").toPointF().x() > 2);
+    // The independently snapped photo used to extend one bright device
+    // pixel past the dimming layer during fractional motion. Inspect the sky
+    // at the top of a non-hovered tile, away from the title and controls.
+    auto *edgeTile = session.item("photoWallTile-3");
+    QVERIFY(edgeTile);
+    auto *edgeFace = findVisual(edgeTile, "photoWallFace");
+    auto *aligned = findVisual(edgeTile, "coverAlignedSurface");
+    QVERIFY(edgeFace && aligned);
+    QCOMPARE(aligned->mapRectToScene(aligned->boundingRect()),
+             edgeFace->mapRectToScene(edgeFace->boundingRect()));
+    const auto pulledFrame = session.window->grabWindow();
     if (!capture.isEmpty())
-        QVERIFY(session.window->grabWindow().save(capture + "/pull.png"));
+        QVERIFY(pulledFrame.save(capture + "/pull.png"));
+    if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+        const auto top =
+            (edgeFace->mapToScene({edgeFace->width() * .12, 0}) * pulledFrame.devicePixelRatio())
+                .toPoint();
+        QVERIFY(pulledFrame.rect().adjusted(0, 1, 0, -3).contains(top));
+        const int sky = qGray(pulledFrame.pixel(top + QPoint(0, 3)));
+        QVERIFY(sky > 35);
+        for (int dy = -1; dy <= 1; ++dy)
+            QVERIFY(qGray(pulledFrame.pixel(top + QPoint(0, dy))) <= sky + 8);
+    }
     QVERIFY(pressure->property("live").toBool());
     QTRY_VERIFY(!canvas->property("recoiling").toBool());
     QCOMPARE(trailing->property("sway").toPointF(), QPointF());

@@ -39,6 +39,7 @@ Item {
                 y += box.y + (box.height - mosaic.height) / 2;
             }
         }
+        camera.resetPull();
         camera.moveTo(x, y, true, index < 0 ? 1 : camera.inverseZoom);
         Qt.callLater(endReflow);
     }
@@ -101,6 +102,7 @@ Item {
             }
             onPointerChanged: if (hasPointer && !held)
                 hideZoom.restart()
+            onNavigatingChanged: Qt.callLater(world.updateRegion)
             onPanXChanged: Qt.callLater(world.updateRegion)
             onPanYChanged: Qt.callLater(world.updateRegion)
             onDirectionXChanged: Qt.callLater(world.updateRegion)
@@ -124,12 +126,19 @@ Item {
                     // Coalesce the two axes of a gesture before touching any
                     // delegate. A jump home retires the old blocks in batches.
                     property point region
-                    property point direction
+                    // Remember both edges visited by a curved gesture until
+                    // it settles. The cache bounds still cap live posters.
+                    property int horizontalEdges: 0
+                    property int verticalEdges: 0
+                    function edge(side: real): int {
+                        return side < 0 ? 1 : side > 0 ? 2 : 0;
+                    }
                     property int retired: 0
                     visible: camera.shifted
                     function updateRegion(): void {
                         if (!camera.shifted && !camera.directionX && !camera.directionY) {
-                            retireBlocks.running = true;
+                            if (!camera.navigating)
+                                retireBlocks.running = true;
                             return;
                         }
                         retireBlocks.running = false;
@@ -137,8 +146,8 @@ Item {
                         const y = Math.floor(camera.panY / 64);
                         if (x !== region.x || y !== region.y)
                             region = Qt.point(x, y);
-                        if (direction.x !== camera.directionX || direction.y !== camera.directionY)
-                            direction = Qt.point(camera.directionX, camera.directionY);
+                        horizontalEdges = (camera.navigating ? horizontalEdges : 0) | edge(camera.directionX);
+                        verticalEdges = (camera.navigating ? verticalEdges : 0) | edge(camera.directionY);
                         retired = 0;
                     }
                     FrameAnimation {
@@ -152,8 +161,11 @@ Item {
                                 if (loaded)
                                     break;
                             }
-                            if (world.retired === blocks.count)
+                            if (world.retired === blocks.count) {
+                                world.horizontalEdges = 0;
+                                world.verticalEdges = 0;
                                 running = false;
+                            }
                         }
                     }
                     readonly property real paddingX: Math.ceil(Math.max(0, camera.inverseZoom - 1) * width / 128) * 64
@@ -464,7 +476,7 @@ Item {
         readonly property bool origin: index === -1
         readonly property bool selected: wall.selection >= 0 && wall.selectedBlock === Qt.point(column, row)
         // Avoid fetching the opposite edge when first leaving home.
-        readonly property bool leading: (column === 0 || Math.sign(column) === world.direction.x) && (row === 0 || Math.sign(row) === world.direction.y)
+        readonly property bool leading: (column === 0 || (world.horizontalEdges & world.edge(column)) !== 0) && (row === 0 || (world.verticalEdges & world.edge(row)) !== 0)
         readonly property bool needed: origin || index >= world.retired && (column !== 0 || row !== 0) && (camera.zoom < 1 || leading) && x < world.cacheRight && x + width > world.cacheLeft && y < world.cacheBottom && y + height > world.cacheTop
         readonly property int stride: Math.max(1, Math.floor(Math.sqrt(pictures.pages)))
         readonly property int page: world.modulo(pictures.page + column + row * stride, Math.max(1, pictures.pages))

@@ -52,6 +52,7 @@ Item {
     readonly property real directionY: Math.sign(panY || (glide.running ? vertical.to : 0))
     property point anchor
     property point pull: Qt.point(0, 0)
+    property double lastTug: 0
     // One finite spring response for the visible wall, not an animation per
     // poster. The grabbed area follows the hand and distant posters trail it.
     function offsetAt(x: real, y: real): point {
@@ -65,10 +66,14 @@ Item {
         if (recoil.running)
             recoil.stop();
         anchor = logical(x, y);
-        const horizontalPull = pull.x * dx < 0 ? 0 : pull.x;
-        const verticalPull = pull.y * dy < 0 ? 0 : pull.y;
-        const nextX = horizontalPull + dx * .22;
-        const nextY = verticalPull + dy * .22;
+        // Decay the previous vector as a whole. Clearing one axis at a
+        // direction change snaps the trailing posters four times per circle.
+        const now = Date.now();
+        const elapsed = Math.max(0, Math.min(32, now - lastTug));
+        lastTug = now;
+        const carry = Math.exp(-elapsed / 120);
+        const nextX = pull.x * carry + dx * .22;
+        const nextY = pull.y * carry + dy * .22;
         const limit = Math.min(1, 32 / Math.max(1, Math.hypot(nextX, nextY)));
         pull = Qt.point(nextX * limit, nextY * limit);
         release.restart();
@@ -122,7 +127,14 @@ Item {
         const limit = Math.max(0, extent * (1 - inverse) / 2);
         return singlePage ? Math.max(-limit, Math.min(limit, value)) : value;
     }
+    function resetPull(): void {
+        release.stop();
+        recoil.stop();
+        pull = Qt.point(0, 0);
+    }
     function zoomAt(value: real, x: real, y: real, smooth: bool): void {
+        if (recoiling)
+            resetPull();
         const next = 1 / Math.min(maximumZoom, Math.max(minimumZoom, value));
         const change = inverseZoom - next;
         moveTo(panX + (x - width / 2) * change, panY + (y - height / 2) * change, smooth, next);
@@ -135,11 +147,7 @@ Item {
         glide.stop();
         x = bound(x, width, inverse);
         y = bound(y, height, inverse);
-        if (smooth) {
-            release.stop();
-            recoil.stop();
-            pull = Qt.point(0, 0);
-        }
+        // Coasting after release shares the drag's existing return curve.
         if (!smooth || !gate.allowed) {
             inverseZoom = inverse;
             panX = x;
@@ -171,10 +179,8 @@ Item {
         id: gate
         target: canvas
         animations: [glide, recoil, slide]
-        onAllowedChanged: if (!allowed) {
-            release.stop();
-            canvas.pull = Qt.point(0, 0);
-        }
+        onAllowedChanged: if (!allowed)
+            canvas.resetPull()
     }
     ParallelAnimation {
         id: glide
@@ -276,19 +282,19 @@ Item {
         enabled: canvas.interactive && (canvas.Window.window?.active ?? false)
         cursorShape: Qt.ClosedHandCursor
         property point start
+        property point lastPosition
         property vector2d speed
         property double lastMove: 0
         property bool started: false
         function follow(): void {
             const x = start.x + (centroid.pressPosition.x - centroid.position.x) * canvas.inverseZoom;
             const y = start.y + (centroid.pressPosition.y - centroid.position.y) * canvas.inverseZoom;
-            if (canvas.panX === x && canvas.panY === y)
+            const point = centroid.position;
+            if (point === lastPosition)
                 return;
-            canvas.tug(centroid.position.x, centroid.position.y, x - canvas.panX, y - canvas.panY);
-            if (canvas.singlePage && canvas.zoom <= 1) {
-                start = Qt.point(start.x - x, start.y - y);
-                return;
-            }
+            // Use the actual pointer step even at a clamped single-page edge.
+            canvas.tug(point.x, point.y, (lastPosition.x - point.x) * canvas.inverseZoom, (lastPosition.y - point.y) * canvas.inverseZoom);
+            lastPosition = point;
             canvas.panX = canvas.bound(x, canvas.width, canvas.inverseZoom);
             canvas.panY = canvas.bound(y, canvas.height, canvas.inverseZoom);
             lastMove = Date.now();
@@ -303,6 +309,7 @@ Item {
                     slide.complete();
                     glide.stop();
                     start = Qt.point(canvas.panX, canvas.panY);
+                    lastPosition = centroid.pressPosition;
                     follow();
                 }
             } else if (started) {

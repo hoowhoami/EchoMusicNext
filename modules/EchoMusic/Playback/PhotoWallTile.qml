@@ -96,6 +96,9 @@ EchoActionButton {
             id: face
             objectName: "photoWallFace"
             anchors.fill: parent
+            // The enlarged image tilts under a stationary lyric gradient.
+            // Keep its unshaded corners inside that same rectangle.
+            clip: tile.enlarged && pressure.pose.z > 0
             transform: [
                 Matrix4x4 {
                     matrix: tile.enlarged ? Qt.matrix4x4() : pressure.surfaceMatrix
@@ -124,7 +127,8 @@ EchoActionButton {
                 source: requested === failedPhoto ? tile.cover : requested
                 coverAlt: tile.songTitle
                 cornerRadius: 0
-                placeholderColor: Theme.withAlpha("white", .11)
+                alignToPixels: false
+                placeholderColor: "#191a1d"
                 placeholderGlyphSize: Math.min(width * .35, height * .35, 64)
                 retainWhileLoading: true
                 minimumDecodeSize: Math.max(tile.destination.width, tile.destination.height)
@@ -137,7 +141,8 @@ EchoActionButton {
                 Loader {
                     id: light
                     anchors.fill: parent
-                    active: pressure.highlighted && artwork.hasArtwork
+                    // Leave all moving posters on the same unlit texture.
+                    active: pressure.highlighted && artwork.hasArtwork && !tile.canvas.held && !tile.canvas.moving
                     sourceComponent: EchoRoundedImage {
                         image: artwork.transitionArtwork as Image
                         property real strength: pressure.strength
