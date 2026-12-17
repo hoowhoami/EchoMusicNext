@@ -5264,6 +5264,18 @@ void PlaybackPageTest::fullCoverTrimSettings()
     QTRY_VERIFY(session.page()->property("opened").toBool());
     QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
     QTRY_VERIFY(session.item("fullCoverLyricSkinCard"));
+    auto *selector = session.item("playbackBackgroundStyle");
+    QVERIFY(selector);
+    session.theme.setTransparency(95);
+    QTRY_VERIFY(selector->isEnabled());
+    session.theme.setTransparency(96);
+    QTRY_VERIFY(!selector->isEnabled());
+    QVERIFY(!selector->property("conflictHint").toString().isEmpty());
+    session.theme.setTransparency(0);
+    session.theme.setWindowFrosted(true);
+    QTRY_VERIFY(!selector->isEnabled());
+    session.theme.setWindowFrosted(false);
+    QTRY_VERIFY(selector->isEnabled());
     auto *gear = findVisibleVisual(session.item("fullCoverLyricSkinCard"), "lyricSkinCardSettings");
     QVERIFY(gear && QMetaObject::invokeMethod(gear, "click"));
     QTRY_VERIFY(session.item("fullCoverAutoTrim"));
