@@ -101,10 +101,18 @@ void PortraitController::succeeded(quint64 id, const QByteArray &bytes)
         return;
     m_request = 0;
     const auto groups = QJsonDocument::fromJson(bytes).array();
-    QStringList urls;
     // This owner requests one song. The Rust result already owns wire mapping;
     // image category preference belongs to this presentation, not the API.
     const auto artists = groups.isEmpty() ? QJsonArray() : groups[0].toArray();
+    m_urls = preferredImages(artists);
+    m_index = 0;
+    const auto key = cacheKey();
+    m_cache.insert(key, m_urls, m_urls.isEmpty() ? 300000 : 1800000);
+    publish();
+}
+QStringList PortraitController::preferredImages(const QJsonArray &artists)
+{
+    QStringList urls;
     for (const auto &kind : {"3", "4", "2"}) {
         for (const auto &artist : artists) {
             const auto images = artist.toObject().value("images").toObject().value(kind).toArray();
@@ -117,11 +125,7 @@ void PortraitController::succeeded(quint64 id, const QByteArray &bytes)
         if (!urls.isEmpty())
             break;
     }
-    m_urls = urls.mid(0, 5);
-    m_index = 0;
-    const auto key = cacheKey();
-    m_cache.insert(key, m_urls, m_urls.isEmpty() ? 300000 : 1800000);
-    publish();
+    return urls.mid(0, 5);
 }
 void PortraitController::failed(quint64 id, int, const QByteArray &)
 {

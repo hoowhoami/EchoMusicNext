@@ -1,9 +1,16 @@
 #pragma once
 #include "PlaybackService.h"
+#include "PhotoWallModel.h"
 #include "TrackTransitionController.h"
 #include <QtQml/qqmlregistration.h>
 namespace EchoMusic
 {
+struct PhotoWallRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(PhotoWallModel)
+    QML_NAMED_ELEMENT(PhotoWallModel)
+};
 struct ListenTogetherControllerRegistration
 {
     Q_GADGET

@@ -13,7 +13,7 @@ EchoActionButton {
     required property bool hasSettings
     signal settingsRequested
     signal chosen
-    objectName: entryKey === "cover" ? "coverLyricSkinCard" : entryKey === "portrait" ? "portraitLyricSkinCard" : entryKey === "lyric" ? "simpleLyricSkinCard" : entryKey === "fullCover" ? "fullCoverLyricSkinCard" : "pluginLyricSkinCard"
+    objectName: entryKey === "cover" ? "coverLyricSkinCard" : entryKey === "portrait" ? "portraitLyricSkinCard" : entryKey === "lyric" ? "simpleLyricSkinCard" : entryKey === "fullCover" ? "fullCoverLyricSkinCard" : entryKey === "photoWall" ? "photoWallLyricSkinCard" : "pluginLyricSkinCard"
     implicitHeight: (width - leftPadding - rightPadding) * 9 / 16 + topPadding + bottomPadding + content.spacing + EchoControlSize.heightFor(EchoControlSize.Small)
     padding: 11
     bottomPadding: 6
@@ -52,7 +52,7 @@ EchoActionButton {
                 }
             }
             Rectangle {
-                visible: card && card.entryKey !== "fullCover" && card.entryKey !== "portrait" && card.entryKey !== "lyric"
+                visible: card && card.entryKey !== "photoWall" && card.entryKey !== "fullCover" && card.entryKey !== "portrait" && card.entryKey !== "lyric"
                 x: 12
                 y: (parent.height - height) / 2
                 width: 34
@@ -73,7 +73,50 @@ EchoActionButton {
                     }
                 }
             }
+            Loader {
+                anchors.fill: parent
+                anchors.margins: 5
+                active: card && card.entryKey === "photoWall"
+                sourceComponent: Item {
+                    id: sample
+                    PhotoWallLayout {
+                        id: mini
+                        width: 1200
+                        height: 680
+                        count: 12
+                        expanded: true
+                    }
+                    Repeater {
+                        model: ["#493d58", "#506a83", "#397d87", "#ab605e", "#aa9562", "#6a769a", "#706485", "#a75542", "#eabb80", "#21617c", "#945956", "#688471", "#c19f81"]
+                        Rectangle {
+                            required property string modelData
+                            required property int index
+                            readonly property rect slotRect: mini.cells[index]
+                            width: Math.max(0, slotRect.width / mini.width * sample.width - 1)
+                            height: Math.max(0, slotRect.height / mini.height * sample.height - 1)
+                            x: slotRect.x / mini.width * sample.width
+                            y: slotRect.y / mini.height * sample.height
+                            color: modelData
+                        }
+                    }
+                    Column {
+                        x: sample.width * .32
+                        anchors.verticalCenter: parent.verticalCenter
+                        spacing: 4
+                        Repeater {
+                            model: [.2, .29, .23]
+                            Rectangle {
+                                required property real modelData
+                                width: sample.width * modelData
+                                height: modelData === .29 ? 4 : 3
+                                color: Theme.withAlpha("white", modelData === .29 ? .96 : .46)
+                            }
+                        }
+                    }
+                }
+            }
             Column {
+                visible: card && card.entryKey !== "photoWall"
                 x: card && (card.entryKey === "portrait" || card.entryKey === "lyric") ? 16 : card && card.entryKey === "fullCover" ? parent.width * .52 : 56
                 y: card && card.entryKey === "portrait" ? parent.height - height - 12 : (parent.height - height) / 2
                 width: parent.width - x - (x === 16 ? 16 : 12)

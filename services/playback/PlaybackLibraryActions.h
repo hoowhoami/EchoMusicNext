@@ -45,6 +45,10 @@ public:
     int rowCount(const QModelIndex &parent = {}) const override;
     QVariant data(const QModelIndex &, int role) const override;
     QHash<int, QByteArray> roleNames() const override;
+    FavoriteSongIndex *favoriteSongs() const
+    {
+        return &m_favorites;
+    }
     bool favorite() const;
     bool favoriteEnabled() const;
     QString favoriteText() const;

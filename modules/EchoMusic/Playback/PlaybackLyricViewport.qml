@@ -55,6 +55,7 @@ EchoUiPartHost {
     required property ThemeColors colors
     required property real renderTime
     property bool resourceActive: visible
+    property bool dragToBrowse: true
     property real pageWidth: width
     property real pageHeight: height
     // Right overlay (lyric tools) reserve so a row's hover/press box clears it.
@@ -268,6 +269,7 @@ EchoUiPartHost {
     }
     ListView {
         id: lines
+        acceptedButtons: viewport.dragToBrowse ? Qt.LeftButton : Qt.NoButton
         EchoWheelScroll.enabled: viewport.resourceActive
         EchoWheelScroll.motionEnabled: Theme.store.motionEnabled
         objectName: "playbackLyricList"

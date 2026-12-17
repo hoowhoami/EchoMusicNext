@@ -69,14 +69,8 @@ EchoUiGrid {
                     colors: body.colors
                     placeholderColor: body.colors.mutedSurface
                     resourceActive: body.resourceActive && !body.fullCover
-                    layer.enabled: pressure.live && pressure.strength > 0 && GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
-                    layer.effect: ShaderEffect {
-                        property variant source
-                        property real strength: pressure.strength
-                        property real angle: pressure.angle * Math.PI / 180
-                        property vector2d tilt: Qt.vector2d(pressure.pose.x / 12, pressure.pose.y / 12)
-                        fragmentShader: "qrc:/qt/qml/EchoMusic/Playback/shaders/cover-highlight.frag.qsb"
-                    }
+                    layer.enabled: pressure.highlighted
+                    layer.effect: pressure.highlightEffect
                 }
                 EchoSurfaceShadow {
                     objectName: "playbackCoverShadow"

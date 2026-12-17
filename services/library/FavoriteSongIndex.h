@@ -28,6 +28,9 @@ public:
     void enableSessionStorage(SessionDatabase &);
     bool cached() const;
     QList<SongDatasetStore::CachedRow> cachedRows() const;
+    /// Read a bounded slice without materializing the complete liked-song list.
+    void requestSongs(qsizetype first, qsizetype count, QObject *consumer,
+                      std::function<void(QList<QJsonObject>, QString)> done);
     void requestCover(QObject *, std::function<void(QString)>);
     void ensureLoaded(bool force = false);
     void refresh();

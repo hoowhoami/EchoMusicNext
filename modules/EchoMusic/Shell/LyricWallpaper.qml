@@ -114,7 +114,7 @@ Window {
         Loader {
             anchors.fill: parent
             active: !skin.loaded && wall.visible
-            sourceComponent: !wall.follow ? lyrics : Theme.store.extensions.selectedSkin === "portrait" ? portrait : Theme.store.extensions.selectedSkin === "lyric" ? simple : cover
+            sourceComponent: !wall.follow ? lyrics : Theme.store.extensions.selectedSkin === "photoWall" ? mosaic : Theme.store.extensions.selectedSkin === "portrait" ? portrait : Theme.store.extensions.selectedSkin === "lyric" ? simple : cover
         }
     }
     Component {
@@ -145,6 +145,19 @@ Window {
             pageWidth: wall.width
             pageHeight: wall.height
             resourceActive: wall.exposed
+        }
+    }
+    Component {
+        id: mosaic
+        Loader {
+            active: wall.exposed
+            sourceComponent: PhotoWallPlayback {
+                playback: wall.playback
+                colors: wallColors
+                renderTime: wall.renderTime
+                wallpaper: true
+                surfaceKey: "photoWall/" + wall.surfaceKey
+            }
         }
     }
     Component {

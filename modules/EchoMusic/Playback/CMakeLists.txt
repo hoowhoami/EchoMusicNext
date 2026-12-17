@@ -10,6 +10,8 @@ qt_add_qml_module(
     CoverTrim.h
     CoverTrim.cpp
     PlaybackTypes.h
+    PhotoWallPointer.h
+    PhotoWallPointer.cpp
     LyricLine.h
     LyricLine.cpp
     LyricClock.h
@@ -31,6 +33,11 @@ qt_add_qml_module(
     CoverInteraction.qml
     SimplePlayback.qml
     PortraitPlayback.qml
+    PhotoWallCanvas.qml
+    PhotoWallLayout.qml
+    PhotoWallPlayback.qml
+    PhotoWallSettings.qml
+    PhotoWallTile.qml
     PortraitBackdrop.qml
     PlaybackPageMotion.qml
     PlaybackBackground.qml

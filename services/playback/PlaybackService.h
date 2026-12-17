@@ -562,6 +562,7 @@ signals:
     void listeningReportsDrained();
 
 private:
+    friend class PhotoWallModel;
     friend class PersonalFmController;
     friend class ListenTogetherController;
     friend class PlaybackQueueController;

@@ -37,6 +37,7 @@ public:
     {
         return m_request != 0;
     }
+    static QStringList preferredImages(const QJsonArray &artists);
     void setTrack(const PlaybackTrack &track);
     Q_INVOKABLE void setActive(bool active);
     /// Multi-surface arming. The gallery stays active while ANY surface still

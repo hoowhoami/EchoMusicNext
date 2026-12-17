@@ -241,6 +241,66 @@ void FavoriteSongIndex::pruneRecords()
         keep(m_pending->adds);
     m_records.removeIf([&](auto it) { return !retained.contains(it.key()); });
 }
+void FavoriteSongIndex::requestSongs(qsizetype first, qsizetype count, QObject *consumer,
+                                     std::function<void(QList<QJsonObject>, QString)> done)
+{
+    if (!consumer || first < 0 || count < 1 || count > 64 || first >= m_rows.size()) {
+        done({}, {});
+        return;
+    }
+    struct Slice
+    {
+        SongDatasetStore::Snapshot snapshot;
+        QList<QJsonObject> songs;
+        QList<qsizetype> positions;
+    };
+    auto slice = std::make_shared<Slice>();
+    const auto end = qMin(first + count, m_rows.size());
+    for (auto i = first; i < end; ++i) {
+        const auto row = m_rows.at(i).toObject();
+        const auto it = m_records.constFind(row.value("cache_record").toInteger());
+        if (m_cache && it != m_records.cend()) {
+            auto ref = it->reference;
+            ref.source = it->generation;
+            if (!slice->snapshot.generation)
+                slice->snapshot.generation = it->generation;
+            slice->snapshot.rows.append(ref);
+            slice->positions.append(i - first);
+        }
+        auto song = row.value("song").toObject();
+        if (row.contains("metadata"))
+            song.insert("metadata", row.value("metadata"));
+        slice->songs.append(song);
+    }
+    if (slice->positions.isEmpty()) {
+        done(std::move(slice->songs), {});
+        return;
+    }
+    const QPointer<FavoriteSongIndex> owner(this);
+    auto step = std::make_shared<std::function<void(qsizetype)>>();
+    std::weak_ptr<std::function<void(qsizetype)>> weak = step;
+    *step = [owner, slice, consumer, done, weak](qsizetype offset) {
+        if (!owner)
+            return;
+        if (offset == slice->positions.size()) {
+            done(std::move(slice->songs), {});
+            return;
+        }
+        if (!owner->m_cache->store().read(slice->snapshot, offset, consumer,
+                                          [slice, offset, done, step = weak.lock()](auto result) {
+                                              if (!result.error.isEmpty()) {
+                                                  done({}, result.error);
+                                                  return;
+                                              }
+                                              for (int i = 0; i < result.values.size(); ++i)
+                                                  slice->songs[slice->positions.at(offset + i)] =
+                                                      result.values.at(i);
+                                              (*step)(result.next);
+                                          }))
+            done({}, tr("读取收藏歌曲失败，请重试"));
+    };
+    (*step)(0);
+}
 void FavoriteSongIndex::requestCover(QObject *consumer, std::function<void(QString)> done)
 {
     if (!m_cache || !cached())

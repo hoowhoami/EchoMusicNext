@@ -25,6 +25,8 @@ private slots:
     void lyricPreviewUsesTimedPresentation();
     void progressReleaseWaitsForSeekConfirmation_data();
     void progressReleaseWaitsForSeekConfirmation();
+    void photoWallWindowAndLifetime();
+    void photoWallPlaybackAndHistory();
     void portraitGalleryCancelsCachesAndUsesPreferredCategory();
     void portraitSkinPreferencesAndProductionLifecycle();
     void portraitCollapseKeepsMotionAndAvoidsVisibleControls();

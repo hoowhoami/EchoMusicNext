@@ -52,6 +52,8 @@ add_library(
     LyricSimpleAppearance.cpp
     LyricPortraitAppearance.h
     LyricPortraitAppearance.cpp
+    PhotoWallModel.h
+    PhotoWallModel.cpp
     PortraitController.h
     PortraitController.cpp
     LyricTextController.h

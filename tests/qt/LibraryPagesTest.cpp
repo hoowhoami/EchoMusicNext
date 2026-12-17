@@ -938,6 +938,18 @@ Window {
             QTRY_VERIFY(source->complete());
             QVERIFY(source->cached());
             QVERIFY(!source->rows().first().toObject().value("song").toObject().contains("title"));
+            QList<QJsonObject> slice;
+            QObject wall;
+            source->requestSongs(1, 1, &wall, [&](const auto &songs, const QString &error) {
+                QVERIFY(error.isEmpty());
+                slice = songs;
+            });
+            QTRY_COMPARE(slice.size(), 1);
+            QCOMPARE(slice.first().value("id"),
+                     source->rows().at(1).toObject().value("song").toObject().value("id"));
+            QVERIFY(!slice.first().value("title").toString().isEmpty());
+            QCOMPARE(slice.first().value("metadata").toObject().value("resources").toArray().size(),
+                     1);
             const auto fmFacts = source->fmProfileTracks();
             QVERIFY(fmFacts.has_value());
             QCOMPARE(fmFacts->size(), 2);

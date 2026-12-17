@@ -8,12 +8,15 @@ layout(std140, binding = 0) uniform buf
     float strength;
     float angle;
     vec2 tilt;
+    vec2 cropScale;
+    vec4 qt_SubRect_source;
 };
 layout(binding = 1) uniform sampler2D source;
 
 void main()
 {
-    vec4 base = texture(source, qt_TexCoord0);
+    vec2 uv = (qt_TexCoord0 - 0.5) * cropScale + 0.5;
+    vec4 base = texture(source, qt_SubRect_source.xy + uv * qt_SubRect_source.zw);
     // Invert the source's 190% highlight plane, then screen three soft lobes
     // into the premultiplied image. Transparent rounded corners stay transparent.
     vec2 p = (qt_TexCoord0 - 0.5) / 1.9 + tilt * 0.18;

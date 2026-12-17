@@ -26,6 +26,8 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(EchoMusic::LyricPortraitAppearance *portrait READ portrait CONSTANT)
     Q_PROPERTY(EchoMusic::LyricSimpleAppearance *simple READ simple CONSTANT)
     Q_PROPERTY(bool customized READ customized NOTIFY changed)
+    Q_PROPERTY(QString wallSource READ wallSource WRITE setWallSource NOTIFY wallChanged)
+    Q_PROPERTY(QString wallImages READ wallImages WRITE setWallImages NOTIFY wallChanged)
     Q_PROPERTY(bool fullCoverCustomized READ fullCoverCustomized NOTIFY changed)
     Q_PROPERTY(bool fullCoverDynamic READ fullCoverDynamic WRITE setFullCoverDynamic NOTIFY changed)
     Q_PROPERTY(bool fullCoverOpaque READ fullCoverOpaque WRITE setFullCoverOpaque NOTIFY changed)
@@ -126,6 +128,16 @@ public:
     }
     bool customized() const;
     Q_INVOKABLE void resetSkin();
+    QString wallSource() const
+    {
+        return m_wallSource;
+    }
+    QString wallImages() const
+    {
+        return m_wallImages;
+    }
+    void setWallSource(const QString &);
+    void setWallImages(const QString &);
     bool fullCoverCustomized() const;
     Q_INVOKABLE void resetFullCover();
     double alignPosition() const
@@ -229,6 +241,7 @@ public:
                m_backgroundStyle != "soft";
     }
 signals:
+    void wallChanged();
     void changed();
 
 private:
@@ -261,6 +274,8 @@ private:
     bool m_bassPulse = false;
     bool sharedCoverCustomized() const;
     void resetSharedCover();
+    QString m_wallSource = QStringLiteral("queue");
+    QString m_wallImages = QStringLiteral("mixed");
     bool m_fullCoverDynamic = true;
     bool m_fullCoverOpaque = true;
     bool m_fullCoverAutoTrim = true;

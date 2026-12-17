@@ -87,7 +87,7 @@ EchoDrawer {
                     if (builtinSettings.item) {
                         if (drawer.settingsKey === "portrait")
                             (builtinSettings.item as PortraitSkinSettings).closePopups();
-                        else
+                        else if (drawer.settingsKey !== "photoWall")
                             (builtinSettings.item as LyricSkinSettings).closePopups();
                     }
                 }
@@ -165,7 +165,13 @@ EchoDrawer {
                         Layout.preferredHeight: item ? (item as Item).implicitHeight : 0
                         Layout.margins: active ? 16 : 0
                         Layout.bottomMargin: active ? 24 : 0
-                        sourceComponent: drawer.settingsKey === "portrait" ? portraitRecipe : drawer.settingsKey === "lyric" ? simpleRecipe : coverRecipe
+                        sourceComponent: drawer.settingsKey === "photoWall" ? wallRecipe : drawer.settingsKey === "portrait" ? portraitRecipe : drawer.settingsKey === "lyric" ? simpleRecipe : coverRecipe
+                    }
+                    Component {
+                        id: wallRecipe
+                        PhotoWallSettings {
+                            appearance: drawer.playback.lyricAppearance
+                        }
                     }
                     Component {
                         id: coverRecipe

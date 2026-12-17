@@ -74,9 +74,33 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
         m_backgroundFps = int(fps);
     m_freezeOnPause = settings.value(SettingsKeys::Lyrics::AppearanceFreezeOnPause, false).toBool();
     m_bassPulse = settings.value(SettingsKeys::Lyrics::AppearanceBassPulse, false).toBool();
+    const auto source = settings.value(SettingsKeys::Lyrics::WallSource).toString();
+    if (source == "favorites" || source == "history")
+        m_wallSource = source;
+    const auto images = settings.value(SettingsKeys::Lyrics::WallImages).toString();
+    if (images == "covers" || images == "portraits")
+        m_wallImages = images;
     m_fullCoverDynamic = settings.value(SettingsKeys::Lyrics::FullCoverDynamic, true).toBool();
     m_fullCoverOpaque = settings.value(SettingsKeys::Lyrics::FullCoverOpaque, true).toBool();
     m_fullCoverAutoTrim = settings.value(SettingsKeys::Lyrics::FullCoverAutoTrim, true).toBool();
+}
+void LyricAppearance::setWallSource(const QString &source)
+{
+    if (m_wallSource == source ||
+        (source != "queue" && source != "favorites" && source != "history"))
+        return;
+    m_wallSource = source;
+    m_settings.setValue(SettingsKeys::Lyrics::WallSource, source);
+    emit wallChanged();
+}
+void LyricAppearance::setWallImages(const QString &images)
+{
+    if (m_wallImages == images ||
+        (images != "mixed" && images != "covers" && images != "portraits"))
+        return;
+    m_wallImages = images;
+    m_settings.setValue(SettingsKeys::Lyrics::WallImages, images);
+    emit wallChanged();
 }
 void LyricAppearance::setPlayedColor(const QString &value)
 {

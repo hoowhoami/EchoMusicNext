@@ -50,6 +50,7 @@ Popup {
     readonly property bool hostPresented: visible && hostWindowPresented
     readonly property bool presentationActive: hostPresented && !playbackPart.replaced && !playbackPart.contentReplaced
     readonly property bool resourceActive: presentationActive && !skinHost.loaded
+    readonly property bool wallSelected: Theme.store.extensions.selectedSkin === "photoWall"
     readonly property bool portraitSelected: Theme.store.extensions.selectedSkin === "portrait"
     readonly property bool fullCoverSelected: Theme.store.extensions.selectedSkin === "fullCover"
     readonly property bool simpleSelected: Theme.store.extensions.selectedSkin === "lyric"
@@ -294,7 +295,7 @@ Popup {
             }
             PauseAnimation {
                 // The transition job captures this before ScriptAction runs.
-                duration: page.restoringPresentation || !Theme.store.motionEnabled ? 0 : !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 460 : 400
+                duration: page.restoringPresentation || !Theme.store.motionEnabled ? 0 : !page.wallSelected && !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 460 : 400
             }
         }
     }
@@ -309,7 +310,7 @@ Popup {
                 }
             }
             PauseAnimation {
-                duration: !Theme.store.motionEnabled ? 0 : !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 360 : 400
+                duration: !Theme.store.motionEnabled ? 0 : !page.wallSelected && !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 360 : 400
             }
         }
     }
@@ -370,7 +371,7 @@ Popup {
                     objectName: "playbackPageMotion"
                     anchors.fill: parent
                     z: 10
-                    sourceCover: page.portraitSelected || page.simpleSelected || page.fullCoverSelected ? null : page.sourceCover
+                    sourceCover: page.wallSelected || page.portraitSelected || page.simpleSelected || page.fullCoverSelected ? null : page.sourceCover
                     targetSlot: !page.fullCoverSelected && coverBody.item ? (coverBody.item as CoverPlayback).coverSlot : null
                     targetCover: !page.fullCoverSelected && coverBody.item ? (coverBody.item as CoverPlayback).cover : null
                 }
@@ -386,6 +387,8 @@ Popup {
                     height: Math.max(46, 35 / page.uiScale)
                     EchoWindowDragArea {
                         objectName: "playbackTitleDragArea"
+                        hoverEnabled: page.wallSelected
+                        preventStealing: page.wallSelected
                         anchors.fill: parent
                         onMoveRequested: page.titleDragRequested()
                         onDoubleClickRequested: page.titleDoubleClickRequested()
@@ -424,7 +427,7 @@ Popup {
                     height: Math.max(0, transport.y - y)
                     // An existing cover survives a foreground exit flight; a
                     // hidden/retiring popup never bootstraps a fallback body.
-                    active: page.hostWindowPresented && page.coverBodyAllowed && !page.portraitSelected && !page.simpleSelected && !skinHost.loaded
+                    active: page.hostWindowPresented && page.coverBodyAllowed && !page.wallSelected && !page.portraitSelected && !page.simpleSelected && !skinHost.loaded
                     sourceComponent: CoverPlayback {
                         fullCover: pageBackground.fullCover && !pageBackground.failed
                         playback: page.playback
@@ -436,6 +439,20 @@ Popup {
                         renderTime: page.renderTime
                         controlsTopReserve: page.controlsTopReserve
                         overlayRightReserve: page.lyricOverlayReserve
+                    }
+                }
+                Loader {
+                    id: wallBody
+                    objectName: "photoWallOwner"
+                    anchors.fill: parent
+                    opacity: motion.hostOpacity * motion.contentOpacity
+                    active: page.resourceActive && page.wallSelected
+                    sourceComponent: PhotoWallPlayback {
+                        playback: page.playback
+                        colors: page.colors
+                        renderTime: page.renderTime
+                        controlsInset: transport.height + page.controlsTopReserve
+                        topInset: windowChrome.height
                     }
                 }
                 Loader {
