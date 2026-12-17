@@ -147,6 +147,7 @@ QJsonObject pluginSdkContract()
                                         &EchoPluginShortcut::staticMetaObject,
                                         &EchoPluginToast::staticMetaObject,
                                         &EchoPluginScroll::staticMetaObject,
+                                        &EchoPluginManagement::staticMetaObject,
                                         &EchoPluginRegistry::staticMetaObject,
                                         &EchoPluginAudio::staticMetaObject,
                                         &EchoPluginSpectrum::staticMetaObject,

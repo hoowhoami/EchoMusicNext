@@ -134,6 +134,9 @@ private slots:
     void codeAndDataJournalRecovery();
     void dataManagementProductionDialogAndRetirement();
     void hostNavigationRoutesHistoryCancellationAndAccount();
+    void installedPluginDirectoryAndControl();
+    void installedPluginAuthorizationAndLifetime();
+    void installedPluginDependencyProtection();
     void hostSettingsPersistenceSubscriptionsAndRevocation();
     void lyricControlsAndProgressSnapping();
     void hostNetworkSettingsPersistencePermissionsAndRetirement();

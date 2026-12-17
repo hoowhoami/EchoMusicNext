@@ -128,6 +128,7 @@ PluginRuntime::PluginRuntime(QQmlEngine &engine, EchoMusic::SettingsStore &prefe
             Qt::QueuedConnection);
     connect(m_host.appIcons, &AppIconService::drainedChanged, this, reconcileStartupIcons,
             Qt::QueuedConnection);
+    m_host.management = this;
     m_host.permissions = new PluginPermissionStore(preferences, this);
     m_fileService = new PluginFileService(m_root, this);
     m_host.files = m_fileService;
@@ -358,14 +359,14 @@ bool PluginRuntime::setEnabled(const QString &installation, bool enabled)
     }
     const bool previousEnabled = entry->enabled;
     entry->enabled = enabled;
-    if (!enabled && !entry->context && entry->state == Blocked) {
-        entry->state = Disabled;
-        entry->error.clear();
-    }
     if (!persist()) {
         entry->enabled = previousEnabled;
         emit notice(m_storeError, true);
         return false;
+    }
+    if (!enabled && !entry->context && entry->state == Blocked) {
+        entry->state = Disabled;
+        entry->error.clear();
     }
     if (previousEnabled != enabled)
         emit countsChanged();

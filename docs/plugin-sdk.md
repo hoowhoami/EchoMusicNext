@@ -58,6 +58,8 @@
 
 通过 `ctx.plugins` 查询依赖、注册服务，使用 `pluginService<Contract>()` 调用服务。对应的能力声明为 `plugins.dependencies` 和 `plugins.services`。
 
+快捷开关通过 `plugins.management` 使用 `ctx.pluginManagement`。声明并获准 `pluginsRead` 后，`list()` 返回已安装插件快照，`observe(id, callback)` 首次推送快照并合并后续变化。启停另需 `pluginsControl`。使用 `setEnabled(installationId, enabled)` 保存开关，实际激活以订阅中的 `state` 为准。自身和会影响自身运行的依赖由用户在宿主管理页操作。详见[已安装插件与快捷开关](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/plugin-cooperation.md#已安装插件与快捷开关)。
+
 ## 共享弹窗触发
 
 插件 QML 可以 `import EchoMusic.Controls`，直接使用 `EchoPopupLoader` 与 `EchoAnchoredPopup`。按钮调用 `owner.toggle()`；浮层设置 `anchorItem`，默认将其作为触发区，Qt 在点击该区域时保留浮层，随后点击切换负责收起。定位与触发区不同时指定 `triggerItem`。`toggle({kind: value, anchorItem: trigger})` 对同一组目标属性切换开关，对不同目标切换内容；程序化展示、悬停和编辑输入继续使用 `open()`。可点击的非模态 `EchoDialog` 指定 `triggerItem` 后使用相同约定；模态对话框保留遮罩。

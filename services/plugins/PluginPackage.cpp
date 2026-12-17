@@ -293,6 +293,7 @@ QStringList PluginPackage::supportedFeatures()
                          "plugins.services",
                          "plugins.catalog",
                          "plugins.commands",
+                         "plugins.management",
                          "audio.spectrum",
                          "audio.spectrum.frames",
                          "ui.surfaces",
@@ -347,14 +348,14 @@ QStringList PluginPackage::supportedFeatures()
 }
 QStringList PluginPackage::supportedCapabilities()
 {
-    return {"graphics",      "localFiles",      "downloads",  "unrestrictedNetwork",
-            "audioSpectrum", "audioSource",     "mediaRead",  "lyrics",
-            "lyricEffects",  "kugouApi",        "kugouAuth",  "kugouVerification",
-            "backups",       "sqlite",          "theme",      "lyricsPage",
-            "tcp",           "webServer",       "webSocket",  "windows",
-            "process",       "serverIntercept", "navigation", "hostSettings",
-            "cover",         "appearance",      "appIcons",   "clipboardRead",
-            "backdropRead",  "sharing"};
+    return {"graphics",      "localFiles",      "downloads",   "unrestrictedNetwork",
+            "audioSpectrum", "audioSource",     "mediaRead",   "lyrics",
+            "lyricEffects",  "kugouApi",        "kugouAuth",   "kugouVerification",
+            "backups",       "sqlite",          "theme",       "lyricsPage",
+            "tcp",           "webServer",       "webSocket",   "windows",
+            "process",       "serverIntercept", "navigation",  "hostSettings",
+            "cover",         "appearance",      "appIcons",    "clipboardRead",
+            "backdropRead",  "sharing",         "pluginsRead", "pluginsControl"};
 }
 namespace
 {
@@ -540,6 +541,12 @@ PluginPackage PluginPackage::inspectManifest(const QByteArray &bytes)
     if (!strings(object.value("capabilities"), result.capabilities) ||
         !strings(requirements.value("features"), result.features))
         return fail("Capabilities and required features must be unique string arrays");
+    if (result.capabilities.contains("pluginsControl") &&
+        !result.capabilities.contains("pluginsRead"))
+        return fail("pluginsControl requires pluginsRead capability");
+    if (result.capabilities.contains("pluginsRead") &&
+        !result.features.contains("plugins.management"))
+        return fail("pluginsRead requires plugins.management feature");
     if (object.contains("graphicsLimits")) {
         const auto raw = object.value("graphicsLimits");
         const QMap<QString, qint64> maximum{{"logicalBytes", 256ll * 1024 * 1024},

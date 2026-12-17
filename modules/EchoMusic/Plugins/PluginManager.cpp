@@ -29,6 +29,7 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
     : QObject(parent), m_runtime(runtime), m_preferences(preferences), m_catalog(this),
       m_sourceModel(this), m_installed(this), m_network(this)
 {
+    runtime.attachManager(*this);
     m_installed.setSourceModel(&runtime);
     m_installed.sort(0, Qt::DescendingOrder);
     m_sources = preferences.value(EchoMusic::SettingsKeys::Plugins::Sources).toList();

@@ -82,6 +82,10 @@ QString label(const QString &cap)
         return QObject::tr("更改应用与快捷方式图标");
     if (cap == "navigation")
         return QObject::tr("读取和操作宿主页面导航");
+    if (cap == "pluginsRead")
+        return QObject::tr("读取本机已安装插件列表及运行状态");
+    if (cap == "pluginsControl")
+        return QObject::tr("启用或禁用其他插件，保存的设置在重启后仍生效");
     if (cap == "hostSettings")
         return QObject::tr("读取和更改宿主设置");
     if (cap == "cover")
@@ -103,9 +107,10 @@ QString label(const QString &cap)
 bool supported(const QString &cap)
 {
     return QStringList{
-        "webSocket",  "tcp",           "webServer", "windows",     "process",  "serverIntercept",
-        "navigation", "hostSettings",  "cover",     "appearance",  "appIcons", "kugouAuth",
-        "mediaRead",  "clipboardRead", "sharing",   "backdropRead"}
+        "webSocket",       "tcp",         "webServer",     "windows",       "process",
+        "serverIntercept", "navigation",  "hostSettings",  "cover",         "appearance",
+        "appIcons",        "kugouAuth",   "mediaRead",     "clipboardRead", "sharing",
+        "backdropRead",    "pluginsRead", "pluginsControl"}
         .contains(cap);
 }
 } // namespace

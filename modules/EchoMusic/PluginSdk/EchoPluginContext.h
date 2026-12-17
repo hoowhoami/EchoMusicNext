@@ -28,6 +28,7 @@
 #include "EchoPluginServer.h"
 #include "EchoPluginWebServer.h"
 #include "EchoPluginRegistry.h"
+#include "EchoPluginManagement.h"
 #include "EchoPluginAudio.h"
 #include "EchoPluginGraphics.h"
 #include "EchoPluginAppearance.h"
@@ -81,6 +82,7 @@ struct PluginHost
     std::function<QQuickWindow *()> mainWindow = {};
     NetworkPreferences *network = nullptr;
     SharingCommands *sharing = nullptr;
+    PluginManagementHost *management = nullptr;
 };
 /// One activation's GUI-thread scope. No raw host object is exposed to JS/QML.
 /// beginRetire invalidates delivery before cleanup, then waits for SQL drain.
@@ -128,6 +130,7 @@ class EchoPluginContext final : public QObject
     Q_PROPERTY(EchoMusic::EchoPluginServer *server READ server CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginPermissions *permissions READ permissions CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginWebServer *webServer READ webServer CONSTANT)
+    Q_PROPERTY(EchoMusic::EchoPluginManagement *pluginManagement READ pluginManagement CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginRegistry *plugins READ plugins CONSTANT)
     Q_PROPERTY(QFont font READ font NOTIFY appearanceChanged)
     Q_PROPERTY(QColor accent READ accent NOTIFY appearanceChanged)
@@ -275,6 +278,7 @@ public:
     {
         return m_io;
     }
+    EchoPluginManagement *pluginManagement();
     EchoPluginRegistry *plugins() const
     {
         return m_plugins;
@@ -413,6 +417,7 @@ private:
     EchoPluginServer *m_server;
     EchoPluginWebServer *m_webServer;
     EchoPluginRegistry *m_plugins;
+    EchoPluginManagement *m_management = nullptr;
     bool m_storageFrozen = false;
     bool m_accepting = true, m_committed = false, m_retiring = false;
     QList<QPointer<EchoPluginOperation>> m_operations;

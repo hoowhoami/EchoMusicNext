@@ -27,7 +27,7 @@ private:
 };
 /// Application-owned manager and QQmlEngine runtime. Every entry has a single
 /// scoped context; SQL workers drain before retirement and before host shutdown.
-class PluginRuntime final : public QAbstractListModel
+class PluginRuntime final : public QAbstractListModel, private PluginManagementHost
 {
     Q_OBJECT
     QML_ELEMENT
@@ -81,6 +81,7 @@ public:
     {
         return PluginPackage::supportedFeatures();
     }
+    void attachManager(class PluginManager &manager);
     void start(const QStringList &imports = {});
     /// Explicit source import is authorized by the application's local plugin
     /// command/management entry. Persisted installs load even without the source.
@@ -149,6 +150,7 @@ signals:
     void safeModeChanged();
     void countsChanged();
     void catalogChanged();
+    void managementBusyChanged();
     void managementStarted(const QString &installation, const QString &pluginId);
     void managementFinished(const QString &installation, bool success, const QString &error);
     void loadingChanged();
@@ -183,6 +185,16 @@ private:
         QPointer<PluginSettlement> settlement;
         State afterRetire = Disabled;
     };
+    QVariantList installedPlugins(const QString &caller) const override;
+    void watchInstalled(QObject *owner, const std::function<void()> &notify) override;
+    QString targetIdentity(const QString &installation) const override;
+    QString changeEnabled(const QString &caller, const QString &installation,
+                          const QString &identity, bool enabled, QVariantMap &result) override;
+    QSet<QString> protectedProviders(const QString &caller) const;
+    QVariantMap managementRow(const Entry &entry, const QString &caller,
+                              const QSet<QString> &providers, bool busy) const;
+    bool managementBusy() const;
+    QPointer<class PluginManager> m_manager;
     QString m_uiAccount;
     bool m_uiPreferencesLoading = false;
     void discoverRoot(bool reloadInstalled);
@@ -201,7 +213,8 @@ private:
     QVariantMap installationRecord(const Entry &entry) const;
     void cleanImages(const QString &id, std::function<void()> completed = {});
     void activate(Entry &entry);
-    PluginDependencyGraph dependencyPlan(const PluginPackage *replacement = nullptr) const;
+    PluginDependencyGraph dependencyPlan(const PluginPackage *replacement = nullptr,
+                                         const Entry *enabling = nullptr) const;
     void queueReconcile();
     void reconcile();
     bool dependsOn(const Entry &consumer, const QString &provider) const;

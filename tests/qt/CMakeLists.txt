@@ -1215,6 +1215,7 @@ target_sources(
             plugins/PluginRuntimeSources.cpp
             plugins/PluginRuntimeFavorites.cpp
             plugins/PluginRuntimeHostAccess.cpp
+            plugins/PluginRuntimeManagement.cpp
             plugins/PluginRuntimeSessionUi.cpp
             plugins/PluginRuntimeSharing.cpp
             plugins/PluginRuntimeProcessIntercept.cpp
@@ -1414,6 +1415,13 @@ add_test(
         publicPluginCatalogScopeAccountAndReplacement
         dependentServicesActivationCancellationAndProviderReload
         optionalDependencyAndServiceLeasePreserveOwnership
+)
+add_test(NAME plugin-runtime-management-sdk
+         COMMAND echo-plugin-runtime-test installedPluginDirectoryAndControl
+                 installedPluginAuthorizationAndLifetime installedPluginDependencyProtection
+)
+set_tests_properties(
+    plugin-runtime-management-sdk PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60
 )
 add_test(
     NAME plugin-runtime-host-settings

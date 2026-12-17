@@ -61,7 +61,8 @@ void PluginRuntime::settle(Entry &entry, const QJSValue &value,
     if (result.isError())
         bridge->rejected(result.toString());
 }
-PluginDependencyGraph PluginRuntime::dependencyPlan(const PluginPackage *replacement) const
+PluginDependencyGraph PluginRuntime::dependencyPlan(const PluginPackage *replacement,
+                                                    const Entry *enabling) const
 {
     QList<PluginPackage> packages;
     QSet<QString> enabled;
@@ -70,7 +71,7 @@ PluginDependencyGraph PluginRuntime::dependencyPlan(const PluginPackage *replace
         const bool replace = replacement && entry->package.id == replacement->id;
         packages.append(replace ? *replacement : entry->package);
         replaced |= replace;
-        if (entry->enabled)
+        if (entry->enabled || entry.get() == enabling)
             enabled.insert(entry->package.id);
     }
     if (replacement && !replaced) {

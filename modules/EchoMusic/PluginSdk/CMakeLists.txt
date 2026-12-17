@@ -150,6 +150,8 @@ qt_add_qml_module(
     EchoPluginBackups.cpp
     EchoPluginIo.h
     EchoPluginIo.cpp
+    EchoPluginManagement.h
+    EchoPluginManagement.cpp
     EchoPluginRegistry.h
     EchoPluginRegistry.cpp
     EchoPluginShortcuts.h

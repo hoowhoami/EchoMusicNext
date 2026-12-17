@@ -10,6 +10,7 @@ qt_add_qml_module(
     SOURCES
     PluginRuntime.h
     PluginRuntime.cpp
+    PluginRuntimeManagement.cpp
     PluginManager.h
     PluginManager.cpp
     PluginListModel.h
