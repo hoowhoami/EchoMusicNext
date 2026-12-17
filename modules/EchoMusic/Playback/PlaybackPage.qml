@@ -197,8 +197,10 @@ Popup {
         }
     }
     parent: Overlay.overlay
-    width: parent ? parent.width / uiScale : 0
-    height: parent ? parent.height / uiScale : 0
+    // The overlay can still be zero-sized on the very first open, before
+    // its native window's first polish. Measure the flight against the client.
+    width: parent ? (parent.width || parent.Window.window?.width || 0) / uiScale : 0
+    height: parent ? (parent.height || parent.Window.window?.height || 0) / uiScale : 0
     scale: uiScale
     transformOrigin: Popup.TopLeft
     padding: 0
@@ -369,6 +371,7 @@ Popup {
                     anchors.fill: parent
                     z: 10
                     sourceCover: page.portraitSelected || page.simpleSelected || page.fullCoverSelected ? null : page.sourceCover
+                    targetSlot: !page.fullCoverSelected && coverBody.item ? (coverBody.item as CoverPlayback).coverSlot : null
                     targetCover: !page.fullCoverSelected && coverBody.item ? (coverBody.item as CoverPlayback).cover : null
                 }
                 // AppKit owns the native traffic lights outside this subtree. Every

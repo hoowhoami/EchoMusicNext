@@ -19,6 +19,7 @@ EchoUiGrid {
     property real controlsTopReserve: 0
     property real overlayRightReserve: 0
     readonly property alias cover: albumCover
+    readonly property alias coverSlot: pressure
     readonly property bool narrow: body.pageWidth <= 768
     property bool fullCover: false
     readonly property bool centered: !fullCover && playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
@@ -45,37 +46,57 @@ EchoUiGrid {
             visible: !body.narrow
             Layout.fillHeight: true
         }
-        PlaybackAlbumCover {
-            id: albumCover
-            opacity: body.pageMotion.hostOpacity
-            artworkOpacity: body.pageMotion.coverFlight ? 0 : 1
+        CoverInteraction {
+            id: pressure
+            objectName: "playbackCoverInteraction"
+            interactive: body.resourceActive && !body.fullCover && !body.pageMotion.coverFlight && body.pageMotion.hostOpacity === 1
             Layout.topMargin: body.narrow ? body.shortBody ? 6 : 16 : 24
-            objectName: "playbackPageCover"
             Layout.alignment: Qt.AlignHCenter
             Layout.preferredWidth: body.narrow ? body.narrowCover : Math.max(48, Math.min(380, body.height - 132, Math.max(220, parent.width * 0.8)))
             Layout.preferredHeight: Layout.preferredWidth
-            playback: body.playback
-            colors: body.colors
-            placeholderColor: body.colors.mutedSurface
-            resourceActive: body.resourceActive && !body.fullCover
-            EchoSurfaceShadow {
-                objectName: "playbackCoverShadow"
-                // One shadow follows the flight and remains in place
-                // on landing, without appearing as a new final layer.
-                x: body.pageMotion.coverFlight ? body.pageMotion.currentRect.x - body.pageMotion.largeRect.x : 0
-                y: body.pageMotion.coverFlight ? body.pageMotion.currentRect.y - body.pageMotion.largeRect.y : 0
-                width: parent.width
-                height: parent.height
-                surface: parent
-                z: -1
-                opacity: body.pageMotion.coverFlight ? body.pageMotion.cornerBlend : 1
-                radius: body.pageMotion.coverFlight ? body.pageMotion.smallRadius + (Theme.mediaRadius - body.pageMotion.smallRadius) * body.pageMotion.cornerBlend : Theme.mediaRadius
-                blur: 64
-                offset: Qt.vector2d(0, 24)
-                color: Qt.rgba(0, 0, 0, 0.3)
-                transform: Scale {
-                    xScale: body.pageMotion.coverFlight ? body.pageMotion.currentRect.width / Math.max(1, body.pageMotion.largeRect.width) : 1
-                    yScale: body.pageMotion.coverFlight ? body.pageMotion.currentRect.height / Math.max(1, body.pageMotion.largeRect.height) : 1
+            Item {
+                anchors.fill: parent
+                opacity: body.pageMotion.hostOpacity
+                transform: Matrix4x4 {
+                    matrix: pressure.surfaceMatrix
+                }
+                PlaybackAlbumCover {
+                    id: albumCover
+                    objectName: "playbackPageCover"
+                    anchors.fill: parent
+                    artworkOpacity: body.pageMotion.coverFlight ? 0 : 1
+                    playback: body.playback
+                    colors: body.colors
+                    placeholderColor: body.colors.mutedSurface
+                    resourceActive: body.resourceActive && !body.fullCover
+                    layer.enabled: pressure.live && pressure.strength > 0 && GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
+                    layer.effect: ShaderEffect {
+                        property variant source
+                        property real strength: pressure.strength
+                        property real angle: pressure.angle * Math.PI / 180
+                        property vector2d tilt: Qt.vector2d(pressure.pose.x / 12, pressure.pose.y / 12)
+                        fragmentShader: "qrc:/qt/qml/EchoMusic/Playback/shaders/cover-highlight.frag.qsb"
+                    }
+                }
+                EchoSurfaceShadow {
+                    objectName: "playbackCoverShadow"
+                    // One shadow follows the flight and remains in place
+                    // on landing, without appearing as a new final layer.
+                    x: body.pageMotion.coverFlight ? body.pageMotion.currentRect.x - body.pageMotion.largeRect.x : 0
+                    y: body.pageMotion.coverFlight ? body.pageMotion.currentRect.y - body.pageMotion.largeRect.y : 0
+                    width: parent.width
+                    height: parent.height
+                    surface: parent
+                    z: -1
+                    opacity: body.pageMotion.coverFlight ? body.pageMotion.cornerBlend : 1
+                    radius: body.pageMotion.coverFlight ? body.pageMotion.smallRadius + (Theme.mediaRadius - body.pageMotion.smallRadius) * body.pageMotion.cornerBlend : Theme.mediaRadius
+                    blur: 64 - 32 * Math.min(1, pressure.pressure)
+                    offset: Qt.vector2d(0, 24 - 12 * Math.min(1, pressure.pressure))
+                    color: Qt.rgba(0, 0, 0, 0.3 - 0.06 * Math.min(1, pressure.pressure))
+                    transform: Scale {
+                        xScale: body.pageMotion.coverFlight ? body.pageMotion.currentRect.width / Math.max(1, body.pageMotion.largeRect.width) : 1
+                        yScale: body.pageMotion.coverFlight ? body.pageMotion.currentRect.height / Math.max(1, body.pageMotion.largeRect.height) : 1
+                    }
                 }
             }
         }

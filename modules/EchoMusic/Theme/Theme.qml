@@ -150,6 +150,8 @@ QtObject {
     readonly property int fastDuration: store.motionEnabled ? 120 : 0
     readonly property int normalDuration: store.motionEnabled ? 180 : 0
     readonly property int pageDuration: store.motionEnabled ? 220 : 0
+    readonly property int coverPressDuration: store.motionEnabled ? 300 : 0
+    readonly property int coverReleaseDuration: store.motionEnabled ? 320 : 0
     readonly property int panelDuration: store.motionEnabled ? 240 : 0
     readonly property int rollingNumberDuration: store.motionEnabled ? 900 : 0
     readonly property int exitDuration: store.motionEnabled ? 140 : 0
@@ -180,6 +182,7 @@ QtObject {
     readonly property var easeExit: [0.4, 0, 1, 1, 1, 1]
     readonly property var easeSongInsert: [0.33, 0, 0.2, 1, 1, 1]
     readonly property var easeSongRemove: [0.4, 0, 0.2, 1, 1, 1]
+    readonly property var easeCoverPressure: [0.25, 0.46, 0.45, 0.94, 1, 1]
     readonly property var easeEmphasized: [0.22, 1, 0.36, 1, 1, 1]
     readonly property var easeGlassTrail: [0.38, 0, 0.42, 1.045, 0.72, 1.045, 0.82, 1.045, 0.86, 1, 1, 1]
     readonly property var easeLogin: [0.2, 0.8, 0.2, 1, 1, 1]

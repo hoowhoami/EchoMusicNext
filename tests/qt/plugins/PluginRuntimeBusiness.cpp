@@ -317,3 +317,43 @@ ApplicationWindow {id:win;required property VerificationService verification;wid
                  PluginRuntime::Disabled);
     QCOMPARE(ApiClientTestAccess::pending(host.api, "user_info"), quint64(0));
 }
+
+void PluginRuntimeTest::pluginOptionalBusinessResponses()
+{
+    Host host;
+    QVERIFY(host.api.setNetworkTransport(1));
+    QVERIFY(host.api.initializeRuntime());
+    auto *scope = ecosystem(host, "");
+    QVERIFY(scope);
+    const QVariantMap args{{"albumAudioId", "64507176"}, {"albumId", "509214"}};
+    auto check = [&](const QString &method, const QString &operation, const QVariantMap &parameters,
+                     const QByteArray &payload) {
+        auto *op = scope->kugou()->request(method, parameters);
+        host.engine.globalObject().setProperty("reply", host.engine.newQObject(op));
+        const auto request = ApiClientTestAccess::pending(host.api, operation);
+        QVERIFY(request);
+        ApiClientTestAccess::complete(host.api, request, payload);
+        if (payload == "bad") {
+            QCOMPARE(op->errorCode(), "InvalidResponse");
+            return;
+        }
+        QCOMPARE(op->state(), EchoPluginOperation::Succeeded);
+        if (payload.trimmed() == "null")
+            QVERIFY(js(host, "reply.result === null").toBool());
+        else if (payload == "42")
+            QVERIFY(js(host, "reply.result === 42").toBool());
+        else
+            QVERIFY(js(host, "Array.isArray(reply.result.urls) && reply.result.urls.length === 2")
+                        .toBool());
+    };
+    check("albumDynamicCover", "album_dycover", args, "null");
+    check("albumDetail", "album_detail", {{"albumId", "509214"}}, " null\n");
+    check("artistDetail", "artist_detail", {{"artistId", "123"}}, "null");
+    check("albumDynamicCover", "album_dycover", args, R"({"album_id":"509214","urls":["a","b"]})");
+    check("albumDynamicCover", "album_dycover", args, "bad");
+    const QVariantMap byHash{{"hash", QString(32, 'a')}};
+    check("commentCount", "comment_count", byHash, "null");
+    check("commentCount", "comment_count", byHash, "42");
+    check("commonHeadphoneEffect", "effects_match", {}, "null");
+    check("videoUrl", "video_url", byHash, "null");
+}

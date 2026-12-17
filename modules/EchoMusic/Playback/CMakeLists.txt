@@ -28,6 +28,7 @@ qt_add_qml_module(
     PlaybackControls.qml
     PlaybackPage.qml
     CoverPlayback.qml
+    CoverInteraction.qml
     SimplePlayback.qml
     PortraitPlayback.qml
     PortraitBackdrop.qml
@@ -114,6 +115,7 @@ qt_add_shaders(
     shaders/background-mesh.vert
     shaders/background-mesh.frag
     shaders/lyric-fluid.frag
+    shaders/cover-highlight.frag
     shaders/lyric-mask.vert
     shaders/lyric-mask.frag
 )

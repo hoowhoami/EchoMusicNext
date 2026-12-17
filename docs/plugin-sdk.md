@@ -114,6 +114,20 @@
 
 自绘进度条可声明 `playback.lyrics.snap`，通过 `page.player.lyrics` 或 `ctx.lyrics.model` 查询与宿主相同的落点。`snapIndexAt(Math.round(ms), durationMs)` 返回从 0 开始的行号，未命中返回 -1。命中后用 `singingStartAt(row)` 取得原始起唱毫秒，逐字歌词取首字，无需再加显示偏移。查询不读取开关、不执行跳转。键盘定位保留原值。
 
+播放页皮肤可在 `requires.features` 中声明 `playback.dynamicCover`，在已有的皮肤根组件内使用下列组件。传入宿主提供的 `page`，无需申请业务接口或媒体读取权限。
+
+```qml
+EchoPluginDynamicCover {
+    anchors.fill: parent
+    view: page
+    radius: 16
+}
+```
+
+组件先显示当前歌曲封面。开启动效和「动态专辑封面」且正在播放时，首个有效视频帧到达后 `ready` 变为真，视频静音循环。暂停、无视频或备用地址耗尽时显示静态封面。多个视图共享查询，各自按需解码。隐藏组件、最小化窗口、退出皮肤或切换账号会释放对应资源。全屏封面背景的动态开关独立生效。
+
+已有 `kugou.api` 和 `kugouApi` 的插件也可调用 `plugin.kugou.request("albumDynamicCover", { albumAudioId: track.songId, albumId: track.albumId })`，其中 `track` 取自 `page.player.snapshot.track`。无视频时操作成功，`result === null`。其他可空业务结果遵守相同约定，损坏的 JSON 仍返回 `InvalidResponse`。
+
 `playback.climax` feature提供只读`player.climax`模型，`count`与`row(i)`直接读取宿主进度条使用的高潮标记。每行`start/end`为0–1比例，二者相等表示单点；无数据时count为0，越界row返回空对象。异步到达、真实时长变化导致重新归一化、切歌/账号/MV音源清空时，模型`changed`和`player.on(id, "climaxchange", callback, immediate)`通知更新；回调可读取模型和快照`durationMs`。模型转发原生增量通知，内容变化即使数量相同也通知；标记未变不重复通知。读取不需要`kugouApi`，不追加网络请求；事件租约随dispose/停用/账号作用域退休。
 
 共享`EchoPluginLyricsView.secondaryColor`默认读取全局歌词副行颜色；`player.lyricsInfo.secondaryColor`为空表示沿用视图默认，`secondaryFollowCoverColor`为true时使用当前封面取色。作者可显式绑定`secondaryColor`自定义共享视图的译文/音译颜色，主歌词`playedColor/unplayedColor`保持独立。

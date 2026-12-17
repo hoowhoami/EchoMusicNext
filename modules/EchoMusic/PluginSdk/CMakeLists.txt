@@ -100,6 +100,8 @@ qt_add_qml_module(
     EchoPluginFilePicker.cpp
     EchoPluginDownloads.h
     EchoPluginDownloads.cpp
+    EchoPluginCoverStream.h
+    EchoPluginCoverStream.cpp
     EchoPluginPlayer.h
     EchoPluginPlayer.cpp
     EchoPluginSnapshot_p.h
@@ -186,6 +188,7 @@ qt_add_qml_module(
     EchoPluginProgress.qml
     LiquidGlass.qml
     EchoPluginLyricsView.qml
+    EchoPluginDynamicCover.qml
 )
 target_include_directories(echo_plugin_sdk PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})
 target_link_libraries(
@@ -199,6 +202,7 @@ target_link_libraries(
            echo_account
     PUBLIC echo_plugin_files
     PRIVATE Qt6::Concurrent
+            Qt6::Multimedia
             Qt6::Sql
             Qt6::Network
             Qt6::WebSockets

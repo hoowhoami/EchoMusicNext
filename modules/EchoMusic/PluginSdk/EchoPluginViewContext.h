@@ -37,6 +37,7 @@ signals:
     void changed();
 
 private:
+    friend class EchoPluginCoverStream;
     QPointer<EchoPluginContext> m_scope;
     QPointer<QObject> m_owner;
     QString m_surface;

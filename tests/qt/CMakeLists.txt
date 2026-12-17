@@ -1214,6 +1214,7 @@ target_sources(
             plugins/PluginRuntimeBusiness.cpp
             plugins/PluginRuntimeSources.cpp
             plugins/PluginRuntimeFavorites.cpp
+            plugins/PluginRuntimeDynamicCover.cpp
             plugins/PluginRuntimeHostAccess.cpp
             plugins/PluginRuntimeManagement.cpp
             plugins/PluginRuntimeSessionUi.cpp
@@ -1238,6 +1239,7 @@ target_link_libraries(
             echo_plugins
             echo_pluginsplugin
             echo_plugin_sdkplugin
+            Qt6::Multimedia
             Qt6::Test
             Qt6::Sql
             Qt6::Widgets
@@ -1326,6 +1328,13 @@ add_test(
         echo-plugin-runtime-test sqliteBindingsMigrationsAndTransactions
         sqliteValidationReadOnlyAndRollback sqliteIsolationCancellationAndRetirement
         sqliteUpdateFailureRestoresManagedDatabase
+)
+add_test(NAME plugin-runtime-dynamic-cover
+         COMMAND echo-plugin-runtime-test pluginDynamicCoverPresentation
+                 pluginOptionalBusinessResponses
+)
+set_tests_properties(
+    plugin-runtime-dynamic-cover PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60
 )
 add_test(
     NAME plugin-runtime-ecosystem

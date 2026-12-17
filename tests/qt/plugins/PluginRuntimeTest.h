@@ -183,6 +183,8 @@ private slots:
     void ecosystemSidebarSongMenuAndPresentation();
     void ecosystemShortcutsToastAndScroll();
     void ecosystemLyricsNativeContextsStylesAndReclamation();
+    void pluginDynamicCoverPresentation();
+    void pluginOptionalBusinessResponses();
     void ecosystemBusinessRequestsAndSharedVerification();
     void fileGrantLedgerPersistenceAndIsolation();
     void mediaLeaseFeedsPlaybackAndRevocationStopsIt();

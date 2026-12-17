@@ -9,6 +9,7 @@ Item {
     id: motion
     property EchoCover sourceCover: null
     required property EchoCover targetCover
+    property Item targetSlot: targetCover
     onTargetCoverChanged: if (!targetCover)
         finish()
     property real hostOpacity: 0
@@ -46,12 +47,12 @@ Item {
         entering = forward;
         // Popup has assigned its final size. Flush its native layout once,
         // never read layout geometry on an animation frame.
-        if (targetCover) {
-            targetCover.parent.parent.ensurePolished();
-            targetCover.parent.ensurePolished();
+        if (targetSlot) {
+            targetSlot.parent.parent.ensurePolished();
+            targetSlot.parent.ensurePolished();
         }
         const small = sourceCover ? bounds(sourceCover) : Qt.rect(0, 0, 0, 0);
-        largeRect = targetCover ? bounds(targetCover) : Qt.rect(0, 0, 0, 0);
+        largeRect = targetSlot ? bounds(targetSlot) : Qt.rect(0, 0, 0, 0);
         coverFlight = Theme.store.motionEnabled && small.width > 0 && small.height > 0 && largeRect.width > 0 && largeRect.height > 0;
         if (coverFlight) {
             fromRect = interrupted ? previous : forward ? small : largeRect;

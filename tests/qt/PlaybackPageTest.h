@@ -44,6 +44,7 @@ private slots:
     void emptyArtworkKeepsItsRadiusAcrossPageEntry();
     void firstOpenCoverFlightLandsOnItsLayout_data();
     void firstOpenCoverFlightLandsOnItsLayout();
+    void coverPointerPressureAndHighlight();
     void coverHandoffPreservesSurfaceAndShadow_data();
     void coverHandoffPreservesSurfaceAndShadow();
     void clearingCurrentQueueClearsLyrics_data();

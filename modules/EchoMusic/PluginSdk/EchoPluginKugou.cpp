@@ -62,15 +62,21 @@ EchoPluginKugou::EchoPluginKugou(EchoPluginContext &scope) : QObject(&scope), m_
                 if (!op || op->finished())
                     return;
                 QJsonParseError e;
-                auto doc = QJsonDocument::fromJson(payload, &e);
+                // Optional Rust domain results serialize to JSON null. QJsonDocument
+                // only accepts objects/arrays, whereas QJsonValue preserves null.
+                const auto doc = QJsonValue::fromJson(payload, &e);
                 if (e.error != QJsonParseError::NoError)
                     op->fail("InvalidResponse", "Business response is invalid JSON");
                 else if (op->property("_lyricDocument").toBool()) {
+                    if (!doc.isObject()) {
+                        op->fail("InvalidResponse", "Expected a lyric document");
+                        return;
+                    }
                     const QPointer<EchoPluginOperation> guard(op);
                     const auto epoch = m_scope.accountEpoch();
                     auto *job =
                         m_scope.host().playback.lyricSource()->extensions()->parseDownloaded(
-                            doc.object().toVariantMap(), op,
+                            doc.toObject().toVariantMap(), op,
                             [this, guard, epoch](QJsonObject value, QString error) {
                                 if (!guard || guard->finished() || !m_scope.active() ||
                                     epoch != m_scope.accountEpoch())

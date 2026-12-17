@@ -2567,6 +2567,128 @@ void PlaybackPageTest::firstOpenCoverFlightLandsOnItsLayout()
     QVERIFY(qAbs(landing.height() - settled.height()) <= tolerance);
 }
 
+namespace
+{
+// Keep the desktop cursor unchanged. Only the local test events should drive
+// the cover while capturing its animation or comparing the handoff pixels.
+class CoverInputIsolation final : public QObject
+{
+public:
+    explicit CoverInputIsolation(QQuickWindow *window)
+    {
+        window->installEventFilter(this);
+    }
+
+    bool eventFilter(QObject *, QEvent *event) override
+    {
+        return event->spontaneous() && (event->isPointerEvent() || event->type() == QEvent::Enter ||
+                                        event->type() == QEvent::Leave);
+    }
+};
+} // namespace
+
+void PlaybackPageTest::coverPointerPressureAndHighlight()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QVERIFY(session.create());
+    CoverInputIsolation input(session.window);
+    QTRY_VERIFY(session.page()->property("opened").toBool());
+    auto *slot = session.item("playbackCoverInteraction");
+    auto *cover = session.item("playbackPageCover");
+    QVERIFY(slot && cover);
+    QImage poster(512, 512, QImage::Format_RGB32);
+    poster.fill(QColor("#234467"));
+    const auto path = session.directory.filePath("pressure.png");
+    QVERIFY(poster.save(path));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    QTRY_COMPARE(cover->property("status").toInt(), 1);
+    const auto box = slot->mapRectToScene(slot->boundingRect());
+    auto pointer = [&](qreal x, qreal y, QEvent::Type kind = QEvent::MouseMove,
+                       Qt::MouseButtons buttons = Qt::NoButton) {
+        const auto point = slot->mapToScene({x * slot->width(), y * slot->height()});
+        QMouseEvent event(kind, point, session.window->mapToGlobal(point),
+                          kind == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton, buttons,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(session.window, &event);
+    };
+    auto pose = [&] { return slot->property("pose").value<QVector4D>(); };
+    auto capture = [&](const QString &name) {
+        QTest::qWait(60);
+        auto image = session.window->grabWindow();
+        const auto dir = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+        if (!dir.isEmpty())
+            image.save(dir + "/" + name + ".png");
+        return image;
+    };
+    pointer(.9, .5);
+    QCOMPARE(pose().z(), 0.f);
+    const auto still = capture("cover-rest");
+    QVERIFY(!still.isNull());
+    session.theme.setMotionEnabled(true);
+    QTRY_VERIFY(slot->property("live").toBool());
+    pointer(.5, .5);
+    pointer(.92, .5);
+    QTRY_COMPARE(pose().z(), 12.f);
+    QTRY_VERIFY(pose().x() > 5.7f && pose().x() < 6.1f);
+    QCOMPARE(slot->mapRectToScene(slot->boundingRect()), box);
+    QVERIFY(cover->mapRectToScene(cover->boundingRect()).width() < box.width());
+    pointer(.92, .5, QEvent::MouseButtonPress, Qt::LeftButton);
+    QTRY_VERIFY(slot->property("pressed").toBool());
+    QTRY_COMPARE(pose().z(), 16.f);
+    QVERIFY(pose().x() > 9.8f && pose().x() < 10.3f);
+    const auto down = capture("cover-pressed");
+    QVERIFY(!down.isNull());
+    if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+        const auto dpr = down.devicePixelRatio();
+        auto light = [&](const QImage &image, qreal x) {
+            return image
+                .pixelColor(qRound((box.x() + box.width() * x) * dpr),
+                            qRound(box.center().y() * dpr))
+                .red();
+        };
+        QVERIFY(light(down, .06) > light(still, .06) + 10);
+        QVERIFY(light(down, .25) > light(still, .25) + 30);
+        QVERIFY(light(down, .25) > light(down, .75) + 20);
+    }
+    pointer(.92, .5, QEvent::MouseButtonRelease);
+    QTRY_COMPARE(pose().z(), 12.f);
+    pointer(.01, .51);
+    QTRY_COMPARE(slot->property("fraction").toReal(), 1.);
+    const auto direction = slot->property("angle").toReal();
+    pointer(.01, .49);
+    QTRY_COMPARE(slot->property("fraction").toReal(), 1.);
+    QVERIFY(qAbs(slot->property("angle").toReal() - direction) < 5);
+    pointer(-.1, .5);
+    QTRY_COMPARE(pose().z(), 0.f);
+    QCOMPARE(slot->property("strength").toReal(), 0.);
+    const auto clip = QFINDTESTDATA("../fixtures/network/silent-video-test.mp4");
+    QVERIFY(!clip.isEmpty());
+    auto *controller = session.playback.dynamicCover();
+    controller->setNetworkPreferences(nullptr);
+    session.playback.lyricAppearance()->setDynamicAlbumCover(true);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    DynamicCoverControllerTestAccess::present(*controller, {QUrl::fromLocalFile(clip).toString()});
+    QTRY_VERIFY(session.item("playbackArtworkVideoOutput") &&
+                session.item("playbackArtworkVideoOutput")->isVisible());
+    QPointer<QQuickItem> video = session.item("playbackArtworkVideoOutput");
+    pointer(.8, .8);
+    QTRY_COMPARE(pose().z(), 12.f);
+    QVERIFY(video && video->isVisible());
+    QVERIFY(video->mapRectToScene(video->boundingRect()).width() < box.width());
+    session.theme.setMotionEnabled(false);
+    QCOMPARE(pose().z(), 0.f);
+    QTRY_VERIFY(!video);
+    session.theme.setMotionEnabled(true);
+    pointer(.2, .3);
+    QTRY_VERIFY(pose().z() > 0);
+    auto *motion = session.item("playbackPageMotion");
+    QVERIFY(QMetaObject::invokeMethod(motion, "prepare", Q_ARG(bool, false)));
+    QCOMPARE(pose().z(), 0.f);
+    QCOMPARE(motion->property("largeRect").toRectF(),
+             slot->mapRectToItem(motion, slot->boundingRect()));
+}
+
 void PlaybackPageTest::coverHandoffPreservesSurfaceAndShadow_data()
 {
     QTest::addColumn<int>("mode");
@@ -2588,6 +2710,7 @@ void PlaybackPageTest::coverHandoffPreservesSurfaceAndShadow()
     session.theme.setMotionEnabled(false);
     QVERIFY(session.create(false, "PlaybackPageHarness.qml", {{"surfaceScale", scale}}));
     QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
+    CoverInputIsolation input(session.window);
     QTRY_VERIFY(session.page()->property("opened").toBool());
     auto *motion = session.item("playbackPageMotion");
     auto *cover = session.item("playbackPageCover");
@@ -2633,6 +2756,7 @@ void PlaybackPageTest::coverHandoffPreservesSurfaceAndShadow()
     QTRY_COMPARE(background->property("displayedBaseColor").value<QColor>(),
                  background->property("baseColor").value<QColor>());
     const auto after = session.window->grabWindow();
+    QCOMPARE(session.item("playbackCoverInteraction")->property("strength").toReal(), 0.);
     QVERIFY(!after.isNull());
     const auto bounds = cover->mapRectToScene(QRectF(0, 0, cover->width(), cover->height()));
     const auto sample =
