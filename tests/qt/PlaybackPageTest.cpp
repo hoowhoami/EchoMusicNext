@@ -7338,6 +7338,12 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     settings->setWallVerticalKey("ctrl");
     settings->setWallClickPlay(false);
     settings->setWallSource("queue");
+    const bool profiling = qEnvironmentVariableIsSet("ECHO_WALL_PROFILE");
+    const int latency = profiling ? qEnvironmentVariableIntValue("ECHO_WALL_HTTP_MS") : 0;
+    if (latency > 0) {
+        session.network.enableImageCache(session.directory.filePath("wall-cache"));
+        session.engine.setNetworkAccessManagerFactory(session.network.imageNetworkFactory());
+    }
     QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
     QVERIFY(session.create());
     PlaybackServiceTestAccess::albumScene(session.playback, "ready");
@@ -7347,6 +7353,31 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
         "渡口",     "午后四点", "漫游",     "橘色海面", "北纬 37°", "银河旅人",   "晚风",
         "南方的雨", "入夜",     "散步",     "一万公里", "落日飞车", "慢镜头"};
     const QStringList artists{"林屿", "季光", "明澈", "无界乐团", "晚潮", "夏白", "远行者"};
+    QTcpServer covers;
+    int requests = 0;
+    if (latency > 0) {
+        QVERIFY(covers.listen(QHostAddress::LocalHost));
+        connect(&covers, &QTcpServer::newConnection, &covers, [&] {
+            auto *socket = covers.nextPendingConnection();
+            connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
+            connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
+                if (!socket->peek(socket->bytesAvailable()).contains("\r\n\r\n"))
+                    return;
+                ++requests;
+                const auto id = socket->readLine().split(' ').value(1).mid(1).toInt();
+                socket->readAll();
+                QFile image(session.directory.filePath(QString::number(id % 37) + ".png"));
+                QVERIFY(image.open(QIODevice::ReadOnly));
+                QTimer::singleShot(latency, socket, [socket, bytes = image.readAll()] {
+                    socket->write("HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\n"
+                                  "Content-Type: image/png\r\nContent-Length: " +
+                                  QByteArray::number(bytes.size()) +
+                                  "\r\nConnection: close\r\n\r\n" + bytes);
+                    socket->disconnectFromHost();
+                });
+            });
+        });
+    }
     PlaybackTracks tracks;
     for (int i = 0; i < 1000; ++i) {
         PlaybackTrack t;
@@ -7382,7 +7413,8 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             painter.end();
             QVERIFY(image.save(path));
         }
-        t.cover = QUrl::fromLocalFile(path).toString();
+        t.cover = latency > 0 ? QString("http://127.0.0.1:%1/%2").arg(covers.serverPort()).arg(i)
+                              : QUrl::fromLocalFile(path).toString();
         tracks.append(t);
     }
     session.playback.queue()->replace(tracks, 0);
@@ -7409,7 +7441,7 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
         auto *chrome = session.item("playbackWindowChrome");
         auto *topTile = session.item("photoWallTile-0");
         QVERIFY(chrome && topTile);
-        if (qEnvironmentVariableIsSet("ECHO_WALL_PROFILE")) {
+        if (profiling) {
             session.theme.setMotionEnabled(true);
             QVERIFY(Test::prepareNativeInput(session.window));
             CoverInputIsolation input(session.window);
@@ -7426,14 +7458,32 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             QMouseEvent move(QEvent::MouseMove, point, global, Qt::NoButton, Qt::NoButton,
                              Qt::NoModifier);
             QCoreApplication::sendEvent(session.window, &move);
-            QTest::qWait(250);
+            QTest::qWait(latency > 0 ? 2500 : 250);
+            const int initial = requests;
             // Measure two diagonal round trips. Only compare runs made
             // with the same window backend and render loop.
             qInfo() << "wall renderer" << QGuiApplication::platformName()
                     << session.window->rendererInterface()->graphicsApi();
             QElapsedTimer clock;
             clock.start();
-            QList<double> intervals, dispatch;
+            QList<double> intervals, dispatch, uncovered;
+            // Count only loaded textures, not the music-note placeholder.
+            // The narrow gutters between posters also count as uncovered.
+            const auto readyArea = [&](auto &&visit, QQuickItem *item) -> qreal {
+                if (!item->isVisible())
+                    return 0;
+                if (item == hero || item->objectName().startsWith("photoWallTile-")) {
+                    const auto box = item->mapRectToItem(canvas, item->boundingRect())
+                                         .intersected(canvas->boundingRect());
+                    return !box.isEmpty() && findVisual(item, "coverMaskEffect")
+                               ? box.width() * box.height()
+                               : 0;
+                }
+                qreal area = 0;
+                for (auto *child : item->childItems())
+                    area += visit(visit, child);
+                return area;
+            };
             qint64 previous = 0;
             QObject frameContext;
             QTimer timer;
@@ -7448,6 +7498,9 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
                 if (previous)
                     intervals.append((now - previous) * 1.e-6);
                 previous = now;
+                if (timer.isActive())
+                    uncovered.append(100 * (1 - readyArea(readyArea, canvas) /
+                                                    (canvas->width() * canvas->height())));
             });
             timer.setTimerType(Qt::PreciseTimer);
             QEventLoop loop;
@@ -7475,6 +7528,9 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
                     << canvas->property("panY");
             report("frame ms", intervals);
             report("input ms", dispatch);
+            QVERIFY(!uncovered.isEmpty());
+            report("uncovered %", uncovered);
+            qInfo() << "wall requests before / during" << initial << requests - initial;
             QVERIFY2(intervals.size() > 1 && session.window->isExposed(),
                      "No exposed rendering surface");
             QCOMPARE(canvas->property("panX").toReal(), 0.);
@@ -7606,10 +7662,17 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             if (!touchpad) {
                 wheel({}, {0, -65}, Qt::NoScrollPhase);
             } else {
+                // The first strip must already own its texture before any
+                // movement, and keep it through the first fast scroll packets.
+                QTRY_VERIFY(session.item("photoWallTile-1-0-1"));
+                QPointer<QQuickItem> edge = session.item("photoWallTile-1-0-1");
+                QTRY_VERIFY(edge && findVisual(edge, "coverMaskEffect"));
+                QPointer<QQuickItem> texture = findVisual(edge, "coverMaskEffect");
                 wheel({-12, -5}, {-24, -10}, Qt::ScrollBegin);
                 for (int j = 0; j < 9; ++j) {
                     wheel({-35, -5}, {-70, -10}, j > 5 ? Qt::ScrollMomentum : Qt::ScrollUpdate);
                     QTest::qWait(10);
+                    QVERIFY(edge && texture && findVisual(edge, "coverMaskEffect") == texture);
                 }
                 wheel({}, {}, Qt::ScrollEnd);
             }
@@ -7736,7 +7799,8 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     QCOMPARE(px(), 120.);
     settings->setWallHorizontalKey("shift");
     QVERIFY(home());
-    QTRY_VERIFY(model->neighbors().isEmpty());
+    QTRY_VERIFY(session.item("photoWallTile-1-0-1"));
+    QVERIFY(model->neighbors().size() <= 8);
     QPointingDevice touchpad("pinch pad", 9004, QInputDevice::DeviceType::TouchPad,
                              QPointingDevice::PointerType::Finger,
                              QInputDevice::Capability::Position, 2, 0);
@@ -7952,7 +8016,8 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     session.theme.setMotionEnabled(false);
     QCOMPARE(px(), 0.);
     QCOMPARE(py(), 0.);
-    QTRY_VERIFY(model->neighbors().isEmpty());
+    QTRY_VERIFY(session.item("photoWallTile-1-0-1"));
+    QVERIFY(model->neighbors().size() <= 8);
     // Crossing the moving lyric viewport cannot split one gesture into
     // unrelated wall and lyric scrolls. Motion-off also suppresses recoil.
     const int across = qRound(canvas->width() * .39);
@@ -8114,6 +8179,7 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     // A populated history must not fill a short queue or its last page.
     PlaybackServiceTestAccess::repository(session.playback)->record(0, tracks.at(7));
     QTRY_COMPARE(model->tiles().size(), 1);
+    QTRY_VERIFY(model->neighbors().isEmpty());
     QCOMPARE(model->tiles().first().toMap()["title"].toString(), tracks.at(7).title);
     settings->setWallSource("queue");
     session.root->setProperty("surfaceScale", 1.);

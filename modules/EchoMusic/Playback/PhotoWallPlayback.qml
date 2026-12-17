@@ -105,8 +105,6 @@ Item {
             onNavigatingChanged: Qt.callLater(world.updateRegion)
             onPanXChanged: Qt.callLater(world.updateRegion)
             onPanYChanged: Qt.callLater(world.updateRegion)
-            onDirectionXChanged: Qt.callLater(world.updateRegion)
-            onDirectionYChanged: Qt.callLater(world.updateRegion)
             interactive: !wall.wallpaper && (mosaic.count > 0 || wall.playback.hasTrack)
             Item {
                 anchors.fill: parent
@@ -121,33 +119,30 @@ Item {
                     }
                     width: camera.width
                     height: camera.height
-                    // Move one scene subtree per frame. Revisit the visible set
-                    // in coarse steps and keep an extra strip ready at the edges.
-                    // Coalesce the two axes of a gesture before touching any
-                    // delegate. A jump home retires the old blocks in batches.
+                    // Keep a strip decoded on every side, including at rest.
+                    // Sample both axes together every 48 logical pixels. Use
+                    // the actual motion vector even when crossing the origin.
                     property point region
-                    // Remember both edges visited by a curved gesture until
-                    // it settles. The cache bounds still cap live posters.
-                    property int horizontalEdges: 0
-                    property int verticalEdges: 0
-                    function edge(side: real): int {
-                        return side < 0 ? 1 : side > 0 ? 2 : 0;
-                    }
+                    property point lead
                     property int retired: 0
-                    visible: camera.shifted
+                    visible: !retireBlocks.running
                     function updateRegion(): void {
-                        if (!camera.shifted && !camera.directionX && !camera.directionY) {
-                            if (!camera.navigating)
-                                retireBlocks.running = true;
+                        const distant = Math.abs(region.x) >= width || Math.abs(region.y) >= height;
+                        if (!camera.shifted && distant && blocks.count && width > 0 && height > 0) {
+                            retireBlocks.running = true;
                             return;
                         }
                         retireBlocks.running = false;
-                        const x = Math.floor(camera.panX / 64);
-                        const y = Math.floor(camera.panY / 64);
-                        if (x !== region.x || y !== region.y)
-                            region = Qt.point(x, y);
-                        horizontalEdges = (camera.navigating ? horizontalEdges : 0) | edge(camera.directionX);
-                        verticalEdges = (camera.navigating ? verticalEdges : 0) | edge(camera.directionY);
+                        const dx = camera.panX - region.x;
+                        const dy = camera.panY - region.y;
+                        if (!camera.navigating || !camera.shifted) {
+                            lead = Qt.point(0, 0);
+                            region = Qt.point(camera.panX, camera.panY);
+                        } else if (width > 0 && height > 0 && Math.max(Math.abs(dx), Math.abs(dy)) >= 48) {
+                            const scale = .45 / Math.max(Math.abs(dx) / width, Math.abs(dy) / height);
+                            lead = Qt.point(Math.round(dx * scale), Math.round(dy * scale));
+                            region = Qt.point(camera.panX, camera.panY);
+                        }
                         retired = 0;
                     }
                     FrameAnimation {
@@ -161,21 +156,45 @@ Item {
                                 if (loaded)
                                     break;
                             }
-                            if (world.retired === blocks.count) {
-                                world.horizontalEdges = 0;
-                                world.verticalEdges = 0;
+                            if (world.retired >= blocks.count) {
+                                world.lead = Qt.point(0, 0);
+                                world.region = Qt.point(0, 0);
+                                world.retired = 0;
                                 running = false;
                             }
                         }
                     }
                     readonly property real paddingX: Math.ceil(Math.max(0, camera.inverseZoom - 1) * width / 128) * 64
                     readonly property real paddingY: Math.ceil(Math.max(0, camera.inverseZoom - 1) * height / 128) * 64
-                    readonly property real cacheLeft: region.x * 64 - 80 - paddingX
-                    readonly property real cacheTop: region.y * 64 - 80 - paddingY
-                    readonly property real cacheRight: cacheLeft + width + 224 + paddingX * 2
-                    readonly property real cacheBottom: cacheTop + height + 224 + paddingY * 2
-                    readonly property int baseX: Math.round(region.x * 64 / Math.max(1, width))
-                    readonly property int baseY: Math.round(region.y * 64 / Math.max(1, height))
+                    readonly property real marginX: Math.max(96, width * .38) + 32
+                    readonly property real marginY: Math.max(96, height * .38) + 32
+                    readonly property int baseX: Math.round(region.x / Math.max(1, width))
+                    readonly property int baseY: Math.round(region.y / Math.max(1, height))
+                    // Lower values load first. Keep warm posters behind the
+                    // pointer without starting new downloads in that direction.
+                    readonly property int keep: 1
+                    readonly property int evict: 2
+                    function priority(x: real, y: real, w: real, h: real): real {
+                        const left = region.x - x - w - paddingX;
+                        const right = x - region.x - width - paddingX;
+                        const top = region.y - y - h - paddingY;
+                        const bottom = y - region.y - height - paddingY;
+                        const dx = Math.max(left, right);
+                        const dy = Math.max(top, bottom);
+                        const ring = Math.max(dx / marginX, dy / marginY);
+                        if (!lead.x && !lead.y || dx <= 0 && dy <= 0)
+                            return ring < 1 ? ring : evict;
+                        // First instant along the projected movement at which
+                        // both axes overlap. Skip corners that pass behind us.
+                        const tx = lead.x > 0 ? right / lead.x : lead.x < 0 ? -left / lead.x : 0;
+                        const ty = lead.y > 0 ? bottom / lead.y : lead.y < 0 ? -top / lead.y : 0;
+                        const t = Math.max(0, tx, ty);
+                        const xShift = lead.x * t;
+                        const yShift = lead.y * t;
+                        if (t < 1 && Math.max(left + xShift, right - xShift, top + yShift, bottom - yShift) < 8)
+                            return t;
+                        return ring < 1 ? keep : evict;
+                    }
                     function modulo(n: int, period: int): int {
                         return (n % period + period) % period;
                     }
@@ -188,8 +207,9 @@ Item {
                         }
                         pictures.setNeighborhood(pages);
                     }
-                    // QQmlEngine can have no incubation controller. Limit new
-                    // poster trees even then, especially at a four-block corner.
+                    // Launch the nearest missing posters first. One scheduler
+                    // owns creation, so the incubator cannot queue a visible
+                    // tile behind obsolete requests from the previous direction.
                     property var waiting: []
                     function discard(slot: Loader): void {
                         const index = waiting.indexOf(slot);
@@ -204,13 +224,17 @@ Item {
                         id: buildPosters
                         running: false
                         onTriggered: {
-                            let budget = 2;
-                            while (world.waiting.length && budget > 0) {
-                                const next = world.waiting.shift();
-                                if (next && next.wanted && !next.active) {
-                                    next.active = true;
-                                    --budget;
+                            for (let count = 0; count < 4 && world.waiting.length; ++count) {
+                                let best = 0;
+                                for (let i = 1; i < world.waiting.length; ++i) {
+                                    if (world.waiting[i].priority < world.waiting[best].priority)
+                                        best = i;
                                 }
+                                if (count >= 2 && world.waiting[best].priority > 0)
+                                    break;
+                                const next = world.waiting.splice(best, 1)[0];
+                                if (next && next.wanted && !next.active)
+                                    next.active = true;
                             }
                             if (!world.waiting.length)
                                 running = false;
@@ -218,7 +242,8 @@ Item {
                     }
                     Repeater {
                         id: blocks
-                        model: camera.singlePage ? 0 : 9
+                        model: camera.singlePage || wall.wallpaper ? 0 : 9
+                        onCountChanged: Qt.callLater(world.refresh)
                         delegate: PosterBlock {}
                     }
                 }
@@ -475,9 +500,7 @@ Item {
         readonly property point screenPosition: origin ? Qt.point(camera.homeX, camera.homeY) : Qt.point(x - camera.panX, y - camera.panY)
         readonly property bool origin: index === -1
         readonly property bool selected: wall.selection >= 0 && wall.selectedBlock === Qt.point(column, row)
-        // Avoid fetching the opposite edge when first leaving home.
-        readonly property bool leading: (column === 0 || (world.horizontalEdges & world.edge(column)) !== 0) && (row === 0 || (world.verticalEdges & world.edge(row)) !== 0)
-        readonly property bool needed: origin || index >= world.retired && (column !== 0 || row !== 0) && (camera.zoom < 1 || leading) && x < world.cacheRight && x + width > world.cacheLeft && y < world.cacheBottom && y + height > world.cacheTop
+        readonly property bool needed: origin || index >= world.retired && (column !== 0 || row !== 0) && world.priority(x, y, width, height) !== world.evict
         readonly property int stride: Math.max(1, Math.floor(Math.sqrt(pictures.pages)))
         readonly property int page: world.modulo(pictures.page + column + row * stride, Math.max(1, pictures.pages))
         readonly property PhotoWallModel dataBlock: !needed ? null : page === pictures.page ? pictures : pictures.neighbors[page] ?? null
@@ -499,21 +522,27 @@ Item {
                 readonly property int normal: index + (block.origin ? 1 : 0)
                 readonly property bool preview: block.selected && wall.selection === index
                 readonly property rect box: block.cells[normal] ?? Qt.rect(0, 0, 0, 0)
-                readonly property bool wanted: block.origin || block.x + box.x < world.cacheRight && block.x + box.x + box.width > world.cacheLeft && block.y + box.y < world.cacheBottom && block.y + box.y + box.height + wall.topInset + wall.controlsInset > world.cacheTop
+                readonly property real cellTop: box.y > 0 ? box.y + wall.topInset : 0
+                readonly property real cellBottom: box.y + box.height + wall.topInset + (box.y + box.height >= mosaic.height ? wall.controlsInset : 0)
+                readonly property real priority: block.origin ? 0 : world.priority(block.x + box.x, block.y + cellTop, box.width, cellBottom - cellTop)
+                readonly property bool wanted: priority < world.keep
+                readonly property bool outside: priority === world.evict
                 active: false
+                onOutsideChanged: if (outside)
+                    active = false
                 onWantedChanged: {
-                    if (!wanted) {
-                        if (!active)
-                            world.discard(slot);
-                        active = false;
-                    } else if (block.origin && !camera.moving)
+                    if (active)
+                        return;
+                    if (!wanted)
+                        world.discard(slot);
+                    else if (block.origin && !camera.moving)
                         active = true;
                     else
                         world.enqueue(slot);
                 }
                 Component.onDestruction: if (wanted && !active && world)
                     world.discard(slot)
-                asynchronous: true
+                asynchronous: block.origin
                 readonly property PhotoWallTile poster: item as PhotoWallTile
                 z: preview ? 4 : poster?.emphasized ? 3 : poster?.floating ? 2 : 0
                 sourceComponent: PhotoWallTile {

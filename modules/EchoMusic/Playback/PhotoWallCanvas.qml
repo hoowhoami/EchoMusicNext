@@ -47,9 +47,6 @@ Item {
     }
     readonly property bool moving: navigating || recoiling
     readonly property bool recoiling: pull.x !== 0 || pull.y !== 0
-    // Ask for the leading strip before the first frame of a focus glide.
-    readonly property real directionX: Math.sign(panX || (glide.running ? horizontal.to : 0))
-    readonly property real directionY: Math.sign(panY || (glide.running ? vertical.to : 0))
     property point anchor
     property point pull: Qt.point(0, 0)
     property double lastTug: 0
