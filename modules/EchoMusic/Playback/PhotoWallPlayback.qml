@@ -31,7 +31,7 @@ Item {
         expanded = open;
         let x = column * width;
         let y = row * height;
-        if (index >= 0) {
+        if (index >= 0 && !camera.singlePage) {
             const slot = world.modulo(row, 3) * 3 + world.modulo(column, 3);
             const block = !column && !row ? originBlock : blocks.itemAt(slot) as PosterBlock;
             const box = block?.cells[index + (block.origin ? 1 : 0)];
@@ -93,6 +93,7 @@ Item {
             id: camera
             objectName: "photoWallCanvas"
             anchors.fill: parent
+            singlePage: pictures.pages <= 1
             topInset: wall.topInset
             controlsInset: wall.controlsInset
             lyricViewport: lyrics
@@ -197,7 +198,7 @@ Item {
                 }
                 Repeater {
                     id: blocks
-                    model: 9
+                    model: camera.singlePage ? 0 : 9
                     delegate: PosterBlock {}
                 }
             }

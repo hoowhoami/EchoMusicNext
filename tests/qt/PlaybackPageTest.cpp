@@ -7902,7 +7902,80 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     QVERIFY(model->tiles().isEmpty());
     settings->setWallSource("history");
     QTRY_VERIFY(model->message().contains("暂无"));
+    // A populated history must not fill a short queue or its last page.
+    PlaybackServiceTestAccess::repository(session.playback)->record(0, tracks.at(7));
+    QTRY_COMPARE(model->tiles().size(), 1);
+    QCOMPARE(model->tiles().first().toMap()["title"].toString(), tracks.at(7).title);
     settings->setWallSource("queue");
+    session.root->setProperty("surfaceScale", 1.);
+    session.window->resize(1094, 738);
+    session.theme.setMotionEnabled(false);
+    for (int count = 1; count <= 5; ++count) {
+        session.playback.queue()->replace(tracks.mid(0, count), 0);
+        QTRY_COMPARE(model->tiles().size(), count - 1);
+        QTRY_VERIFY(hero->width() > canvas->width() * .54);
+        QTRY_VERIFY(lyrics->isVisible());
+        QList<QRectF> cells{hero->property("cell").toRectF()};
+        for (int i = 0; i < count - 1; ++i) {
+            auto name = QString("photoWallTile-%1").arg(i);
+            QTRY_VERIFY(session.item(name));
+            auto *poster = session.item(name);
+            QCOMPARE(poster->property("songTitle").toString(), tracks.at(i + 1).title);
+            const auto cell = poster->property("cell").toRectF();
+            QVERIFY(cell.width() > 0 && cell.height() > 0);
+            for (const auto &other : cells)
+                QVERIFY(!cell.intersects(other));
+            cells.append(cell);
+        }
+        qreal area = 0;
+        for (const auto &cell : cells)
+            area += cell.width() * cell.height();
+        QCOMPARE(area, canvas->width() * hero->property("contentHeight").toReal());
+        if (count == 3) {
+            QCOMPARE(cells.at(1).left(), cells.at(2).left());
+            QCOMPARE(cells.at(1).bottom(), cells.at(2).top());
+            QCOMPARE(cells.at(1).left(), cells.first().right());
+            session.theme.setMotionEnabled(true);
+            pan({-360, -120});
+            QVERIFY(canvas->property("recoiling").toBool());
+            QTRY_VERIFY(!canvas->property("moving").toBool());
+            QCOMPARE(px(), 0.);
+            QCOMPARE(py(), 0.);
+            QVERIFY(!session.item("photoWallTile-1-0-1"));
+            QCOMPARE(session.playback.queue()->rowCount(), 3);
+            session.theme.setMotionEnabled(false);
+            auto *side = session.item("photoWallTile-0");
+            QVERIFY(QMetaObject::invokeMethod(side, "preview"));
+            QTRY_VERIFY(side->width() > hero->width());
+            QVERIFY(home());
+            QTRY_VERIFY(lyrics->isVisible());
+        }
+        if (!capture.isEmpty()) {
+            QTest::qWait(250);
+            QVERIFY(
+                session.window->grabWindow().save(capture + QString("/queue-%1.png").arg(count)));
+        }
+    }
+    session.playback.queue()->replace(tracks.mid(0, 3), 0);
+    session.window->resize(680, 910);
+    QTRY_COMPARE(model->tiles().size(), 2);
+    QTRY_VERIFY(hero->width() > canvas->width() * .95);
+    QTRY_VERIFY(session.item("photoWallTile-0")->y() > hero->height());
+    QCOMPARE(session.item("photoWallTile-0")->y(), session.item("photoWallTile-1")->y());
+    if (!capture.isEmpty()) {
+        QTest::qWait(250);
+        QVERIFY(session.window->grabWindow().save(capture + "/queue-tall.png"));
+    }
+    session.window->resize(1094, 738);
+    QTRY_VERIFY(hero->width() < canvas->width() * .7);
+    const int tail = model->capacity() + 2;
+    session.playback.queue()->replace(tracks.mid(0, tail + 1), tail);
+    PlaybackServiceTestAccess::showTrack(session.playback, tracks.at(tail));
+    QTRY_COMPARE(model->page(), 1);
+    QTRY_COMPARE(model->tiles().first().toMap()["cover"].toString(), tracks.at(tail - 2).cover);
+    QCOMPARE(model->tiles().size(), 2);
+    session.playback.queue()->replace(tracks, 0);
+    PlaybackServiceTestAccess::showTrack(session.playback, tracks.first());
     settings->setWallImages("mixed");
     session.theme.setMotionEnabled(true);
     PortraitControllerTestAccess::present(*session.playback.portraits(), {tracks.at(2).cover});

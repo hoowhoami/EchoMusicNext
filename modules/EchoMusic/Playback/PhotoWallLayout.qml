@@ -39,17 +39,52 @@ QtObject {
         }
         return result;
     }
+    // Lay out one to four companions beside the playing poster. Transpose
+    // the cuts in a tall window so the lyric lines keep the full width.
+    function compact(w: real, h: real, n: int, reading: bool): var {
+        const vertical = h > w;
+        const length = vertical ? h : w;
+        const cross = vertical ? w : h;
+        const split = Math.round(length * (reading ? (n < 3 ? .64 : .56) : .5));
+        const side = length - split;
+        const boxes = [];
+        function add(x, y, width, height) {
+            boxes.push(vertical ? Qt.rect(y, x, height, width) : Qt.rect(x, y, width, height));
+        }
+        add(0, 0, split, cross);
+        if (n === 1) {
+            add(split, 0, side, cross);
+            return boxes;
+        }
+        const mid = Math.round(cross * (n === 3 ? .56 : .5));
+        const cut = Math.round(side * .56);
+        if (n === 4) {
+            add(split, 0, cut, mid);
+            add(split + cut, 0, side - cut, mid);
+        } else {
+            add(split, 0, side, mid);
+        }
+        if (n === 2) {
+            add(split, mid, side, cross - mid);
+        } else {
+            add(split, mid, side - cut, cross - mid);
+            add(length - cut, mid, cut, cross - mid);
+        }
+        return boxes;
+    }
     function partition(w: real, h: real, n: int, reading: bool): var {
         const boxes = [];
         if (n < 1 || w <= 0 || h <= 0)
             return [Qt.rect(0, 0, Math.max(0, w), Math.max(0, h))];
+        if (n <= 4)
+            return compact(w, h, n, reading);
         // The short window uses all the available height for lyrics.
-        const framed = n >= 4 && h >= 460;
-        const rw = n === 1 ? .66 : Math.max(.38, Math.min(.62, h / w * .85));
+        const framed = h >= 460;
+        const rw = Math.max(.38, Math.min(.62, h / w * .85));
         const rh = framed ? .72 : 1;
-        const x = n === 1 ? 0 : Math.round(w * (1 - rw) / 2);
+        const x = Math.round(w * (1 - rw) / 2);
         const y = Math.round(h * (1 - rh) / 2);
-        const right = n === 1 ? Math.round(w * rw) : w - x;
+        const right = w - x;
         boxes.push(Qt.rect(x, y, right - x, h - 2 * y));
         if (x > 0)
             boxes.push(Qt.rect(0, 0, x, h));
@@ -83,8 +118,8 @@ QtObject {
         }
         if (!reading) {
             // Keep shared edges coincident throughout the interpolation.
-            const left = n === 1 ? 0 : Math.round(w * .355);
-            const end = n === 1 ? Math.round(w * .5) : w - left;
+            const left = Math.round(w * .355);
+            const end = w - left;
             const top = framed ? Math.round(h * .29) : 0;
             return reshape(boxes, w, h, boxes[0], Qt.rect(left, top, end - left, h - 2 * top));
         }

@@ -9,6 +9,7 @@ import EchoMusic.Theme
 Item {
     id: canvas
     required property bool interactive
+    required property bool singlePage
     required property real topInset
     required property real controlsInset
     required property Item lyricViewport
@@ -80,8 +81,10 @@ Item {
     property bool returning: false
     property real remaining: 0
     readonly property bool across: Math.abs(panX) * height >= Math.abs(panY) * width
-    readonly property real homeX: returning ? (across ? -Math.sign(panX) * width * remaining : 0) : -panX
-    readonly property real homeY: returning ? (across ? 0 : -Math.sign(panY) * height * remaining) : -panY
+    // For a single screen the frame is already at both edges. Use the
+    // existing spring for bounded feedback without tiling a second copy.
+    readonly property real homeX: singlePage ? -pull.x * .5 : returning ? (across ? -Math.sign(panX) * width * remaining : 0) : -panX
+    readonly property real homeY: singlePage ? -pull.y * .5 : returning ? (across ? 0 : -Math.sign(panY) * height * remaining) : -panY
     NumberAnimation {
         id: slide
         target: canvas
@@ -122,6 +125,8 @@ Item {
         return y >= topInset && y < height - controlsInset;
     }
     onInteractiveChanged: if (!interactive)
+        moveTo(0, 0, false)
+    onSinglePageChanged: if (singlePage)
         moveTo(0, 0, false)
     EchoMotionScope {
         id: gate
@@ -188,6 +193,8 @@ Item {
             const x = sideways ? delta.y : delta.x;
             const y = sideways ? 0 : delta.y;
             canvas.tug(event.x, event.y, -x, -y);
+            if (canvas.singlePage)
+                return;
             const accumulate = !precise && glide.running;
             canvas.moveTo((accumulate ? horizontal.to : canvas.panX) - x, (accumulate ? vertical.to : canvas.panY) - y, !precise);
         }
@@ -208,6 +215,10 @@ Item {
             if (canvas.panX === x && canvas.panY === y)
                 return;
             canvas.tug(centroid.position.x, centroid.position.y, x - canvas.panX, y - canvas.panY);
+            if (canvas.singlePage) {
+                start = Qt.point(start.x - x, start.y - y);
+                return;
+            }
             canvas.panX = x;
             canvas.panY = y;
             lastMove = Date.now();
@@ -227,7 +238,7 @@ Item {
                 }
             } else if (started) {
                 started = false;
-                if (enabled && gate.allowed && Date.now() - lastMove < 90 && speed.length() > 100) {
+                if (!canvas.singlePage && enabled && gate.allowed && Date.now() - lastMove < 90 && speed.length() > 100) {
                     const duration = Math.min(.11, Math.min(canvas.width, canvas.height) * .7 / speed.length());
                     canvas.moveTo(canvas.panX - speed.x * duration, canvas.panY - speed.y * duration, true);
                 }
