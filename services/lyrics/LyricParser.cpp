@@ -345,7 +345,16 @@ class Codec
             }
             if (!scrollable) {
                 Line row;
-                row.text = source;
+                // Clean only the untimed presentation. Timed lyrics and
+                // OpenCC updates never infer a fallback from rendered rows.
+                static const QRegularExpression metadata(
+                    R"(^(?:\[[a-zA-Z#][a-zA-Z0-9_-]*:[^\]]*\]\s*)+$)");
+                static const QRegularExpression stamps(
+                    R"(^(?:\[\d+(?::\d+(?:\.\d+)?|,\d+)(?:\]|$)\s*)+)");
+                static const QRegularExpression words(R"(<\d+(?:,\d+,\d+|:\d+(?:\.\d+)?)(?:>|$))");
+                row.text = QString(source).remove(stamps).remove(words).trimmed();
+                if (row.text.isEmpty() || metadata.match(row.text).hasMatch())
+                    continue;
                 result.lines.append(row);
                 budget(result);
                 continue;

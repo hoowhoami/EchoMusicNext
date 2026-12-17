@@ -51,6 +51,19 @@ private slots:
             QCOMPARE(result.lyrics, expected);
         }
     }
+    void staticPresentationStripsOnlyTimingAndMetadata()
+    {
+        const auto result =
+            LyricParser::parse(LyricParser::Source::Downloaded,
+                               {{"format", "text"},
+                                {"content", "[ti:title][sign:]\n[00:02][11,12]<1,2,0>正文<00:02."
+                                            "1\n[00:01.2\n[副歌]\n[01:01][total:0]"}});
+        QVERIFY(result.error.isEmpty());
+        const auto rows = result.lyrics["lines"].toArray();
+        QCOMPARE(rows.size(), 2);
+        QCOMPARE(rows.at(0).toObject()["text"].toString(), QString("正文"));
+        QCOMPARE(rows.at(1).toObject()["text"].toString(), QString("[副歌]"));
+    }
     void longDocumentsAndExpansionBudgets()
     {
         QString lrc;

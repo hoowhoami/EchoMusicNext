@@ -56,8 +56,16 @@ Item {
             for (let i = 0; i <= Math.min(2, visibleSideCount); ++i)
                 keys.push("loading-" + i);
         }
-        if (keys.length === discs.count && keys.every((key, index) => discs.get(index).trackKey === key))
+        if (keys.length === activeCount && keys.every((key, index) => discs.get(index).trackKey === key)) {
+            for (let i = 0; i < keys.length; ++i) {
+                const artwork = String(entryFor(keys[i]).cover || "");
+                if (discs.get(i).coverUrl !== artwork)
+                    discs.setProperty(i, "coverUrl", artwork);
+            }
+            if (!settle.running)
+                syncSpin();
             return;
+        }
         const previous = [];
         for (let i = 0; i < discRepeater.count; ++i) {
             const item = discRepeater.itemAt(i) as Disc;
@@ -65,39 +73,83 @@ Item {
                 previous.push({
                     key: item.trackKey,
                     layoutX: item.x,
-                    presentedX: item.mapToItem(discRow, 0, 0).x
+                    presentedX: item.mapToItem(discRow, item.width / 2, 0).x - item.width / 2,
+                    leaving: i >= activeCount
                 });
         }
-        // Remove retired discs before adding newcomers, keeping media bounded.
-        for (let i = discs.count - 1; i >= 0; --i)
-            if (keys.indexOf(discs.get(i).trackKey) < 0)
+        const animate = motion.allowed && hasTrack && activeCount > 0 && previous.length > 0 && !previous[0].key.startsWith("loading-");
+        const replacing = animate && previous[0].key !== keys[0];
+        const destroy = replacing && keys.indexOf(previous[0].key) < 0;
+        // Keep a single outgoing batch at the end of the Row. The active prefix
+        // owns layout and input. A quick reversal can reclaim a leaving item.
+        for (let i = discs.count - 1; i >= 0; --i) {
+            if (keys.indexOf(discs.get(i).trackKey) < 0 && (!animate || i >= activeCount))
                 discs.remove(i);
+        }
         for (let i = 0; i < keys.length; ++i) {
             let existing = i;
             while (existing < discs.count && discs.get(existing).trackKey !== keys[i])
                 ++existing;
+            const artwork = String(entryFor(keys[i]).cover || "");
             if (existing === discs.count)
                 discs.insert(i, {
-                    trackKey: keys[i]
+                    trackKey: keys[i],
+                    coverUrl: artwork
                 });
-            else if (existing !== i)
-                discs.move(existing, i, 1);
+            else {
+                if (existing !== i)
+                    discs.move(existing, i, 1);
+                if (discs.get(i).coverUrl !== artwork)
+                    discs.setProperty(i, "coverUrl", artwork);
+            }
         }
-        // Native Row owns placement; the shared transform owns only presentation.
-        // Capture the rendered position before reordering so rapid changes continue
-        // from the current frame instead of jumping to the previous destination.
+        activeCount = keys.length;
         discRow.forceLayout();
         for (let i = 0; i < discRepeater.count; ++i) {
             const item = discRepeater.itemAt(i) as Disc;
             if (!item)
                 continue;
             const old = previous.find(entry => entry.key === item.trackKey);
-            if (old && old.layoutX !== item.x) {
-                item.movement.fromX = old.presentedX - item.x;
-                item.movement.play();
+            if (item.leaving && old) {
+                item.fadeOut = !destroy;
+                item.exitX = destroy ? -128 : old.presentedX + 180;
+                item.travel(old.presentedX - item.exitX, false);
+            } else if (old && (old.leaving || old.layoutX !== item.x)) {
+                item.travel(old.presentedX - item.x, false);
+            } else if (!old && animate) {
+                item.travel(40, true);
             }
         }
+        if (animate && (replacing || discs.count > activeCount))
+            settle.restart();
+        else if (!settle.running)
+            syncSpin();
     }
+    property int activeCount: 0
+    property string spinKey: ""
+    function syncSpin(): void {
+        spinKey = resourcesActive && fm.currentPlaying ? String(fm.current.id || "") : "";
+    }
+    function finishBatch(): void {
+        settle.stop();
+        if (discs.count > activeCount)
+            discs.remove(activeCount, discs.count - activeCount);
+        syncSpin();
+    }
+    EchoMotionScope {
+        id: motion
+        target: hero
+        active: hero.resourcesActive
+        onAllowedChanged: if (!allowed)
+            hero.finishBatch()
+    }
+    Timer {
+        id: settle
+        interval: Theme.fmDiscDuration + Theme.staggerDelay
+        onTriggered: hero.finishBatch()
+    }
+    onResourcesActiveChanged: if (resourcesActive)
+        syncSpin()
     Component.onCompleted: syncDiscs()
     onVisibleSideCountChanged: syncDiscs()
     Connections {
@@ -130,18 +182,35 @@ Item {
         property EchoSlideMotion movement: EchoSlideMotion {
             target: disc
             active: hero.resourcesActive
-            duration: Theme.panelDuration
-            curve: Theme.easeStandard
+            duration: Theme.fmDiscDuration
+            curve: Theme.easeFmDisc
         }
         // Keep incoming tail media behind the discs still moving out of its slot.
-        z: 4 - index
-        objectName: current ? "personalFmCurrentDisc" : "personalFmSideDisc-" + (index - 1)
-        artwork: entry.cover || ""
+        required property string coverUrl
+        readonly property bool leaving: index >= hero.activeCount
+        property bool arriving: false
+        property bool fadeOut: false
+        property real exitX: 0
+        function travel(offset: real, entering: bool): void {
+            arriving = entering;
+            movement.fromX = offset;
+            movement.play();
+        }
+        EchoItemTranslation {
+            target: disc
+            x: disc.leaving ? disc.exitX - disc.x : 0
+        }
+        enabled: !leaving && !loading
+        scale: arriving ? .82 + .18 * movement.progress : 1
+        opacity: leaving ? (fadeOut ? 1 - movement.progress : 1) : arriving ? movement.progress : 1
+        z: leaving ? 0 : 4 - index
+        objectName: leaving ? "personalFmLeavingDisc" : current ? "personalFmCurrentDisc" : "personalFmSideDisc-" + (index - 1)
+        artwork: coverUrl
         text: (current && hero.fm.currentPlaying ? qsTr("暂停 %1") : qsTr("播放 %1")).arg(entry.title || "")
         tooltipText: [entry.title || "", entry.artist || ""].filter(part => part.length > 0).join(" - ")
-        tooltipEnabled: !entry.played
+        tooltipEnabled: !leaving && !entry.played
         trackId: trackKey
-        spinning: current && hero.fm.currentPlaying
+        spinning: hero.spinKey === trackKey
         resourceActive: hero.resourcesActive
         loading: hero.initialLoading
         onClicked: hero.fm.play(current ? "" : trackKey)

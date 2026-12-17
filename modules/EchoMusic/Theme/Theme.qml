@@ -153,6 +153,8 @@ QtObject {
     readonly property int coverPressDuration: store.motionEnabled ? 300 : 0
     readonly property int coverReleaseDuration: store.motionEnabled ? 320 : 0
     readonly property int panelDuration: store.motionEnabled ? 240 : 0
+    readonly property int fmDiscDuration: store.motionEnabled ? 480 : 0
+    readonly property var easeFmDisc: [0.42, 0, 0.58, 1, 1, 1]
     readonly property int rollingNumberDuration: store.motionEnabled ? 900 : 0
     readonly property int exitDuration: store.motionEnabled ? 140 : 0
     readonly property int contentSwapDuration: store.motionEnabled ? 150 : 0

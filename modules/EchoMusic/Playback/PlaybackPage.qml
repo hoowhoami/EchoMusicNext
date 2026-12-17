@@ -530,6 +530,7 @@ Popup {
                     sourceComponent: Component {
                         LyricSkinDrawer {
                             id: skins
+                            opaqueBackground: pageBackground.opaque
                             playback: page.playback
                             uiScale: page.uiScale
                             onGlobalSettingsRequested: page.globalSettingsRequested()

@@ -143,7 +143,7 @@ ColumnLayout {
         LyricSkinToggleRow {
             objectName: settings.fullCover ? "fullCoverDynamic" : "dynamicAlbumCover"
             heading: qsTr("动态专辑封面")
-            hint: settings.fullCover ? qsTr("视频与静态封面使用相同裁切，无视频时显示静态封面") : qsTr("有动态封面时播放专辑视频")
+            hint: settings.fullCover ? qsTr("视频与静态封面使用相同裁切，无视频时显示静态封面") : qsTr("播放视频封面，无动态资源时使用静态封面")
             checked: settings.fullCover ? settings.appearance.fullCoverDynamic : settings.appearance.dynamicAlbumCover
             onToggled: value => {
                 if (settings.fullCover)

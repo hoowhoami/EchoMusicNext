@@ -9,6 +9,7 @@ Control {
     id: row
     property string heading
     property string hint
+    readonly property alias actionItem: actionLoader.item
     property Component action
     Layout.fillWidth: true
     implicitHeight: Math.max(52, contentItem.implicitHeight + 24)
@@ -44,6 +45,7 @@ Control {
             }
         }
         Loader {
+            id: actionLoader
             Layout.fillHeight: false
             sourceComponent: row.action
         }

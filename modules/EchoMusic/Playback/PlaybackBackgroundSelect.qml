@@ -6,6 +6,9 @@ import EchoMusic.Playback
 
 EchoSelect {
     id: selector
+    property bool opaqueBackground: false
+    readonly property string conflictHint: !opaqueBackground && (Theme.store.windowFrosted || Theme.store.transparency > 95) ? qsTr("窗口透明度大于 95 或已开启窗口毛玻璃时，暂不可调节背景样式") : ""
+    enabled: !conflictHint.length
     required property LyricAppearance appearance
     objectName: "playbackBackgroundStyle"
     Accessible.name: qsTr("背景样式")

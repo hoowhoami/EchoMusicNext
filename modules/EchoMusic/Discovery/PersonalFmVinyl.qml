@@ -77,6 +77,9 @@ EchoActionButton {
     contentItem: EchoCover {
         id: cover
         source: vinyl.artwork
+        // Reserve the resting resolution throughout the entrance. Only cancel
+        // the disc's own scale, leaving application zoom and screen DPR intact.
+        minimumDecodeSize: Math.max(width, height) / vinyl.scale
         circular: true
         resourceActive: vinyl.resourceActive
         EchoSkeleton {

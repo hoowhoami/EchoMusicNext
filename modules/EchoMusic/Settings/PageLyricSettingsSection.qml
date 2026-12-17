@@ -55,8 +55,9 @@ SettingsSection {
     readonly property LyricAppearance appearance: playback.lyricAppearance
     SettingsRow {
         heading: qsTr("背景样式")
-        description: qsTr("选择纯色、封面效果或随专辑配色变化的动态背景")
+        description: backgroundSelector.conflictHint || qsTr("选择纯色、封面效果或随专辑配色变化的动态背景")
         PlaybackBackgroundSelect {
+            id: backgroundSelector
             appearance: section.appearance
             implicitWidth: 180
         }

@@ -8,6 +8,7 @@ EchoCover {
     id: cover
     coverScope: "lyrics"
     required property PlaybackService playback
+    property bool allowVideo: true
     readonly property alias videoSurface: video.item
     source: playback.cover
     // Match the playerbar's current-track cache key before the flight starts.
@@ -26,7 +27,7 @@ EchoCover {
         id: video
         anchors.fill: parent
         playback: cover.playback
-        requested: cover.resourceActive && cover.playback.lyricAppearance.dynamicAlbumCover
+        requested: cover.allowVideo && cover.resourceActive && cover.playback.lyricAppearance.dynamicAlbumCover
         opacity: cover.artworkOpacity
         layer.enabled: ready
         layer.effect: MultiEffect {

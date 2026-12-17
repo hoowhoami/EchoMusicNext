@@ -719,6 +719,7 @@ Window {
     required property PersonalFmController fm
     required property bool homepage
     required property real zoom
+    flags: Qt.Window | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
     width: 1100 * zoom; height: 300 * zoom; visible: true
     color: Theme.main
     PersonalFmHero {
@@ -737,7 +738,6 @@ Window {
         auto *hero = visual(window->contentItem(), "personalFmHero");
         QVERIFY(hero);
         QTRY_VERIFY(visual(hero, "personalFmSideDisc-2"));
-        Test::moveNativePointer(window, {8, window->height() - 8});
         QPointer<QQuickItem> next = visual(hero, "personalFmSideDisc-0");
         QPointer<QQuickItem> image = visual(next, "coverImage");
         QVERIFY(image);
@@ -778,10 +778,26 @@ Window {
         const auto initialX = next->mapToItem(hero, QPointF()).x();
         const auto finalX = initialX - 204.;
         auto advanced = entries;
+        QPointer<QQuickItem> outgoing = visual(hero, "personalFmCurrentDisc");
         advanced.removeAt(0);
         PersonalFmControllerTestAccess::present(f.fm(), advanced);
         QTRY_COMPARE(visual(hero, "personalFmCurrentDisc"), next.data());
         QCOMPARE(visual(next, "coverImage"), image.data());
+        QVERIFY(outgoing);
+        QVERIFY(!outgoing->isEnabled());
+        QCOMPARE(outgoing->objectName(), "personalFmLeavingDisc");
+        QCOMPARE(outgoing->property("exitX").toReal(), -128.);
+        // The incoming tail has no earlier full-size decode. Its entrance
+        // must not resize the Image request or restart the artwork reveal.
+        QPointer<QQuickItem> tail = visual(hero, "personalFmSideDisc-2");
+        QVERIFY(tail && tail->scale() < 1.);
+        auto *tailCover = tail->property("contentItem").value<QQuickItem *>();
+        auto *tailImage = visual(tail, "coverImage");
+        QVERIFY(tailCover && tailImage);
+        QSignalSpy incomingStatus(tailImage, status.notifySignal());
+        QList<QSize> requests;
+        qreal lastOpacity = -1;
+        int peakChroma = 0;
         bool intermediate = false;
         int rendered = 0;
         int palette = 0;
@@ -791,12 +807,38 @@ Window {
             QVERIFY(QDir().mkpath(output));
         QElapsedTimer elapsed;
         elapsed.start();
-        while (elapsed.elapsed() < 450) {
+        while (elapsed.elapsed() < 560) {
             Test::FrameSpy frames(window);
             window->update();
             QVERIFY(frames.wait());
             const auto frame = window->grabWindow();
             QVERIFY(!frame.isNull());
+            QVERIFY(tail && tail == visual(hero, "personalFmSideDisc-2"));
+            const auto decode = tailImage->property("sourceSize").toSize();
+            if (!decode.isEmpty() && (requests.isEmpty() || requests.last() != decode))
+                requests.append(decode);
+            if (lastOpacity < 0 && tailCover->property("hasArtwork").toBool()) {
+                incomingStatus.clear();
+                lastOpacity = 0;
+            }
+            if (lastOpacity >= 0) {
+                const auto opacity =
+                    tail->opacity() * tailCover->property("revealOpacity").toReal();
+                QVERIFY2(opacity >= lastOpacity, "Incoming FM artwork restarted its fade");
+                lastOpacity = opacity;
+                if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
+                    // The gold fifth cover enters on the right, clear of the
+                    // sliding fourth disc. A flash loses its red-blue contrast.
+                    const auto point = tailCover->mapToScene(
+                        QPointF(tailCover->width() * .9, tailCover->height() / 2));
+                    const auto density = frame.width() / qreal(window->width());
+                    const auto ink =
+                        frame.pixelColor(qRound(point.x() * density), qRound(point.y() * density));
+                    const int chroma = ink.red() - ink.blue();
+                    QVERIFY2(chroma >= peakChroma - 12, "Incoming FM artwork flashed");
+                    peakChroma = qMax(peakChroma, chroma);
+                }
+            }
             const auto x = next->mapToItem(hero, QPointF()).x();
             if (x > finalX + 1 && x < initialX - 1) {
                 intermediate = true;
@@ -840,9 +882,18 @@ Window {
                 }
             }
         }
+        qInfo() << "Incoming FM artwork" << requests << "status changes after ready"
+                << incomingStatus.size() << "peak chroma" << peakChroma;
+        QCOMPARE(requests.size(), 1);
+        QCOMPARE(incomingStatus.size(), 0);
+        QCOMPARE(tail->scale(), 1.);
+        QCOMPARE(lastOpacity, 1.);
+        if (window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software)
+            QVERIFY(peakChroma > 100);
         QVERIFY2(intermediate, "FM track adoption must render intermediate horizontal positions");
         QVERIFY(qAbs(next->mapToItem(hero, QPointF()).x() - finalX) < .01);
         QCOMPARE(reloads.size(), 0);
+        QTRY_VERIFY(!outgoing);
         verifyFmDiscSpacing(hero);
         // Reverse and interrupt a move; the retained disc starts at its presented position.
         PersonalFmControllerTestAccess::present(f.fm(), entries);
@@ -883,6 +934,31 @@ Window {
         QTRY_VERIFY_WITH_TIMEOUT(qAbs(next->mapToItem(hero, QPointF()).x() - finalX) < .01, 50);
         window->showNormal();
         QVERIFY(QTest::qWaitForWindowExposed(window));
+        // Width-only removal fades toward the right. Restoring the width
+        // mid-flight reclaims the very same disc and its loaded artwork.
+        QPointer<QQuickItem> last = visual(hero, "personalFmSideDisc-2");
+        QVERIFY(last);
+        const auto lastX = last->x();
+        window->setWidth(qRound(830 * zoom));
+        QTRY_COMPARE(last->objectName(), "personalFmLeavingDisc");
+        QVERIFY(last->property("fadeOut").toBool());
+        QVERIFY(last->property("exitX").toReal() > lastX);
+        QTRY_VERIFY(last->opacity() < 1.);
+        window->setWidth(qRound(1100 * zoom));
+        QTRY_COMPARE(visual(hero, "personalFmSideDisc-2"), last.data());
+        QTRY_COMPARE(last->opacity(), 1.);
+        QList<QPointer<QQuickItem>> retired{next, last, visual(hero, "personalFmSideDisc-0"),
+                                            visual(hero, "personalFmSideDisc-1")};
+        PersonalFmControllerTestAccess::present(f.fm(), QJsonArray{entries.first()});
+        for (const auto &disc : retired) {
+            QVERIFY(disc);
+            QVERIFY(!disc->isEnabled());
+            QCOMPARE(disc->property("exitX").toReal(), -128.);
+        }
+        QTRY_VERIFY(!last && !next);
+        theme.setMotionEnabled(false);
+        PersonalFmControllerTestAccess::present(f.fm(), advanced);
+        theme.setMotionEnabled(true);
         // Exercise the real play command with audio adoption deliberately withheld.
         // The earlier frame matrix changes only presentation inputs. Native
         // initialization has now finished; hold source resolution at this boundary.
@@ -900,7 +976,7 @@ Window {
         QVERIFY(f.playback->loading());
         QCOMPARE(f.playback->queue()->rowCount(), 1);
         QTRY_VERIFY_WITH_TIMEOUT(selected->mapToItem(hero, QPointF()).x() < selectedStart - 1, 100);
-        QTest::qWait(300);
+        QTRY_COMPARE_WITH_TIMEOUT(selected->mapToItem(hero, QPointF()).x(), finalX, 800);
         QVERIFY(f.playback->loading());
         QCOMPARE(f.playback->queue()->rowCount(), 1);
         const auto adoptedX = selected->mapToItem(hero, QPointF()).x();

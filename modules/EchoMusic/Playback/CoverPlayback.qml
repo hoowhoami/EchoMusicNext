@@ -64,6 +64,7 @@ EchoUiGrid {
                     id: albumCover
                     objectName: "playbackPageCover"
                     anchors.fill: parent
+                    allowVideo: Theme.store.extensions.selectedSkin !== "fullCover"
                     artworkOpacity: body.pageMotion.coverFlight ? 0 : 1
                     playback: body.playback
                     colors: body.colors

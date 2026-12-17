@@ -11,6 +11,7 @@ EchoDrawer {
     objectName: "lyricSkinDrawer"
     required property PlaybackService playback
     // Editing a skin must not change the playback selection or depend on a recycled card.
+    property bool opaqueBackground: false
     property string settingsKey: Theme.store.extensions.selectedSkin
     property string settingsTitle: ""
     property AppearanceEntry settingsEntry: null
@@ -96,9 +97,11 @@ EchoDrawer {
                 visible: !drawer.showSettings && Theme.store.extensions.selectedSkin !== "portrait" && !Theme.store.extensions.skin
                 Layout.leftMargin: 4
                 Layout.rightMargin: 4
+                hint: (actionItem as PlaybackBackgroundSelect)?.conflictHint ?? ""
                 heading: qsTr("背景样式")
                 action: Component {
                     PlaybackBackgroundSelect {
+                        opaqueBackground: drawer.opaqueBackground
                         appearance: drawer.playback.lyricAppearance
                     }
                 }
