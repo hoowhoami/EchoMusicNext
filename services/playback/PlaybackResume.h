@@ -18,7 +18,9 @@ public:
     explicit PlaybackResume(PlaybackPreferences &preferences);
     void attach(PlaybackRepository *repository, quint64 account);
     void switchAccount(quint64 account);
+    static qint64 resumePosition(qint64 position, qint64 duration);
     qint64 start(const QString &source, const PlaybackTrack &track);
+    void complete(const QString &source, const PlaybackTrack &track);
     void checkpoint(const QString &source, const QString &title, const PlaybackTrack &track,
                     qint64 position, qint64 duration);
     QString kind() const
@@ -69,6 +71,7 @@ signals:
 
 private:
     void reload();
+    void removeRecord(const QString &key);
     void project();
     PlaybackPreferences &m_preferences;
     QPointer<PlaybackRepository> m_repository;

@@ -480,6 +480,11 @@ void DesktopPagesTest::playbackFallbackControlsUseProductionUi()
 {
     Session session;
     session.initialRoute = "search";
+    // Synthetic quality selections do not have playback authorization. Keep
+    // their network errors out of subsequent settings interactions and captures.
+    session.api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+        return std::function<void()>([] {});
+    });
     PlaybackService playback(session.api, session.preferences);
     QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
     QVERIFY(session.create(&playback));
@@ -532,6 +537,35 @@ void DesktopPagesTest::playbackFallbackControlsUseProductionUi()
             QTRY_VERIFY(playback.preferences()->rememberProgress());
             QVERIFY(!playback.preferences()->autoPlayOnLaunch());
             QVERIFY(session.preferences.value("playback/rememberProgress").toBool());
+            auto *locate = visual(viewport, "settingsResumeAutoPlay");
+            auto *cards = visual(viewport, "settingsResumeCards");
+            auto *hint = visual(viewport, "settingsResume-hint");
+            auto *seconds = visual(viewport, "settingsResumeSeconds");
+            QVERIFY(locate && cards && hint && seconds);
+            QTRY_VERIFY(locate->isVisible() && cards->isVisible() && hint->isVisible() &&
+                        seconds->isVisible() && seconds->height() > 0);
+            const auto reveal = [&](QQuickItem *item) {
+                const auto y = item->mapToItem(viewport, {0, 0}).y();
+                viewport->setProperty("contentY",
+                                      qBound(0.,
+                                             viewport->property("contentY").toReal() + y +
+                                                 item->height() - viewport->height() + 20,
+                                             qMax(0., viewport->property("contentHeight").toReal() -
+                                                          viewport->height())));
+            };
+            const auto clickOption = [&](QQuickItem *item) {
+                reveal(item);
+                QTest::mouseClick(
+                    session.window, Qt::LeftButton, Qt::NoModifier,
+                    item->mapToScene({item->width() / 2, item->height() / 2}).toPoint());
+            };
+            QCOMPARE(seconds->property("value").toInt(), 10);
+            QCOMPARE(seconds->property("from").toInt(), 3);
+            QCOMPARE(seconds->property("to").toInt(), 60);
+            QVERIFY(Test::settleNativeItem(seconds));
+            reveal(seconds);
+            QTRY_VERIFY(seconds->mapToItem(viewport, {0, seconds->height()}).y() <=
+                        viewport->height());
             if (!captures.isEmpty()) {
                 Test::FrameSpy frame(session.window);
                 session.window->update();
@@ -539,8 +573,23 @@ void DesktopPagesTest::playbackFallbackControlsUseProductionUi()
                 QVERIFY(session.window->grabWindow().save(
                     captures + QString("/remember-progress-%1-%2.png").arg(int(mode)).arg(zoom)));
             }
+            clickOption(hint);
+            QTRY_VERIFY(!seconds->isVisible());
+            clickOption(hint);
+            QTRY_VERIFY(seconds->isVisible());
+            clickOption(cards);
+            QTRY_VERIFY(!hint->isVisible() && !seconds->isVisible());
+            QVERIFY(locate->isVisible());
+            clickOption(locate);
+            QTRY_VERIFY(playback.preferences()->resumeOptions().value("autoPlay").toBool());
+            QVERIFY(!playback.preferences()->autoPlayOnLaunch());
+            clickOption(locate);
+            clickOption(cards);
+            QTRY_VERIFY(seconds->isVisible());
+            viewport->setProperty("contentY", 0.);
             playback.preferences()->setRememberProgress(false);
             QTRY_VERIFY(!remember->property("checked").toBool());
+            QTRY_VERIFY(!cards->isVisible() && !locate->isVisible() && !seconds->isVisible());
             auto *fade = visual(session.window->contentItem(), "playbackVolumeFadeSwitch");
             auto *fadeDuration =
                 visual(session.window->contentItem(), "playbackVolumeFadeDuration");

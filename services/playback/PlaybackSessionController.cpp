@@ -14,6 +14,8 @@ namespace EchoMusic
 void PlaybackSessionController::invalidate(bool preserveLyrics, bool preserveMetadata)
 {
     m_playback.cancelPauseFade();
+    m_playback.m_trackCompleted = false;
+    m_playback.m_startupCheckpoint = -1;
     m_playback.m_seekCheckpoint = -1;
     m_playback.m_startPending = false;
     m_restoredMetadataPending = false;

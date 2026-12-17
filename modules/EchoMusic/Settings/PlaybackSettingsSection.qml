@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
+import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
 import EchoMusic.Shell
@@ -34,66 +35,96 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("启动时自动播放")
-        description: qsTr("启动后自动播放恢复的会话")
+        description: section.preferences.autoPlayOnLaunch ? qsTr("打开应用后自动播放上次的歌曲") : qsTr("打开应用后保持暂停")
         EchoSwitch {
             checked: section.preferences.autoPlayOnLaunch
+            Accessible.name: qsTr("启动时自动播放")
             onToggled: section.preferences.autoPlayOnLaunch = checked
         }
     }
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("记住播放进度")
-        description: qsTr("恢复上次歌曲的位置，分别记住专辑、有声、歌手和歌单的进度")
+        description: qsTr("普通歌曲只记最近一首。专辑、有声、歌手和歌单分别保存进度，续播时回退 3 秒。")
         EchoSwitch {
             objectName: "settingsRememberProgress"
             checked: section.preferences.rememberProgress
+            Accessible.name: qsTr("记住播放进度")
             onToggled: section.preferences.rememberProgress = checked
         }
     }
-    Repeater {
-        model: section.preferences.rememberProgress ? [
-            {
-                key: "enabled",
-                label: qsTr("续播卡")
-            },
-            {
-                key: "search",
-                label: qsTr("搜索时显示匹配的续播卡")
-            },
-            {
-                key: "detail",
-                label: qsTr("详情页显示续播卡")
-            },
-            {
-                key: "hint",
-                label: qsTr("在歌曲列表页播放时提示续播")
-            },
-            {
-                key: "autoPlay",
-                label: qsTr("定位后自动续播")
-            }
-        ] : []
-        delegate: SettingsRow {
-            id: option
-            required property var modelData
-            heading: modelData.label
-            visible: modelData.key === "enabled" || modelData.key === "autoPlay" || section.preferences.resumeOptions.enabled
+    ColumnLayout {
+        Layout.fillWidth: true
+        visible: section.preferences.rememberProgress
+        spacing: 20
+        SettingsDivider {}
+        SettingsRow {
+            heading: qsTr("定位后自动续播")
+            description: section.preferences.resumeOptions.autoPlay ? qsTr("点击续播记录后，跳到上次听的歌曲并继续播放") : qsTr("点击续播记录后，只定位到上次听的歌曲")
             EchoSwitch {
-                checked: section.preferences.resumeOptions[option.modelData.key]
-                Accessible.name: option.heading
-                onToggled: section.preferences.setResumeOption(option.modelData.key, checked ? 1 : 0)
+                objectName: "settingsResumeAutoPlay"
+                checked: section.preferences.resumeOptions.autoPlay
+                Accessible.name: qsTr("定位后自动续播")
+                onToggled: section.preferences.setResumeOption("autoPlay", checked ? 1 : 0)
             }
         }
-    }
-    SettingsRow {
-        visible: section.preferences.rememberProgress && section.preferences.resumeOptions.enabled && section.preferences.resumeOptions.hint
-        heading: qsTr("提示卡停留时间（秒）")
-        EchoSpinBox {
-            from: 3
-            to: 60
-            implicitWidth: 130
-            value: section.preferences.resumeOptions.seconds
-            onValueModified: section.preferences.setResumeOption("seconds", Math.round(value))
+        SettingsDivider {}
+        SettingsRow {
+            heading: qsTr("显示续播卡")
+            description: qsTr("在选定的页面提示上次听到的位置，关闭后仍可在播放历史中查看")
+            EchoSwitch {
+                objectName: "settingsResumeCards"
+                checked: section.preferences.resumeOptions.enabled
+                Accessible.name: qsTr("显示续播卡")
+                onToggled: section.preferences.setResumeOption("enabled", checked ? 1 : 0)
+            }
+        }
+        ColumnLayout {
+            Layout.fillWidth: true
+            Layout.leftMargin: 16
+            spacing: 10
+            visible: section.preferences.resumeOptions.enabled
+            Repeater {
+                model: [
+                    {
+                        key: "search",
+                        label: qsTr("搜索结果中显示匹配的续播卡")
+                    },
+                    {
+                        key: "detail",
+                        label: qsTr("进入详情页时显示续播卡")
+                    },
+                    {
+                        key: "hint",
+                        label: qsTr("在歌曲列表中播放时提示续播")
+                    }
+                ]
+                delegate: SettingsRow {
+                    id: option
+                    required property var modelData
+                    heading: modelData.label
+                    EchoSwitch {
+                        objectName: "settingsResume-" + option.modelData.key
+                        checked: section.preferences.resumeOptions[option.modelData.key]
+                        Accessible.name: option.heading
+                        onToggled: section.preferences.setResumeOption(option.modelData.key, checked ? 1 : 0)
+                    }
+                }
+            }
+            SettingsRow {
+                visible: section.preferences.resumeOptions.hint
+                heading: qsTr("播放提示停留时间")
+                EchoSpinBox {
+                    objectName: "settingsResumeSeconds"
+                    Accessible.name: qsTr("播放提示停留时间")
+                    from: 3
+                    to: 60
+                    suffix: qsTr("秒")
+                    implicitWidth: 130
+                    value: section.preferences.resumeOptions.seconds
+                    onValueModified: section.preferences.setResumeOption("seconds", Math.round(value))
+                }
+            }
         }
     }
     SettingsDivider {}

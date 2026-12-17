@@ -547,6 +547,8 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
             [this] { m_outputController->syncMediaState(); });
     connect(&m_mediaTimer, &QTimer::timeout, this, [this] {
         m_sleepTimer.tick(hasTrack() ? m_track.stableKey() : QString(), m_playing);
+        if (m_playing && !m_loading)
+            checkpointResume();
         m_transition->tick();
         if (m_ready && hasTrack())
             m_outputController->publishTimeline();
@@ -699,10 +701,12 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                     }
                     // Only the exact active queue can own the stored timeline.
                     // Dynamic queues discarded on startup cannot lend their position.
-                    m_position = m_preferences.rememberProgress() && m_sourceKey == active &&
-                                         hasTrack() && (m_duration <= 0 || positionMs < m_duration)
-                                     ? positionMs
-                                     : 0;
+                    m_startupCheckpoint = m_preferences.rememberProgress() &&
+                                                  m_sourceKey == active && hasTrack() &&
+                                                  positionMs < m_duration
+                                              ? positionMs
+                                              : 0;
+                    m_position = PlaybackResume::resumePosition(m_startupCheckpoint, m_duration);
                     m_resumePosition = m_position;
                     emit positionChanged();
                     // A restored track never runs startTrack, and the metadata
@@ -769,6 +773,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                                       ? m_track.stableKey()
                                       : QString();
         const auto startupPosition = m_resumePosition;
+        const auto checkpoint = m_startupCheckpoint;
         const auto states = m_catalog.snapshot();
         const auto active = m_catalog.activeKey();
         const auto lastLocal = m_catalog.lastLocalKey();
@@ -801,8 +806,10 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         if (const auto *track = queue()->at(queue()->currentIndex())) {
             m_track = *track;
             m_duration = qint64(track->durationMs);
-            if (!startupTrack.isEmpty() && m_track.stableKey() == startupTrack)
+            if (!startupTrack.isEmpty() && m_track.stableKey() == startupTrack) {
                 m_resumePosition = m_position = startupPosition;
+                m_startupCheckpoint = checkpoint;
+            }
         }
         // Re-adopting the queue's track must not leave the native artwork
         // surfaces (taskbar preview, SMTC) on the placeholder: the cleared PNG
@@ -1414,6 +1421,8 @@ void PlaybackService::seek(qint64 position)
     m_listening.resetPosition();
     if (!hasTrack() || m_loading)
         return;
+    m_trackCompleted = false;
+    m_startupCheckpoint = -1;
     if (!m_loaded && !m_cast->remoteMedia()) {
         m_resumePosition = m_position = qBound<qint64>(0, position, m_duration);
         schedulePositionSave();
@@ -1843,8 +1852,20 @@ void PlaybackService::publishMedia()
 {
     m_outputController->publishMedia();
 }
+void PlaybackService::completeTrack()
+{
+    // The audible handoff can precede the final clock tick by the entire
+    // overlap. Retire earlier checkpoints without changing the output clock.
+    m_trackCompleted = true;
+    m_seekCheckpoint = -1;
+    m_resume.complete(m_resumeSource, m_track);
+}
 qint64 PlaybackService::checkpointPosition() const
 {
+    if (m_trackCompleted)
+        return 0;
+    if (m_startupCheckpoint >= 0)
+        return m_startupCheckpoint;
     return m_seekCheckpoint >= 0   ? m_seekCheckpoint
            : m_resumePosition >= 0 ? m_resumePosition
                                    : m_position;
@@ -1856,7 +1877,8 @@ void PlaybackService::schedulePositionSave()
 }
 void PlaybackService::checkpointResume()
 {
-    if (m_preferences.rememberProgress() && m_loaded && seekable() && !live() && hasTrack())
+    if (m_preferences.rememberProgress() && !m_trackCompleted && m_loaded && seekable() &&
+        !live() && hasTrack())
         m_resume.checkpoint(m_resumeSource, m_resumeTitle, m_track, checkpointPosition(),
                             m_duration);
 }

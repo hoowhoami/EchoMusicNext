@@ -289,6 +289,7 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         const bool wasPlaying = m_playback.m_playing;
         m_playback.m_playing = s.value("playing").toBool() && !s.value("paused").toBool();
         if (m_playback.m_playing) {
+            m_playback.m_trackCompleted = false;
             if (!m_playback.m_startupOutputLogged) {
                 m_playback.logStartup("output_confirmed");
                 m_playback.m_startupOutputLogged = true;
@@ -329,6 +330,8 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             return;
         }
         m_playback.m_startPending = false;
+        m_playback.completeTrack();
+        m_playback.schedulePositionSave();
         emit m_playback.playbackEnded();
         m_playback.m_listening.flush(true);
         m_playback.m_playing = false;

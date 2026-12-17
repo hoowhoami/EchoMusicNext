@@ -5,25 +5,25 @@ namespace EchoMusic
 {
 namespace
 {
+const QString single = QStringLiteral("single");
 const QStringList kinds = {"album", "audiobook", "artist", "playlist"};
 QString scope(const QString &source, const PlaybackTrack &track)
 {
     const auto kind = source.section(':', 1, 1), id = source.section(':', 2);
     if (source.startsWith("queue:") && kinds.contains(kind) && !id.isEmpty()) {
-        if ((kind == "album" || kind == "audiobook") && track.albumId &&
-            QString::number(track.albumId) != id)
-            return "single:" + track.stableKey();
+        if ((kind == "album" || kind == "audiobook") &&
+            (!track.albumId || QString::number(track.albumId) != id))
+            return single;
         if (kind == "artist") {
             const auto artists = track.catalogMetadata["artist_refs"].toArray();
-            if (!artists.isEmpty() &&
-                !std::any_of(artists.begin(), artists.end(), [&](const QJsonValue &v) {
+            if (std::none_of(artists.begin(), artists.end(), [&](const QJsonValue &v) {
                     return v.toObject()["id"].toVariant().toString() == id;
                 }))
-                return "single:" + track.stableKey();
+                return single;
         }
         return source;
     }
-    return "single:" + track.stableKey();
+    return single;
 }
 } // namespace
 PlaybackResume::PlaybackResume(PlaybackPreferences &preferences) : m_preferences(preferences)
@@ -49,7 +49,7 @@ void PlaybackResume::attach(PlaybackRepository *repository, quint64 account)
                         record["track"].toString().isEmpty())
                         continue;
                     m_records.insert(key, record);
-                    if (record["kind"].toString() != "single")
+                    if (key != single)
                         m_order.append(key);
                 }
                 project();
@@ -164,6 +164,14 @@ QVariantList PlaybackResume::playbackCards(const QString &albumId, const QVarian
         append(queue);
     return result;
 }
+qint64 PlaybackResume::resumePosition(qint64 position, qint64 duration)
+{
+    // EchoMusic records whole seconds and rewinds once at playback start.
+    if (duration < 30000 || position <= 0 || position >= duration - 1000)
+        return 0;
+    const auto rounded = qRound64(position / 1000.) * 1000;
+    return rounded >= duration - 1000 ? 0 : qMax<qint64>(0, rounded - 3000);
+}
 qint64 PlaybackResume::start(const QString &source, const PlaybackTrack &track)
 {
     if (!m_enabled)
@@ -172,56 +180,59 @@ qint64 PlaybackResume::start(const QString &source, const PlaybackTrack &track)
     // A new start retires the previous occurrence, including its removal guard.
     m_detached.clear();
     const auto record = m_records.value(key);
-    if (record["track"].toString() != track.id || record["duration"].toInteger() < 30000)
+    if (record["track"].toString() != track.id ||
+        (key == single && record["identity"].toString() != track.stableKey()))
         return -1;
-    const auto pos = record["position"].toInteger();
-    if (pos < 4000 || pos >= record["duration"].toInteger() - 1000 ||
-        (track.durationMs && pos >= qint64(track.durationMs) - 1000))
-        return -1;
-    return pos - 3000;
+    const auto position = resumePosition(record["position"].toInteger(),
+                                         track.durationMs ? qint64(track.durationMs)
+                                                          : record["duration"].toInteger());
+    return position > 0 ? position : -1;
 }
 void PlaybackResume::checkpoint(const QString &source, const QString &title,
                                 const PlaybackTrack &track, qint64 position, qint64 duration)
 {
-    if (!m_enabled || !m_repository || track.id.isEmpty() || position < 1000 || duration < 30000)
+    if (!m_enabled || !m_repository || track.id.isEmpty() || duration <= 0)
         return;
     const auto key = scope(source, track);
-    if (m_detached.contains(key))
+    const bool isSingle = key == single;
+    const auto previous = m_records.value(single);
+    // The first observation of a different song retires the sole ordinary
+    // bookmark, even when the new song is short or belongs to a detail page.
+    // A qualifying single replaces it atomically using the same storage key.
+    const bool eligible = position >= 1000 && duration >= 30000 && !m_detached.contains(key);
+    if (!previous.isEmpty() && previous["identity"].toString() != track.stableKey() &&
+        !(isSingle && eligible))
+        removeRecord(single);
+    if (!eligible) {
+        if (duration < 30000)
+            complete(source, track);
         return;
-    const bool single = key.startsWith("single:");
-    const auto kind = single ? QStringLiteral("single") : key.section(':', 1, 1);
+    }
+    const auto kind = isSingle ? single : key.section(':', 1, 1);
     const auto old = m_records.value(key);
     if (old["track"].toString() == track.id &&
+        (!isSingle || old["identity"].toString() == track.stableKey()) &&
         qAbs(old["position"].toInteger() - position) < 3000 &&
         qAbs(old["duration"].toInteger() - duration) < 1000 &&
         (position >= duration - 1000) == (old["position"].toInteger() >= duration - 1000))
         return;
     if (kind == "audiobook")
         forget("queue:album:" + key.section(':', 2));
-    const QJsonObject record{{"key", key},
-                             {"name", single ? QString() : title},
-                             {"kind", kind},
-                             {"track", track.id},
-                             {"title", single ? QString() : track.title},
-                             {"cover", single ? QString() : track.cover},
-                             {"position", qMin(position, duration)},
-                             {"duration", duration},
-                             {"updated", QDateTime::currentMSecsSinceEpoch()}};
+    QJsonObject record{{"key", key},
+                       {"name", isSingle ? QString() : title},
+                       {"kind", kind},
+                       {"track", track.id},
+                       {"title", isSingle ? QString() : track.title},
+                       {"cover", isSingle ? QString() : track.cover},
+                       {"position", qMin(position, duration)},
+                       {"duration", duration},
+                       {"updated", QDateTime::currentMSecsSinceEpoch()}};
+    if (isSingle)
+        record.insert("identity", track.stableKey());
     m_repository->updateResume(m_account, key, record);
     m_records.insert(key, record);
-    if (single) {
-        if (m_records.size() - m_order.size() > 1000) {
-            auto oldest = m_records.end();
-            for (auto it = m_records.begin(); it != m_records.end(); ++it)
-                if (it.key().startsWith("single:") &&
-                    (oldest == m_records.end() ||
-                     (*it)["updated"].toInteger() < (*oldest)["updated"].toInteger()))
-                    oldest = it;
-            if (oldest != m_records.end())
-                m_records.erase(oldest);
-        }
+    if (isSingle)
         return;
-    }
     m_order.removeOne(key);
     m_order.prepend(key);
     if (old.isEmpty()) {
@@ -243,14 +254,31 @@ void PlaybackResume::checkpoint(const QString &source, const QString &title,
     ++m_revision;
     emit changed();
 }
+void PlaybackResume::complete(const QString &source, const PlaybackTrack &track)
+{
+    if (!m_enabled || track.id.isEmpty())
+        return;
+    const auto key = scope(source, track);
+    // A shared scope may still point to a different, unfinished chapter.
+    const auto record = m_records.value(key);
+    if (record["track"].toString() == track.id &&
+        (key != single || record["identity"].toString() == track.stableKey()))
+        removeRecord(key);
+}
 void PlaybackResume::forget(const QString &key)
+{
+    if (m_records.contains(key) && m_detached.size() < 5000)
+        m_detached.insert(key);
+    removeRecord(key);
+}
+void PlaybackResume::removeRecord(const QString &key)
 {
     if (!m_records.remove(key))
         return;
     if (m_repository)
         m_repository->updateResume(m_account, key, {});
-    if (m_detached.size() < 5000)
-        m_detached.insert(key);
+    if (key == single)
+        return;
     if (key == m_target)
         cancelLocate();
     m_order.removeOne(key);

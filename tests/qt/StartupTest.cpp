@@ -250,6 +250,8 @@ private slots:
                 expected >=
                 (checkpointMode == "disabled" || checkpointMode == "seek-then-stop" ? 0 : 7000));
             QVERIFY(f.playback.hasTrack());
+            // The writer saves the raw position. Restoring rewinds once.
+            expected = qMax<qint64>(0, qRound64(expected / 1000.) - 3) * 1000;
             QVERIFY(qAbs(f.playback.positionMs() - expected) < 1500);
             QVERIFY(!f.playback.playing());
         }

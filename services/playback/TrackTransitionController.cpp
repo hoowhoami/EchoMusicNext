@@ -457,8 +457,10 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     if (!sequence || sequence != m_sequence || !stillValid())
         return false;
     auto &p = m_playback;
-    if (!m_committing || m_commitAutomatic)
+    if (!m_committing || m_commitAutomatic) {
+        p.completeTrack();
         p.listenTogether()->nativeTrackEnded();
+    }
     // A committed native transition completes a playback segment.
     // Preparing its successor does not start or end a report.
     p.m_listening.flush(true);
@@ -489,6 +491,7 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
         consumeNext(index, true);
     p.m_qualityOverridden = p.m_qualityOverridden && track.stableKey() == p.m_track.stableKey();
     p.m_track = track;
+    p.m_trackCompleted = false;
     p.m_resumeSource = p.m_sourceKey;
     p.m_resumeTitle = p.m_queueTitle;
     p.m_resume.start(p.m_sourceKey, track);

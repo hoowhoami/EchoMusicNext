@@ -59,6 +59,10 @@ public:
         transition.m_resolved = {{"urls", QJsonArray{"domain-only-prepared-source"}}};
         transition.m_prepared = true;
     }
+    static qint64 incomingSequence(const TrackTransitionController &transition)
+    {
+        return qint64(transition.m_sequence);
+    }
     static bool prepared(TrackTransitionController &transition)
     {
         return transition.m_prepared;
@@ -117,6 +121,10 @@ public:
     static PlaybackRepository *repository(PlaybackService &p)
     {
         return p.m_repository.get();
+    }
+    static void savePosition(PlaybackService &p)
+    {
+        p.savePosition();
     }
     static bool ready(const PlaybackService &p)
     {
@@ -466,6 +474,7 @@ private slots:
         QVERIFY(resume.playbackCards("18", {}, "queue:playlist:12").isEmpty());
         QCOMPARE(resume.playbackCards("17", {}, "queue:search").size(), 1);
         QCOMPARE(resume.playbackCards({}, {}, other).size(), 1);
+        song.catalogMetadata.insert("artist_refs", QJsonArray{QJsonObject{{"id", "4"}}});
         resume.checkpoint("queue:artist:4", "Artist", song, 5000, 90000);
         const QVariantList artists{QVariantMap{{"id", "4"}}, QVariantMap{{"id", "4"}}};
         const auto hits = resume.playbackCards("17", artists, other);
@@ -496,9 +505,155 @@ private slots:
         resume.start(audio, song);
         resume.checkpoint(audio, "Book", song, 9000, 90000);
         QCOMPARE(resume.count(), 1);
+        auto another = song;
+        another.id = "other-chapter";
+        resume.complete(audio, another);
+        QCOMPARE(resume.count(), 1);
+        resume.complete(audio, song);
+        QCOMPARE(resume.count(), 0);
+        resume.switchAccount(42);
+        QTRY_COMPARE(loaded.size(), 4);
+        QCOMPARE(resume.start(audio, song), -1);
+        QCOMPARE(resume.start(other, song), 42000);
         prefs.setRememberProgress(false);
         QCOMPARE(resume.count(), 0);
         QVERIFY(failures.isEmpty());
+    }
+    void ordinaryResumeUsesOneSlotPerAccount()
+    {
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        PlaybackPreferences prefs(settings);
+        prefs.setRememberProgress(true);
+        PlaybackRepository repo(dir.filePath("resume.sqlite"));
+        QSignalSpy loaded(&repo, &PlaybackRepository::resumeLoaded);
+        QSignalSpy failures(&repo, &PlaybackRepository::failed);
+        auto a = track(1), b = track(2);
+        a.durationMs = b.durationMs = 180000;
+        a.albumId = 1;
+        const QString search = "queue:search", album = "queue:album:1";
+        const auto legacy = "single:" + a.stableKey();
+        repo.updateResume(42, legacy,
+                          {{"key", legacy},
+                           {"kind", "single"},
+                           {"track", a.id},
+                           {"position", 167000},
+                           {"duration", 180000}});
+        PlaybackResume resume(prefs);
+        resume.attach(&repo, 42);
+        QTRY_COMPARE(loaded.count(), 1);
+        QVERIFY(loaded.last()[2].toJsonArray().isEmpty());
+        QCOMPARE(resume.start(search, a), -1);
+        resume.checkpoint(album, "Album", a, 30000, 180000);
+        resume.checkpoint(search, {}, a, 167004, 180000);
+        QCOMPARE(resume.start(search, a), 164000);
+        resume.checkpoint(search, {}, b, 10000, 180000);
+        QCOMPARE(resume.start(search, a), -1);
+        QCOMPARE(resume.start(search, b), 7000);
+        QCOMPARE(resume.start(album, a), 27000);
+        resume.switchAccount(43);
+        QTRY_COMPARE(loaded.count(), 2);
+        QCOMPARE(resume.start(search, b), -1);
+        resume.switchAccount(42);
+        QTRY_COMPARE(loaded.count(), 3);
+        QCOMPARE(loaded.last()[2].toJsonArray().size(), 2);
+        QCOMPARE(resume.start(search, a), -1);
+        QCOMPARE(resume.start(search, b), 7000);
+        resume.checkpoint(album, "Album", a, 400, 180000);
+        QCOMPARE(resume.start(search, b), -1);
+        QCOMPARE(resume.start(album, a), 27000);
+        resume.checkpoint(search, {}, a, 12000, 180000);
+        resume.checkpoint(album, "Album", b, 12000, 180000);
+        QCOMPARE(resume.start(search, b), 9000); // b does not belong to album 1.
+        QCOMPARE(resume.start(album, a), 27000);
+        resume.checkpoint(search, {}, a, 3000, 29000);
+        resume.switchAccount(42);
+        QTRY_COMPARE(loaded.count(), 4);
+        QCOMPARE(loaded.last()[2].toJsonArray().size(), 1);
+        QCOMPARE(resume.start(search, a), -1);
+        QCOMPARE(resume.start(album, a), 27000);
+        QVERIFY(failures.isEmpty());
+    }
+    void replayAfterQueueChange_data()
+    {
+        QTest::addColumn<QString>("boundary");
+        QTest::addColumn<bool>("remember");
+        QTest::addColumn<qint64>("expected");
+        QTest::newRow("automatic-overlap") << QString("overlap") << true << qint64(0);
+        QTest::newRow("natural-end") << QString("eof") << true << qint64(0);
+        QTest::newRow("return-before-load") << QString("unloaded") << true << qint64(164000);
+        QTest::newRow("manual-interruption") << QString("manual") << true << qint64(0);
+        QTest::newRow("next-previous") << QString("skip") << true << qint64(0);
+        QTest::newRow("memory-disabled") << QString("manual") << false << qint64(0);
+    }
+    void replayAfterQueueChange()
+    {
+        QFETCH(QString, boundary);
+        QFETCH(bool, remember);
+        QFETCH(qint64, expected);
+        using A = PlaybackServiceTestAccess;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+            return std::function<void()>([] {});
+        });
+        PlaybackService playback(api, settings, nullptr, dir.filePath("queue.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(A::ready(playback), 15000);
+        A::holdNativeEvents(playback);
+        playback.preferences()->setRememberProgress(remember);
+        playback.transition()->setMode("fade");
+        PlaybackTracks tracks;
+        for (int i = 1; i <= 2; ++i) {
+            auto t = track(i);
+            t.localPath.clear();
+            t.songId = quint64(i);
+            t.hash = QString(32, QChar('a' + i));
+            t.durationMs = 178916;
+            tracks.append(t);
+        }
+        playback.playTracks(tracks, 0, "Queue", "queue:search");
+        A::loaded(playback);
+        A::acknowledge(playback, true);
+        // The periodic save predates the audible boundary.
+        A::outputEvent(playback, {{"event", "time-update"}, {"time", 160.0}});
+        A::savePosition(playback);
+        A::outputEvent(playback, {{"event", "time-update"}, {"time", 167.004}});
+        QCOMPARE(playback.positionMs(), 167004);
+        if (boundary == "overlap") {
+            playback.transition()->tick();
+            const auto seq =
+                TrackTransitionControllerTestAccess::incomingSequence(*playback.transition());
+            QVERIFY(seq > 0);
+            A::outputEvent(playback, {{"event", "file-loaded"}, {"seq", seq}, {"time", 3.6}});
+            QCOMPARE(playback.positionMs(), 3600);
+        } else if (boundary == "eof") {
+            A::acknowledge(playback, false);
+            A::outputEvent(playback, {{"event", "playback-end"}, {"reason", "eof"}});
+        } else {
+            if (boundary == "skip")
+                playback.next();
+            else
+                playback.playViewedIndex(1);
+            QCOMPARE(playback.positionMs(), 0);
+            if (boundary != "unloaded") {
+                A::loaded(playback);
+                A::acknowledge(playback, true);
+                A::outputEvent(playback, {{"event", "time-update"}, {"time", 10.0}});
+                QVERIFY(A::mediaTick(playback));
+            }
+        }
+        QCOMPARE(playback.currentTrack().id, tracks[1].id);
+        if (boundary == "skip")
+            playback.previous();
+        else
+            playback.playViewedIndex(0);
+        QCOMPARE(playback.currentTrack().id, tracks[0].id);
+        QCOMPARE(playback.positionMs(), expected);
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
     }
     void startupProgressAndUnloadedSeek_data()
     {
@@ -507,16 +662,18 @@ private slots:
         QTest::addColumn<bool>("manualSeek");
         QTest::addColumn<qint64>("savedPosition");
         QTest::addColumn<bool>("stopBeforePlay");
-        QTest::newRow("default-paused") << false << false << false << qint64(3200) << false;
-        QTest::newRow("remember-paused") << true << false << false << qint64(3200) << false;
-        QTest::newRow("manual-default") << false << false << true << qint64(3200) << false;
+        QTest::newRow("default-paused") << false << false << false << qint64(12300) << false;
+        QTest::newRow("remember-paused") << true << false << false << qint64(12300) << false;
+        QTest::newRow("manual-default") << false << false << true << qint64(12300) << false;
         QTest::newRow("manual-overrides-remembered")
-            << true << false << true << qint64(3200) << false;
-        QTest::newRow("autoplay-from-start") << false << true << false << qint64(3200) << false;
-        QTest::newRow("autoplay-remembered") << true << true << false << qint64(3200) << false;
+            << true << false << true << qint64(12300) << false;
+        QTest::newRow("autoplay-from-start") << false << true << false << qint64(12300) << false;
+        QTest::newRow("autoplay-remembered") << true << true << false << qint64(12300) << false;
+        QTest::newRow("first-three-seconds") << true << false << false << qint64(3200) << false;
+        QTest::newRow("last-second") << true << false << false << qint64(29200) << false;
         QTest::newRow("completed-song") << true << false << false << qint64(30000) << false;
         QTest::newRow("out-of-range") << true << false << false << qint64(50000) << false;
-        QTest::newRow("stop-retires-position") << true << false << true << qint64(3200) << true;
+        QTest::newRow("stop-retires-position") << true << false << true << qint64(12300) << true;
     }
     void startupProgressAndUnloadedSeek()
     {
@@ -573,7 +730,7 @@ private slots:
         QCOMPARE(playback.preferences()->rememberProgress(), remember);
         QTRY_VERIFY_WITH_TIMEOUT(PlaybackServiceTestAccess::ready(playback) && playback.hasTrack(),
                                  15000);
-        const qint64 initial = remember && savedPosition < 30000 ? savedPosition : 0;
+        const qint64 initial = remember && savedPosition == 12300 ? 9000 : 0;
         if (!autoplay) {
             QVERIFY(!playback.playing());
             QVERIFY(!PlaybackServiceTestAccess::loaded(std::as_const(playback)));
@@ -715,7 +872,13 @@ private slots:
         QTRY_COMPARE(playback.climax()->rowCount(), 1);
         QCOMPARE(playback.lyrics()->lineAt(0).value("lineText").toString(),
                  QStringLiteral("恢复但不播放"));
-        QCOMPARE(playback.positionMs(), 6000);
+        QCOMPARE(playback.positionMs(), 3000);
+        // Persisting a restored but unplayed queue must not compound the rewind.
+        QSignalSpy snapshots(repository, &PlaybackRepository::loaded);
+        PlaybackServiceTestAccess::savePosition(playback);
+        repository->load(PlaybackRepository::SharedQueueScope, 200);
+        QTRY_COMPARE(snapshots.count(), 1);
+        QCOMPARE(snapshots.first()[5].toLongLong(), 6000);
         QVERIFY(!playback.playing());
         QVERIFY(!PlaybackServiceTestAccess::hasAudioSource(playback));
         QCOMPARE(history.count(), 0);
@@ -2276,10 +2439,12 @@ private slots:
         QTest::addColumn<QString>("mode");
         QTest::newRow("ordinary-gapless-full-track") << QString("none");
         QTest::newRow("silence-trim-transition") << QString("gapless");
+        QTest::newRow("fade-with-resume") << QString("fade");
     }
     void nativePreparedBoundaryRetainsQueueUntilCommit()
     {
         QFETCH(QString, mode);
+        const bool overlap = mode == "fade";
         // Real local readers/output, with no simulated protocol response. The
         // generated tone is muted; this covers handoff identity, not listening.
         QTemporaryDir dir;
@@ -2290,7 +2455,8 @@ private slots:
             QVERIFY(file.open(QIODevice::WriteOnly));
             QDataStream stream(&file);
             stream.setByteOrder(QDataStream::LittleEndian);
-            constexpr quint32 bytes = 48000 * 10 * 2 * 2;
+            const int seconds = overlap ? 45 : 10;
+            const quint32 bytes = 48000 * seconds * 2 * 2;
             stream.writeRawData("RIFF", 4);
             stream << quint32(36 + bytes);
             stream.writeRawData("WAVEfmt ", 8);
@@ -2298,7 +2464,7 @@ private slots:
                    << quint16(4) << quint16(16);
             stream.writeRawData("data", 4);
             stream << bytes;
-            for (int i = 0; i < 48000 * 10; ++i) {
+            for (int i = 0; i < 48000 * seconds; ++i) {
                 const auto sample = qint16(
                     std::sin(double(i) * 2. * 3.141592653589793 * (220 + j * 110) / 48000) * 1000);
                 stream << sample << sample;
@@ -2306,7 +2472,7 @@ private slots:
             file.close();
             auto t = track(j);
             t.localPath = path;
-            t.durationMs = 10000;
+            t.durationMs = seconds * 1000;
             const auto cover = dir.filePath(QString("cover%1.png").arg(j));
             QImage image(32, 32, QImage::Format_RGB32);
             image.fill(j == 0 ? QColor("#d03050") : QColor("#20b060"));
@@ -2338,6 +2504,10 @@ private slots:
                     QCOMPARE(playback.currentTrack().key(), tracks[0].key());
                     QCOMPARE(history.size(), 1);
                 });
+        if (overlap) {
+            playback.preferences()->setRememberProgress(true);
+            playback.transition()->setFadeSeconds(5);
+        }
         playback.transition()->setMode(mode);
         QCOMPARE(notices.size(), 0); // Settings and preparation are not audible boundaries.
         playback.playTracks(tracks, 0, "Transition", "transition-test");
@@ -2346,6 +2516,11 @@ private slots:
         QCOMPARE(history[0].toObject()["track"].toObject()["id"].toString(), tracks[0].id);
         QCOMPARE(history[0].toObject()["play_count"].toInteger(), 1);
         QTRY_COMPARE(playback.coverColor(), QColor("#d03050"));
+        if (overlap) {
+            // Seed an actual checkpoint, then let the mixer finish this song.
+            playback.seek(34000);
+            QTRY_VERIFY_WITH_TIMEOUT(playback.positionMs() >= 34000, 5000);
+        }
         connect(&playback, &PlaybackService::changed, &observations,
                 [&] { accents.append(playback.coverColor()); });
         // Inspect the event boundary itself: a queued native adoption can follow
@@ -2365,7 +2540,9 @@ private slots:
             QVERIFY(accent == QColor("#d03050") || accent == QColor("#20b060"));
         const int expectedNotices = mode == "none" ? 0 : 1;
         QTRY_COMPARE(notices.size(), expectedNotices);
-        if (expectedNotices)
+        if (overlap)
+            QVERIFY(notices.first().first().toString().startsWith("淡入淡出 · "));
+        else if (expectedNotices)
             QCOMPARE(notices.first().first().toString(), QString("直接衔接"));
         QVERIFY2(playback.errorMessage().isEmpty(), qPrintable(playback.errorMessage()));
         QTRY_VERIFY_WITH_TIMEOUT(playback.playing(), 5000);
@@ -2376,6 +2553,10 @@ private slots:
         QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 10000);
         QTRY_COMPARE(history[0].toObject()["track"].toObject()["id"].toString(), tracks[0].id);
         QCOMPARE(history[0].toObject()["play_count"].toInteger(), 2);
+        if (overlap) {
+            QTRY_VERIFY_WITH_TIMEOUT(playback.positionMs() > 100, 5000);
+            QVERIFY(playback.positionMs() < 2000);
+        }
         connect(&playback, &PlaybackService::progressBusyReasonChanged, &observations,
                 [&] { progress.append(playback.progressBusyReason()); });
         playback.seek(2000);

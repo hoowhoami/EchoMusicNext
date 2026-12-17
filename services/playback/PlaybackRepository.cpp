@@ -1200,8 +1200,9 @@ void PlaybackStorageWorker::loadResume(quint64 account, quint64 generation)
     if (!m_valid)
         return;
     QSqlQuery q(m_database);
-    q.prepare(
-        "SELECT record FROM playback_resume WHERE account_id=? ORDER BY updated DESC,rowid DESC");
+    // Legacy per-song bookmarks are left on disk but never become candidates.
+    q.prepare("SELECT record FROM playback_resume WHERE account_id=? "
+              "AND (kind!='single' OR scope='single') ORDER BY updated DESC,rowid DESC");
     q.addBindValue(QString::number(account));
     if (!q.exec()) {
         emit failed(SqlDiagnostics::failure(m_database, "resume.read", q.lastError()));
@@ -1243,7 +1244,7 @@ void PlaybackStorageWorker::updateResume(quint64 account, const QString &key,
     q.addBindValue(record["updated"].toInteger());
     q.addBindValue(QString::fromUtf8(QJsonDocument(record).toJson(QJsonDocument::Compact)));
     bool ok = q.exec();
-    if (ok) {
+    if (ok && kind != "single") {
         q.prepare(
             "DELETE FROM playback_resume WHERE rowid IN (SELECT rowid FROM playback_resume "
             "WHERE account_id=? AND kind=? ORDER BY updated DESC,rowid DESC LIMIT -1 OFFSET 1000)");

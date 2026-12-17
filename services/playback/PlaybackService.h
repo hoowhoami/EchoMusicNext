@@ -634,6 +634,8 @@ private:
     PlaybackPreferences m_preferences;
     PlaybackResume m_resume{m_preferences};
     void checkpointResume();
+    void completeTrack();
+    bool m_trackCompleted = false;
     QString m_resumeSource, m_resumeTitle;
     PlayerEnginePreferences m_enginePreferences;
     QPointer<NetworkPreferences> m_networkPreferences;
@@ -719,6 +721,8 @@ private:
     double m_localVolume = DefaultVolume, m_localUnmutedVolume = DefaultVolume;
     bool m_remoteVolume = false;
     qint64 m_resumePosition = -1;
+    // Keep the original checkpoint across launches until playback or an explicit seek.
+    qint64 m_startupCheckpoint = -1;
     /// Latest user seek intent until native acknowledgement, separate from the real clock.
     qint64 m_seekCheckpoint = -1;
     int m_urlIndex = 0;
