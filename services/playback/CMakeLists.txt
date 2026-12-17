@@ -59,6 +59,7 @@ add_library(
     LyricSourceController.h
     LyricSourceController.cpp
     LyricSourcePlugins.cpp
+    LyricSourceCandidates.cpp
     LyricExtensions.h
     LyricExtensions.cpp
     LyricModel.cpp

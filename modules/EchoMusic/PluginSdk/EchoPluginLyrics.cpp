@@ -46,14 +46,26 @@ QString EchoPluginLyrics::writeKey() const
 EchoPluginRegistration *EchoPluginLyrics::registerResolver(const QString &id,
                                                            const QJSValue &definition)
 {
+    return registerSource(id, definition, false);
+}
+EchoPluginRegistration *EchoPluginLyrics::registerCandidateProvider(const QString &id,
+                                                                    const QJSValue &definition)
+{
+    return registerSource(id, definition, true);
+}
+EchoPluginRegistration *
+EchoPluginLyrics::registerSource(const QString &id, const QJSValue &definition, bool candidates)
+{
     if (!m_scope.package().capabilities.contains("lyrics") || m_scope.contextId() != "main" ||
-        !definition.isObject() || definition.isArray() ||
-        !definition.property("resolve").isCallable())
+        !definition.isObject() || definition.isArray())
         return nullptr;
+    const QStringList allowed = candidates
+                                    ? QStringList{"order", "source", "automatic", "list", "load"}
+                                    : QStringList{"order", "match", "resolve"};
     QJSValueIterator iterator(definition);
     while (iterator.hasNext()) {
         iterator.next();
-        if (!QStringList{"order", "match", "resolve"}.contains(iterator.name()))
+        if (!allowed.contains(iterator.name()))
             return nullptr;
     }
     const auto order = definition.property("order");
@@ -61,19 +73,29 @@ EchoPluginRegistration *EchoPluginLyrics::registerResolver(const QString &id,
         (!order.isNumber() || !std::isfinite(order.toNumber()) ||
          std::floor(order.toNumber()) != order.toNumber() || std::abs(order.toNumber()) > 1000000))
         return nullptr;
-    const auto match = definition.property("match"), resolve = definition.property("resolve");
-    if (!match.isUndefined() && !match.isCallable())
+    const auto match = definition.property(candidates ? "list" : "match");
+    const auto resolve = definition.property(candidates ? "load" : "resolve");
+    const auto source = definition.property("source"), automatic = definition.property("automatic");
+    if (!resolve.isCallable() || ((!match.isUndefined() || candidates) && !match.isCallable()))
+        return nullptr;
+    if (candidates &&
+        (!source.isString() || source.toString().trimmed().isEmpty() ||
+         source.toString().size() > 128 || (!automatic.isUndefined() && !automatic.isBool())))
         return nullptr;
     auto *registry = m_scope.host().playback.lyricSource()->extensions();
     if (!registry)
         return nullptr;
-    auto *lease = m_scope.registration("lyricResolver", id);
+    auto *lease = m_scope.registration(candidates ? "lyricCandidates" : "lyricResolver", id);
     if (!lease)
         return nullptr;
     const QPointer<EchoPluginContext> scope(&m_scope);
     const QPointer<EchoPluginRegistration> guard(lease);
     LyricExtensions::Resolver resolver;
-    resolver.key = "plugin/" + m_scope.id() + '/' + id;
+    resolver.key = (candidates ? "plugin-list/" : "plugin/") + m_scope.id() + '/' + id;
+    if (candidates) {
+        resolver.source = source.toString().trimmed();
+        resolver.automatic = automatic.toBool();
+    }
     resolver.revision = lease->revision();
     resolver.order = order.isUndefined() ? 1000 : order.toInt();
     resolver.match = match.isCallable();
@@ -96,8 +118,8 @@ EchoPluginRegistration *EchoPluginLyrics::registerResolver(const QString &id,
         connect(lifetime, &QObject::destroyed, request, [request] { request->cancel(); });
         auto values = arguments;
         values.insert("request", QVariant::fromValue(request));
-        auto *operation =
-            scope->invokeRegistered(method == "match" ? match : resolve, guard, values);
+        auto *operation = scope->invokeRegistered(
+            (method == "match" || method == "list") ? match : resolve, guard, values);
         connect(lifetime, &QObject::destroyed, operation, &EchoPluginOperation::cancel);
         connect(guard, &EchoPluginRegistration::activeChanged, operation, [guard, operation] {
             if (!guard || !guard->active())

@@ -14,6 +14,7 @@ void LyricSourceController::cancelExtension()
 }
 void LyricSourceController::suspend()
 {
+    clearOffers();
     cancelExtension();
     for (auto *id : {&m_search, &m_defaultSearch, &m_download}) {
         const auto pending = std::exchange(*id, 0);
@@ -83,11 +84,13 @@ void LyricSourceController::reload(bool preserveCurrent)
 void LyricSourceController::beginAutomatic(bool force, bool preserveCurrent)
 {
     cancelExtension();
-    if (!m_extensions || (!m_extensions->hasResolvers() && !m_pluginCandidate) ||
-        (!m_restorePending && !m_manualId.isEmpty() && !m_manualId.startsWith("plugin/"))) {
+    const bool manual = !m_restorePending && !m_manualId.isEmpty();
+    const bool usePlugin =
+        manual ? (m_manualId.startsWith("plugin-list/") || m_manualId.startsWith("plugin/"))
+               : (m_extensions->hasResolvers() || m_pluginCandidate.has_value());
+    if (!usePlugin) {
         if (m_manualId != "embedded" || m_restorePending)
-            startSearch(!m_restorePending && !m_manualId.isEmpty(), true,
-                        m_restorePending ? QString() : m_savedKeywords);
+            startSearch(manual, true, m_restorePending ? QString() : m_savedKeywords);
         return;
     }
     for (auto *id : {&m_search, &m_defaultSearch, &m_download}) {
@@ -135,13 +138,17 @@ void LyricSourceController::beginAutomatic(bool force, bool preserveCurrent)
                     if (!preserveCurrent)
                         publishEffective();
                     notifyRows();
+                    if (m_openAfterAuto && m_selectionOpen) {
+                        m_openAfterAuto = false;
+                        openSelection();
+                    }
                 } else
                     startSearch(false, true);
                 return;
             }
             Candidate candidate;
             candidate.id = result.key;
-            candidate.title = m_track.title;
+            candidate.title = result.title.isEmpty() ? m_track.title : result.title;
             candidate.artist = m_track.artist;
             candidate.source = result.source;
             candidate.duration = qint64(m_track.durationMs);

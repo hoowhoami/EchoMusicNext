@@ -26,6 +26,7 @@ class LyricSourceController final : public QAbstractListModel
     Q_PROPERTY(QString currentId READ currentId NOTIFY changed)
     Q_PROPERTY(QString state READ state NOTIFY changed)
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
+    Q_PROPERTY(bool listing READ listing NOTIFY changed)
     Q_PROPERTY(bool previewLoading READ previewLoading NOTIFY changed)
     Q_PROPERTY(bool applying READ applying NOTIFY changed)
     Q_PROPERTY(bool manual READ manual NOTIFY changed)
@@ -69,6 +70,10 @@ public:
     bool loading() const
     {
         return m_search != 0 || m_defaultSearch != 0 || !m_extensionJob.isNull();
+    }
+    bool listing() const
+    {
+        return !m_listJob.isNull();
     }
     bool previewLoading() const
     {
@@ -187,6 +192,13 @@ private:
         return !m_track.id.isEmpty() || !m_track.hash.isEmpty() || !m_track.localPath.isEmpty();
     }
     void extensionsChanged();
+    void providersChanged(const QString &key, bool automatic);
+    void discoverOffers(bool force);
+    void clearOffers();
+    void appendOffers();
+    void previewOffer(const QString &id);
+    QList<Candidate> m_offers;
+    QPointer<QObject> m_listJob;
     void publishEffective();
     struct Write
     {

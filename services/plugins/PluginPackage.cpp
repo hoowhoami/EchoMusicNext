@@ -246,6 +246,7 @@ QStringList PluginPackage::supportedFeatures()
                          "files.media",
                          "net.downloads",
                          "lyrics.resolvers",
+                         "lyrics.candidates",
                          "lyrics.write",
                          "playback.audioSource",
                          "playback.favorites",

@@ -19,21 +19,31 @@ public:
         QString key, revision;
         int order = 1000;
         bool match = false;
+        QString source;
+        bool automatic = true;
         std::function<bool()> valid;
         std::function<void(const QString &, const QVariantMap &, QObject *, Reply)> invoke;
         std::function<void(const QString &)> report;
+    };
+    struct Offer
+    {
+        QString key, revision, source, title;
+        bool wordTimed = false, scrollable = true;
     };
     struct Result
     {
         QString key, revision, source;
         QJsonObject lyrics;
+        QString title;
     };
     explicit LyricExtensions(QObject *parent);
     bool add(Resolver resolver);
-    bool hasResolvers() const
-    {
-        return !m_resolvers.isEmpty();
-    }
+    bool hasResolvers() const;
+    bool hasProviders() const;
+    QObject *list(const PlaybackTrack &, bool force, QObject *owner,
+                  std::function<void(QList<Offer>)> done);
+    QObject *load(const PlaybackTrack &, const QString &key, QObject *owner,
+                  std::function<void(Result)> done);
     void remove(const QString &key, const QString &revision);
     bool contains(const QString &key, const QString &revision = {}) const;
     QObject *resolve(const PlaybackTrack &track, bool force, bool preserveCurrent,
@@ -44,6 +54,7 @@ public:
     static QString validate(const QVariantMap &document);
 signals:
     void changed();
+    void providersChanged(const QString &key, bool automatic);
 
 private:
     LyricParser m_parser;

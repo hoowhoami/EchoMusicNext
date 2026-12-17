@@ -132,6 +132,10 @@ EchoPluginDynamicCover {
 
 共享`EchoPluginLyricsView.secondaryColor`默认读取全局歌词副行颜色；`player.lyricsInfo.secondaryColor`为空表示沿用视图默认，`secondaryFollowCoverColor`为true时使用当前封面取色。作者可显式绑定`secondaryColor`自定义共享视图的译文/音译颜色，主歌词`playedColor/unplayedColor`保持独立。
 
+插件可以通过 `ctx.lyrics.registerCandidateProvider(id, { source, list, load })` 向「选择歌词」添加多个版本。声明 `lyrics` capability 和 `lyrics.candidates` feature，在 main 激活上下文注册。默认只提供候选，不改变智能推荐。打开列表时 `list({ track, request })` 返回带稳定 `id` 和显示标题 `title` 的数组。选中时 `load({ track, candidateId, request })` 返回歌词文档。用户应用后，宿主按曲目、插件、提供方和版本 ID 记住选择，恢复智能推荐即可解除。
+
+例如在线播放时，插件可在用户授权的本地目录中匹配「歌手 - 歌名.lrc」和同名逐字歌词，预览时才读文件。文件访问另需 `localFiles` 和对应文件功能。注册时显式设置 `automatic: true` 才会让首个版本参与自动匹配。原有 `registerResolver` 仍用于直接返回单份歌词，`write` 仅作临时覆盖。参见[多版本歌词与本地目录示例](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/lyrics.md)。
+
 `lyrics.snapshot`、`player.lyricSnapshot()`与`lyrics.onSnapshot`在同一歌词文档内复用只读的`lines`及嵌套数据，换行只更新当前行等轻量信息；内容、过滤或偏移变化后使用新行数组。需要改写数据时先复制，避免每次读取/回调都深度遍历整首歌词。直接读取缓存归scope，订阅缓存归各自租约，停用/dispose分别释放宿主引用；调用者显式保留的旧快照保持原值。字段及作者TS调用方式不变，Qt返回原生JS值的元对象契约已通过真实宿主导出同步。
 
 歌词行新增 `romanizationWords`，复用宿主 Ruby 呈现分组及原文字时间，不宣称音译音节有独立测量的时间或精确语义对齐。没有真实字时间或可分组音译时为空数组；翻译继续只提供整行文本。`startMs`已包含`offsetMs`，`words/romanizationWords`的`start_ms`均未包含该偏移，桥接外部时间轴时只叠加一次。

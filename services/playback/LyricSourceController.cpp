@@ -39,6 +39,8 @@ LyricSourceController::LyricSourceController(ApiClient &api, EchoMusic::Settings
     m_extensions = std::make_unique<LyricExtensions>(this);
     connect(m_extensions.get(), &LyricExtensions::changed, this,
             &LyricSourceController::extensionsChanged);
+    connect(m_extensions.get(), &LyricExtensions::providersChanged, this,
+            &LyricSourceController::providersChanged);
     connect(&api, &ApiClient::succeeded, this, &LyricSourceController::succeeded);
     connect(&api, &ApiClient::failed, this, &LyricSourceController::failed);
     connect(&api, &ApiClient::sessionChanged, this, &LyricSourceController::clear);
@@ -49,6 +51,7 @@ LyricSourceController::LyricSourceController(ApiClient &api, EchoMusic::Settings
 }
 LyricSourceController::~LyricSourceController()
 {
+    delete m_listJob.data();
     cancelExtension();
     if (m_search)
         m_api.cancel(m_search);
@@ -156,6 +159,7 @@ void LyricSourceController::clear()
 {
     ++m_choiceRevision;
     cancelExtension();
+    clearOffers();
     m_writes.clear();
     m_pluginCandidate.reset();
     m_pluginLyrics = m_baseLyrics = {};
@@ -222,6 +226,8 @@ void LyricSourceController::load(const PlaybackTrack &track)
         m_cacheTrack = track.stableKey();
     }
     resetSearchFields();
+    if (reopen)
+        discoverOffers(false);
     if (hasTrack()) {
         m_manualId = m_settings.value(preferenceKey()).toString();
         m_savedKeywords = m_manualId.isEmpty()
@@ -233,7 +239,10 @@ void LyricSourceController::load(const PlaybackTrack &track)
 }
 void LyricSourceController::openSelection()
 {
-    m_selectionOpen = true;
+    if (!m_selectionOpen) {
+        m_selectionOpen = true;
+        discoverOffers(false);
+    }
     resetSearchFields();
     // Opening a dialog must not cancel the initial automatic lyric activation.
     if ((loading() || previewLoading()) && m_activatePending && !m_applyPending) {
@@ -268,11 +277,15 @@ void LyricSourceController::openSelection()
         m_catalogReady = true;
     }
     if (!automaticSearch() || !m_catalogReady || m_candidates.isEmpty()) {
-        refresh();
+        m_cache.clear();
+        m_queuedKeywords.clear();
+        startSearch(true, m_currentId.isEmpty() && !m_manualId.startsWith("plugin-list/"));
         return;
     }
     m_activatePending = false;
-    m_selected = m_candidates.isEmpty() ? -1 : 0;
+    appendOffers();
+    m_selected =
+        m_candidates.isEmpty() || m_candidates.first().id.startsWith("plugin-list/") ? -1 : 0;
     for (int i = 0; i < m_candidates.size(); ++i)
         if (m_candidates[i].id == m_currentId) {
             m_selected = i;
@@ -283,6 +296,7 @@ void LyricSourceController::openSelection()
 void LyricSourceController::closeSelection()
 {
     m_selectionOpen = m_openAfterAuto = false;
+    clearOffers();
     m_queuedKeywords.clear();
     // Automatic loading is independent of the dialog's resource lifetime.
     if (m_activatePending && !m_applyPending)
@@ -307,9 +321,10 @@ void LyricSourceController::refresh()
     if (!hasTrack() || m_applyPending)
         return;
     m_cache.clear();
+    discoverOffers(true);
     resetSearchFields();
     m_queuedKeywords.clear();
-    startSearch(true, m_currentId.isEmpty());
+    startSearch(true, m_currentId.isEmpty() && !m_manualId.startsWith("plugin-list/"));
 }
 void LyricSourceController::setSearchTitle(const QString &value)
 {
@@ -391,10 +406,11 @@ void LyricSourceController::includeEmbedded(QList<Candidate> &list) const
 }
 QJsonObject LyricSourceController::cachedLyrics(const QString &id) const
 {
-    return id == "embedded" ? m_embeddedLyrics
-           : m_pluginCandidate && m_pluginCandidate->id == id
-               ? m_pluginLyrics
-               : m_cache.peek(id).value_or(QJsonObject{});
+    if (m_pluginCandidate && m_pluginCandidate->id == id)
+        return m_pluginLyrics;
+    if (id.startsWith("plugin-list/") && id == m_currentId)
+        return m_baseLyrics;
+    return id == "embedded" ? m_embeddedLyrics : m_cache.peek(id).value_or(QJsonObject{});
 }
 void LyricSourceController::cancelParsing()
 {
@@ -567,6 +583,7 @@ void LyricSourceController::startSearch(bool allCandidates, bool activate, const
         if (m_selected == 0)
             m_preview.replace(m_embeddedLyrics);
     }
+    appendOffers();
     m_search =
         m_searchKeywords.isEmpty() && !m_track.hash.isEmpty()
             ? m_api.lyricCandidates(m_track.hash, m_track.songId, m_track.durationMs, allCandidates)
@@ -583,6 +600,7 @@ void LyricSourceController::startSearch(bool allCandidates, bool activate, const
             return;
         }
         m_error = tr("歌词候选加载失败");
+        m_activatePending = m_applyPending = m_restorePending = false;
     }
     emit changed();
 }
@@ -610,6 +628,10 @@ void LyricSourceController::commitCandidates(const QString &recommendedId)
                          [this](const Candidate &c) { return c.id == m_manualId; }))
             m_pendingCandidates.prepend(*m_manualCandidate);
     }
+    const auto browsing =
+        !m_activatePending && selected() && selected()->id.startsWith("plugin-list/")
+            ? selected()->id
+            : QString();
     const bool hasOnline = !m_pendingCandidates.isEmpty();
     includeEmbedded(m_pendingCandidates);
     const auto wanted =
@@ -633,6 +655,15 @@ void LyricSourceController::commitCandidates(const QString &recommendedId)
         m_selected = -1;
     endResetModel();
     m_catalogReady = m_allCandidates && automaticSearch();
+    appendOffers();
+    if (!browsing.isEmpty()) {
+        for (int i = 0; i < m_candidates.size(); ++i)
+            if (m_candidates[i].id == browsing) {
+                m_selected = i;
+                notifyRows();
+                return;
+            }
+    }
     // A missing remembered source is not permission to activate another version.
     // Keep its preference; only an explicit restore/apply can replace it.
     if (manualUnavailable) {
@@ -644,7 +675,7 @@ void LyricSourceController::commitCandidates(const QString &recommendedId)
         emit changed();
         return;
     }
-    if (m_candidates.isEmpty()) {
+    if (m_selected < 0) {
         m_state = m_currentId.isEmpty() ? "empty" : m_state;
         if (m_currentId.isEmpty() && !m_embeddedError.isEmpty() &&
             (m_manualId.isEmpty() || m_manualId == "embedded")) {
@@ -671,7 +702,8 @@ void LyricSourceController::commitCandidates(const QString &recommendedId)
 void LyricSourceController::select(int row)
 {
     if (row < 0 || row >= rowCount() || m_applyPending ||
-        (loading() && cachedLyrics(m_candidates[row].id).isEmpty()))
+        (loading() && cachedLyrics(m_candidates[row].id).isEmpty() &&
+         (m_activatePending || !m_candidates[row].id.startsWith("plugin-list/"))))
         return;
     m_selected = row;
     m_activatePending = false;
@@ -697,6 +729,8 @@ void LyricSourceController::previewSelected()
         m_preview.replace(cached);
         if (m_activatePending)
             activatePreview();
+    } else if (c->id.startsWith("plugin-list/")) {
+        previewOffer(c->id);
     } else {
         m_downloadId = c->id;
         m_download = m_api.lyric(c->id, c->key);
@@ -736,10 +770,10 @@ void LyricSourceController::activatePreview()
     }
     if (c->id == m_manualId)
         m_manualCandidate = *c;
+    m_baseLyrics = cachedLyrics(c->id);
     m_currentId = c->id;
     m_state = m_preview.rowCount() ? "ready" : "empty";
     m_activatePending = m_applyPending = m_restorePending = false;
-    m_baseLyrics = cachedLyrics(c->id);
     publishEffective();
     notifyRows();
     if (explicitApply) {
@@ -757,17 +791,23 @@ void LyricSourceController::activatePreview()
 }
 void LyricSourceController::applySelected()
 {
-    if (!selected() || m_applyPending ||
-        ((m_search || m_defaultSearch) && selected()->id != "embedded" &&
-         !cachedLyrics(selected()->id).contains("lines")))
+    if (!selected() || m_applyPending)
+        return;
+    // If Apply races a deferred preview, promote that exact request instead
+    // of canceling it and asking the provider to read the same file twice.
+    const bool offer = selected()->id.startsWith("plugin-list/");
+    const bool pending = offer && m_parseJob && m_downloadId == selected()->id;
+    const bool ready = !cachedLyrics(selected()->id).isEmpty();
+    if ((m_search || m_defaultSearch) && !offer && selected()->id != "embedded" && !ready)
         return;
     ++m_choiceRevision;
-    cancelExtension();
+    if (!pending)
+        cancelExtension();
     if (!m_writes.isEmpty()) {
         m_writes.clear();
         publishEffective();
     }
-    if (!cachedLyrics(selected()->id).isEmpty()) {
+    if (ready || offer) {
         if (m_search)
             m_api.cancel(m_search);
         if (m_defaultSearch)
@@ -776,9 +816,9 @@ void LyricSourceController::applySelected()
         m_pendingCandidates.clear();
     }
     m_applyPending = m_activatePending = true;
-    if (!cachedLyrics(selected()->id).isEmpty())
+    if (ready)
         activatePreview();
-    else if (!m_download)
+    else if (!m_download && !pending)
         previewSelected();
     emit changed();
 }
@@ -819,6 +859,7 @@ void LyricSourceController::succeeded(quint64 id, const QByteArray &bytes)
         for (const auto &value : document.array()) {
             const auto c = value.toObject();
             if (c.value("source_id").toString().isEmpty() ||
+                c.value("source_id").toString().startsWith("plugin-list/") ||
                 c.value("access_key").toString().isEmpty())
                 continue;
             candidates.append({c.value("source_id").toString(), c.value("access_key").toString(),
@@ -897,6 +938,14 @@ void LyricSourceController::acceptParsed(const QJsonObject &object)
         m_activatePending = m_applyPending = m_restorePending = false;
         emit changed();
         return;
+    }
+    if (m_downloadId.startsWith("plugin-list/")) {
+        m_candidates[m_selected].scrollable = m_preview.scrollable();
+        const auto lines = object.value("lines").toArray();
+        m_candidates[m_selected].wordTimed =
+            std::any_of(lines.constBegin(), lines.constEnd(), [](const auto &line) {
+                return !line.toObject().value("words").toArray().isEmpty();
+            });
     }
     m_candidates[m_selected].hasTranslation = m_preview.hasTranslation();
     m_candidates[m_selected].hasRomanization = m_preview.hasRomanization();

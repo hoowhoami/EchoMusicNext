@@ -1494,6 +1494,12 @@ set_tests_properties(
     ${ECHO_PLUGINS_TEST_GROUPS} PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90
 )
 echo_copy_rust_runtime(echo-plugin-runtime-test)
+add_test(NAME plugin-runtime-lyric-candidates COMMAND echo-plugin-runtime-test
+                                                      lyricCandidateProvidersAndLocalFiles
+)
+set_tests_properties(
+    plugin-runtime-lyric-candidates PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60
+)
 add_test(NAME plugin-runtime-lyric-snapshots COMMAND echo-plugin-runtime-test
                                                      lyricSnapshotsShareDocumentsAcrossLineChanges
 )

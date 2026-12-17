@@ -1,6 +1,8 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
 #include "EchoPluginFiles.h"
+#include "EchoPluginLyrics.h"
+#include "PluginRuntimeEcosystemFixture.h"
 #include "EchoPluginDownloads.h"
 #include <QApplication>
 #include <QFileDialog>
@@ -808,4 +810,241 @@ ApplicationWindow {
     QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
     ui.reset();
     manager.shutdown();
+}
+
+namespace EchoMusic
+{
+class LyricSourceControllerTestAccess
+{
+public:
+    // Deliver domain rows deterministically. Only file I/O is live in this test.
+    static void serveCatalog(LyricSourceController &s, QObject *owner)
+    {
+        // Deliver at dispatch, before a queued network error can win the race.
+        QObject::connect(&s, &LyricSourceController::changed, owner, [&s] {
+            if (s.m_search)
+                online(s);
+        });
+    }
+
+private:
+    static void online(LyricSourceController &s)
+    {
+        const auto rows =
+            R"([{"source_id":"online","access_key":"domain-key","title":"Song","artist":"Artist","source_label":"ugc","scrollable":true}])";
+        const auto complete = [&](quint64 id, const QByteArray &data) {
+            if (id) {
+                s.m_api.cancel(id);
+                s.succeeded(id, data);
+            }
+        };
+        complete(s.m_search, rows);
+        complete(s.m_defaultSearch, rows);
+        complete(s.m_download, R"({"format":"lrc","content":"[00:01]Online"})");
+    }
+};
+} // namespace EchoMusic
+
+void PluginRuntimeTest::lyricCandidateProvidersAndLocalFiles()
+{
+    Host host;
+    const auto path = host.temporary.path() + "/lyrics";
+    QVERIFY(QDir().mkpath(path));
+    write(path + "/Artist - Song.lrc", "[00:01]Local LRC");
+    write(path + "/Artist - Song.yrc", "[1000,1000](1000,500,0)Lo(1500,500,0)cal");
+    write(path + "/Unrelated.lrc", "[00:01]Other");
+    host.runtime.importDirectory(
+        package(host.temporary.path(), R"JS(
+        import {awaitOperation} from 'echo:plugin-sdk';
+        export function activate(c) {
+            let reads=0;
+            function publish(state) { c.ui.setState(Object.assign({},c.ui.state,state,{reads:reads})); }
+            function run(request,op) { request.track(op); return awaitOperation(op); }
+            c.lyrics.registerCandidateProvider('local',{
+                source:'Local files', order:5,
+                list:function(ctx) {
+                    if(ctx.track.songId!=='314' || ctx.track.albumId!=='99') return [];
+                    return run(ctx.request,c.files.listGrants()).then(function(grants){
+                        return run(ctx.request,c.files.listFiles(grants[0].file,{kind:'file'}));
+                    }).then(function(result){
+                        const stem=ctx.track.artist+' - '+ctx.track.title+'.';
+                        const rows=result.entries.filter(function(f){return f.name.indexOf(stem)===0;})
+                            .map(function(f){return {id:f.name.slice(stem.length),title:f.name,wordTimed:f.name.endsWith('.yrc')};});
+                        return c.ui.state.reverse ? rows.reverse() : rows;
+                    });
+                },
+                load:function(ctx){
+                    ++reads; publish({});
+                    return run(ctx.request,c.files.listGrants()).then(function(grants){
+                        const root=grants[0].file;
+                        return run(ctx.request,c.files.readText({grantId:root.grantId,revision:root.revision,
+                            path:ctx.track.artist+' - '+ctx.track.title+'.'+ctx.candidateId}));
+                    }).then(function(result){return {format:ctx.candidateId,content:result.text};});
+                }
+            });
+            c.lyrics.registerCandidateProvider('alternate',{
+                source:'Archive',order:10,
+                list:function(ctx){
+                    if(ctx.track.id==='pending') {
+                        publish({listing:true});
+                        return new Promise(function(resolve){
+                            ctx.request.canceledChanged.connect(function(){
+                                publish({listCanceled:true});
+                                resolve([{id:'stale',title:'Wrong track'}]);
+                            });
+                        });
+                    }
+                    return [{id:'lrc',title:'Archive version'}];
+                },
+                load:function(ctx) {
+                    publish({loading:true});
+                    return new Promise(function(resolve) {
+                        ctx.request.canceledChanged.connect(function(){publish({canceled:true});});
+                    });
+                }
+            });
+            c.lyrics.registerCandidateProvider('automatic',{
+                source:'Automatic',automatic:true,order:1,
+                list:function(ctx){return ctx.track.id==='opt-in'?[{id:'preferred',title:'Preferred'}]:[];},
+                load:function(){return {format:'lrc',content:'[00:01]Automatic'};}
+            });
+            c.lyrics.registerCandidateProvider('invalid',{
+                source:'Invalid',
+                list:function(){return [{id:'dup',title:'One'},{id:'dup',title:'Two'}];},
+                load:function(){throw new Error('must not load');}
+            });
+        }
+    )JS",
+                {"files.references", "files.io", "files.dialogs", "lyrics.candidates"},
+                {"localFiles", "lyrics"}));
+    QTRY_VERIFY(!host.runtime.loading());
+    auto *scope = host.runtime.context(host.installation());
+    QVERIFY(scope);
+    Operations ops{host.engine};
+    QVERIFY(!chooseDirectory(ops, scope->files(), path, "read").isEmpty());
+    auto *source = host.playback.lyricSource();
+    QObject catalog;
+    LyricSourceControllerTestAccess::serveCatalog(*source, &catalog);
+    QAbstractItemModelTester model(source, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    const auto row = [&](const QString &id) {
+        for (int i = 0; i < source->rowCount(); ++i)
+            if (source->index(i).data(Qt::UserRole + 1).toString() == id)
+                return i;
+        return -1;
+    };
+    const auto reads = [&] { return scope->ui()->state().value("reads").toInt(); };
+    const auto preview = [&] { return source->preview()->lineAt(0).value("lineText").toString(); };
+    const QString root = "plugin-list/test.runtime/";
+    const auto lrc = root + "local/lrc", yrc = root + "local/yrc", other = root + "alternate/lrc";
+    PlaybackTrack track;
+    track.id = "online-track";
+    track.hash = QString(32, 'A');
+    track.title = "Song";
+    track.artist = "Artist";
+    track.songId = 314;
+    track.albumId = 99;
+    track.durationMs = 45000;
+    source->load(track);
+    QTRY_COMPARE(source->currentId(), QString("online"));
+    QCOMPARE(reads(), 0);
+    host.theme.setMotionEnabled(false);
+    auto dialog = ecosystemWindow(host, R"(
+        import QtQuick
+        import QtQuick.Controls.Basic
+        import EchoMusic.Playback
+        ApplicationWindow {
+            id: win
+            required property PlaybackService player
+            visible: true; width: 1000; height: 760
+            LyricSourceDialog { playback: win.player; Component.onCompleted: open() }
+        }
+    )",
+                                  {{"player", QVariant::fromValue(&host.playback)}});
+    auto *window = qobject_cast<QQuickWindow *>(dialog.get());
+    QVERIFY(window);
+    QTRY_VERIFY(!source->listing() && !source->loading() && !source->previewLoading());
+    QCOMPARE(source->rowCount(), 4);
+    QCOMPARE(row("online"), 0);
+    QVERIFY(row(lrc) > 0 && row(yrc) > 0 && row(other) > row(yrc));
+    QCOMPARE(source->index(row(lrc)).data(Qt::UserRole + 2).toString(), "Artist - Song.lrc");
+    QCOMPARE(source->index(row(lrc)).data(Qt::UserRole + 5).toString(), "Local files");
+    QCOMPARE(reads(), 0);
+    auto find = [&](const QString &name) { return ecosystemVisual(window->contentItem(), name); };
+    QTRY_VERIFY(find("lyricSourceChoice-" + QString::number(row(lrc))));
+    QVERIFY(QMetaObject::invokeMethod(find("lyricSourceChoice-" + QString::number(row(lrc))),
+                                      "clicked"));
+    QTRY_COMPARE(preview(), "Local LRC");
+    QCOMPARE(source->currentId(), "online");
+    QTRY_VERIFY(find("lyricSourceChoice-" + QString::number(row(yrc))));
+    QVERIFY(QMetaObject::invokeMethod(find("lyricSourceChoice-" + QString::number(row(yrc))),
+                                      "clicked"));
+    QTRY_COMPARE(preview(), "Local");
+    QCOMPARE(reads(), 2);
+    QTRY_VERIFY(find("lyricSourceApplyAction"));
+    if (const auto file = qEnvironmentVariable("ECHO_CANDIDATE_CAPTURE"); !file.isEmpty())
+        QVERIFY(window->grabWindow().save(file));
+    QVERIFY(QMetaObject::invokeMethod(find("lyricSourceApplyAction"), "clicked"));
+    QVERIFY(source->manual());
+    QCOMPARE(source->currentId(), yrc);
+    QCOMPARE(source->activeSource(), "Local files");
+    dialog.reset();
+    source->clear();
+    scope->ui()->setState({{"reverse", true}});
+    source->load(track);
+    QTRY_COMPARE(source->currentId(), yrc);
+    QCOMPARE(preview(), "Local");
+    QVERIFY(source->manual());
+    source->openSelection();
+    QTRY_VERIFY(!source->listing() && row(other) >= 0);
+    source->select(row(other));
+    QTRY_VERIFY(source->previewLoading());
+    QTRY_VERIFY(scope->ui()->state().value("loading").toBool());
+    source->closeSelection();
+    QTRY_VERIFY(scope->ui()->state().value("canceled").toBool());
+    QCOMPARE(source->currentId(), yrc);
+    source->clear();
+    QVERIFY(QFile::remove(path + "/Artist - Song.yrc"));
+    source->load(track);
+    QTRY_COMPARE(source->state(), "error");
+    QVERIFY(source->manual());
+    QVERIFY(source->currentId().isEmpty());
+    source->restoreAuto();
+    QTRY_COMPARE(source->currentId(), QString("online"));
+    QVERIFY(!source->manual());
+    track.id = "pending";
+    track.hash = QString(32, 'C');
+    source->load(track);
+    source->openSelection();
+    QTRY_VERIFY(scope->ui()->state().value("listing").toBool());
+    QVERIFY(source->listing());
+    track.id = "opt-in";
+    track.hash = QString(32, 'B');
+    source->load(track);
+    QTRY_VERIFY(scope->ui()->state().value("listCanceled").toBool());
+    QTRY_COMPARE(source->currentId(), root + "automatic/preferred");
+    QTRY_VERIFY(!source->listing());
+    QCOMPARE(row(root + "alternate/stale"), -1);
+    QCOMPARE(preview(), "Automatic");
+    QVERIFY(!source->manual());
+    QTRY_VERIFY(!source->listing() && row(lrc) >= 0);
+    const auto priorReads = reads();
+    QCOMPARE(priorReads, 3);
+    source->select(row(lrc));
+    QVERIFY(source->previewLoading());
+    source->applySelected();
+    QTRY_COMPARE(source->currentId(), lrc);
+    QCOMPARE(preview(), "Local LRC");
+    QCOMPARE(reads(), priorReads + 1);
+    source->closeSelection();
+    write(path + "/Artist - Song.lrc", "[00:01]Updated LRC");
+    source->reload();
+    QTRY_COMPARE(preview(), "Updated LRC");
+    write(path + "/Artist - Song.lrc", "[00:01]Reloaded LRC");
+    source->reload();
+    QTRY_COMPARE(preview(), "Reloaded LRC");
+    QVERIFY(host.runtime.setEnabled(host.installation(), false));
+    QTRY_VERIFY(!host.runtime.loading());
+    QTRY_VERIFY(source->currentId().isEmpty());
+    QVERIFY(source->manual());
+    QVERIFY(row(lrc) < 0);
 }

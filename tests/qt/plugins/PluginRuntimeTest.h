@@ -204,6 +204,7 @@ private slots:
     void fileSelectionReadWriteAndIsolation();
     void mediaLeaseRangesAndLifecycle();
     void downloadsResumeChecksumAndRetirement();
+    void lyricCandidateProvidersAndLocalFiles();
     void lyricResolversFormatsAndManualPriority();
     void lyricWritesLayersCancellationAndRetirement();
     void lyricResolverCancellationAbortsLinkedTransport();

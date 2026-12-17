@@ -19,6 +19,8 @@ public:
     explicit EchoPluginLyrics(EchoPluginContext &scope);
     QJSValue snapshot() const;
     EchoPluginLyricModel *model() const;
+    Q_INVOKABLE EchoMusic::EchoPluginRegistration *
+    registerCandidateProvider(const QString &id, const QJSValue &definition);
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *registerResolver(const QString &id,
                                                                     const QJSValue &definition);
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *
@@ -34,6 +36,7 @@ signals:
     void changed();
 
 private:
+    EchoPluginRegistration *registerSource(const QString &, const QJSValue &, bool candidates);
     QVariantMap information() const;
     QString writeKey() const;
     quint64 m_documentRevision = 0;

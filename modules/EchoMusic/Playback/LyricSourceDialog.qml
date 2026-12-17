@@ -95,7 +95,7 @@ EchoDialog {
                                     Layout.fillWidth: true
                                 }
                                 Label {
-                                    text: qsTr("%1 个").arg(dialog.sources.count) + (dialog.sources.loading ? qsTr(" · 搜索中") : "")
+                                    text: qsTr("%1 个").arg(dialog.sources.count) + ((dialog.sources.loading || dialog.sources.listing) ? qsTr(" · 搜索中") : "")
                                     font: Theme.font(12, Theme.regularWeight)
                                     color: Theme.floatingSecondaryText
                                 }
@@ -132,9 +132,10 @@ EchoDialog {
                                     required property bool recommended
                                     required property bool current
                                     required property int score
+                                    readonly property bool pluginSource: sourceId.startsWith("plugin-list/") || sourceId.startsWith("plugin/")
                                     readonly property bool selected: index === dialog.sources.selectedIndex
                                     readonly property string displayTitle: sourceTitle || dialog.playback.title || qsTr("未知歌曲")
-                                    readonly property string displayArtist: sourceArtist || dialog.playback.artist
+                                    readonly property string displayArtist: sourceId.startsWith("plugin-list/") ? "" : sourceArtist || dialog.playback.artist
                                     width: candidates.width
                                     height: candidateButton.implicitHeight
                                     EchoActionButton {
@@ -148,7 +149,7 @@ EchoDialog {
                                         rightPadding: 12
                                         hoverEnabled: true
                                         enabled: !dialog.sources.applying
-                                        Accessible.name: candidate.displayTitle + (candidate.displayArtist.length ? " - " + candidate.displayArtist : "")
+                                        Accessible.name: candidate.displayTitle + (candidate.displayArtist.length ? " - " + candidate.displayArtist : "") + (candidate.pluginSource ? " · " + candidate.sourceLabel : "")
                                         Accessible.role: Accessible.RadioButton
                                         Accessible.checked: candidate.selected
                                         onClicked: dialog.sources.select(candidate.index)
@@ -167,12 +168,14 @@ EchoDialog {
                                             Label {
                                                 Layout.fillWidth: true
                                                 Layout.rightMargin: 24
+                                                textFormat: Text.PlainText
                                                 text: candidate.displayTitle + (candidate.displayArtist.length ? " - " + candidate.displayArtist : "")
                                                 font: Theme.font(13, Theme.boldWeight)
                                                 color: Theme.floatingText
                                                 elide: Text.ElideRight
                                             }
                                             RowLayout {
+                                                visible: !candidate.pluginSource || candidate.recommended
                                                 Layout.fillHeight: false
                                                 Layout.fillWidth: true
                                                 spacing: 6
@@ -186,7 +189,7 @@ EchoDialog {
                                                     Layout.fillWidth: true
                                                 }
                                                 Row {
-                                                    visible: candidate.sourceId !== "embedded"
+                                                    visible: !candidate.pluginSource && candidate.sourceId !== "embedded"
                                                     spacing: 1
                                                     Accessible.name: qsTr("推荐 %1 星").arg(Math.round(candidate.score / 10) / 2)
                                                     Repeater {
@@ -223,9 +226,10 @@ EchoDialog {
                                                 Layout.fillWidth: true
                                                 spacing: 6
                                                 EchoTag {
-                                                    visible: candidate.sourceId === "embedded" || candidate.sourceLabel === qsTr("官方推荐歌词")
-                                                    text: candidate.sourceId === "embedded" ? qsTr("内嵌歌词") : qsTr("官方推荐")
-                                                    tone: candidate.sourceLabel === qsTr("官方推荐歌词") ? EchoTag.Accent : EchoTag.Neutral
+                                                    visible: candidate.pluginSource || candidate.sourceId === "embedded" || candidate.sourceLabel === qsTr("官方推荐歌词")
+                                                    text: candidate.pluginSource ? candidate.sourceLabel : candidate.sourceId === "embedded" ? qsTr("内嵌歌词") : qsTr("官方推荐")
+                                                    width: Math.min(implicitWidth, 128)
+                                                    tone: !candidate.pluginSource && candidate.sourceLabel === qsTr("官方推荐歌词") ? EchoTag.Accent : EchoTag.Neutral
                                                     colors: Theme.floating
                                                 }
                                                 EchoTag {
@@ -319,6 +323,7 @@ EchoDialog {
                                             spacing: 4
                                             Label {
                                                 Layout.fillWidth: true
+                                                textFormat: Text.PlainText
                                                 text: dialog.sources.selectedTitle || dialog.playback.title || qsTr("未知歌曲")
                                                 elide: Text.ElideRight
                                                 font: Theme.font(13, Theme.boldWeight)
@@ -326,6 +331,7 @@ EchoDialog {
                                             }
                                             Label {
                                                 Layout.fillWidth: true
+                                                textFormat: Text.PlainText
                                                 text: (dialog.sources.selectedSource === "ugc" ? qsTr("用户上传") : dialog.sources.selectedSource === qsTr("官方推荐歌词") ? qsTr("官方推荐") : dialog.sources.selectedSource || qsTr("未知来源")) + (dialog.sources.selectedNickname.length ? " · " + dialog.sources.selectedNickname : "")
                                                 elide: Text.ElideRight
                                                 font: Theme.font(12, Theme.regularWeight)
@@ -465,7 +471,7 @@ EchoDialog {
                 Loader {
                     Layout.fillWidth: true
                     Layout.fillHeight: true
-                    active: dialog.visible && dialog.sources.loading && dialog.sources.count === 0
+                    active: dialog.visible && (dialog.sources.loading || dialog.sources.listing) && dialog.sources.count === 0
                     visible: active
                     sourceComponent: Column {
                         spacing: 16
@@ -494,7 +500,7 @@ EchoDialog {
                 }
                 ColumnLayout {
                     objectName: "lyricSourceEmpty"
-                    visible: !dialog.sources.loading && dialog.sources.count === 0
+                    visible: !dialog.sources.loading && !dialog.sources.listing && dialog.sources.count === 0
                     Layout.fillWidth: true
                     Layout.fillHeight: true
                     spacing: 8
