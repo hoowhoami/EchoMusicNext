@@ -14,7 +14,7 @@ Item {
     property bool compact: false
     property Item scrollbarHost: null
     readonly property bool listLoading: compact ? controller.fetching : controller.loading
-    readonly property bool listStateVisible: compact && showComments && !controller.hasComments
+    readonly property bool listStateVisible: compact && showComments && !controller.hasComments && !controller.errorMessage.length
     readonly property real bodyHeight: extent.totalHeight + (listStateVisible ? stateBody.implicitHeight : 0) || (compact && list.count > 0 ? CommentListState.LoadingHeight : 0)
     property bool showComments: true
     property bool showSections: true
@@ -36,11 +36,12 @@ Item {
         value: root.extentReady
     }
     function checkMore(): void {
-        if (root.resourceActive && root.showComments && root.controller.hasMore && !root.listLoading && (root.compact || !root.controller.errorMessage.length) && list.contentHeight - list.contentY - list.height < (root.compact ? 300 : 400))
+        if (root.resourceActive && root.showComments && root.controller.hasMore && !root.listLoading && !root.controller.errorMessage.length && list.contentHeight - list.contentY - list.height < (root.compact ? 300 : 400))
             root.controller.loadMore();
     }
     onResourceActiveChanged: if (!resourceActive) {
         deleteOwner.close();
+        mediaHost.dismiss();
     }
     CommentExtent {
         id: extent
@@ -120,16 +121,19 @@ Item {
             EchoTabBar {
                 objectName: "commentSections"
                 width: parent.width
-                visible: root.showComments && root.showSections
-                labels: [qsTr("全部评论"), qsTr("分类评论"), qsTr("热词评论")]
-                currentIndex: root.controller.tab
+                visible: root.showComments && (root.showSections || root.compact)
+                compact: root.compact || width < 420
+                readonly property var sections: root.compact ? [0, 3, 4] : [0, 3, 4, 1, 2]
+                labels: root.compact ? [qsTr("全部"), qsTr("热度"), qsTr("时间")] : [qsTr("全部"), qsTr("热度"), qsTr("时间"), qsTr("分类"), qsTr("热词")]
+                currentIndex: sections.indexOf(root.controller.tab)
                 onPicked: index => {
-                    root.controller.tab = index;
-                    root.sectionPicked(index);
+                    root.controller.tab = sections[index];
+                    root.sectionPicked(sections[index]);
+                    list.positionViewAtBeginning();
                 }
             }
             Item {
-                visible: root.showComments && root.showSections
+                visible: root.showComments && (root.showSections || root.compact)
                 width: parent.width
                 // The singer heading owns its 18px margin. In the source flow
                 // it collapses with the sub-tab's 16px bottom margin.
@@ -138,7 +142,7 @@ Item {
             ListView {
                 id: chips
                 objectName: "commentFilterChips"
-                visible: root.showComments && root.showSections && root.controller && root.controller.tab > 0
+                visible: root.showComments && root.showSections && root.controller && (root.controller.tab === 1 || root.controller.tab === 2)
                 width: parent.width
                 // The chip row includes top/bottom padding and a 12px margin before the list.
                 height: visible ? 54 : 0
@@ -244,6 +248,7 @@ Item {
                 CommentRow {
                     compact: root.compact
                     uiScale: root.uiScale
+                    media: mediaHost
                     entry: delegate.entry || ({})
                     rootId: delegate.rootId
                     controller: root.controller
@@ -377,10 +382,10 @@ Item {
             parent: list.contentItem
             y: root.bodyHeight
             width: list.width
-            visible: root.showComments && (!root.compact || root.listLoading || (!root.controller.hasMore && root.controller.hasComments))
+            visible: root.showComments && (!root.compact || root.controller.errorMessage.length || root.listLoading || (!root.controller.hasMore && root.controller.hasComments))
             spacing: 12
             RowLayout {
-                visible: root.compact
+                visible: root.compact && !root.controller.errorMessage.length
                 Layout.alignment: Qt.AlignHCenter
                 Layout.topMargin: 18
                 Layout.bottomMargin: 12
@@ -399,7 +404,7 @@ Item {
                 }
             }
             Label {
-                visible: !root.compact && !root.listLoading
+                visible: (!root.compact || root.controller.errorMessage.length) && !root.listLoading
                 Layout.fillWidth: true
                 Layout.topMargin: 18
                 horizontalAlignment: Text.AlignHCenter
@@ -419,11 +424,18 @@ Item {
             }
             EchoSoftButton {
                 Layout.alignment: Qt.AlignHCenter
-                visible: !root.compact && root.controller.errorMessage.length > 0
+                visible: root.controller.errorMessage.length > 0
                 text: qsTr("重试")
                 onClicked: root.controller.reload()
             }
         }
+    }
+    CommentMedia {
+        id: mediaHost
+        anchors.fill: parent
+        visible: root.resourceActive && root.showComments
+        controller: root.controller
+        uiScale: root.uiScale
     }
     CommentComposer {
         id: composer

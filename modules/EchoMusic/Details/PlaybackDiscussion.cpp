@@ -31,9 +31,10 @@ void PlaybackDiscussion::openComments()
     // silently retarget an existing reply draft or an open comment thread.
     const auto track = m_playback.currentTrack();
     m_comments.clear();
+    m_comments.setTab(0);
     m_comments.configure(ApiClient::CommentResource::Music,
                          track.songId ? QString::number(track.songId) : track.id, track.title,
-                         track.songId);
+                         track.songId, track.hash);
     m_commentsOpen = true;
     m_comments.setPresented(true);
     emit commentsRequested();
@@ -42,6 +43,7 @@ void PlaybackDiscussion::closeComments()
 {
     m_commentsOpen = false;
     m_comments.setPresented(false);
+    m_comments.clear();
 }
 void PlaybackDiscussion::setPresented(bool value)
 {

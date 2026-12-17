@@ -195,22 +195,27 @@ public:
         All,
         Category,
         HotWord,
+        Metadata,
+        TopLiked,
+        Newest,
         Floor
     };
     struct CommentQuery
     {
         CommentResource resource = CommentResource::Music;
         CommentSection section = CommentSection::All;
-        QString id, threadId, hotWord, code;
+        QString id, threadId, hotWord, code, hash;
         quint64 mixSongId = 0, categoryId = 0;
         quint32 page = 1, pageSize = 30;
     };
     struct CommentWrite
     {
         CommentResource resource = CommentResource::Music;
+        QJsonArray images;
         QString id, name, content, commentId, threadId, parentId, replyUserName, replyContent, code;
         quint64 mixSongId = 0;
     };
+    quint64 uploadCommentImage(const QByteArray &image);
     quint64 comments(const CommentQuery &query);
     /// Upstream SSA rejection may suspend for explicit human proof and one
     /// replay. No transport/business failure or uncertain commit is retried.

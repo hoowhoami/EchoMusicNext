@@ -57,6 +57,7 @@ pub async fn execute(c: &ApiClient, i: &Identity, q: Query) -> Result<Vec<u8>, A
             name,
             content: content.into(),
             mix_song_id: None,
+            images: Vec::new(),
             comment_id: String::new(),
             thread_id: String::new(),
             parent_id: String::new(),

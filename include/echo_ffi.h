@@ -100,6 +100,21 @@ uint64_t echo_runtime_submit(const struct EchoRuntime *runtime,
                              void *context);
 
 /**
+ * Upload one preprocessed comment image with the current identity snapshot.
+ * # Safety
+ * Both byte slices must be readable until return. The runtime, callback and
+ * context follow the lifetime and drain contract of echo_runtime_submit.
+ */
+uint64_t echo_runtime_upload_comment_image(const struct EchoRuntime *runtime,
+                                           const uint8_t *input,
+                                           size_t len,
+                                           const uint8_t *identity,
+                                           size_t identity_len,
+                                           uint64_t revision,
+                                           void (*callback)(void*, const struct EchoResult*),
+                                           void *context);
+
+/**
  * Upload the editor's encoded PNG through the same asynchronous request owner.
  * local_date is the host's local Gregorian yyyyMMdd (not UTC).
  * # Safety

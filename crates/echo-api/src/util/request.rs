@@ -491,7 +491,14 @@ impl ApiClient {
             request = request.header("Content-Length", "0").body(Vec::new());
         } else if !body.is_empty() {
             request = request
-                .header("Content-Type", "application/octet-stream")
+                .header(
+                    "Content-Type",
+                    if params.get("bucket").is_some_and(|b| b == "cmtimg") {
+                        "image/*"
+                    } else {
+                        "application/octet-stream"
+                    },
+                )
                 .body(body);
         }
         Ok(self

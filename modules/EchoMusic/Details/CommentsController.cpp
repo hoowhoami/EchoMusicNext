@@ -49,9 +49,9 @@ QVariantMap CommentsModel::geometryEntry(int row) const
     const auto map = json ? QVariantMap{} : value.toMap();
     QVariantMap result;
     for (const auto *name :
-         {"id", "body", "content", "content_expanded", "quote_name", "quote_content", "user_id",
-          "thread_expanded", "reply_open", "reply_first", "reply_nested", "loading", "error",
-          "hasMore", "empty"}) {
+         {"id", "images", "body", "content", "content_expanded", "quote_name", "quote_content",
+          "user_id", "thread_expanded", "reply_open", "reply_first", "reply_nested", "loading",
+          "error", "hasMore", "empty"}) {
         if (json && object.contains(name))
             result.insert(name, object.value(name).toVariant());
         else if (!json && map.contains(name))
@@ -189,7 +189,8 @@ bool CommentsController::fetching() const
 {
     const auto k = currentKey();
     for (const auto &p : m_pending)
-        if (p.operation == Operation::List && p.stream == k)
+        if (p.operation == Operation::List &&
+            (p.stream == k || (p.stream == "metadata" && k != "all" && selection().isEmpty())))
             return true;
     return false;
 }
@@ -200,6 +201,8 @@ bool CommentsController::hasMore() const
 }
 bool CommentsController::busy() const
 {
+    if (m_preparing)
+        return true;
     for (const auto &p : m_pending)
         if (p.operation != Operation::List)
             return true;
@@ -228,7 +231,7 @@ void CommentsController::setDraft(const QString &v)
     emit changed();
 }
 void CommentsController::configure(ApiClient::CommentResource type, const QString &id,
-                                   const QString &name, quint64 mix)
+                                   const QString &name, quint64 mix, const QString &hash)
 {
     if (type != m_resource || id != m_id || mix != m_mix) {
         clear();
@@ -237,9 +240,14 @@ void CommentsController::configure(ApiClient::CommentResource type, const QStrin
         m_mix = mix;
     }
     m_name = name;
+    m_hash = hash;
 }
 void CommentsController::cancel()
 {
+    cancelCopy();
+    if (m_categories.isEmpty() && m_words.isEmpty())
+        m_metadataRequested = false;
+    m_preparing = false;
     ++m_epoch;
     const auto ids = m_pending.keys();
     m_pending.clear();
@@ -265,6 +273,9 @@ void CommentsController::clear()
     m_words = {};
     m_category.clear();
     m_word.clear();
+    m_images.clear();
+    emit imagePreviewsChanged();
+    m_metadataRequested = false;
     m_draft.clear();
     m_replyTarget.clear();
     m_replyRoot.clear();
@@ -295,28 +306,39 @@ void CommentsController::start()
     if (m_closed || m_started || !active() || m_id.isEmpty())
         return;
     m_started = true;
-    if (stream("all").loaded)
+    if (stream("all").loaded) {
         finishInitialIfReady();
+        if (m_tab < 3 && (m_categories.isEmpty() || m_words.isEmpty()))
+            requestMetadata();
+    }
     if (!stream("all").loaded)
         request("all", true);
-    if (m_tab && stream("all").loaded && !stream(currentKey()).loaded)
+    if (currentKey() != "all" && stream("all").loaded && !stream(currentKey()).loaded)
         request(currentKey(), true);
     emit changed();
 }
 void CommentsController::setTab(int t)
 {
-    if (t < 0 || t > 2 || m_tab == t)
+    if (t < 0 || t > (m_resource == ApiClient::CommentResource::Music ? 4 : 2) || m_tab == t)
         return;
     m_model.clearProjection();
+    const bool ordered = t == 0 || t >= 3;
+    const bool orderChanged = ordered && m_order != t;
+    if (ordered)
+        m_order = t;
     m_tab = t;
-    if (m_started && !stream(currentKey()).loaded)
+    if (m_started && !ordered && selection().isEmpty())
+        requestMetadata();
+    if (orderChanged && !m_started)
+        m_streams.remove("all");
+    if (m_started && (orderChanged || (!stream(currentKey()).loaded && !fetching())))
         request(currentKey(), true);
     rebuild();
     emit changed();
 }
 void CommentsController::select(const QString &value)
 {
-    if (!m_tab || selection() == value)
+    if ((m_tab != 1 && m_tab != 2) || selection() == value)
         return;
     m_model.clearProjection();
     if (m_tab == 1)
@@ -330,6 +352,11 @@ void CommentsController::select(const QString &value)
 }
 void CommentsController::reload()
 {
+    if (currentKey() != "all" && selection().isEmpty()) {
+        requestMetadata();
+        emit changed();
+        return;
+    }
     request(currentKey(), true);
 }
 void CommentsController::loadMore()
@@ -373,7 +400,13 @@ void CommentsController::request(const QString &key, bool reset)
     q.id = m_id;
     q.page = s.next;
     q.mixSongId = m_mix;
-    if (key.startsWith("category:")) {
+    if (key == "all" && m_resource == ApiClient::CommentResource::Music) {
+        q.hash = m_hash;
+        if (m_order == 3)
+            q.section = ApiClient::CommentSection::TopLiked;
+        if (m_order == 4)
+            q.section = ApiClient::CommentSection::Newest;
+    } else if (key.startsWith("category:")) {
         q.section = ApiClient::CommentSection::Category;
         q.categoryId = key.mid(9).toULongLong();
     } else if (key.startsWith("word:")) {
@@ -399,6 +432,36 @@ void CommentsController::request(const QString &key, bool reset)
     rebuild();
     emit changed();
 }
+void CommentsController::requestMetadata()
+{
+    // The main API may omit classification and hot words. The detail page
+    // requests one legacy row for metadata only, never as a replacement list.
+    if (!m_route || m_resource != ApiClient::CommentResource::Music || !m_network ||
+        m_metadataRequested || !active() || m_closed || !m_started)
+        return;
+    ApiClient::CommentQuery q;
+    q.id = m_id;
+    q.pageSize = 1;
+    q.section = ApiClient::CommentSection::Metadata;
+    if (const auto id = m_api.comments(q)) {
+        m_metadataRequested = true;
+        if (currentKey() != "all" && selection().isEmpty())
+            stream(currentKey()).error.clear();
+        m_pending.insert(id,
+                         {Operation::List, "metadata", {}, m_epoch, 0, m_api.sessionRevision(), 1});
+    }
+}
+void CommentsController::updateMetadata(const QJsonObject &v)
+{
+    if (!v.value("categories").toArray().isEmpty())
+        m_categories = v.value("categories").toArray();
+    if (!v.value("hot_words").toArray().isEmpty())
+        m_words = v.value("hot_words").toArray();
+    if (m_category.isEmpty() && !m_categories.isEmpty())
+        m_category = m_categories[0].toObject().value("id").toVariant().toString();
+    if (m_word.isEmpty() && !m_words.isEmpty())
+        m_word = m_words[0].toObject().value("content").toString();
+}
 void CommentsController::accept(quint64 id, const QByteArray &bytes)
 {
     if (!m_pending.contains(id))
@@ -407,8 +470,28 @@ void CommentsController::accept(quint64 id, const QByteArray &bytes)
     if (m_closed || p.epoch != m_epoch || p.session != m_api.sessionRevision() || !active())
         return;
     if (p.operation != Operation::List) {
-        if (p.operation == Operation::Send && m_draft == p.draft)
-            m_draft.clear();
+        if (p.operation == Operation::Upload) {
+            const auto url = QJsonDocument::fromJson(bytes).object().value("url").toString();
+            if (url.isEmpty() || p.revision >= quint64(m_images.size())) {
+                emit notice(tr("图片上传失败"), true);
+            } else {
+                auto &image = m_images[qsizetype(p.revision)];
+                image.url = url;
+                image.bytes.clear();
+                if (sendCooldownSeconds() > 0)
+                    emit notice(tr("请稍后重试发送评论"), true);
+                else
+                    send();
+            }
+            emit changed();
+            return;
+        }
+        if (p.operation == Operation::Send) {
+            if (m_draft == p.draft)
+                m_draft.clear();
+            m_images.clear();
+            emit imagePreviewsChanged();
+        }
         emit notice(p.operation == Operation::Delete  ? tr("评论已删除")
                     : p.operation == Operation::Reply ? tr("回复已提交，展示结果以平台审核为准")
                                                       : tr("已提交，展示结果以平台审核为准"),
@@ -427,6 +510,14 @@ void CommentsController::accept(quint64 id, const QByteArray &bytes)
         }
         emit submitted(p.operation == Operation::Reply);
         rebuild();
+        emit changed();
+        return;
+    }
+    if (p.stream == "metadata") {
+        updateMetadata(QJsonDocument::fromJson(bytes).object());
+        if (currentKey() != "all" && !selection().isEmpty() && !stream(currentKey()).loaded &&
+            !fetching())
+            request(currentKey(), true);
         emit changed();
         return;
     }
@@ -474,12 +565,9 @@ void CommentsController::accept(quint64 id, const QByteArray &bytes)
         p.stream.startsWith("thread:"))
         s.error = tr("楼层评论暂不可用");
     if (p.stream == "all" && p.page == 1) {
-        m_categories = v.value("categories").toArray();
-        m_words = v.value("hot_words").toArray();
-        if (m_category.isEmpty() && !m_categories.isEmpty())
-            m_category = m_categories[0].toObject().value("id").toVariant().toString();
-        if (m_word.isEmpty() && !m_words.isEmpty())
-            m_word = m_words[0].toObject().value("content").toString();
+        updateMetadata(v);
+        if (m_tab < 3 && (m_categories.isEmpty() || m_words.isEmpty()))
+            requestMetadata();
         m_initialSettled = true;
         finishInitialIfReady();
     }
@@ -493,6 +581,14 @@ void CommentsController::fail(quint64 id, const QByteArray &bytes)
     auto p = m_pending.take(id);
     if (p.epoch != m_epoch || p.session != m_api.sessionRevision() || m_closed)
         return;
+    if (p.stream == "metadata") {
+        m_metadataRequested = false;
+        if (currentKey() != "all" && selection().isEmpty()) {
+            stream(currentKey()).error = tr("评论分类加载失败");
+            emit changed();
+        }
+        return;
+    }
     QString error = ApiClient::errorMessage(bytes);
     if (error.isEmpty())
         error = tr("评论加载失败，请重试");
@@ -521,7 +617,7 @@ void CommentsController::finishInitialIfReady()
     m_waitingAuthors = false;
     m_initialCompleted = true;
     emit initialFinished();
-    if (m_tab && !stream(currentKey()).loaded)
+    if (currentKey() != "all" && !stream(currentKey()).loaded)
         request(currentKey(), true);
 }
 QVariantMap CommentsController::comment(const QString &id) const
@@ -842,7 +938,7 @@ void CommentsController::send()
         return;
     }
     auto content = m_draft.trimmed();
-    if (content.isEmpty() || content.toUcs4().size() > 200) {
+    if ((content.isEmpty() && m_images.isEmpty()) || content.toUcs4().size() > 200) {
         emit notice(tr("评论不能为空，且最多 200 字"), true);
         return;
     }
@@ -852,6 +948,31 @@ void CommentsController::send()
     w.name = m_name;
     w.mixSongId = m_mix;
     w.content = content;
+    // Sequential uploads keep one encoded request in flight. Keep successful
+    // URLs across a later failure until the user removes them or sends the draft.
+    for (qsizetype index = 0; index < m_images.size(); ++index) {
+        const auto &image = m_images.at(index);
+        if (image.url.isEmpty()) {
+            const auto id = m_api.uploadCommentImage(image.bytes);
+            if (id)
+                m_pending.insert(id, {Operation::Upload,
+                                      {},
+                                      {},
+                                      m_epoch,
+                                      quint64(index),
+                                      m_api.sessionRevision(),
+                                      0});
+            else
+                emit notice(tr("图片上传未能启动"), true);
+            emit changed();
+            return;
+        }
+        w.images.append(QJsonObject{{"url", image.url},
+                                    {"width", image.size.width()},
+                                    {"height", image.size.height()},
+                                    {"mark", 1},
+                                    {"scalable", true}});
+    }
     mutation(m_api.sendComment(w), Operation::Send, m_draft);
 }
 void CommentsController::reply(const QVariantMap &target, const QString &rootId,

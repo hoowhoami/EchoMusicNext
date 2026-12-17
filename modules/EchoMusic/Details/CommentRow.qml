@@ -12,6 +12,11 @@ Item {
     required property var entry
     required property string rootId
     required property CommentsController controller
+    property CommentMedia media
+    readonly property var images: (entry.images || []).filter(i => /^https?:\/\/[a-z0-9.-]+\.kugou\.com\//i.test(i.url || "")).slice(0, 9).map(i => ({
+                url: i.url.replace(/^http:/i, "https:"),
+                label: i.label
+            }))
     property bool compact: false
     property real uiScale: 1
     property bool replyRow: false
@@ -236,6 +241,10 @@ Item {
                 lineHeight: 15
             }
             CommentBody {
+                id: commentText
+                visible: commentText.content.length > 0
+                ContextMenu.menu: null
+                ContextMenu.onRequested: position => row.media?.showMenu(commentText, position, selectedText || String(row.entry.content || "").trim(), selectedText ? "" : row.images[0]?.url || "", false)
                 objectName: "commentContent"
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
@@ -253,6 +262,37 @@ Item {
                 Layout.topMargin: 8
                 author: row.entry.quote_name || ""
                 content: row.entry.quote_content || ""
+            }
+            Flow {
+                id: grid
+                objectName: "commentPictures"
+                Layout.fillWidth: true
+                Layout.minimumWidth: 0
+                Layout.topMargin: row.replyRow ? 8 : 10
+                visible: row.images.length > 0
+                spacing: row.replyRow ? 5 : 6
+                Repeater {
+                    model: row.images
+                    delegate: EchoActionButton {
+                        id: tile
+                        required property int index
+                        required property var modelData
+                        objectName: "commentPicture"
+                        width: Math.min(grid.width, row.replyRow ? (row.images.length === 1 ? 118 : 64) : (row.images.length === 1 ? 160 : 86))
+                        height: width
+                        padding: 0
+                        Accessible.name: modelData.label || qsTr("评论图片")
+                        background: null
+                        contentItem: EchoCover {
+                            resourceActive: row.resourceActive
+                            source: tile.modelData.url
+                            placeholderGlyph: "photo"
+                            cornerRadius: Theme.itemRadius
+                        }
+                        onClicked: row.media?.preview(row.images, index)
+                        ContextMenu.onRequested: position => row.media?.showMenu(tile, position, "", modelData.url, true)
+                    }
+                }
             }
             RowLayout {
                 objectName: "commentActions"

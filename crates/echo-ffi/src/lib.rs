@@ -319,6 +319,46 @@ pub unsafe extern "C" fn echo_runtime_submit(
     .unwrap_or(0)
 }
 
+/// Upload one preprocessed comment image with the current identity snapshot.
+/// # Safety
+/// Both byte slices must be readable until return. The runtime, callback and
+/// context follow the lifetime and drain contract of echo_runtime_submit.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_runtime_upload_comment_image(
+    runtime: *const EchoRuntime,
+    input: *const u8,
+    len: usize,
+    identity: *const u8,
+    identity_len: usize,
+    revision: u64,
+    callback: Option<unsafe extern "C" fn(*mut c_void, *const EchoResult)>,
+    context: *mut c_void,
+) -> u64 {
+    catch_unwind(AssertUnwindSafe(|| {
+        if runtime.is_null()
+            || input.is_null()
+            || identity.is_null()
+            || len == 0
+            || len > echo_api::module::comment_image_upload::MAX_IMAGE_BYTES
+            || identity_len == 0
+            || identity_len > 64 * 1024
+        {
+            return 0;
+        }
+        let Some(callback) = callback else { return 0 };
+        // SAFETY: the caller guarantees readable inputs and a live runtime.
+        let Ok(identity) =
+            serde_json::from_slice(unsafe { slice::from_raw_parts(identity, identity_len) })
+        else {
+            return 0;
+        };
+        let image = unsafe { slice::from_raw_parts(input, len) }.to_vec();
+        let request = echo_api::Request::CommentImageUpload { image, identity };
+        unsafe { &*runtime }.submit(request, revision, callback, context as usize)
+    }))
+    .unwrap_or(0)
+}
+
 /// Upload the editor's encoded PNG through the same asynchronous request owner.
 /// local_date is the host's local Gregorian yyyyMMdd (not UTC).
 /// # Safety

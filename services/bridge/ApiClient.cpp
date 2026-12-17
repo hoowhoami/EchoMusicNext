@@ -519,6 +519,33 @@ quint64 ApiClient::albumDynamicCover(quint64 audio, quint64 album)
     return m_media->albumDynamicCover(audio, album);
 }
 
+quint64 ApiClient::uploadCommentImage(const QByteArray &image)
+{
+    Q_ASSERT(QThread::currentThread() == thread());
+    if (m_closing || !m_runtime || !m_userId || image.isEmpty() || image.size() > 10 * 1024 * 1024)
+        return 0;
+    // Keep selected file bytes outside JSON, diagnostics and pending metadata.
+    const auto identity = QJsonDocument(QJsonObject{{"userid", qint64(m_userId)},
+                                                    {"token", m_token},
+                                                    {"mid", m_device.mid},
+                                                    {"dfid", m_device.dfid},
+                                                    {"uuid", m_device.uuid}})
+                              .toJson(QJsonDocument::Compact);
+    Pending pending;
+    pending.revision = m_revision;
+    pending.automaticVerification = false;
+    pending.request = {{"operation", "comment_image_upload"}};
+    pending.attemptTimer.start();
+    const auto id = echo_runtime_upload_comment_image(
+        m_runtime, reinterpret_cast<const uint8_t *>(image.constData()), size_t(image.size()),
+        reinterpret_cast<const uint8_t *>(identity.constData()), size_t(identity.size()),
+        m_revision, callback, m_dispatcher);
+    if (id) {
+        pending.logicalId = id;
+        m_pending.insert(id, std::move(pending));
+    }
+    return id;
+}
 quint64 ApiClient::comments(const CommentQuery &q)
 {
     return m_social->comments(q);

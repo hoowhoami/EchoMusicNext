@@ -21,7 +21,7 @@ RoutePage {
         return number < 10000 ? String(number) : (number / 10000).toFixed(number >= 100000 ? 0 : 1).replace(/\.0$/, "") + "w";
     }
     function syncCommentTab(): void {
-        const tabs = ["all", "classify", "hotword"];
+        const tabs = ["all", "classify", "hotword", "hot", "new"];
         const index = tabs.indexOf(String(context.query.commentTab || "all"));
         if (index >= 0 && detail.comments.tab !== index)
             detail.comments.tab = index;
@@ -51,7 +51,7 @@ RoutePage {
             showComments: page.commentTab
             showSections: page.music
             onSectionPicked: index => page.router.replaceQuery(Object.assign({}, page.context.query, {
-                    commentTab: ["all", "classify", "hotword"][index]
+                    commentTab: ["all", "classify", "hotword", "hot", "new"][index]
                 }))
             resourceActive: page.pageActive
             uiScale: page.settings.uiScale
@@ -73,8 +73,6 @@ RoutePage {
             SongDetailHeader {
                 id: heading
                 anchors.fill: parent
-                expandedHeight: 196
-                coverSize: 170
                 heading: page.detail.detail.title || (page.music ? qsTr("歌曲") : qsTr("评论"))
                 typeLabel: page.commentTab ? "COMMENT" : "SONG"
                 subtitle: page.detail.detail.artist || ""
@@ -187,15 +185,16 @@ RoutePage {
                                 required property string modelData
                                 required property int index
                                 text: modelData
+                                alignFontBaseline: true
                                 font: Theme.font(11, Theme.semiboldWeight)
-                                lineHeight: 18.7
+                                lineHeight: 20
                                 spacing: 8
                                 color: Theme.secondaryText
                                 EchoTextTagRow {
                                     visible: metadataItem.index < headerCounts.count - 1
                                     text: "•"
                                     font: Theme.font(11, Theme.semiboldWeight)
-                                    lineHeight: 18.7
+                                    lineHeight: 20
                                     color: Theme.secondaryText
                                 }
                             }

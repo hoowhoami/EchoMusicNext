@@ -429,7 +429,7 @@ void SongDetailContext::startComments()
                          resource == ApiClient::CommentResource::Music ? QString::number(m_mix)
                                                                        : resourceId(),
                          m_detail.value("title").toString(),
-                         resource == ApiClient::CommentResource::Music ? m_mix : 0);
+                         resource == ApiClient::CommentResource::Music ? m_mix : 0, m_hash);
     m_comments.start();
     emit changed();
 }

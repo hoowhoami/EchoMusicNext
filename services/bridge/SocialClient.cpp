@@ -32,6 +32,8 @@ QJsonObject commentWriteQuery(const ApiClient::CommentWrite &w)
                   {"parent_id", w.parentId},
                   {"reply_user_name", w.replyUserName},
                   {"reply_content", w.replyContent}};
+    if (!w.images.isEmpty())
+        q.insert("images", w.images);
     if (!w.code.isEmpty())
         q.insert("code", w.code);
     if (w.mixSongId)
@@ -53,13 +55,26 @@ quint64 ApiClient::SocialClient::comments(const CommentQuery &q)
         operation = "comment_floor";
         break;
     case CommentSection::All:
-        operation = "comment_" + commentResourceName(q.resource);
+        operation = q.resource == CommentResource::Music
+                        ? "comment_music_main"
+                        : "comment_" + commentResourceName(q.resource);
+        break;
+    case CommentSection::Metadata:
+        operation = "comment_music";
+        break;
+    case CommentSection::TopLiked:
+        operation = "comment_rank_topliked";
+        break;
+    case CommentSection::Newest:
+        operation = "comment_rank_newest";
         break;
     }
     QJsonObject query{{"resource", commentResourceName(q.resource)},
                       {"id", q.id},
                       {"page", qint64(q.page)},
                       {"page_size", qint64(q.pageSize)}};
+    if (!q.hash.isEmpty())
+        query.insert("hash", q.hash);
     if (!q.code.isEmpty())
         query.insert("code", q.code);
     if (q.categoryId)

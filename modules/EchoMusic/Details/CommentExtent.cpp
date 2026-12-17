@@ -206,8 +206,18 @@ qreal CommentExtent::estimate(const QVariantMap &entry, const QString &kind) con
     if (reply)
         font.setPixelSize(m_compact ? 12 : 13);
     qreal main = reply ? (m_compact ? 16.5 : 18) : (m_compact ? 35 : 38);
-    main += reply ? 4 : m_compact ? 8 : 12;
-    main += textHeight(body, font, width, font.pixelSize() * 1.75);
+    if (!body.isEmpty()) {
+        main += reply ? 4 : m_compact ? 8 : 12;
+        main += textHeight(body, font, width, font.pixelSize() * 1.75);
+    }
+    const int images = qMin(9, int(entry.value("images").toList().size()));
+    if (images) {
+        const auto edge =
+            qMin(width, reply ? (images == 1 ? 118. : 64.) : (images == 1 ? 160. : 86.));
+        const int spacing = reply ? 5 : 6;
+        const int columns = qMax(1, int((width + spacing) / (edge + spacing)));
+        main += (reply ? 8 : 10) + ((images + columns - 1) / columns) * (edge + spacing) - spacing;
+    }
     if (!reply && !entry.value("quote_name").toString().isEmpty())
         main += 17;
     if (!entry.value("quote_name").toString().isEmpty())

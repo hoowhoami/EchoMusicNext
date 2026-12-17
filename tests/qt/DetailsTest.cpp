@@ -9,6 +9,10 @@
 #include "ShellController.h"
 #include "ShellSettings.h"
 #include "ThemeStore.h"
+#include "QmlImageNetworkFactory.h"
+#include <QClipboard>
+#include <QContextMenuEvent>
+#include <QMimeData>
 #include "NetworkPreferences.h"
 #include "WindowController.h"
 #include "NativeWindow.h"
@@ -66,7 +70,9 @@ class PlaylistDetailContextTestAccess
 public:
     static void ready(PlaylistDetailContext &context)
     {
-        context.m_detail = {{"global_id", "141134598"}, {"title", "歌单 Playlist"}};
+        context.m_detail = {{"global_id", "141134598"},
+                            {"title", "歌单 Playlist"},
+                            {"creator_name", "歌手 Artist"}};
         context.m_complete = true;
         emit context.changed();
     }
@@ -1397,6 +1403,169 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
         api.shutdown();
     }
+    void commentImageDraftFollowsSession()
+    {
+        QTemporaryDir dir;
+        ApiClient api(DeviceIdentity::temporary());
+        CommentsController c(api, false, nullptr);
+        c.configure(ApiClient::CommentResource::Music, "123", "Song", 123);
+        c.setPresented(true);
+        QImage image(2304, 1152, QImage::Format_ARGB32);
+        image.fill(Qt::transparent);
+        const auto url = QUrl::fromLocalFile(dir.filePath("picture.png"));
+        QVERIFY(image.save(url.toLocalFile()));
+        c.addImages({url});
+        QTRY_VERIFY(!c.busy());
+        QCOMPARE(c.imagePreviews().size(), 1);
+        QVERIFY(c.imagePreviews().first().startsWith("data:image/png;base64,"));
+        c.setTab(3);
+        QCOMPARE(c.tab(), 3);
+        c.setTab(4);
+        QCOMPARE(c.tab(), 4);
+        QCOMPARE(c.imagePreviews().size(), 1);
+        c.removeImage(0);
+        QVERIFY(c.imagePreviews().isEmpty());
+        image = QImage(16, 16, QImage::Format_RGB32);
+        image.fill(Qt::red);
+        QVERIFY(image.save(url.toLocalFile()));
+        c.addImages(QList<QUrl>(10, url));
+        QTRY_COMPARE(c.imagePreviews().size(), 9);
+        DetailsTestAccess::feedMutation(c, 1004, {});
+        DetailsTestAccess::accept(c, 1004, {{"accepted", true}});
+        QVERIFY(c.imagePreviews().isEmpty());
+        c.addImages({url});
+        api.advanceSession();
+        QTest::qWait(100);
+        QVERIFY(!c.busy());
+        QVERIFY(c.imagePreviews().isEmpty());
+        api.shutdown();
+    }
+    void commentMediaOffscreen()
+    {
+        if (QGuiApplication::platformName() != "offscreen")
+            QSKIP("Uses an isolated clipboard");
+        QTemporaryDir dir;
+        EchoMusic::SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        ApiClient api(DeviceIdentity::temporary());
+        QmlImageNetworkFactory factory(dir.filePath("images"));
+        QQmlEngine engine;
+        engine.setNetworkAccessManagerFactory(&factory);
+        theme.attachToEngine(engine);
+        const bool live = qEnvironmentVariableIsSet("ECHO_COMMENT_MEDIA_LIVE");
+        CommentsController c(api, live, nullptr);
+        c.configure(ApiClient::CommentResource::Music, "27602112", "Song", 27602112,
+                    "7898F6BEEB0C7FF6EA33B9F96C0977D3");
+        c.setPresented(true);
+        if (!live)
+            DetailsTestAccess::comments(c, 5);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Details
+import EchoMusic.Theme
+Window {
+ id:window
+ required property CommentsController controller
+ visible:true
+ width:860
+ height:720
+ color:Theme.main
+ CommentsView {anchors.fill:parent;controller:window.controller;contentInset:24;compact:window.width<500;showSections:!compact}
+})",
+                          QUrl("qrc:/comment-media-test.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"controller", QVariant::fromValue(&c)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *scene = window->contentItem();
+        QTRY_VERIFY(visual(scene, "commentAddImage"));
+        QVERIFY(!visual(scene, "commentAddImage")->isEnabled());
+        auto *tabs = visual(scene, "commentSections");
+        QVERIFY(tabs);
+        QCOMPARE(tabs->property("labels").toStringList(),
+                 QStringList({"全部", "热度", "时间", "分类", "热词"}));
+        QVERIFY(QMetaObject::invokeMethod(tabs, "picked", Q_ARG(int, 1)));
+        QCOMPARE(c.tab(), 3);
+        QVERIFY(QMetaObject::invokeMethod(tabs, "picked", Q_ARG(int, 2)));
+        QCOMPARE(c.tab(), 4);
+        QTRY_VERIFY_WITH_TIMEOUT(!c.loading() && c.model()->rowCount() > 0, 20000);
+        QTRY_VERIFY(visual(scene, "commentContent"));
+        auto *body = visual(scene, "commentContent");
+        const auto at = body->mapToScene(QPointF(6, 6)).toPoint();
+        QContextMenuEvent menuEvent(QContextMenuEvent::Mouse, at, window->mapToGlobal(at));
+        QGuiApplication::sendEvent(window, &menuEvent);
+        QTRY_VERIFY(!popups(window).isEmpty());
+        QPointer<QObject> menu = popups(window).first();
+        QCOMPARE(menu->objectName(), "commentCopyMenu");
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+        QTRY_VERIFY(!menu);
+        c.copyContent(tabs, "复制正文", {});
+        QCOMPARE(QGuiApplication::clipboard()->text(), "复制正文");
+        QImage example(64, 64, QImage::Format_RGB32);
+        example.fill(Qt::blue);
+        const auto path = dir.filePath("image.png");
+        QVERIFY(example.save(path));
+        c.addImages({QUrl::fromLocalFile(path)});
+        QTRY_COMPARE(c.imagePreviews().size(), 1);
+        QTRY_VERIFY(visual(scene, "commentDraftThumbnail"));
+        QTRY_VERIFY(visual(scene, "commentDraftThumbnail")->property("hasArtwork").toBool());
+        const auto output = qEnvironmentVariable("ECHO_COMMENT_MEDIA_ARTIFACTS");
+        if (!output.isEmpty()) {
+            QVERIFY(QDir().mkpath(output));
+            for (int width : {860, 460}) {
+                window->setWidth(width);
+                theme.setMode(width == 460 ? ThemeStore::Dark : ThemeStore::Light);
+                QTest::qWait(300);
+                QVERIFY(window->grabWindow().save(output + QString("/comments-%1.png").arg(width)));
+            }
+        }
+        window->setWidth(460);
+        QTRY_COMPARE(tabs->property("labels").toStringList(),
+                     QStringList({"全部", "热度", "时间"}));
+        if (live) {
+            int row = -1;
+            QUrl url;
+            for (int i = 0; i < c.model()->rowCount(); ++i) {
+                auto images = c.model()
+                                  ->data(c.model()->index(i), CommentsModel::Entry)
+                                  .toMap()
+                                  .value("images")
+                                  .toList();
+                if (images.isEmpty())
+                    continue;
+                url = images.first().toMap().value("url").toUrl();
+                row = i;
+                break;
+            }
+            QVERIFY(row >= 0);
+            auto *list = visual(scene, "commentsList");
+            QVERIFY(list);
+            auto *view = visual(scene, "commentsView");
+            QVERIFY(view);
+            c.copyContent(view, "<文字>&图片", url);
+            QTRY_VERIFY_WITH_TIMEOUT(QGuiApplication::clipboard()->mimeData()->hasImage(), 15000);
+            QCOMPARE(QGuiApplication::clipboard()->text(), "<文字>&图片");
+            QVERIFY(
+                QGuiApplication::clipboard()->mimeData()->html().contains("&lt;文字&gt;&amp;图片"));
+            for (int step = 0; step < 40 && !visual(scene, "commentPicture"); ++step) {
+                list->setProperty("contentY", step * 200.);
+                QTest::qWait(60);
+            }
+            auto *tile = visual(scene, "commentPicture");
+            QVERIFY(tile);
+            QVERIFY(QMetaObject::invokeMethod(tile, "click"));
+            QTRY_VERIFY(!popups(window).isEmpty());
+            QPointer<QObject> preview = popups(window).first();
+            QCOMPARE(preview->objectName(), "commentImagePreview");
+            QVERIFY(QMetaObject::invokeMethod(preview, "close"));
+            QTRY_VERIFY(!preview);
+        }
+        root.reset();
+        c.shutdown();
+        api.shutdown();
+    }
     void incrementalCommentsAndStaleSession()
     {
         QTemporaryDir dir;
@@ -1624,8 +1793,9 @@ Window {
         QTRY_VERIFY(!calls.isEmpty());
         DetailsTestAccess::finishDetailReads(*detail);
         QTRY_VERIFY(calls.contains("favorite_count") && calls.contains("comment_count"));
-        QVERIFY(std::none_of(calls.begin(), calls.end(),
-                             [](const QString &call) { return call.startsWith("comment_music"); }));
+        QVERIFY(std::none_of(calls.begin(), calls.end(), [](const QString &call) {
+            return call.startsWith("comment_music_main");
+        }));
         service.shutdown();
         router.shutdown();
         playback.shutdown();
@@ -2167,7 +2337,17 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
         api.shutdown();
     }
+    void detailHeaderRowsMatchPlaylist()
+    {
+        productionRoutes(true);
+    }
     void nativeProductionRoutes()
+    {
+        productionRoutes(false);
+    }
+
+private:
+    void productionRoutes(bool headerOnly)
     {
         QTest::failOnWarning(QRegularExpression(".*TableView::forceLayout.*"));
         QTest::failOnWarning(QRegularExpression(".*DelegateModel::cancel.*"));
@@ -2238,6 +2418,97 @@ Window {
         QVERIFY(window);
         QVERIFY(QTest::qWaitForWindowExposed(window));
         windows.attach(window);
+        auto closeRoutes = [&] {
+            // The final scroll schedules asynchronous view delegates. Let the
+            // native window's controller finish them before destroying the test
+            // window and its incubation controller ahead of the engine.
+            const auto settled = [&] {
+                auto *controller = engine.incubationController();
+                if (!controller)
+                    return true;
+                controller->incubateFor(10);
+                return controller->incubatingObjectCount() == 0;
+            };
+            QTRY_VERIFY(settled());
+            QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
+            artistCatalog.shutdown();
+            service.shutdown();
+            commands.shutdown();
+            albums.shutdown();
+            playlists.shutdown();
+            order.close();
+            mutations.cancel();
+            router.shutdown();
+            // Retiring the routes can itself queue final view work. Drain it
+            // while the window-owned incubation controller still exists.
+            QTRY_VERIFY(settled());
+            root.reset();
+            windows.shutdown();
+            QSignalSpy drain(&playback, &PlaybackService::closed);
+            playback.shutdown();
+            QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
+            api.shutdown();
+        };
+        if (headerOnly) {
+            theme.setMotionEnabled(false);
+            const auto output = qEnvironmentVariable("ECHO_DETAIL_HEADER_ARTIFACTS");
+            if (!output.isEmpty())
+                QVERIFY(QDir().mkpath(output));
+            for (const auto &route :
+                 {QString("playlist-detail"), QString("song-detail"), QString("song-comments")}) {
+                const bool playlist = route == "playlist-detail";
+                const QString tag = playlist                 ? "PLAYLIST"
+                                    : route == "song-detail" ? "SONG"
+                                                             : "COMMENT";
+                QVERIFY(router.navigate(route, {{"mixSongId", "32042818"}},
+                                        playlist ? "141134598" : "32042818"));
+                if (playlist)
+                    PlaylistDetailContextTestAccess::ready(*playlists.contextFor(router.current()));
+                else
+                    DetailsTestAccess::seed(*service.songFor(router.current()));
+                auto *scene = window->contentItem();
+                QTRY_VERIFY(visual(scene, "songDetailTypeTag") &&
+                            visual(scene, "songDetailTypeTag")->property("text").toString() == tag);
+                for (bool dark : {false, true}) {
+                    theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+                    shell.resetZoom();
+                    if (dark)
+                        for (int i = 0; i < 5; ++i)
+                            shell.zoomIn();
+                    for (int width : {1150, 480}) {
+                        window->setWidth(width);
+                        QTest::qWait(150);
+                        auto *header = visual(scene, "songDetailHeader");
+                        QVERIFY(header);
+                        QCOMPARE(header->height(), 176.);
+                        QCOMPARE(header->property("coverSize").toReal(), 150.);
+                        QList<QRectF> rows;
+                        for (const auto &name :
+                             {"songDetailTitleRow", "songDetailPrimaryDetails",
+                              playlist ? "songDetailDescription" : "songDetailSecondaryDetails",
+                              "songDetailActions"}) {
+                            auto *item = visual(header, name);
+                            QVERIFY2(item, name);
+                            rows.append(item->mapRectToItem(header, item->boundingRect()));
+                        }
+                        qInfo() << tag << width << shell.uiScale() << rows;
+                        for (int i = 1; i < rows.size(); ++i)
+                            QVERIFY(qAbs(rows[i].top() - rows[i - 1].bottom() - 15.) <= 1.);
+                        const auto frame = window->grabWindow();
+                        QVERIFY(!frame.isNull());
+                        if (!output.isEmpty())
+                            QVERIFY(frame.save(output + QString("/%1-%2-%3.png")
+                                                            .arg(route)
+                                                            .arg(width)
+                                                            .arg(shell.uiScale())));
+                    }
+                    window->setWidth(1150);
+                    shell.resetZoom();
+                }
+            }
+            closeRoutes();
+            return;
+        }
         window->requestActivate();
         QVERIFY(Test::prepareNativeInput(window));
         QVERIFY(router.navigate(
@@ -2638,7 +2909,8 @@ Window {
                             << "sections_top" << subTabs->mapToScene(QPointF()).y()
                             << "first_row_top" << firstRow->mapToScene(QPointF()).y();
                     auto *selection = visual(subTabs, "tabSelection");
-                    auto *selectedTab = visual(subTabs, "tab-" + QString::number(tab));
+                    auto *selectedTab =
+                        visual(subTabs, "tab-" + QString::number(tab ? tab + 2 : 0));
                     QVERIFY(selection && selectedTab);
                     QTRY_VERIFY(qAbs(selection->x() - selectedTab->x()) < .01);
                     Test::FrameSpy settledFrame(window);
@@ -2981,36 +3253,9 @@ Window {
                         QString("/mv-sources-%1-%2.png").arg(dark ? "dark" : "light").arg(scale)));
                 mvScroll->setProperty("contentY", 0);
             }
-        // The final scroll schedules asynchronous view delegates. Let the
-        // native window's controller finish them before destroying the test
-        // window and its incubation controller ahead of the engine.
-        const auto settled = [&] {
-            auto *controller = engine.incubationController();
-            if (!controller)
-                return true;
-            controller->incubateFor(10);
-            return controller->incubatingObjectCount() == 0;
-        };
-        QTRY_VERIFY(settled());
-        QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
-        artistCatalog.shutdown();
-        service.shutdown();
-        commands.shutdown();
-        albums.shutdown();
-        playlists.shutdown();
-        order.close();
-        mutations.cancel();
-        router.shutdown();
-        // Retiring the routes can itself queue final view work. Drain it
-        // while the window-owned incubation controller still exists.
-        QTRY_VERIFY(settled());
-        root.reset();
-        windows.shutdown();
-        QSignalSpy drain(&playback, &PlaybackService::closed);
-        playback.shutdown();
-        QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
-        api.shutdown();
+        closeRoutes();
     }
+private slots:
     void liveProductionChains()
     {
         QTest::failOnWarning(QRegularExpression(".*DelegateModel::cancel.*"));
@@ -3170,8 +3415,9 @@ Window {
                             .toString()
                             .startsWith("查看"));
             record();
-            QVERIFY(trace.indexOf("comment_music") >= 0);
-            QVERIFY(trace.indexOf("user_batch_union_vipinfo") > trace.indexOf("comment_music"));
+            QVERIFY(trace.indexOf("comment_music_main") >= 0);
+            QVERIFY(trace.indexOf("user_batch_union_vipinfo") >
+                    trace.indexOf("comment_music_main"));
             QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
             poll.stop();
             commands.shutdown();
@@ -3200,9 +3446,9 @@ Window {
         QCOMPARE(song->detail().value("artist").toString(), QString("周杰伦"));
         qInfo() << "LIVE comments rows=" << song->comments()->model()->rowCount();
         for (const auto &operation :
-             {"comment_music", "user_batch_union_vipinfo", "favorite_count", "comment_count"})
+             {"comment_music_main", "user_batch_union_vipinfo", "favorite_count", "comment_count"})
             QVERIFY2(trace.contains(operation), operation);
-        QVERIFY(trace.indexOf("comment_music") < trace.indexOf("user_batch_union_vipinfo"));
+        QVERIFY(trace.indexOf("comment_music_main") < trace.indexOf("user_batch_union_vipinfo"));
         QVERIFY(trace.indexOf("user_batch_union_vipinfo") < trace.indexOf("comment_count"));
         QVERIFY(!trace.contains("song_ranking") && !trace.contains("song_ranking_filter"));
         QTRY_VERIFY(visual(window->contentItem(), "commentContent"));

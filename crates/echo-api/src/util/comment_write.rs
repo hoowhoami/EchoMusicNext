@@ -24,6 +24,8 @@ pub struct Query {
     #[serde(default)]
     pub content: String,
     #[serde(default)]
+    pub images: Vec<Attachment>,
+    #[serde(default)]
     pub comment_id: String,
     #[serde(default)]
     pub thread_id: String,
@@ -33,6 +35,15 @@ pub struct Query {
     pub reply_user_name: String,
     #[serde(default)]
     pub reply_content: String,
+}
+#[derive(Deserialize, Serialize)]
+#[serde(deny_unknown_fields)]
+pub struct Attachment {
+    pub url: String,
+    pub width: u32,
+    pub height: u32,
+    pub mark: u8,
+    pub scalable: bool,
 }
 #[derive(Deserialize)]
 struct Wire {
@@ -74,7 +85,7 @@ struct Content<'a> {
     content: &'a str,
     #[serde(skip_serializing_if = "Option::is_none")]
     album_audio_id: Option<u64>,
-    images: [u8; 0],
+    images: &'a [Attachment],
 }
 #[derive(Serialize)]
 struct Body<'a> {
@@ -90,7 +101,21 @@ pub async fn execute(
         return Err(ApiError::new("authentication", "请先登录后再评论"));
     }
     q.content = q.content.trim().into();
-    if mode != 2 && (q.content.is_empty() || q.content.chars().count() > 200) {
+    if q.images.len() > 9
+        || (mode != 0 && !q.images.is_empty())
+        || q.images.iter().any(|v| {
+            !v.url.starts_with("https://cmtimgbssdl.kugou.com/")
+                || v.width == 0
+                || v.height == 0
+                || v.mark != 1
+                || !v.scalable
+        })
+    {
+        return Err(ApiError::new("input", "评论图片无效"));
+    }
+    if mode != 2
+        && ((q.content.is_empty() && q.images.is_empty()) || q.content.chars().count() > 200)
+    {
         return Err(ApiError::new("input", "评论不能为空，且最多 200 字"));
     }
     if mode == 2 && q.comment_id.is_empty() {
@@ -196,7 +221,7 @@ pub async fn submit_resolved(
             data: Content {
                 content: &q.content,
                 album_audio_id: q.mix_song_id,
-                images: [],
+                images: &q.images,
             },
         })?
     } else {

@@ -104,10 +104,14 @@ pub mod blacklist_list;
 
 pub mod comment_album;
 pub mod comment_floor;
+pub mod comment_image_upload;
 pub mod comment_music;
 pub mod comment_music_classify;
 pub mod comment_music_hotword;
+pub mod comment_music_main;
 pub mod comment_playlist;
+pub mod comment_rank_newest;
+pub mod comment_rank_topliked;
 
 pub mod comment_count;
 pub mod favorite_count;

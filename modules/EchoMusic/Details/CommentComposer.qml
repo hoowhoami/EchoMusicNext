@@ -11,7 +11,7 @@ EchoInputBackground {
     property bool compact: false
     property string label: qsTr("发表评论")
     readonly property int characterCount: Array.from(editor.text).length
-    implicitHeight: row.implicitHeight + 20
+    implicitHeight: row.implicitHeight + 20 + (strip.visible ? 62 : 0)
     radius: Theme.cardRadius
     baseColor: Theme.elevated
     focused: editor.activeFocus
@@ -21,10 +21,81 @@ EchoInputBackground {
         strokeColor: Theme.border
         radius: Theme.cardRadius
     }
+    EchoFileDialogLoader {
+        id: picker
+        hostItem: root
+        sourceComponent: Component {
+            EchoFileDialog {
+                title: qsTr("选择评论图片")
+                fileMode: EchoFileDialog.OpenFiles
+                nameFilters: [qsTr("图片 (*.jpg *.jpeg *.png *.webp)")]
+                onAccepted: root.controller.addImages(selectedFiles)
+            }
+        }
+    }
+    Connections {
+        target: root.controller
+        function onScopeReset(): void {
+            picker.close();
+        }
+    }
+    RowLayout {
+        id: strip
+        anchors.left: parent.left
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.margins: 10
+        height: 54
+        visible: root.controller.imagePreviews.length > 0
+        ListView {
+            id: previews
+            Layout.fillWidth: true
+            Layout.fillHeight: true
+            clip: true
+            orientation: ListView.Horizontal
+            spacing: 6
+            model: root.controller.imagePreviews
+            delegate: Item {
+                id: preview
+                required property int index
+                required property string modelData
+                width: 54
+                height: 54
+                EchoCover {
+                    anchors.fill: parent
+                    objectName: "commentDraftThumbnail"
+                    source: preview.modelData
+                    placeholderGlyph: "photo"
+                    cornerRadius: Theme.itemRadius
+                }
+                EchoIconButton {
+                    anchors.right: parent.right
+                    anchors.top: parent.top
+                    implicitWidth: 24
+                    implicitHeight: 24
+                    padding: 5
+                    glyph: "x"
+                    text: qsTr("移除图片")
+                    background: Rectangle {
+                        radius: width / 2
+                        color: Theme.elevated
+                    }
+                    enabled: !root.controller.busy
+                    onClicked: root.controller.removeImage(preview.index)
+                }
+            }
+        }
+        Label {
+            text: previews.count + " / 9"
+            font: Theme.font(12, Theme.regularWeight)
+            color: Theme.secondaryText
+        }
+    }
     RowLayout {
         id: row
         anchors.fill: parent
         anchors.margins: 10
+        anchors.topMargin: strip.visible ? 72 : 10
         anchors.leftMargin: 12
         anchors.rightMargin: 12
         spacing: 12
@@ -74,6 +145,14 @@ EchoInputBackground {
                 }
             }
         }
+        EchoIconButton {
+            objectName: "commentAddImage"
+            Layout.alignment: Qt.AlignBottom
+            glyph: "photo"
+            text: qsTr("添加图片")
+            enabled: root.controller.signedIn && !root.controller.busy && root.controller.imagePreviews.length < 9
+            onClicked: picker.open()
+        }
         Label {
             Layout.alignment: Qt.AlignBottom
             text: root.characterCount + " / 200"
@@ -88,7 +167,7 @@ EchoInputBackground {
             actionLabel: qsTr("发送评论")
             loading: root.controller.busy
             cooldownSeconds: root.controller.sendCooldownSeconds
-            enabled: root.controller.signedIn && !root.controller.busy && cooldownSeconds === 0 && editor.text.trim().length > 0 && root.characterCount <= 200
+            enabled: root.controller.signedIn && !root.controller.busy && cooldownSeconds === 0 && (editor.text.trim().length > 0 || strip.visible) && root.characterCount <= 200
             onClicked: root.controller.send()
         }
     }

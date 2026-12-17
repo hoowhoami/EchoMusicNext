@@ -253,3 +253,29 @@ fn explicit_comment_write_failure_is_not_an_acceptance() {
     let bytes = br#"{"status":1,"err_code":401,"message":"offline rejection"}"#;
     assert!(comment_write::convert(bytes).is_err());
 }
+
+#[test]
+fn song_comment_orders_keep_images_and_page_totals() {
+    for (operation, pictures) in [
+        ("comment_music_main", 1),
+        ("comment_rank_topliked", 0),
+        ("comment_rank_newest", 2),
+    ] {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/api")
+            .join(operation)
+            .join("song-orders-20261217.json");
+        let sample: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+        let bytes = serde_json::to_vec(&sample["responses"][0]["payload"]).unwrap();
+        let page = comment::convert(&bytes).unwrap();
+        assert_eq!(page.total, Some(11530));
+        assert_eq!(page.comments.len(), 30);
+        let images: Vec<_> = page.comments.iter().flat_map(|c| &c.images).collect();
+        assert_eq!(images.len(), pictures);
+        for image in images {
+            assert_eq!(image.url, "https://example.invalid/image");
+            assert!(image.width.unwrap() > 0 && image.height.unwrap() > 0);
+            assert_eq!(image.extension["mark"], 1);
+        }
+    }
+}

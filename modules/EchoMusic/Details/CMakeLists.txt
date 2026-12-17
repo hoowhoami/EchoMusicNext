@@ -10,6 +10,7 @@ qt_add_qml_module(
     SOURCES
     CommentsController.h
     CommentsController.cpp
+    CommentImages.cpp
     CommentExtent.h
     CommentExtent.cpp
     CommentAuthorService.h
@@ -43,6 +44,7 @@ qt_add_qml_module(
     CommentBody.qml
     CommentQuote.qml
     CommentComposer.qml
+    CommentMedia.qml
     FloorReplyComposer.qml
     BarrageLayer.qml
     BarragePanel.qml
@@ -51,7 +53,9 @@ qt_add_qml_module(
 target_link_libraries(
     echo_details
     PUBLIC echo_music echo_shell echo_playback_service Qt6::Multimedia
-    PRIVATE echo_network
+    PRIVATE Qt6::Concurrent
+            Qt6::Network
+            echo_network
             echo_bridge
             echo_musicplugin
             echo_shellplugin

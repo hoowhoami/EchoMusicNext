@@ -416,6 +416,23 @@ pub enum Request {
         query: module::comment_count::Query,
         identity: Identity,
     },
+    CommentMusicMain {
+        query: module::comment_music_main::Query,
+        identity: Identity,
+    },
+    CommentRankTopliked {
+        query: module::comment_rank_topliked::Query,
+        identity: Identity,
+    },
+    CommentRankNewest {
+        query: module::comment_rank_newest::Query,
+        identity: Identity,
+    },
+    #[serde(skip)]
+    CommentImageUpload {
+        image: Vec<u8>,
+        identity: Identity,
+    },
     CommentMusic {
         query: module::comment_music::Query,
         identity: Identity,
@@ -872,6 +889,18 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         }
         Request::CommentCount { query, identity } => {
             module::comment_count::execute(client, &identity, query).await
+        }
+        Request::CommentMusicMain { query, identity } => {
+            module::comment_music_main::execute(client, &identity, query).await
+        }
+        Request::CommentRankTopliked { query, identity } => {
+            module::comment_rank_topliked::execute(client, &identity, query).await
+        }
+        Request::CommentRankNewest { query, identity } => {
+            module::comment_rank_newest::execute(client, &identity, query).await
+        }
+        Request::CommentImageUpload { image, identity } => {
+            module::comment_image_upload::execute(client, &identity, image).await
         }
         Request::CommentMusic { query, identity } => {
             module::comment_music::execute(client, &identity, query).await
