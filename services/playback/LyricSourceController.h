@@ -196,6 +196,7 @@ private:
     void discoverOffers(bool force);
     void clearOffers();
     void appendOffers();
+    int initialPreviewRow() const;
     void previewOffer(const QString &id);
     QList<Candidate> m_offers;
     QPointer<QObject> m_listJob;

@@ -908,6 +908,16 @@ void PluginRuntimeTest::lyricCandidateProvidersAndLocalFiles()
                 list:function(ctx){return ctx.track.id==='opt-in'?[{id:'preferred',title:'Preferred'}]:[];},
                 load:function(){return {format:'lrc',content:'[00:01]Automatic'};}
             });
+            c.lyrics.registerCandidateProvider('speculative',{
+                source:'Unused',automatic:true,order:2,
+                list:function(ctx){return ctx.track.id==='opt-in'?[{id:'unused',title:'Unused'}]:[];},
+                load:function(ctx){
+                    publish({speculative:true});
+                    return new Promise(function(){
+                        ctx.request.canceledChanged.connect(function(){publish({speculativeCanceled:true});});
+                    });
+                }
+            });
             c.lyrics.registerCandidateProvider('invalid',{
                 source:'Invalid',
                 list:function(){return [{id:'dup',title:'One'},{id:'dup',title:'Two'}];},
@@ -1025,6 +1035,8 @@ void PluginRuntimeTest::lyricCandidateProvidersAndLocalFiles()
     QTRY_VERIFY(!source->listing());
     QCOMPARE(row(root + "alternate/stale"), -1);
     QCOMPARE(preview(), "Automatic");
+    QTRY_VERIFY(scope->ui()->state().value("speculative").toBool());
+    QTRY_VERIFY(scope->ui()->state().value("speculativeCanceled").toBool());
     QVERIFY(!source->manual());
     QTRY_VERIFY(!source->listing() && row(lrc) >= 0);
     const auto priorReads = reads();

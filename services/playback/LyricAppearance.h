@@ -26,6 +26,11 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(EchoMusic::LyricPortraitAppearance *portrait READ portrait CONSTANT)
     Q_PROPERTY(EchoMusic::LyricSimpleAppearance *simple READ simple CONSTANT)
     Q_PROPERTY(bool customized READ customized NOTIFY changed)
+    Q_PROPERTY(QString wallHorizontalKey READ wallHorizontalKey WRITE setWallHorizontalKey NOTIFY
+                   wallInputChanged)
+    Q_PROPERTY(QString wallVerticalKey READ wallVerticalKey WRITE setWallVerticalKey NOTIFY
+                   wallInputChanged)
+    Q_PROPERTY(bool wallClickPlay READ wallClickPlay WRITE setWallClickPlay NOTIFY wallInputChanged)
     Q_PROPERTY(QString wallSource READ wallSource WRITE setWallSource NOTIFY wallChanged)
     Q_PROPERTY(QString wallImages READ wallImages WRITE setWallImages NOTIFY wallChanged)
     Q_PROPERTY(bool fullCoverCustomized READ fullCoverCustomized NOTIFY changed)
@@ -136,6 +141,21 @@ public:
     {
         return m_wallImages;
     }
+    QString wallHorizontalKey() const
+    {
+        return m_wallHorizontalKey;
+    }
+    QString wallVerticalKey() const
+    {
+        return m_wallVerticalKey;
+    }
+    void setWallHorizontalKey(const QString &key);
+    void setWallVerticalKey(const QString &key);
+    bool wallClickPlay() const
+    {
+        return m_wallClickPlay;
+    }
+    void setWallClickPlay(bool enabled);
     void setWallSource(const QString &);
     void setWallImages(const QString &);
     bool fullCoverCustomized() const;
@@ -242,6 +262,7 @@ public:
     }
 signals:
     void wallChanged();
+    void wallInputChanged();
     void changed();
 
 private:
@@ -274,6 +295,10 @@ private:
     bool m_bassPulse = false;
     bool sharedCoverCustomized() const;
     void resetSharedCover();
+    void setWallKey(const QString &key, QString &axis, QString &other);
+    QString m_wallHorizontalKey = QStringLiteral("shift");
+    QString m_wallVerticalKey = QStringLiteral("ctrl");
+    bool m_wallClickPlay = false;
     QString m_wallSource = QStringLiteral("queue");
     QString m_wallImages = QStringLiteral("mixed");
     bool m_fullCoverDynamic = true;

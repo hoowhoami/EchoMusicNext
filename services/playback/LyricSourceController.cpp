@@ -284,13 +284,7 @@ void LyricSourceController::openSelection()
     }
     m_activatePending = false;
     appendOffers();
-    m_selected =
-        m_candidates.isEmpty() || m_candidates.first().id.startsWith("plugin-list/") ? -1 : 0;
-    for (int i = 0; i < m_candidates.size(); ++i)
-        if (m_candidates[i].id == m_currentId) {
-            m_selected = i;
-            break;
-        }
+    m_selected = initialPreviewRow();
     previewSelected();
 }
 void LyricSourceController::closeSelection()
@@ -592,7 +586,7 @@ void LyricSourceController::startSearch(bool allCandidates, bool activate, const
                    : m_api.lyricCandidatesByKeywords(m_searchKeywords, m_track.durationMs,
                                                      allCandidates));
     m_error.clear();
-    if (m_currentId.isEmpty())
+    if (m_currentId.isEmpty() && (activate || !m_manualId.startsWith("plugin-list/")))
         m_state = m_search ? "loading" : "error";
     if (!m_search) {
         if (m_track.hash.isEmpty()) {
@@ -651,7 +645,7 @@ void LyricSourceController::commitCandidates(const QString &recommendedId)
         m_activatePending && !m_restorePending && !m_manualId.isEmpty() &&
         std::none_of(m_candidates.cbegin(), m_candidates.cend(),
                      [this](const Candidate &c) { return c.id == m_manualId; });
-    if (manualUnavailable)
+    if (manualUnavailable || (m_selectionOpen && !m_activatePending))
         m_selected = -1;
     endResetModel();
     m_catalogReady = m_allCandidates && automaticSearch();
@@ -663,6 +657,13 @@ void LyricSourceController::commitCandidates(const QString &recommendedId)
                 notifyRows();
                 return;
             }
+    }
+    if (m_selectionOpen && !m_activatePending) {
+        m_selected = initialPreviewRow();
+        if (m_selected < 0 && listing()) {
+            emit changed();
+            return;
+        }
     }
     // A missing remembered source is not permission to activate another version.
     // Keep its preference; only an explicit restore/apply can replace it.

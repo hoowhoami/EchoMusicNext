@@ -26,6 +26,8 @@ EchoActionButton {
     property real titleInset: 0
     readonly property bool settled: !artwork.source.toString() || artwork.status === Image.Ready || artwork.status === Image.Error
     property bool current: false
+    property bool clickPlay: false
+    readonly property bool showPlay: !current && !enlarged && width > 62 && height - footerHeight > 44 && (pressure.inside || visualFocus) && !canvas.navigating
     property bool reading: false
     property bool dimmed: false
     property bool animateLayout: false
@@ -55,8 +57,11 @@ EchoActionButton {
             easing.bezierCurve: Theme.easeStandard
         }
     }
-    Accessible.name: songTitle + " · " + artist + (current ? qsTr("，正在播放") : qsTr("，双击播放"))
+    Accessible.name: songTitle + " · " + artist + (current ? qsTr("，正在播放") : clickPlay ? qsTr("，单击播放") : enlarged ? qsTr("，收起预览") : qsTr("，放大预览"))
     Accessible.checked: enlarged
+    // A connected handler lets AbstractButton consume the second press
+    // without treating it as a second click on the newly arranged grid.
+    onDoubleClicked: {}
     Keys.onReturnPressed: current ? clicked() : playRequested()
     Keys.onEnterPressed: current ? clicked() : playRequested()
     background: null
@@ -75,10 +80,10 @@ EchoActionButton {
             suspended: tile.moving
             // The hit box stays flat. Map the same viewport sample when
             // either the cursor or the wall moves, even without a new enter.
-            readonly property real localX: tile.canvas.pointer.x - tile.blockPosition.x - tile.x
-            readonly property real localY: tile.canvas.pointer.y - tile.blockPosition.y - tile.y
-            readonly property bool inside: live && tile.canvas.hasPointer && localX >= 0 && localX < width && localY >= 0 && localY < height
-            readonly property vector3d sample: inside ? Qt.vector3d(localX, localY, tile.pressed || tile.canvas.held ? 1 : 0) : Qt.vector3d(-1, -1, 0)
+            readonly property real localX: tile.canvas.scenePointer.x - tile.blockPosition.x - tile.x
+            readonly property real localY: tile.canvas.scenePointer.y - tile.blockPosition.y - tile.y
+            readonly property bool inside: tile.canvas.hasPointer && localX >= 0 && localX < width && localY >= 0 && localY < height
+            readonly property vector3d sample: live && inside ? Qt.vector3d(localX, localY, tile.pressed || tile.canvas.held ? 1 : 0) : Qt.vector3d(-1, -1, 0)
             onSampleChanged: {
                 if (sample.x >= 0)
                     updatePointer(Qt.point(sample.x, sample.y), sample.z > 0);
@@ -183,14 +188,14 @@ EchoActionButton {
                 id: heading
                 objectName: tile.current ? "photoWallHeading" : ""
                 x: tile.inset
-                width: Math.max(0, tile.width - 2 * x - (tile.enlarged ? 38 : 0))
+                width: Math.max(0, tile.width - 2 * x - (tile.enlarged || tile.showPlay ? 38 : 0))
                 y: tile.reading ? Math.max(0, tile.titleInset - tile.y) + Math.min(tile.cell.height * .06, 28) : Math.max(0, tile.height - tile.footerHeight - height - Math.min(tile.inset, tile.cell.height * .13))
                 // Let the photo continue behind the controls without stacking
                 // a second set of song labels over the player bar.
-                readonly property real screenY: tile.blockPosition.y + tile.y + y
-                readonly property real screenX: tile.blockPosition.x + tile.x + x
-                readonly property real safeTop: tile.homeButton?.visible && screenX < tile.homeButton.x + tile.homeButton.width && screenX + width > tile.homeButton.x ? tile.homeButton.y + tile.homeButton.height : tile.titleInset
-                opacity: Math.max(0, Math.min(1, (screenY - safeTop) / 8, (tile.contentHeight + tile.titleInset - screenY - height) / 8))
+                readonly property real screenY: tile.canvas.height / 2 + (tile.blockPosition.y + tile.y + y - tile.canvas.height / 2) * tile.canvas.zoom
+                readonly property real screenX: tile.canvas.width / 2 + (tile.blockPosition.x + tile.x + x - tile.canvas.width / 2) * tile.canvas.zoom
+                readonly property real safeTop: tile.homeButton?.visible && screenX < tile.homeButton.x + tile.homeButton.width && screenX + width * tile.canvas.zoom > tile.homeButton.x ? tile.homeButton.y + tile.homeButton.height : tile.titleInset
+                opacity: Math.max(0, Math.min(1, (screenY - safeTop) / 8, (tile.contentHeight + tile.titleInset - screenY - height * tile.canvas.zoom) / 8))
                 visible: width > 42 && tile.cell.height > height + 4
                 spacing: 0
                 EchoTextLine {

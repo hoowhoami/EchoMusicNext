@@ -370,6 +370,125 @@ class DiscoveryTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void discoverFlowFollowsAutomaticTrackAfterColdRead()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        ShellSettings settings(prefs);
+        ApiClient api(DeviceIdentity::temporary());
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(playback.engineReady(), 15000);
+        PlaybackServiceTestAccess::hold(playback); // Exercise the queue without audio or network.
+        SessionDatabase cache(dir.filePath("session"));
+        DiscoveryService service(api, playback, account);
+        auto *model = service.discoverFlow();
+        model->enableSessionStorage(cache);
+        RouteController router;
+        DiscoveryRouteCoordinator routes(service, router, false);
+        QVERIFY(router.navigate("discover-flow"));
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import EchoMusic.Shell
+            Window {
+                id: host; visible: true; width: 850; height: 600
+                flags: Qt.Window | Qt.WindowDoesNotAcceptFocus
+                required property RouteController router
+                required property ShellSettings settings
+                RouteHost { anchors.fill: parent; router: host.router; settings: host.settings }
+            })",
+                          QUrl("qrc:/discover-flow-auto.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"router", QVariant::fromValue(&router)},
+                                                   {"settings", QVariant::fromValue(&settings)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QQuickItem *page = nullptr;
+        QTRY_VERIFY((page = findVisual(window->contentItem(), "discoverFlowPage")));
+        PlaybackTracks tracks;
+        for (int id = 1; id <= 8; ++id) {
+            auto song = domainSong(id, QString("歌曲 %1").arg(id));
+            QImage cover(128, 128, QImage::Format_RGB32);
+            cover.fill(QColor::fromHsv(id * 40, 200, 220));
+            const auto path = dir.filePath(QString("%1.png").arg(id));
+            QVERIFY(cover.save(path));
+            song["cover_url"] = QUrl::fromLocalFile(path).toString();
+            tracks.append(PlaybackTrack::fromDomain(song));
+        }
+        const auto lateCover = tracks[4].cover;
+        tracks[4].cover.clear();
+        playback.playTracks(tracks, 0, "概念免费听", DiscoverQueueController::queueKey());
+        QTRY_COMPARE(model->count(), tracks.size());
+        QTRY_VERIFY(model->storageReady());
+        QTRY_COMPARE(page->property("artworkUrl").toString(), tracks[0].cover);
+        auto *backdrop = findVisual(page, "discoverFlowBackdrop");
+        QVERIFY(backdrop);
+        QTRY_COMPARE(backdrop->property("currentSlot").toInt(), 0);
+        // Only the first row was on screen when the source committed to SQLite.
+        QCOMPARE(SongCatalogStorageTestAccess::statistics(*model).entries, 1);
+        QSignalSpy artworkChanges(page, SIGNAL(artworkUrlChanged()));
+        playback.next(true);
+        QTRY_COMPARE(page->property("currentId").toString(), tracks[1].id);
+        QTRY_COMPARE(page->property("artworkUrl").toString(), tracks[1].cover);
+        QCOMPARE(artworkChanges.size(), 1); // No intermediate empty URL.
+        QVERIFY(model->data(model->index(1), SongCatalogModel::PresentationReady).toBool());
+        QTRY_COMPARE(findVisual(page, "discoverFlowTitle")->property("text").toString(),
+                     tracks[1].title);
+        QTRY_COMPARE(backdrop->property("imageCount").toInt(), 1);
+        QTRY_COMPARE(findVisual(page, "discoverFlowArtwork")->property("source").toUrl(),
+                     QUrl(tracks[1].cover));
+        QTRY_COMPARE(findVisual(page, "discoverFlowArtwork")->property("status").toInt(), 1);
+        if (QGuiApplication::platformName() != "offscreen") {
+            // The middle of the upper half is outside the header, top fade and bottom scrim.
+            const auto expected = QImage(QUrl(tracks[1].cover).toLocalFile()).pixelColor(0, 0);
+            const auto secondCoverVisible = [&] {
+                const auto frame = window->grabWindow();
+                if (frame.isNull())
+                    return false;
+                const auto pixel = frame.pixelColor(frame.width() / 2, frame.height() / 3);
+                return qAbs(pixel.red() - expected.red()) <= 3 &&
+                       qAbs(pixel.green() - expected.green()) <= 3 &&
+                       qAbs(pixel.blue() - expected.blue()) <= 3;
+            };
+            QTRY_VERIFY(secondCoverVisible());
+        }
+        QVERIFY(QMetaObject::invokeMethod(page, "goNext"));
+        QTRY_COMPARE(playback.trackId(), tracks[2].id);
+        QTRY_COMPARE(page->property("artworkUrl").toString(), tracks[2].cover);
+        window->hide();
+        QTRY_COMPARE(backdrop->property("imageCount").toInt(), 0);
+        QTRY_COMPARE(SongCatalogStorageTestAccess::statistics(*model).entries, 0);
+        playback.next(true);
+        QTRY_COMPARE(playback.trackId(), tracks[3].id);
+        window->show();
+        QTRY_COMPARE(page->property("artworkUrl").toString(), tracks[3].cover);
+        QTRY_VERIFY(findVisual(page, "discoverFlowArtwork"));
+        QTRY_COMPARE(findVisual(page, "discoverFlowArtwork")->property("status").toInt(), 1);
+        playback.next(true);
+        QTRY_COMPARE(page->property("currentId").toString(), tracks[4].id);
+        QTRY_COMPARE(backdrop->property("imageCount").toInt(), 0);
+        model->applyPresentations({QJsonObject{{"id", tracks[4].id}, {"cover_url", lateCover}}});
+        QTRY_COMPARE(page->property("artworkUrl").toString(), lateCover);
+        QTRY_VERIFY(findVisual(page, "discoverFlowArtwork"));
+        QTRY_COMPARE(findVisual(page, "discoverFlowArtwork")->property("status").toInt(), 1);
+        QCOMPARE(warnings.size(), 0);
+        root.reset();
+        service.shutdown();
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        QSignalSpy closed(&cache, &SessionDatabase::closed);
+        cache.shutdown();
+        QTRY_COMPARE(closed.size(), 1);
+        api.shutdown();
+    }
+
     void discoverFlowSourceLayout_data()
     {
         QTest::addColumn<QSize>("size");

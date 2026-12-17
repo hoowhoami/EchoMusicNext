@@ -185,6 +185,49 @@ Window {
             QVERIFY(window->grabWindow().save(captures + '/' + QTest::currentDataTag() + ".png"));
         }
     }
+    void safeModeToolTip()
+    {
+        Session session;
+        QQmlComponent component(&session.engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Plugins
+Window {
+    visible: true
+    width: 800
+    height: 240
+    PluginManagementHeader { width: parent.width; safeMode: false }
+})",
+                          QUrl("qrc:/plugin-safe-mode-tooltip.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        session.root.reset(component.create());
+        auto *window = qobject_cast<QQuickWindow *>(session.root.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *header = visual(window->contentItem(), "pluginManagementHeader");
+        QVERIFY(header);
+        auto *surface = visual(header, "pluginSafeModeSurface");
+        auto *toggle = visual(header, "pluginSafeMode");
+        auto *tip = header->findChild<QObject *>("pluginSafeModeToolTip");
+        QVERIFY(surface && toggle && tip);
+        QSignalSpy edits(header, SIGNAL(safeModeEdited(bool)));
+        const auto label = surface->mapToScene({40, surface->height() / 2}).toPoint();
+        const auto knob = toggle->mapToScene(toggle->boundingRect().center()).toPoint();
+        QTest::mouseMove(window, label);
+        QVERIFY(!tip->property("popup").value<QObject *>());
+        QTRY_VERIFY(tip->property("visible").toBool());
+        QPointer<QObject> popup = tip->property("popup").value<QObject *>();
+        QVERIFY(popup);
+        QCOMPARE(popup->property("text").toString(), "开启后暂停所有插件，关闭后按原设置恢复。");
+        QTest::mouseMove(window, {2, 2});
+        QTRY_VERIFY(!popup);
+        QTest::mouseMove(window, knob);
+        QTRY_VERIFY(tip->property("visible").toBool());
+        QCOMPARE(edits.count(), 0);
+        QTest::mouseClick(window, Qt::LeftButton, {}, knob);
+        QTRY_VERIFY(!tip->property("popup").value<QObject *>());
+        QCOMPARE(edits.count(), 1);
+        QVERIFY(edits.first().first().toBool());
+    }
     void sharedHeaderPreservesCommands()
     {
         Session session;

@@ -210,7 +210,8 @@ Item {
         tooltipText: [entry.title || "", entry.artist || ""].filter(part => part.length > 0).join(" - ")
         tooltipEnabled: !leaving && !entry.played
         trackId: trackKey
-        spinning: hero.spinKey === trackKey
+        spinningTrack: hero.spinKey
+        retiring: leaving
         resourceActive: hero.resourcesActive
         loading: hero.initialLoading
         onClicked: hero.fm.play(current ? "" : trackKey)

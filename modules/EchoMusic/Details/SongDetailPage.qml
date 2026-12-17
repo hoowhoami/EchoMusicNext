@@ -79,7 +79,8 @@ RoutePage {
                 scrollTop: viewport.scrollTop
                 resourceActive: page.pageActive
                 loading: page.detail.loading && !String(page.detail.detail.title || "").length
-                playable: page.detail.songs.count > 0 && !page.detail.loading
+                readonly property bool hasSong: page.detail.songs.count > 0
+                playable: hasSong && !page.detail.loading
                 showBatchAction: false
                 showPlaybackActions: page.music
                 coverComponent: Component {
@@ -208,14 +209,34 @@ RoutePage {
                             display: heading.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             text: qsTr("添加到")
                             glyph: "list"
-                            enabled: page.detail.songs.count > 0 && !page.detail.loading
+                            enabled: heading.playable
                             onClicked: page.detail.actions.addSong(page.detail.songId)
                         }
                         EchoSoftButton {
                             display: heading.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                             text: qsTr("分享")
                             glyph: "share"
-                            enabled: page.detail.songs.count > 0
+                            enabled: heading.hasSong
+                            onClicked: page.detail.actions.shareSong(page.detail.songId)
+                        }
+                    }
+                }
+                collapsedActions: Component {
+                    RowLayout {
+                        visible: page.music
+                        spacing: 8
+                        EchoIconButton {
+                            objectName: "songAddCollapsed"
+                            text: qsTr("添加到")
+                            glyph: "list"
+                            enabled: heading.playable
+                            onClicked: page.detail.actions.addSong(page.detail.songId)
+                        }
+                        EchoIconButton {
+                            objectName: "songShareCollapsed"
+                            text: qsTr("分享")
+                            glyph: "share"
+                            enabled: heading.hasSong
                             onClicked: page.detail.actions.shareSong(page.detail.songId)
                         }
                     }

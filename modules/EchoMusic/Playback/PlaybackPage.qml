@@ -453,6 +453,7 @@ Popup {
                         renderTime: page.renderTime
                         controlsInset: transport.height + page.controlsTopReserve
                         topInset: windowChrome.height
+                        tools: lyricTools
                     }
                 }
                 Loader {
@@ -511,7 +512,8 @@ Popup {
                     visible: !playbackPart.replaced && !playbackPart.contentReplaced && (!skinHost.loaded || Theme.store.extensions.skin.tools === "host")
                     x: parent.width - width - page.lyricToolsMargin
                     y: Math.max(104, 35 / page.uiScale + 58)
-                    height: Math.max(0, parent.height - y - 112)
+                    // Empty Flickable space must not steal poster clicks and drags.
+                    height: Math.min(page.wallSelected ? contentHeight : parent.height, Math.max(0, parent.height - y - 112))
                     opacity: (page.portraitControlsShown && (contentHover.hovered || activeFocus) ? 1 : 0) * motion.hostOpacity
                     enabled: opacity > 0
                     playback: page.playback

@@ -8,7 +8,9 @@ EchoActionButton {
     id: vinyl
     property url artwork
     property bool resourceActive: true
-    property bool spinning: false
+    property string spinningTrack: ""
+    property bool retiring: false
+    readonly property bool spinning: !!trackId && spinningTrack === trackId
     property bool loading: false
     property string trackId: ""
     property string tooltipText: ""
@@ -89,14 +91,39 @@ EchoActionButton {
             animate: visible && vinyl.resourceActive
         }
     }
-    function updateSpin(): void {
+    EchoMotionScope {
+        id: returnScope
+        target: vinyl
+        active: vinyl.resourceActive && !vinyl.retiring && !!vinyl.spinningTrack
+        animations: [recenter]
+    }
+    function updateSpin(handoff: bool): void {
+        // Capture the displayed angle before stopping the old turn. Only
+        // a retained side disc eases back when playback moves to another disc.
+        const angle = ((cover.rotation % 360 + 540) % 360) - 180;
         turn.stop();
+        recenter.stop();
+        if (handoff && !spinning && spinningTrack && !retiring && returnScope.allowed && Math.abs(angle) >= .5) {
+            cover.rotation = angle;
+            recenter.start();
+            return;
+        }
         cover.rotation = 0;
         if (animateDisc)
             turn.start();
     }
-    onAnimateDiscChanged: updateSpin()
-    onTrackIdChanged: updateSpin()
+    onAnimateDiscChanged: updateSpin(true)
+    onTrackIdChanged: updateSpin(false)
+    NumberAnimation {
+        id: recenter
+        objectName: "personalFmDiscReturn"
+        target: cover
+        property: "rotation"
+        to: 0
+        duration: Theme.fmReturnDuration
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.easeFmReturn
+    }
     NumberAnimation {
         id: turn
         objectName: "personalFmDiscTurn"

@@ -775,6 +775,24 @@ Window {
         QPointer<QQuickItem> posterDrawing = visual(poster, "personalFmPosterPaint");
         QVERIFY(posterDrawing);
         QVERIFY(!visual(poster, "coverImage"));
+        // Feed the same spin-key handoff used after reel settlement, without
+        // depending on an audio device or moving the user's pointer.
+        const auto nextId = next->property("trackId");
+        const auto otherId = retained.last().disc->property("trackId");
+        QVERIFY(hero->setProperty("spinKey", nextId));
+        QTRY_VERIFY(cover->rotation() > 5.);
+        const auto angle = cover->rotation();
+        QVERIFY(hero->setProperty("spinKey", otherId));
+        QVERIFY(qAbs(cover->rotation() - angle) < .01);
+        QTRY_VERIFY_WITH_TIMEOUT(cover->rotation() < angle && cover->rotation() > 0., 250);
+        QVERIFY(!window->grabWindow().isNull());
+        QCOMPARE(visual(next, "coverImage"), image.data());
+        QCOMPARE(reloads.size(), 0);
+        QTRY_COMPARE_WITH_TIMEOUT(cover->rotation(), 0., 700);
+        QVERIFY(hero->setProperty("spinKey", nextId));
+        QTRY_VERIFY(cover->rotation() > 5.);
+        QVERIFY(hero->setProperty("spinKey", QString()));
+        QCOMPARE(cover->rotation(), 0.);
         const auto initialX = next->mapToItem(hero, QPointF()).x();
         const auto finalX = initialX - 204.;
         auto advanced = entries;

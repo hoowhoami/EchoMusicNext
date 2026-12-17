@@ -1,4 +1,6 @@
 #include "LyricExtensions.h"
+#include <QDeadlineTimer>
+#include <QHash>
 #include <QJsonDocument>
 #include <QPointer>
 #include <QTimer>
@@ -11,6 +13,7 @@ namespace EchoMusic
 {
 namespace
 {
+constexpr int callbackTimeoutMs = 2500;
 QVariantMap trackContext(const PlaybackTrack &track, bool force, bool preserveCurrent)
 {
     return {{"track",
@@ -31,33 +34,41 @@ QVariantMap trackContext(const PlaybackTrack &track, bool force, bool preserveCu
             {"preserveCurrent", preserveCurrent}};
 }
 void invoke(QObject *owner, const QVariantMap &context, const LyricExtensions::Resolver &entry,
-            const QString &method, LyricExtensions::Reply callback)
+            const QString &method, LyricExtensions::Reply callback,
+            QDeadlineTimer deadline = QDeadlineTimer(callbackTimeoutMs, Qt::PreciseTimer))
 {
     auto *attempt = new QObject(owner);
     auto *timer = new QTimer(attempt);
     timer->setSingleShot(true);
+    timer->setTimerType(Qt::PreciseTimer);
     const QPointer<QObject> guard(owner);
     const QPointer<QObject> lifetime(attempt);
     auto settled = std::make_shared<bool>(false);
-    const auto complete = [guard, lifetime, settled,
+    const auto complete = [guard, lifetime, settled, deadline, timer,
                            callback = std::move(callback)](bool ok, const QVariant &value) {
         if (!guard || !lifetime || std::exchange(*settled, true))
             return;
+        timer->stop();
         lifetime->deleteLater();
-        callback(ok, value);
+        callback(ok && !deadline.hasExpired(), value);
     };
     QObject::connect(timer, &QTimer::timeout, attempt, [entry, complete] {
         if (entry.valid())
             entry.report("Lyric resolver callback timed out");
         complete(false, {});
     });
-    timer->start(2500);
+    if (deadline.hasExpired()) {
+        complete(false, {});
+        return;
+    }
+    timer->start(int(deadline.remainingTime()));
     entry.invoke(method, context, attempt, complete);
 }
 
 using Offers = QList<LyricExtensions::Offer>;
 void listOffers(QObject *owner, const QVariantMap &context, const LyricExtensions::Resolver &entry,
-                std::function<void(Offers)> done)
+                std::function<void(Offers)> done,
+                QDeadlineTimer deadline = QDeadlineTimer(callbackTimeoutMs, Qt::PreciseTimer))
 {
     invoke(
         owner, context, entry, "list",
@@ -98,7 +109,8 @@ void listOffers(QObject *owner, const QVariantMap &context, const LyricExtension
             }
             if (guard)
                 done(std::move(rows));
-        });
+        },
+        deadline);
 }
 class ResolveJob final : public QObject
 {
@@ -109,10 +121,65 @@ public:
         : QObject(owner), registry(registry), entries(std::move(entries)),
           context(std::move(context)), only(std::move(only)), done(std::move(done)), direct(preview)
     {
-        QTimer::singleShot(0, this, [this] { next(); });
+        QTimer::singleShot(0, this, [this] { start(); });
     }
 
 private:
+    struct Read
+    {
+        QString key, title;
+        QVariant value;
+    };
+    // Only automatic providers prefetch. Their reads overlap, but parsing and
+    // adoption follow registry order, including the sequential legacy resolvers.
+    void start()
+    {
+        if (only.isEmpty()) {
+            const QPointer<ResolveJob> guard(this);
+            for (qsizetype i = 0; i < entries.size(); ++i) {
+                const auto entry = entries.at(i);
+                if (!entry.automatic || entry.source.isEmpty())
+                    continue;
+                if (!entry.valid()) {
+                    reads.insert(i, Read{});
+                    continue;
+                }
+                const QDeadlineTimer deadline(callbackTimeoutMs, Qt::PreciseTimer);
+                listOffers(
+                    this, context, entry,
+                    [this, i, entry, deadline](Offers rows) {
+                        if (!done)
+                            return;
+                        if (rows.isEmpty() || !entry.valid()) {
+                            completeRead(i, {});
+                            return;
+                        }
+                        const auto &first = rows.first();
+                        auto arguments = context;
+                        arguments.insert("candidateId", first.key.section('/', -1));
+                        invoke(
+                            this, arguments, entry, "load",
+                            [this, i, key = first.key, title = first.title](bool ok,
+                                                                            const QVariant &value) {
+                                completeRead(i, {key, title, ok ? value : QVariant()});
+                            },
+                            deadline);
+                    },
+                    deadline);
+                if (!guard)
+                    return;
+            }
+        }
+        next();
+    }
+    void completeRead(qsizetype i, Read read)
+    {
+        if (!done || i < index)
+            return;
+        reads.insert(i, std::move(read));
+        if (waiting == i)
+            next();
+    }
     void finish(LyricExtensions::Result result)
     {
         auto callback = std::exchange(done, {});
@@ -122,12 +189,26 @@ private:
     }
     void next()
     {
+        waiting = -1;
         while (index < entries.size()) {
-            const auto entry = entries[index++];
+            const auto i = index++;
+            const auto entry = entries[i];
             if (!entry.valid() ||
                 (only.isEmpty() ? !entry.automatic : only.section('/', 0, 2) != entry.key))
                 continue;
             if (!entry.source.isEmpty()) {
+                if (only.isEmpty()) {
+                    if (!reads.contains(i)) {
+                        waiting = i;
+                        index = i;
+                        return;
+                    }
+                    const auto read = reads.take(i);
+                    if (!read.value.isValid())
+                        continue;
+                    accept(entry, read.key, read.title, read.value);
+                    return;
+                }
                 if (direct) {
                     run(entry, only);
                     return;
@@ -135,7 +216,7 @@ private:
                 listOffers(this, context, entry, [this, entry](Offers rows) {
                     if (entry.valid())
                         for (const auto &row : rows)
-                            if (only.isEmpty() || row.key == only) {
+                            if (row.key == only) {
                                 run(entry, row.key, row.title);
                                 return;
                             }
@@ -172,42 +253,47 @@ private:
         auto arguments = context;
         if (!key.isEmpty())
             arguments.insert("candidateId", key.section('/', -1));
-        invoke(
-            this, arguments, entry, key.isEmpty() ? "resolve" : "load",
-            [this, entry, key, title](bool ok, const QVariant &value) {
-                if (!ok || !entry.valid() || !value.isValid() || value.isNull() ||
-                    (value.metaType().id() == QMetaType::Bool && !value.toBool())) {
+        invoke(this, arguments, entry, key.isEmpty() ? "resolve" : "load",
+               [this, entry, key, title](bool ok, const QVariant &value) {
+                   accept(entry, key, title, ok ? value : QVariant());
+               });
+    }
+    void accept(const LyricExtensions::Resolver &entry, const QString &key, const QString &title,
+                const QVariant &value)
+    {
+        if (!entry.valid() || !value.isValid() || value.isNull() ||
+            (value.metaType().id() == QMetaType::Bool && !value.toBool())) {
+            next();
+            return;
+        }
+        if (value.metaType().id() != QMetaType::QVariantMap) {
+            const QPointer<ResolveJob> guard(this);
+            entry.report("Lyric resolver must return an explicit format/content document");
+            if (guard)
+                next();
+            return;
+        }
+        const auto document = value.toMap();
+        registry.parse(
+            document, this, [this, entry, document, key, title](QJsonObject lyrics, QString error) {
+                if (!entry.valid()) {
                     next();
                     return;
                 }
-                if (value.metaType().id() != QMetaType::QVariantMap) {
+                if (!error.isEmpty()) {
                     const QPointer<ResolveJob> guard(this);
-                    entry.report("Lyric resolver must return an explicit format/content document");
+                    entry.report(error);
                     if (guard)
                         next();
-                    return;
-                }
-                const auto document = value.toMap();
-                registry.parse(
-                    document, this,
-                    [this, entry, document, key, title](QJsonObject lyrics, QString error) {
-                        if (!entry.valid()) {
-                            next();
-                            return;
-                        }
-                        if (!error.isEmpty()) {
-                            const QPointer<ResolveJob> guard(this);
-                            entry.report(error);
-                            if (guard)
-                                next();
-                        } else
-                            finish({key.isEmpty() ? entry.key : key, entry.revision,
-                                    key.isEmpty() ? document.value("source", entry.key).toString()
-                                                  : entry.source,
-                                    lyrics, title});
-                    });
+                } else
+                    finish({key.isEmpty() ? entry.key : key, entry.revision,
+                            key.isEmpty() ? document.value("source", entry.key).toString()
+                                          : entry.source,
+                            lyrics, title});
             });
     }
+    QHash<qsizetype, Read> reads;
+    qsizetype waiting = -1;
     LyricExtensions &registry;
     QList<LyricExtensions::Resolver> entries;
     QVariantMap context;

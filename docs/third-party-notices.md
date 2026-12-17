@@ -27,6 +27,8 @@ EchoMusicNext 采用 GPL-3.0-only。第三方代码、库和资源保留各自�
 
 EchoMusic 派生资源包括 `Profile.vue` 等级星球插画、平台应用图标、`build/icons` 托盘资产、验证加载环，以及 `components/ui/RefreshIcon.vue` 刷新图形。`crates/echo-log` 的日志桥来源为 `native/echo-native-log/src/lib.rs`；其它原生模块的文件与哈希记录保存在各自 `SOURCE.json`。这些资源与代码保留 GPL-3.0-only 来源，不能按通用图标许可重新标注。
 
+播放页照片墙的封面拼贴、展开让位和画布平移参考了 [Folia 的 Lattice](https://github.com/chthollyphile/folia-major/tree/72aba91dc2cb727eead2769a7adc7b8bb4021517/src/components/app/lattice)。照片墙使用 Qt Quick 实现，无需安装 Folia。
+
 [applemusic-like-lyrics](https://github.com/amll-dev/applemusic-like-lyrics)（参考 revision `86200dead453bb067e554e989110cbadca8d4756`）用于歌词行为与视觉研究。未复制其源码、样式或资产，未安装或链接其 AGPL-3.0 运行时。离线对照数据不包含该项目实现；原生歌词实现使用 Qt 文本、布局与场景图能力。
 
 任务栏歌词条（`services/platform/WindowsTaskbarLyric.*`、`modules/EchoMusic/Shell/TaskbarLyricController.*`、`TaskbarLyricGeometry.*`、`TaskbarLyricWindow.qml`、`TaskbarLyricLine.qml`）的挂载判据、空闲区布局与行渲染参考 EchoMusic revision `2267607d9ddd09eb8d4613a7d892c94768315dc3`（`src/shared/taskbar.ts`、`native/echo-platform-adaptor/src/windows/taskbar/*`、`src/renderer/taskbarPlayer/*`、`docs/taskbar-child-window-pitfalls.md`、`docs/taskbar-explorer-investigation.md`）与 PeriTray revision `aee4ea69a1019431138bc312f447222fd82d6a5e`，在 Qt/C++ 与 QML 中重写，来源保留在各文件注释中。这些来源与项目同为 GPL-3.0，不引入新的许可义务。

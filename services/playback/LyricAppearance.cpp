@@ -15,6 +15,10 @@ static bool isBackgroundStyle(const QString &style)
            style == "sand" || style == "aurora" || style == "water" || style == "galaxy" ||
            style == "dunes";
 }
+static bool validWallKey(const QString &key)
+{
+    return key == "shift" || key == "ctrl" || key == "alt";
+}
 LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *parent)
     : QObject(parent), m_settings(settings), m_portrait(settings, this), m_simple(settings, this)
 {
@@ -74,6 +78,13 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
         m_backgroundFps = int(fps);
     m_freezeOnPause = settings.value(SettingsKeys::Lyrics::AppearanceFreezeOnPause, false).toBool();
     m_bassPulse = settings.value(SettingsKeys::Lyrics::AppearanceBassPulse, false).toBool();
+    const auto horizontal = settings.value(SettingsKeys::Lyrics::WallHorizontalKey).toString();
+    const auto vertical = settings.value(SettingsKeys::Lyrics::WallVerticalKey).toString();
+    if (validWallKey(horizontal) && validWallKey(vertical) && horizontal != vertical) {
+        m_wallHorizontalKey = horizontal;
+        m_wallVerticalKey = vertical;
+    }
+    m_wallClickPlay = settings.value(SettingsKeys::Lyrics::WallClickPlay, false).toBool();
     const auto source = settings.value(SettingsKeys::Lyrics::WallSource).toString();
     if (source == "favorites" || source == "history")
         m_wallSource = source;
@@ -83,6 +94,33 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
     m_fullCoverDynamic = settings.value(SettingsKeys::Lyrics::FullCoverDynamic, true).toBool();
     m_fullCoverOpaque = settings.value(SettingsKeys::Lyrics::FullCoverOpaque, true).toBool();
     m_fullCoverAutoTrim = settings.value(SettingsKeys::Lyrics::FullCoverAutoTrim, true).toBool();
+}
+void LyricAppearance::setWallHorizontalKey(const QString &key)
+{
+    setWallKey(key, m_wallHorizontalKey, m_wallVerticalKey);
+}
+void LyricAppearance::setWallVerticalKey(const QString &key)
+{
+    setWallKey(key, m_wallVerticalKey, m_wallHorizontalKey);
+}
+void LyricAppearance::setWallKey(const QString &key, QString &axis, QString &other)
+{
+    if (!validWallKey(key) || axis == key)
+        return;
+    if (key == other)
+        other = axis;
+    axis = key;
+    m_settings.setValue(SettingsKeys::Lyrics::WallHorizontalKey, m_wallHorizontalKey);
+    m_settings.setValue(SettingsKeys::Lyrics::WallVerticalKey, m_wallVerticalKey);
+    emit wallInputChanged();
+}
+void LyricAppearance::setWallClickPlay(bool enabled)
+{
+    if (m_wallClickPlay == enabled)
+        return;
+    m_wallClickPlay = enabled;
+    m_settings.setValue(SettingsKeys::Lyrics::WallClickPlay, enabled);
+    emit wallInputChanged();
 }
 void LyricAppearance::setWallSource(const QString &source)
 {

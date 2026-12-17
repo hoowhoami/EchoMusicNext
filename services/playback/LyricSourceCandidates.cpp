@@ -2,6 +2,7 @@
 #include "LyricExtensions.h"
 #include "CacheCost.h"
 #include <QTimer>
+#include <algorithm>
 
 namespace EchoMusic
 {
@@ -50,8 +51,61 @@ void LyricSourceController::discoverOffers(bool force)
                 m_offers.append(row);
             }
             appendOffers();
+            // Keep a preview across a provider refresh only while its exact
+            // version still exists. The playing document has its own lifetime.
+            const bool browsing = !m_activatePending && !m_applyPending;
+            const bool expired =
+                browsing && selected() && selected()->id.startsWith("plugin-list/") &&
+                std::none_of(m_offers.cbegin(), m_offers.cend(),
+                             [this](const auto &row) { return row.id == selected()->id; });
+            if (expired && selected()->id != m_currentId) {
+                m_cache.remove(selected()->id);
+                beginRemoveRows({}, m_selected, m_selected);
+                m_candidates.removeAt(m_selected);
+                m_selected = -1;
+                endRemoveRows();
+            }
+            if (browsing && (expired || !selected())) {
+                m_selected = initialPreviewRow();
+                if (expired || selected()) {
+                    previewSelected();
+                    return;
+                }
+            }
             emit changed();
         });
+}
+int LyricSourceController::initialPreviewRow() const
+{
+    // A remembered provider may arrive after the online results. Waiting is
+    // preview-only: a missing version must never overwrite the saved choice.
+    for (const auto &id : {m_currentId, m_manualId}) {
+        if (id.isEmpty())
+            continue;
+        if (id.startsWith("plugin-list/")) {
+            if (listing())
+                return -1;
+            if (std::none_of(m_offers.cbegin(), m_offers.cend(),
+                             [&](const auto &row) { return row.id == id; }))
+                continue;
+        }
+        for (int i = 0; i < m_candidates.size(); ++i)
+            if (m_candidates[i].id == id)
+                return i;
+    }
+    if (loading())
+        return -1;
+    int fallback = -1;
+    for (int i = 0; i < m_candidates.size(); ++i) {
+        const auto &id = m_candidates[i].id;
+        if (id.startsWith("plugin-list/"))
+            continue;
+        if (id == m_recommendedId && automaticSearch())
+            return i;
+        if (fallback < 0 || m_candidates[fallback].id == "embedded")
+            fallback = i;
+    }
+    return fallback;
 }
 // Append after the host has chosen a default. A list-only row is never an
 // implicit selection, even if the online catalog is empty or unavailable.
@@ -59,13 +113,25 @@ void LyricSourceController::appendOffers()
 {
     if (!m_selectionOpen || m_offers.isEmpty())
         return;
-    QSet<QString> present;
-    for (const auto &row : std::as_const(m_candidates))
-        present.insert(row.id);
+    QHash<QString, int> present;
+    for (int i = 0; i < m_candidates.size(); ++i)
+        present.insert(m_candidates[i].id, i);
     QList<Candidate> extra;
-    for (const auto &row : std::as_const(m_offers))
-        if (!present.contains(row.id))
+    for (const auto &row : std::as_const(m_offers)) {
+        const int i = present.value(row.id, -1);
+        if (i < 0) {
             extra.append(row);
+            continue;
+        }
+        auto &existing = m_candidates[i];
+        if (existing.title == row.title && existing.wordTimed == row.wordTimed &&
+            existing.scrollable == row.scrollable)
+            continue;
+        existing.title = row.title;
+        existing.wordTimed = row.wordTimed;
+        existing.scrollable = row.scrollable;
+        emit dataChanged(index(i), index(i));
+    }
     if (extra.isEmpty())
         return;
     beginInsertRows({}, m_candidates.size(), m_candidates.size() + extra.size() - 1);

@@ -145,6 +145,15 @@ EchoInputBackground {
                 }
             }
         }
+        Label {
+            objectName: "commentCharacterCount"
+            Layout.alignment: Qt.AlignBottom
+            text: root.characterCount + " / 200"
+            font: Theme.font(12, Theme.regularWeight)
+            lineHeightMode: Text.FixedHeight
+            lineHeight: 18
+            color: root.characterCount > 200 ? Theme.colors.dangerText : Theme.secondaryText
+        }
         EchoIconButton {
             objectName: "commentAddImage"
             Layout.alignment: Qt.AlignBottom
@@ -152,14 +161,6 @@ EchoInputBackground {
             text: qsTr("添加图片")
             enabled: root.controller.signedIn && !root.controller.busy && root.controller.imagePreviews.length < 9
             onClicked: picker.open()
-        }
-        Label {
-            Layout.alignment: Qt.AlignBottom
-            text: root.characterCount + " / 200"
-            font: Theme.font(12, Theme.regularWeight)
-            lineHeightMode: Text.FixedHeight
-            lineHeight: 18
-            color: root.characterCount > 200 ? Theme.colors.dangerText : Theme.secondaryText
         }
         EchoSendButton {
             objectName: "commentSend"

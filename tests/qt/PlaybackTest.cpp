@@ -10,12 +10,14 @@
 #include "SongShareText.h"
 #include "ShareTarget.h"
 #include <QClipboard>
+#include <QSignalBlocker>
 #include <QGuiApplication>
 #include <QApplication>
 #include <QFileDialog>
 #include <QJsonDocument>
 #include <iostream>
 #include "LyricModel.h"
+#include "LyricExtensions.h"
 #include "LyricTextController.h"
 #include "SleepTimer.h"
 #include <QAbstractItemModelTester>
@@ -275,6 +277,12 @@ public:
             sources.acceptParsed(object);
         } else
             sources.succeeded(id, bytes);
+    }
+    static void rememberOffer(LyricSourceController &sources, const QString &key)
+    {
+        sources.m_manualId = key;
+        sources.m_currentId.clear();
+        sources.m_activatePending = false;
     }
     static void seedCandidates(LyricSourceController &sources)
     {
@@ -2786,6 +2794,214 @@ private slots:
         QTest::qWait(30);
         QCOMPARE(sources.rowCount(), 0);
         QCOMPARE(sources.preview()->rowCount(), 0);
+    }
+    void automaticLyricOffersOverlapAndRespectOrder()
+    {
+        LyricExtensions extensions(nullptr);
+        QStringList calls;
+        LyricExtensions::Reply release;
+        QPointer<QObject> pending;
+        auto add = [&](QString name, int order, bool legacy = false) {
+            LyricExtensions::Resolver entry;
+            entry.key = (legacy ? "plugin/" : "plugin-list/") + QString("test/") + name;
+            entry.order = order;
+            if (!legacy)
+                entry.source = name;
+            entry.valid = [] { return true; };
+            entry.report = [](const QString &error) { QFAIL(qPrintable(error)); };
+            entry.invoke = [&, name](const QString &method, const QVariantMap &, QObject *owner,
+                                     LyricExtensions::Reply reply) {
+                calls << name + "/" + method;
+                if (method == "list")
+                    reply(true, QVariantList{QVariantMap{{"id", "one"}, {"title", name}}});
+                else if (name == "first")
+                    release = reply;
+                else if (name == "unused")
+                    pending = owner;
+                else if (method == "resolve")
+                    reply(false, {});
+                else
+                    reply(true, QVariantMap{{"format", "lrc"}, {"content", "[00:01]Second"}});
+            };
+            QVERIFY(extensions.add(entry));
+        };
+        add("first", 1);
+        add("legacy", 2, true);
+        add("second", 3);
+        add("unused", 4);
+        for (bool success : {true, false}) {
+            calls.clear();
+            QString picked;
+            extensions.resolve(track(1), false, false, {}, this,
+                               [&](auto result) { picked = result.key; });
+            QTRY_VERIFY(pending && release);
+            QVERIFY(calls.contains("second/load"));
+            QVERIFY(!calls.contains("legacy/resolve"));
+            QVERIFY(picked.isEmpty());
+            release(success, QVariantMap{{"format", "lrc"}, {"content", "[00:01]First"}});
+            QTRY_COMPARE(picked,
+                         success ? "plugin-list/test/first/one" : "plugin-list/test/second/one");
+            QCOMPARE(calls.contains("legacy/resolve"), !success);
+            QCOMPARE(calls.count("second/load"), 1);
+            QTRY_VERIFY(!pending);
+        }
+    }
+    void automaticLyricOfferSharesDeadline()
+    {
+        LyricExtensions extensions(nullptr);
+        LyricExtensions::Resolver entry;
+        entry.key = "plugin-list/test/delayed";
+        entry.source = "Delayed";
+        entry.valid = [] { return true; };
+        int timeouts = 0;
+        entry.report = [&](const QString &error) {
+            if (error.contains("timed out"))
+                ++timeouts;
+        };
+        QPointer<QObject> loading;
+        entry.invoke = [&](const QString &method, const QVariantMap &, QObject *owner,
+                           LyricExtensions::Reply reply) {
+            if (method == "list")
+                QTimer::singleShot(1300, owner, [reply] {
+                    reply(true, QVariantList{QVariantMap{{"id", "one"}, {"title", "Late"}}});
+                });
+            else
+                loading = owner;
+        };
+        QVERIFY(extensions.add(entry));
+        QElapsedTimer clock;
+        clock.start();
+        bool finished = false;
+        extensions.resolve(track(1), false, false, {}, this,
+                           [&](auto result) { finished = result.key.isEmpty(); });
+        QTRY_VERIFY(loading);
+        QTRY_VERIFY(finished);
+        QVERIFY(clock.elapsed() >= 2450 && clock.elapsed() < 3400);
+        QCOMPARE(timeouts, 1);
+        QTRY_VERIFY(!loading);
+    }
+    void rememberedLyricOfferWaitsForListing()
+    {
+        using Access = LyricSourceControllerTestAccess;
+        QTemporaryDir directory;
+        EchoMusic::SettingsStore settings(directory.filePath("offers.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        LyricSourceController sources(api, settings);
+        QAbstractItemModelTester model(&sources,
+                                       QAbstractItemModelTester::FailureReportingMode::QtTest);
+        LyricExtensions::Resolver entry;
+        entry.key = "plugin-list/test/local";
+        entry.source = "Local";
+        entry.automatic = false;
+        entry.valid = [] { return true; };
+        entry.report = [](const QString &error) { QFAIL(qPrintable(error)); };
+        LyricExtensions::Reply list;
+        int reads = 0;
+        entry.invoke = [&](const QString &method, const QVariantMap &, QObject *,
+                           LyricExtensions::Reply reply) {
+            if (method == "list")
+                list = reply;
+            else {
+                ++reads;
+                reply(true, QVariantMap{{"format", "lrc"}, {"content", "[00:01]Preview"}});
+            }
+        };
+        QVERIFY(sources.extensions()->add(entry));
+        auto item = track(1);
+        item.hash = QString(32, 'A');
+        const auto initial = Access::search(sources, api, item);
+        api.cancel(initial);
+        Access::seedCandidates(sources);
+        Access::rememberOffer(sources, entry.key + "/local");
+        const auto offer = [](QString title, bool timed) {
+            return QVariantList{QVariantMap{
+                {"id", "local"}, {"title", title}, {"wordTimed", timed}, {"scrollable", !timed}}};
+        };
+        sources.openSelection();
+        QTRY_VERIFY(list);
+        QCOMPARE(sources.selectedIndex(), -1);
+        QCOMPARE(Access::downloadRequest(sources), quint64(0));
+        list(true, offer("First", false));
+        QTRY_COMPARE(sources.selectedTitle(), "First");
+        QTRY_COMPARE(reads, 1);
+        QTRY_VERIFY(!sources.previewLoading());
+        QCOMPARE(sources.preview()->lineAt(0).value("lineText").toString(), "Preview");
+        list = {};
+        auto unrelated = entry;
+        unrelated.key = "plugin-list/test/other";
+        unrelated.invoke = [](const QString &, const QVariantMap &, QObject *,
+                              LyricExtensions::Reply reply) { reply(true, QVariantList{}); };
+        QVERIFY(sources.extensions()->add(unrelated));
+        QTRY_VERIFY(list);
+        list(true, offer("Updated", true));
+        QTRY_COMPARE(sources.selectedTitle(), "Updated");
+        auto row = sources.index(sources.selectedIndex());
+        QVERIFY(row.data(Qt::UserRole + 7).toBool());
+        QVERIFY(!row.data(Qt::UserRole + 9).toBool());
+        QCOMPARE(reads, 1);
+
+        // A provider refresh can remove the version while the dialog stays open.
+        list = {};
+        sources.extensions()->remove(unrelated.key, unrelated.revision);
+        QTRY_VERIFY(list);
+        list(true, QVariantList{});
+        QCOMPARE(sources.rowCount(), 2);
+        QCOMPARE(sources.selectedIndex(), 0);
+        QVERIFY(Access::downloadRequest(sources));
+        QVERIFY(sources.manual() && sources.currentId().isEmpty());
+        sources.closeSelection();
+        list = {};
+        sources.openSelection();
+        QTRY_VERIFY(list);
+        QCOMPARE(sources.selectedIndex(), -1);
+        list(true, QVariantList{});
+        QCOMPARE(sources.selectedIndex(), 0);
+        QVERIFY(Access::downloadRequest(sources));
+        QVERIFY(sources.manual() && sources.currentId().isEmpty());
+        sources.closeSelection();
+
+        // A fast provider can be previewed while the online list is pending.
+        list = {};
+        sources.openSelection();
+        sources.refresh();
+        const auto search = Access::searchRequest(sources);
+        QVERIFY(search);
+        // Deliver the catalog manually after the plugin response. Keep the
+        // transport cancellation from settling the lookup on the next turn.
+        const QSignalBlocker blockTransport(api);
+        api.cancel(search);
+        QTRY_VERIFY(list);
+        list(true, offer("Plugin first", true));
+        QTRY_COMPARE(sources.selectedTitle(), "Plugin first");
+        QTRY_COMPARE(reads, 2);
+        QTRY_VERIFY(!sources.previewLoading());
+        const QByteArray online =
+            R"([{"source_id":"host","access_key":"domain-only-key","title":"Online"}])";
+        Access::succeed(sources, search, online);
+        const auto best = Access::defaultRequest(sources);
+        QVERIFY(best);
+        api.cancel(best);
+        Access::succeed(sources, best, online);
+        QCOMPARE(sources.selectedTitle(), "Plugin first");
+        QCOMPARE(reads, 2);
+        QCOMPARE(Access::downloadRequest(sources), quint64(0));
+        QVERIFY(sources.manual() && sources.currentId().isEmpty());
+        sources.closeSelection();
+
+        // An explicit online preview survives a late remembered candidate.
+        list = {};
+        sources.openSelection();
+        QTRY_VERIFY(list);
+        sources.select(0);
+        const auto preview = Access::downloadRequest(sources);
+        QVERIFY(preview);
+        list(true, offer("Late", true));
+        QCOMPARE(sources.selectedTitle(), "Online");
+        QCOMPARE(Access::downloadRequest(sources), preview);
+        QCOMPARE(reads, 2);
+        sources.closeSelection();
+        sources.clear();
+        api.shutdown();
     }
     void lyricCatalogOrderPreviewCloseAndFreshAutoSelection()
     {

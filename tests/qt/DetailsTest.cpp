@@ -1,4 +1,6 @@
 #include "DetailsService.h"
+#include "AccountService.h"
+#include "SharingCommands.h"
 #include <algorithm>
 #include "CommentExtent.h"
 #include "CacheCost.h"
@@ -1512,16 +1514,23 @@ Window {
         QTRY_VERIFY(visual(scene, "commentDraftThumbnail"));
         QTRY_VERIFY(visual(scene, "commentDraftThumbnail")->property("hasArtwork").toBool());
         const auto output = qEnvironmentVariable("ECHO_COMMENT_MEDIA_ARTIFACTS");
-        if (!output.isEmpty()) {
+        if (!output.isEmpty())
             QVERIFY(QDir().mkpath(output));
-            for (int width : {860, 460}) {
-                window->setWidth(width);
-                theme.setMode(width == 460 ? ThemeStore::Dark : ThemeStore::Light);
-                QTest::qWait(300);
+        auto *counter = visual(scene, "commentCharacterCount");
+        auto *picker = visual(scene, "commentAddImage");
+        auto *send = visual(scene, "commentSend");
+        QVERIFY(counter && picker && send);
+        for (int width : {860, 460}) {
+            window->setWidth(width);
+            theme.setMode(width == 460 ? ThemeStore::Dark : ThemeStore::Light);
+            QVERIFY(Test::settleNativeItem(send));
+            QVERIFY(counter->x() + counter->width() < picker->x());
+            QVERIFY(picker->x() + picker->width() < send->x());
+            if (!output.isEmpty()) {
+                QTest::qWait(300); // Let the palette and thumbnail fade settle for the capture.
                 QVERIFY(window->grabWindow().save(output + QString("/comments-%1.png").arg(width)));
             }
         }
-        window->setWidth(460);
         QTRY_COMPARE(tabs->property("labels").toStringList(),
                      QStringList({"全部", "热度", "时间"}));
         if (live) {
@@ -2359,9 +2368,12 @@ private:
         EchoMusic::SettingsStore prefs(dir.filePath("prefs.ini"));
         prefs.setValue("playback/volume", 0.);
         ApiClient api(DeviceIdentity::temporary());
-        QVERIFY(api.setAccount(42, "fixture-only-never-sent"));
+        if (!headerOnly)
+            QVERIFY(api.setAccount(42, "fixture-only-never-sent"));
         NetworkPreferences network(prefs, api);
         network.installApplicationTransport();
+        UserPlaylistModel library(api);
+        PlaylistMutationService mutations(api);
         PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"), &network);
         RouteController router;
         WindowController windows(prefs, false);
@@ -2373,8 +2385,6 @@ private:
         ShellSettings shell(prefs);
         ArtistDetailService artistCatalog(api, playback, router, shell, false);
         artistCatalog.registerRoutes(router);
-        UserPlaylistModel library(api);
-        PlaylistMutationService mutations(api);
         PlaylistOrderModel order(api, mutations);
         SongMetadataService songMetadata(api);
         PlaylistDetailService playlists(api, playback, library, mutations, order, songMetadata,
@@ -2450,6 +2460,10 @@ Window {
             api.shutdown();
         };
         if (headerOnly) {
+            AccountService account(api);
+            SharingCommands sharing(account);
+            playback.songCommands()->attachSharing(sharing);
+            playback.attachLibrary(library, mutations);
             theme.setMotionEnabled(false);
             const auto output = qEnvironmentVariable("ECHO_DETAIL_HEADER_ARTIFACTS");
             if (!output.isEmpty())
@@ -2457,6 +2471,8 @@ Window {
             for (const auto &route :
                  {QString("playlist-detail"), QString("song-detail"), QString("song-comments")}) {
                 const bool playlist = route == "playlist-detail";
+                // Reserve enough scroll range for the short song information page.
+                window->setHeight(playlist ? 800 : 320);
                 const QString tag = playlist                 ? "PLAYLIST"
                                     : route == "song-detail" ? "SONG"
                                                              : "COMMENT";
@@ -2501,9 +2517,78 @@ Window {
                                                             .arg(route)
                                                             .arg(width)
                                                             .arg(shell.uiScale())));
+                        if (playlist)
+                            continue;
+                        QVERIFY(!visual(header, "songAddCollapsed"));
+                        QVERIFY(!visual(header, "songShareCollapsed"));
+                        auto *viewport =
+                            header->parentItem()->property("container").value<QObject *>();
+                        QVERIFY(viewport);
+                        QVERIFY(
+                            QMetaObject::invokeMethod(viewport, "scrollTo", Q_ARG(double, 120.)));
+                        QTRY_COMPARE(header->height(), 56.);
+                        QTRY_VERIFY(visual(header, "songAddCollapsed"));
+                        auto *add = visual(header, "songAddCollapsed");
+                        auto *share = visual(header, "songShareCollapsed");
+                        QVERIFY(share && add->isEnabled() && share->isEnabled());
+                        QCOMPARE(add->property("tooltipText").toString(), "添加到");
+                        QCOMPARE(share->property("tooltipText").toString(), "分享");
+                        QVERIFY(!visual(header, "songDetailActions"));
+                        QVERIFY(Test::settleNativeItem(share));
+                        QVERIFY(share->mapToItem(header, QPointF(share->width(), 0)).x() <=
+                                header->width());
+                        const auto sticky = window->grabWindow();
+                        QVERIFY(!sticky.isNull());
+                        // The icon tint is translucent. Measure the painted
+                        // strokes against the local background after compositing.
+                        const qreal density = qreal(sticky.width()) / window->width();
+                        for (auto *button : {add, share}) {
+                            const auto box = button->mapRectToScene(button->boundingRect());
+                            const auto area = QRectF(box.topLeft() * density, box.size() * density)
+                                                  .toAlignedRect();
+                            QVERIFY(sticky.rect().contains(area));
+                            const int background = qGray(sticky.pixel(area.topLeft()));
+                            int strokes = 0;
+                            for (int y = area.top(); y <= area.bottom(); ++y)
+                                for (int x = area.left(); x <= area.right(); ++x)
+                                    if (qAbs(qGray(sticky.pixel(x, y)) - background) > 60)
+                                        ++strokes;
+                            QVERIFY2(strokes > 10, qPrintable(button->objectName()));
+                        }
+                        if (!output.isEmpty())
+                            QVERIFY(sticky.save(output + QString("/%1-%2-%3-sticky.png")
+                                                             .arg(route)
+                                                             .arg(width)
+                                                             .arg(shell.uiScale())));
+                        // Only the offscreen platform owns an isolated clipboard.
+                        if (QGuiApplication::platformName() == "offscreen") {
+                            QSignalSpy opened(playback.libraryActions(),
+                                              &PlaybackLibraryActions::dialogRequested);
+                            QSignalSpy copied(&sharing, &SharingCommands::copied);
+                            const auto press = [window](QQuickItem *button) {
+                                QTest::mouseClick(
+                                    window, Qt::LeftButton, Qt::NoModifier,
+                                    button->mapToScene(button->boundingRect().center()).toPoint());
+                            };
+                            press(add);
+                            QTRY_COMPARE(opened.size(), 1);
+                            QCOMPARE(copied.size(), 0);
+                            press(share);
+                            QTRY_COMPARE(copied.size(), 1);
+                            const auto target = parseShareTarget(copied.first().first().toString());
+                            QVERIFY(target);
+                            QCOMPARE(target->id, "105a2705beee36a8bed029a8e1a6311d");
+                            QCOMPARE(target->query.value("albumAudioId"), "32042818");
+                            QVERIFY(playback.currentTrack().id.isEmpty());
+                        }
+                        QVERIFY(QMetaObject::invokeMethod(viewport, "scrollTo", Q_ARG(double, 0.)));
+                        QTRY_VERIFY(visual(header, "songDetailActions"));
+                        QVERIFY(!visual(header, "songAddCollapsed"));
+                        QVERIFY(!visual(header, "songShareCollapsed"));
                     }
                     window->setWidth(1150);
                     shell.resetZoom();
+                    QVERIFY(Test::settleNativeItem(visual(scene, "songDetailActions")));
                 }
             }
             closeRoutes();

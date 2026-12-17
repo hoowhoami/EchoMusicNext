@@ -19,6 +19,7 @@ Item {
     property bool catalogLoading: false
     // Undefined represents a preference not yet available to construction UI.
     property var safeMode: undefined
+    readonly property bool safeModeEnabled: interactive && safeMode !== undefined && !runtimeLoading && !busy
     property bool resourceActive: visible
     readonly property bool compactLayout: width <= 720
     signal inspectRequested
@@ -165,6 +166,17 @@ Item {
                 radius: Theme.controlRadius
                 color: Theme.mutedSurface
                 border.color: Theme.colors.controlBorder
+                HoverHandler {
+                    id: safeHover
+                    enabled: header.resourceActive && header.safeModeEnabled
+                }
+                EchoToolTip {
+                    id: safeHint
+                    objectName: "pluginSafeModeToolTip"
+                    parent: safeSurface
+                    requestedVisible: safeHover.hovered
+                    text: qsTr("开启后暂停所有插件，关闭后按原设置恢复。")
+                }
                 RowLayout {
                     id: safe
                     anchors.centerIn: parent
@@ -199,8 +211,9 @@ Item {
         EchoSwitch {
             objectName: "pluginSafeMode"
             checked: header.safeMode === true
-            enabled: header.interactive && !header.runtimeLoading && !header.busy
+            enabled: header.safeModeEnabled
             Accessible.name: qsTr("安全模式")
+            Accessible.description: safeHint.text
             onToggled: header.safeModeEdited(checked)
         }
     }

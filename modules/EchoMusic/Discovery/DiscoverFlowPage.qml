@@ -20,8 +20,22 @@ RoutePage {
     readonly property bool loadingMore: page.partState === DiscoveryService.Loading && page.collection.count > 0 && !page.refreshPending
     readonly property string errorMessage: page.partState === DiscoveryService.Error ? service.errors[DiscoveryService.DiscoverFlow] : ""
     readonly property int activeIndex: Math.max(0, Math.min(m_activeIndex, Math.max(0, page.collection.count - 1)))
-    readonly property var currentItem: page.collection.count > 0 ? page.collection.item(page.activeIndex) : null
-    readonly property string artworkUrl: page.currentItem ? String(page.currentItem.coverUrl || "") : ""
+    // item() is a snapshot. A cold row already has its playback identity,
+    // but its display roles arrive later through dataChanged, without a count change.
+    property int presentationRevision: 0
+    readonly property var currentItem: page.presentationRevision >= 0 && page.collection.count > 0 ? page.collection.item(page.activeIndex) : null
+    // Keep the outgoing cover until the row resolves. A ready row without
+    // artwork must still clear it, as must retiring the page.
+    property string artworkUrl: ""
+    function syncArtwork(): void {
+        const item = page.currentItem;
+        if (!page.resourcesActive || !item)
+            page.artworkUrl = "";
+        else if (item.presentationReady)
+            page.artworkUrl = String(item.coverUrl || "");
+    }
+    onCurrentItemChanged: syncArtwork()
+    onResourcesActiveChanged: syncArtwork()
     readonly property var qualityTags: page.currentItem && page.currentItem.qualityTags ? page.currentItem.qualityTags : []
     readonly property string progressLabel: page.collection.count > 0 ? (page.activeIndex + 1) + " / " + page.collection.count : "0 / 0"
     readonly property string currentId: page.currentItem ? String(page.currentItem.resourceId || "") : ""
@@ -35,6 +49,13 @@ RoutePage {
     readonly property bool narrow: page.width <= 600
     readonly property bool short: page.height <= 420
     readonly property bool resourcesActive: page.pageActive && page.visible && page.Window.window !== null && page.Window.window.visible && page.Window.window.visibility !== Window.Minimized
+    readonly property int presentationRow: page.resourcesActive && page.collection.count > 0 ? page.activeIndex : -1
+    function syncPresentation(): void {
+        page.collection.setPresentationWindow(page, page.presentationRow, page.presentationRow);
+    }
+    onPresentationRowChanged: syncPresentation()
+    Component.onDestruction: if (page.collection)
+        page.collection.clearPresentationWindow(page)
     clip: true
     // Follow the shared queue until an explicit refresh. A fresh preview list
     // must not be replaced by the still-playing previous track.
@@ -49,6 +70,7 @@ RoutePage {
             if (index >= 0)
                 page.m_activeIndex = index;
         }
+        page.syncPresentation();
     }
     property bool actionBusy: false
     property bool playbackBusy: false
@@ -151,6 +173,10 @@ RoutePage {
     // Reveal/advance exactly when a bottom preload actually added rows.
     Connections {
         target: page.collection
+        function onDataChanged(topLeft, bottomRight) {
+            if (topLeft.row <= page.presentationRow && page.presentationRow <= bottomRight.row)
+                ++page.presentationRevision;
+        }
         function onChanged(): void {
             page.followActiveQueue = page.service.followDiscoverQueue;
             page.finishAppend();

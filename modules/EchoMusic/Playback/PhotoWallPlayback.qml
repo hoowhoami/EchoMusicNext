@@ -11,6 +11,7 @@ Item {
     required property PlaybackService playback
     required property ThemeColors colors
     required property real renderTime
+    property Item tools
     property real controlsInset: 0
     property real topInset: 0
     property bool wallpaper: false
@@ -18,13 +19,11 @@ Item {
     property string registeredKey: ""
     property bool expanded: true
     property int selection: -1
-    property Item pending
     property point selectedBlock: Qt.point(0, 0)
     property bool reflow: false
     readonly property bool usePortrait: playback.lyricAppearance.wallImages !== "covers"
     readonly property bool reading: expanded && selection < 0 && playback.lyrics.count > 0
     function focusPoster(index: int, open: bool, column: int, row: int): void {
-        pending = null;
         reflow = expanded !== open || selection !== index || selectedBlock !== Qt.point(column, row);
         selectedBlock = Qt.point(column, row);
         selection = index;
@@ -40,7 +39,7 @@ Item {
                 y += box.y + (box.height - mosaic.height) / 2;
             }
         }
-        camera.moveTo(x, y, true);
+        camera.moveTo(x, y, true, index < 0 ? 1 : camera.inverseZoom);
         Qt.callLater(endReflow);
     }
     function home(): void {
@@ -69,10 +68,7 @@ Item {
         playback: wall.playback
         capacity: grid.visible ? mosaic.capacity : 0
         onTrackChanged: wall.home()
-        onItemsChanged: {
-            wall.pending = null;
-            wall.selection = -1;
-        }
+        onItemsChanged: wall.selection = -1
     }
     Rectangle {
         id: grid
@@ -93,166 +89,180 @@ Item {
             id: camera
             objectName: "photoWallCanvas"
             anchors.fill: parent
+            appearance: wall.playback.lyricAppearance
             singlePage: pictures.pages <= 1
             topInset: wall.topInset
             controlsInset: wall.controlsInset
             lyricViewport: lyrics
-            onNavigationStarted: wall.pending = null
+            onZoomChanged: {
+                Qt.callLater(world.updateRegion);
+                if (interactive)
+                    hideZoom.restart();
+            }
+            onPointerChanged: if (hasPointer && !held)
+                hideZoom.restart()
             onPanXChanged: Qt.callLater(world.updateRegion)
             onPanYChanged: Qt.callLater(world.updateRegion)
             onDirectionXChanged: Qt.callLater(world.updateRegion)
             onDirectionYChanged: Qt.callLater(world.updateRegion)
-            interactive: !wall.wallpaper && mosaic.count > 0
+            interactive: !wall.wallpaper && (mosaic.count > 0 || wall.playback.hasTrack)
             Item {
-                id: world
-                // Move the scene node without notifying every cover's layout
-                // and device-pixel observers of two geometry changes per event.
-                transform: Translate {
-                    x: -camera.panX
-                    y: -camera.panY
-                }
-                width: camera.width
-                height: camera.height
-                // Move one scene subtree per frame. Revisit the visible set
-                // in coarse steps and keep an extra strip ready at the edges.
-                // Coalesce the two axes of a gesture before touching any
-                // delegate. A jump home retires the old blocks in batches.
-                property point region
-                property point direction
-                property int retired: 0
-                visible: camera.shifted
-                function updateRegion(): void {
-                    if (!camera.shifted && !camera.directionX && !camera.directionY) {
-                        retireBlocks.running = true;
-                        return;
+                anchors.fill: parent
+                scale: camera.zoom
+                Item {
+                    id: world
+                    // Move the scene node without notifying every cover's layout
+                    // and device-pixel observers of two geometry changes per event.
+                    transform: Translate {
+                        x: -camera.panX
+                        y: -camera.panY
                     }
-                    retireBlocks.running = false;
-                    const x = Math.floor(camera.panX / 64);
-                    const y = Math.floor(camera.panY / 64);
-                    if (x !== region.x || y !== region.y)
-                        region = Qt.point(x, y);
-                    if (direction.x !== camera.directionX || direction.y !== camera.directionY)
-                        direction = Qt.point(camera.directionX, camera.directionY);
-                    retired = 0;
-                }
-                FrameAnimation {
-                    id: retireBlocks
-                    running: false
-                    onTriggered: {
-                        while (world.retired < blocks.count) {
-                            const block = blocks.itemAt(world.retired) as PosterBlock;
-                            const loaded = block?.needed ?? false;
-                            ++world.retired;
-                            if (loaded)
-                                break;
+                    width: camera.width
+                    height: camera.height
+                    // Move one scene subtree per frame. Revisit the visible set
+                    // in coarse steps and keep an extra strip ready at the edges.
+                    // Coalesce the two axes of a gesture before touching any
+                    // delegate. A jump home retires the old blocks in batches.
+                    property point region
+                    property point direction
+                    property int retired: 0
+                    visible: camera.shifted
+                    function updateRegion(): void {
+                        if (!camera.shifted && !camera.directionX && !camera.directionY) {
+                            retireBlocks.running = true;
+                            return;
                         }
-                        if (world.retired === blocks.count)
-                            running = false;
+                        retireBlocks.running = false;
+                        const x = Math.floor(camera.panX / 64);
+                        const y = Math.floor(camera.panY / 64);
+                        if (x !== region.x || y !== region.y)
+                            region = Qt.point(x, y);
+                        if (direction.x !== camera.directionX || direction.y !== camera.directionY)
+                            direction = Qt.point(camera.directionX, camera.directionY);
+                        retired = 0;
                     }
-                }
-                readonly property real cacheLeft: region.x * 64 - 80
-                readonly property real cacheTop: region.y * 64 - 80
-                readonly property real cacheRight: cacheLeft + width + 224
-                readonly property real cacheBottom: cacheTop + height + 224
-                readonly property int baseX: Math.round(region.x * 64 / Math.max(1, width))
-                readonly property int baseY: Math.round(region.y * 64 / Math.max(1, height))
-                function modulo(n: int, period: int): int {
-                    return (n % period + period) % period;
-                }
-                function refresh(): void {
-                    const pages = [];
-                    for (let i = 0; i < blocks.count; ++i) {
-                        const block = blocks.itemAt(i) as PosterBlock;
-                        if (block && block.needed)
-                            pages.push(block.page);
-                    }
-                    pictures.setNeighborhood(pages);
-                }
-                // QQmlEngine can have no incubation controller. Limit new
-                // poster trees even then, especially at a four-block corner.
-                property var waiting: []
-                function discard(slot: Loader): void {
-                    const index = waiting.indexOf(slot);
-                    if (index >= 0)
-                        waiting.splice(index, 1);
-                }
-                function enqueue(slot: Loader): void {
-                    waiting.push(slot);
-                    buildPosters.running = true;
-                }
-                FrameAnimation {
-                    id: buildPosters
-                    running: false
-                    onTriggered: {
-                        let budget = 2;
-                        while (world.waiting.length && budget > 0) {
-                            const next = world.waiting.shift();
-                            if (next && next.wanted && !next.active) {
-                                next.active = true;
-                                --budget;
+                    FrameAnimation {
+                        id: retireBlocks
+                        running: false
+                        onTriggered: {
+                            while (world.retired < blocks.count) {
+                                const block = blocks.itemAt(world.retired) as PosterBlock;
+                                const loaded = block?.needed ?? false;
+                                ++world.retired;
+                                if (loaded)
+                                    break;
                             }
+                            if (world.retired === blocks.count)
+                                running = false;
                         }
-                        if (!world.waiting.length)
-                            running = false;
+                    }
+                    readonly property real paddingX: Math.ceil(Math.max(0, camera.inverseZoom - 1) * width / 128) * 64
+                    readonly property real paddingY: Math.ceil(Math.max(0, camera.inverseZoom - 1) * height / 128) * 64
+                    readonly property real cacheLeft: region.x * 64 - 80 - paddingX
+                    readonly property real cacheTop: region.y * 64 - 80 - paddingY
+                    readonly property real cacheRight: cacheLeft + width + 224 + paddingX * 2
+                    readonly property real cacheBottom: cacheTop + height + 224 + paddingY * 2
+                    readonly property int baseX: Math.round(region.x * 64 / Math.max(1, width))
+                    readonly property int baseY: Math.round(region.y * 64 / Math.max(1, height))
+                    function modulo(n: int, period: int): int {
+                        return (n % period + period) % period;
+                    }
+                    function refresh(): void {
+                        const pages = [];
+                        for (let i = 0; i < blocks.count; ++i) {
+                            const block = blocks.itemAt(i) as PosterBlock;
+                            if (block && block.needed)
+                                pages.push(block.page);
+                        }
+                        pictures.setNeighborhood(pages);
+                    }
+                    // QQmlEngine can have no incubation controller. Limit new
+                    // poster trees even then, especially at a four-block corner.
+                    property var waiting: []
+                    function discard(slot: Loader): void {
+                        const index = waiting.indexOf(slot);
+                        if (index >= 0)
+                            waiting.splice(index, 1);
+                    }
+                    function enqueue(slot: Loader): void {
+                        waiting.push(slot);
+                        buildPosters.running = true;
+                    }
+                    FrameAnimation {
+                        id: buildPosters
+                        running: false
+                        onTriggered: {
+                            let budget = 2;
+                            while (world.waiting.length && budget > 0) {
+                                const next = world.waiting.shift();
+                                if (next && next.wanted && !next.active) {
+                                    next.active = true;
+                                    --budget;
+                                }
+                            }
+                            if (!world.waiting.length)
+                                running = false;
+                        }
+                    }
+                    Repeater {
+                        id: blocks
+                        model: camera.singlePage ? 0 : 9
+                        delegate: PosterBlock {}
                     }
                 }
-                Repeater {
-                    id: blocks
-                    model: camera.singlePage ? 0 : 9
-                    delegate: PosterBlock {}
-                }
-            }
-            // Retain exactly one home layout. Returning reuses its posters,
-            // decoded covers and lyric rows even after a long excursion.
-            Item {
-                id: homeSurface
-                width: camera.width
-                height: camera.height
-                transform: Translate {
-                    x: camera.homeX
-                    y: camera.homeY
-                }
-                Rectangle {
-                    anchors.fill: parent
-                    visible: camera.returning
-                    color: grid.color
-                }
-                PosterBlock {
-                    id: originBlock
-                    index: -1
-                }
-                PhotoWallTile {
-                    id: hero
-                    z: floating ? 2 : 0
-                    blockPosition: Qt.point(camera.homeX, camera.homeY)
-                    homeButton: locate
-                    controlsInset: wall.controlsInset
-                    contentHeight: mosaic.height
-                    canvas: camera
-                    titleInset: wall.topInset
-                    objectName: "photoWallCurrent"
-                    destination: mosaic.cells[0]
-                    animateLayout: wall.reflow
-                    current: true
-                    enlarged: wall.expanded && wall.selection < 0
-                    reading: wall.reading
-                    songTitle: wall.playback.title
-                    artist: wall.playback.artist
-                    colors: wall.colors
-                    photo: wall.usePortrait ? wall.playback.portraits.source : ""
-                    cover: wall.playback.cover
-                    interactive: !wall.wallpaper && wall.playback.hasTrack && (mosaic.count > 0 || !wall.expanded)
-                    onPhotoFailed: source => wall.playback.portraits.imageFailed(source)
-                    onClicked: wall.focusPoster(-1, !enlarged, 0, 0)
-                }
-                WallButton {
-                    objectName: "photoWallExpandLyrics"
-                    visible: !camera.returning && y + camera.homeY >= wall.topInset && y + camera.homeY + height < grid.height - wall.controlsInset && wall.selection < 0 && !wall.wallpaper && !hero.moving && (mosaic.count > 0 || !wall.expanded)
-                    x: (mosaic.cells[0]?.x ?? 0) + (mosaic.cells[0]?.width ?? 0) - width - 12
-                    y: wall.topInset + (mosaic.cells[0]?.y ?? 0) + 12
-                    glyph: hero.enlarged ? "arrows-minimize" : "arrows-maximize"
-                    text: hero.enlarged ? qsTr("浏览照片墙") : qsTr("回到正在播放")
-                    onClicked: wall.focusPoster(-1, !hero.enlarged, 0, 0)
+                // Retain exactly one home layout. Returning reuses its posters,
+                // decoded covers and lyric rows even after a long excursion.
+                Item {
+                    id: homeSurface
+                    width: camera.width
+                    height: camera.height
+                    transform: Translate {
+                        x: camera.homeX
+                        y: camera.homeY
+                    }
+                    Rectangle {
+                        anchors.fill: parent
+                        visible: camera.returning
+                        color: grid.color
+                    }
+                    PosterBlock {
+                        id: originBlock
+                        index: -1
+                    }
+                    PhotoWallTile {
+                        id: hero
+                        z: floating ? 2 : 0
+                        blockPosition: Qt.point(camera.homeX, camera.homeY)
+                        homeButton: navigation
+                        controlsInset: wall.controlsInset
+                        contentHeight: mosaic.height
+                        canvas: camera
+                        titleInset: wall.topInset
+                        objectName: "photoWallCurrent"
+                        destination: mosaic.cells[0]
+                        animateLayout: wall.reflow
+                        current: true
+                        enlarged: wall.expanded && wall.selection < 0
+                        reading: wall.reading
+                        songTitle: wall.playback.title
+                        artist: wall.playback.artist
+                        colors: wall.colors
+                        photo: wall.usePortrait ? wall.playback.portraits.source : ""
+                        cover: wall.playback.cover
+                        interactive: !wall.wallpaper && wall.playback.hasTrack && (mosaic.count > 0 || !wall.expanded)
+                        onPhotoFailed: source => wall.playback.portraits.imageFailed(source)
+                        onClicked: wall.focusPoster(-1, !enlarged, 0, 0)
+                    }
+                    WallButton {
+                        objectName: "photoWallExpandLyrics"
+                        readonly property real screenY: camera.height / 2 + (y + camera.homeY - camera.height / 2) * camera.zoom
+                        visible: !camera.returning && screenY >= wall.topInset && screenY + height * camera.zoom < grid.height - wall.controlsInset && wall.selection < 0 && !wall.wallpaper && !hero.moving && (mosaic.count > 0 || !wall.expanded)
+                        x: (mosaic.cells[0]?.x ?? 0) + (mosaic.cells[0]?.width ?? 0) - width - 12
+                        y: wall.topInset + (mosaic.cells[0]?.y ?? 0) + 12
+                        glyph: hero.enlarged ? "arrows-minimize" : "arrows-maximize"
+                        text: hero.enlarged ? qsTr("浏览照片墙") : qsTr("回到正在播放")
+                        onClicked: wall.focusPoster(-1, !hero.enlarged, 0, 0)
+                    }
                 }
             }
         }
@@ -269,11 +279,13 @@ Item {
                 objectName: "photoWallLyrics"
                 // Put the lyric surface back in the scene before it reaches
                 // the viewport. Do not seek to time zero at every crossing.
-                visible: visibleArea && height > 0 && width > 0 && (camera.returning || (x < parent.width + 120 && x + width > -120 && y < parent.height + 120 && y + height > -120))
+                visible: visibleArea && height > 0 && width > 0 && (camera.returning || (x < parent.width + 120 && x + width * scale > -120 && y < parent.height + 120 && y + height * scale > -120))
                 dragToBrowse: false
                 resourceActive: visibleArea
-                x: hero.x + camera.homeX
-                y: hero.y + camera.homeY + hero.headingHeight + 8 - wall.topInset
+                scale: camera.zoom
+                transformOrigin: Item.TopLeft
+                x: grid.width / 2 + (hero.x + camera.homeX - grid.width / 2) * scale
+                y: grid.height / 2 + (hero.y + camera.homeY + hero.headingHeight + 8 - grid.height / 2) * scale - wall.topInset
                 width: visibleArea ? hero.width : 0
                 height: visibleArea ? Math.max(0, hero.height - hero.footerHeight - hero.headingHeight - 8 - Math.max(hero.inset, status.visible ? status.height + 12 : 0)) : 0
                 readonly property bool visibleArea: wall.reading && !hero.moving && hero.visible
@@ -340,17 +352,74 @@ Item {
                 onWheel: event => event.accepted = true
             }
         }
-        WallButton {
-            id: locate
-            objectName: "photoWallHome"
-            visible: !wall.wallpaper && (camera.shifted || wall.selection >= 0)
-            anchors.left: parent.left
-            anchors.top: parent.top
-            anchors.leftMargin: 12
-            anchors.topMargin: wall.topInset + 8
-            glyph: "focus-centered"
-            text: qsTr("回到正在播放")
-            onClicked: wall.home()
+        Timer {
+            id: hideZoom
+            interval: 1800
+        }
+        RowLayout {
+            id: navigation
+            z: 6
+            visible: camera.interactive
+            x: 12
+            y: wall.topInset + 8
+            spacing: 6
+            WallButton {
+                id: locate
+                objectName: "photoWallHome"
+                visible: camera.shifted || wall.selection >= 0
+                glyph: "focus-centered"
+                text: qsTr("回到正在播放")
+                onClicked: wall.home()
+            }
+            Rectangle {
+                id: controls
+                visible: hideZoom.running || overControls.hovered || zoomRow.activeFocus
+                implicitWidth: zoomRow.implicitWidth
+                implicitHeight: zoomRow.implicitHeight
+                radius: height / 2
+                color: Theme.withAlpha("black", .58)
+                HoverHandler {
+                    id: overControls
+                }
+                RowLayout {
+                    id: zoomRow
+                    spacing: 0
+                    WallButton {
+                        objectName: "photoWallZoomOut"
+                        glyph: "minus"
+                        text: qsTr("缩小画布")
+                        enabled: camera.targetZoom > camera.minimumZoom
+                        background: null
+                        onClicked: camera.zoomCenter(camera.targetZoom - .1)
+                    }
+                    EchoActionButton {
+                        id: resetZoom
+                        objectName: "photoWallZoomReset"
+                        Accessible.name: qsTr("恢复画布原始比例")
+                        text: Math.round(camera.zoom * 100) + "%"
+                        implicitWidth: 52
+                        implicitHeight: 34
+                        padding: 0
+                        background: null
+                        contentItem: EchoTextLine {
+                            color: "white"
+                            horizontalAlignment: Text.AlignHCenter
+                            fillTextWidth: true
+                            text: resetZoom.text
+                            font: Theme.font(13, Theme.mediumWeight)
+                        }
+                        onClicked: camera.zoomCenter(1)
+                    }
+                    WallButton {
+                        objectName: "photoWallZoomIn"
+                        glyph: "plus"
+                        text: qsTr("放大画布")
+                        enabled: camera.targetZoom < camera.maximumZoom
+                        background: null
+                        onClicked: camera.zoomCenter(camera.targetZoom + .1)
+                    }
+                }
+            }
         }
         Rectangle {
             z: 4
@@ -395,7 +464,8 @@ Item {
         readonly property bool origin: index === -1
         readonly property bool selected: wall.selection >= 0 && wall.selectedBlock === Qt.point(column, row)
         // Avoid fetching the opposite edge when first leaving home.
-        readonly property bool needed: origin || index >= world.retired && (column !== 0 || row !== 0) && (column === 0 || Math.sign(column) === world.direction.x) && (row === 0 || Math.sign(row) === world.direction.y) && x < world.cacheRight && x + width > world.cacheLeft && y < world.cacheBottom && y + height > world.cacheTop
+        readonly property bool leading: (column === 0 || Math.sign(column) === world.direction.x) && (row === 0 || Math.sign(row) === world.direction.y)
+        readonly property bool needed: origin || index >= world.retired && (column !== 0 || row !== 0) && (camera.zoom < 1 || leading) && x < world.cacheRight && x + width > world.cacheLeft && y < world.cacheBottom && y + height > world.cacheTop
         readonly property int stride: Math.max(1, Math.floor(Math.sqrt(pictures.pages)))
         readonly property int page: world.modulo(pictures.page + column + row * stride, Math.max(1, pictures.pages))
         readonly property PhotoWallModel dataBlock: !needed ? null : page === pictures.page ? pictures : pictures.neighbors[page] ?? null
@@ -437,7 +507,7 @@ Item {
                 sourceComponent: PhotoWallTile {
                     id: tile
                     blockPosition: block.screenPosition
-                    homeButton: locate
+                    homeButton: navigation
                     readonly property var entry: block.entries[slot.index]
                     objectName: block.origin ? "photoWallTile-" + slot.index : "photoWallTile-" + block.column + "-" + block.row + "-" + slot.index
                     titleInset: wall.topInset
@@ -457,32 +527,33 @@ Item {
                     function preview(): void {
                         wall.focusPoster(slot.index, true, block.column, block.row);
                     }
+                    clickPlay: wall.playback.lyricAppearance.wallClickPlay
                     onClicked: {
-                        if (enlarged)
+                        if (clickPlay)
+                            playRequested();
+                        else if (enlarged)
                             wall.home();
-                        else if (visualFocus)
-                            preview();
                         else
-                            wall.pending = tile;
-                    }
-                    TapHandler {
-                        enabled: tile.interactive && !tile.enlarged
-                        exclusiveSignals: TapHandler.SingleTap | TapHandler.DoubleTap
-                        onPressedChanged: if (pressed)
-                            wall.pending = null
-                        onSingleTapped: if (wall.pending === tile)
-                            tile.preview()
-                        onDoubleTapped: tile.playRequested()
+                            preview();
                     }
                     onPlayRequested: {
                         block.dataBlock?.play(slot.index);
                         wall.home();
                     }
                     Loader {
-                        anchors.centerIn: parent
-                        active: tile.enlarged && !tile.moving && tile.interactive
+                        // Keep the action reachable when the poster is clipped
+                        // by the viewport, transport or lyric controls.
+                        readonly property point corner: active ? camera.logical(camera.width, camera.height - wall.controlsInset) : Qt.point(0, 0)
+                        readonly property real rightEdge: Math.min(tile.width, corner.x - tile.blockPosition.x - tile.x)
+                        readonly property real bottomEdge: Math.min(tile.height - tile.footerHeight, corner.y - tile.blockPosition.y - tile.y)
+                        readonly property real buttonY: (tile.blockPosition.y + tile.y + y - camera.height / 2) * camera.zoom + camera.height / 2
+                        readonly property bool besideTools: active && wall.tools && buttonY < wall.tools.y + wall.tools.height && buttonY + height * camera.zoom > wall.tools.y
+                        readonly property real safeRight: besideTools ? Math.min(rightEdge, camera.logical(wall.tools.x, 0).x - tile.blockPosition.x - tile.x) : rightEdge
+                        x: Math.max(0, tile.enlarged ? Math.min((tile.width - width) / 2, safeRight - width) : safeRight - width - tile.inset)
+                        y: Math.max(0, tile.enlarged ? Math.min((tile.height - height) / 2, bottomEdge - height) : bottomEdge - height - tile.inset)
+                        active: tile.interactive && !tile.moving && !camera.navigating && (tile.enlarged || tile.showPlay)
                         sourceComponent: EchoIconButton {
-                            objectName: "photoWallPlay"
+                            objectName: tile.enlarged ? "photoWallPlay" : "photoWallHoverPlay"
                             colors: wall.colors
                             foreground: "white"
                             text: qsTr("播放选中的歌曲")

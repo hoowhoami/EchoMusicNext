@@ -9,6 +9,23 @@ ColumnLayout {
     id: form
     required property LyricAppearance appearance
     spacing: 18
+    component PanKey: EchoSelect {
+        colors: Theme.floating
+        options: [
+            {
+                label: qsTr("Shift + 滚轮"),
+                value: "shift"
+            },
+            {
+                label: qsTr("Ctrl + 滚轮"),
+                value: "ctrl"
+            },
+            {
+                label: Qt.platform.os === "osx" ? qsTr("Option + 滚轮") : qsTr("Alt + 滚轮"),
+                value: "alt"
+            }
+        ]
+    }
     LyricSkinSection {
         heading: qsTr("照片墙")
         LyricSkinSettingRow {
@@ -65,12 +82,50 @@ ColumnLayout {
             }
         }
     }
+    LyricSkinSection {
+        heading: qsTr("画布交互")
+        LyricSkinToggleRow {
+            objectName: "photoWallClickPlay"
+            heading: qsTr("单击播放")
+            hint: checked ? qsTr("单击其他封面直接切歌") : qsTr("单击放大封面，点播放按钮切歌")
+            checked: form.appearance.wallClickPlay
+            onToggled: value => form.appearance.wallClickPlay = value
+        }
+        LyricSkinSettingRow {
+            heading: qsTr("左右移动")
+            hint: qsTr("单独滚动滚轮可缩放画布")
+            action: Component {
+                PanKey {
+                    objectName: "photoWallHorizontalKey"
+                    Accessible.name: qsTr("左右移动画布")
+                    value: form.appearance.wallHorizontalKey
+                    onValueEdited: key => form.appearance.wallHorizontalKey = key
+                }
+            }
+        }
+        LyricSkinSettingRow {
+            heading: qsTr("上下移动")
+            hint: qsTr("选同一个键会互换方向")
+            action: Component {
+                PanKey {
+                    objectName: "photoWallVerticalKey"
+                    Accessible.name: qsTr("上下移动画布")
+                    value: form.appearance.wallVerticalKey
+                    onValueEdited: key => form.appearance.wallVerticalKey = key
+                }
+            }
+        }
+    }
     EchoSoftButton {
+        objectName: "photoWallReset"
         Layout.alignment: Qt.AlignRight
         text: qsTr("恢复全部默认")
         colors: Theme.floating
-        enabled: form.appearance.wallSource !== "queue" || form.appearance.wallImages !== "mixed"
+        enabled: form.appearance.wallHorizontalKey !== "shift" || form.appearance.wallVerticalKey !== "ctrl" || form.appearance.wallClickPlay || form.appearance.wallSource !== "queue" || form.appearance.wallImages !== "mixed"
         onClicked: {
+            form.appearance.wallHorizontalKey = "shift";
+            form.appearance.wallVerticalKey = "ctrl";
+            form.appearance.wallClickPlay = false;
             form.appearance.wallSource = "queue";
             form.appearance.wallImages = "mixed";
         }
