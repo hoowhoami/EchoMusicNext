@@ -52,8 +52,15 @@ Switch {
                 easing.bezierCurve: Theme.easeStandard
             }
         }
+        EchoGlassButton {
+            objectName: "switchGlass"
+            anchors.fill: parent
+            radius: parent.radius
+            highlighted: control.hovered || control.visualFocus
+        }
         Rectangle {
-            x: control.checked ? parent.width - width - (control.compact ? 3 : 4) : (control.compact ? 3 : 4)
+            readonly property real inset: control.compact ? 3 : 4
+            x: inset + (parent.width - width - 2 * inset) * (Theme.store.liquidGlass ? control.visualPosition : control.checked ? 1 : 0)
             y: control.compact ? 3 : 4
             height: control.compact ? 14 : 16
             width: height * (Theme.store.liquidGlass && control.down && motion.allowed ? 1 + 0.6 * Theme.glassElasticity : 1)
@@ -66,9 +73,16 @@ Switch {
                     easing.type: Easing.OutBack
                 }
             }
-            color: formPart.value("foreground", "white")
+            readonly property color face: formPart.value("foreground", "white")
+            color: Theme.store.liquidGlass ? Theme.withAlpha(face, face.a * (control.down ? .65 : .88)) : face
+            EchoGlassButton {
+                objectName: "switchThumbGlass"
+                anchors.fill: parent
+                pressed: control.down
+                standaloneAction: true
+            }
             Behavior on x {
-                enabled: motion.allowed
+                enabled: motion.allowed && !(Theme.store.liquidGlass && control.down)
                 NumberAnimation {
                     id: knobMove
                     duration: Theme.fastDuration

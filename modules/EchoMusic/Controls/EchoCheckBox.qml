@@ -35,6 +35,13 @@ CheckBox {
         width: 18
         height: 18
         radius: formPart.value("radius", Theme.detailRadius)
+        EchoGlassButton {
+            objectName: "checkGlass"
+            anchors.fill: parent
+            radius: parent.radius
+            pressed: control.down
+            highlighted: control.hovered || control.visualFocus
+        }
         readonly property bool active: control.checkState !== Qt.Unchecked
         color: formPart.value("background", active ? Theme.withAlpha(formPart.value("accent", control.colors.accent), control.down ? 0.22 : control.hovered ? 0.18 : 0.12) : control.down ? control.colors.neutralPressed : control.hovered ? control.colors.hover : control.colors.mutedSurface)
         border.width: formPart.value("borderWidth", 1)

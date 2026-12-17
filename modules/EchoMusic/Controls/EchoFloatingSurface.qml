@@ -240,7 +240,7 @@ Item {
             visible: false
             width: clipMask.width
             height: clipMask.height
-            sourceItem: floatingSurface.hasBackdrop ? clipMask : null
+            sourceItem: floatingSurface.hasBackdrop && !pane.ready ? clipMask : null
             sourceRect: Qt.rect(floatingSurface.blurPadding + frostedBody.compositeRect.x, floatingSurface.blurPadding + frostedBody.compositeRect.y, frostedBody.compositeRect.width, frostedBody.compositeRect.height)
             textureSize: frostedBody.compositePixels
             smooth: true
@@ -280,17 +280,37 @@ Item {
             sourceItem: floatingSurface.hasBackdrop ? blurred : null
             smooth: true
         }
+        // Use the existing quarter-resolution, alpha-completed blur. The
+        // glass replaces the final mask pass only while frost is enabled.
+        Loader {
+            id: pane
+            active: floatingSurface.hasBackdrop && Theme.store.liquidGlass
+            anchors.fill: parent
+            readonly property bool ready: (item as EchoLiquidGlass)?.ready ?? false
+            sourceComponent: EchoLiquidGlass {
+                objectName: "floatingGlassLens"
+                source: blurredTexture
+                themed: true
+                interactive: false
+                radius: floatingSurface.paintedRadius
+                tint: "transparent"
+                fallbackColor: "transparent"
+                blur: 0
+                clarity: .5
+                highlight: .22
+            }
+        }
         MultiEffect {
             x: frostedBody.compositeRect.x
             y: frostedBody.compositeRect.y
             width: frostedBody.compositeRect.width
             height: frostedBody.compositeRect.height
-            visible: floatingSurface.hasBackdrop
-            source: floatingSurface.hasBackdrop ? blurredTexture : null
+            visible: floatingSurface.hasBackdrop && !pane.ready
+            source: visible ? blurredTexture : null
             blurEnabled: false
             saturation: 0.4
             maskEnabled: true
-            maskSource: floatingSurface.hasBackdrop ? maskTexture : null
+            maskSource: visible ? maskTexture : null
             // MultiEffect's default zero spread turns every nonzero AA sample
             // opaque, expanding the backdrop beyond the fill into a jagged rim.
             // Map the full coverage range instead of applying a binary cutout.

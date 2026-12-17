@@ -251,6 +251,7 @@ EchoUiPartHost {
                 spacing: 4
                 PlayerActionStrip {
                     id: rightActions
+                    trailingWidth: rightRow.spacing + more.width
                     glassBackdrop: bar.glassBackdrop
                     objectName: "playerbarRightActions"
                     Layout.preferredWidth: implicitWidth
@@ -266,6 +267,7 @@ EchoUiPartHost {
                 }
                 EchoIconButton {
                     id: more
+                    sharedGlass: rightActions.groupActive
                     glassBackdrop: bar.glassBackdrop
                     hoverBackground: false
                     objectName: "playerbarMoreAction"

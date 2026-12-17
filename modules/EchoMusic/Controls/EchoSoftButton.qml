@@ -48,13 +48,7 @@ EchoActionButton {
     enabled: !loading
     readonly property bool liquid: Theme.store.liquidGlass && !plain
     // Never resize the hit target in response to its own hover or press.
-    property real visualScale: {
-        if (!enabled || !feedback.allowed)
-            return 1;
-        if (!liquid)
-            return down ? 0.98 : 1;
-        return down ? 1 - Theme.glassElasticity * .08 : 1;
-    }
+    property real visualScale: enabled && feedback.allowed && !liquid && down ? 0.98 : 1
     EchoMotionScope {
         id: feedback
         target: button
@@ -64,8 +58,8 @@ EchoActionButton {
         enabled: feedback.allowed
         NumberAnimation {
             id: response
-            duration: button.liquid && !button.down ? Theme.panelDuration : Theme.fastDuration
-            easing.type: button.liquid ? Easing.OutBack : Easing.BezierSpline
+            duration: Theme.fastDuration
+            easing.type: Easing.BezierSpline
             easing.bezierCurve: Theme.easeStandard
         }
     }

@@ -132,7 +132,9 @@ QtObject {
     readonly property var glassMaterial: store.liquidGlass ? store.extensionAppearance.material : ({})
     readonly property color glassHoverTint: dark ? Qt.rgba(1, 1, 1, .10) : Qt.rgba(0, 0, 0, .04)
     readonly property color glassButtonFill: dark ? Qt.rgba(1, 1, 1, .115) : Qt.rgba(.96, .96, .96, .5)
-    readonly property real glassElasticity: store.liquidGlass && store.motionEnabled ? (glassMaterial.elasticity ?? 0.6) : 0
+    readonly property real defaultGlassElasticity: 0.6
+    readonly property real glassElasticity: store.liquidGlass && store.motionEnabled ? (glassMaterial.elasticity ?? defaultGlassElasticity) : 0
+    readonly property int glassPressDuration: store.motionEnabled ? 150 : 0
     readonly property int controlRadius: store.liquidGlass ? 14 : 6
     readonly property int itemRadius: store.liquidGlass ? 14 : 6
     readonly property int cardRadius: store.liquidGlass ? 18 : 10
@@ -179,6 +181,7 @@ QtObject {
     readonly property var easeSongInsert: [0.33, 0, 0.2, 1, 1, 1]
     readonly property var easeSongRemove: [0.4, 0, 0.2, 1, 1, 1]
     readonly property var easeEmphasized: [0.22, 1, 0.36, 1, 1, 1]
+    readonly property var easeGlassTrail: [0.38, 0, 0.42, 1.045, 0.72, 1.045, 0.82, 1.045, 0.86, 1, 1, 1]
     readonly property var easeLogin: [0.2, 0.8, 0.2, 1, 1, 1]
     // EchoMusic's NumberFlow 0.6.2 default CSS linear() spring samples.
     // Evaluate directly: Qt 6.12's native BezierSpline has only ten segment slots.

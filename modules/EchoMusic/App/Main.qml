@@ -291,20 +291,6 @@ ApplicationWindow {
                 // the player material inside it so its own bounds stay local.
                 Item {
                     EchoGlassSurface {
-                        id: titleCapture
-                        target: titleBar
-                        artwork: windowArtwork.artworkLayer
-                        visible: windowArtwork.opacity > 0
-                        captureOnly: true
-                        radius: 0
-                        tint: "transparent"
-                    }
-                    Binding {
-                        target: titleBar
-                        property: "glassBackdrop"
-                        value: titleCapture
-                    }
-                    EchoGlassSurface {
                         objectName: "searchGlass"
                         target: titleBar.searchItem
                         artwork: windowArtwork.artworkLayer
@@ -322,6 +308,8 @@ ApplicationWindow {
                     EchoGlassSurface {
                         id: sidebarGlass
                         objectName: "sidebarGlass"
+                        flowView: sidebar.scrollView
+                        clarity: .5
                         target: sidebar
                         artwork: windowArtwork.artworkLayer
                         visible: windowArtwork.opacity > 0 && !shellContent.navigationOpen
@@ -458,7 +446,9 @@ ApplicationWindow {
                                 id: titleBar
                                 objectName: "shellTitleBar"
                                 z: Theme.store.liquidGlass ? 1 : 0
+                                glassBackdrop: titleScrollCapture
                                 ScrollEdge {
+                                    id: titleEdge
                                     objectName: "titleScrollEdge"
                                     background: windowArtwork
                                     z: -1
@@ -466,6 +456,30 @@ ApplicationWindow {
                                     leading: true
                                     outside: titleBar.height
                                     width: titleBar.width
+                                }
+                                EchoGlassSurface {
+                                    id: titleScrollCapture
+                                    objectName: "titleScrollCapture"
+                                    target: titleBar
+                                    visible: windowArtwork.visible && windowArtwork.opacity > 0
+                                    artwork: titleEdge.softened ?? windowArtwork.artworkLayer
+                                    flowView: titleEdge.view
+                                    captureOnly: true
+                                    radius: 0
+                                    tint: "transparent"
+                                }
+                                EchoGlassSurface {
+                                    objectName: "searchScrollGlass"
+                                    z: -0.5
+                                    target: titleBar.searchItem
+                                    artwork: titleEdge.softened
+                                    clearGlass: true
+                                    flowView: titleEdge.view
+                                    radius: target ? target.height / 2 : 0
+                                    tint: "transparent"
+                                    highlight: 0
+                                    elevation: 0
+                                    opacity: titleEdge.opacity
                                 }
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: implicitHeight
@@ -501,6 +515,8 @@ ApplicationWindow {
                             }
                         }
                         ScrollEdge {
+                            id: playerEdge
+                            extension: Theme.playerHeight
                             objectName: "playerScrollEdge"
                             background: windowArtwork
                             view: initialRouteHost.playerView
@@ -527,16 +543,17 @@ ApplicationWindow {
                             objectName: "playerScrollGlass"
                             visible: windowArtwork.visible && windowArtwork.opacity === 1
                             target: playerPanel
-                            // Sample only the active view's moving content. The
-                            // viewport, headers and other routes stay clipped.
-                            artwork: initialRouteHost.playerView?.contentItem ?? null
+                            // Never sample the unfiltered rows a second time.
+                            artwork: playerEdge.softened
+                            clearGlass: true
+                            flowView: initialRouteHost.playerView
                             radius: Theme.shellRadius
                             thickness: 28
                             blur: 16
                             tint: "transparent"
                             elevation: 0
                             highlight: 0
-                            opacity: 0.27
+                            opacity: playerEdge.opacity
                         }
                         PlayerBar {
                             id: playerBar

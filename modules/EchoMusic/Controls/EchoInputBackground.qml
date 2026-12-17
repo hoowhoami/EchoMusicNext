@@ -14,13 +14,14 @@ Rectangle {
     // Floating composers need an opaque base to occlude scrolled content.
     property color baseColor: "transparent"
     property bool singleLine: false
+    property bool externalGlass: false
     radius: singleLine ? Theme.buttonRadius(width, height) : Theme.controlRadius
     EchoGlassButton {
         anchors.fill: parent
-        presented: surface.singleLine
+        presented: !surface.externalGlass
         radius: surface.radius
         highlighted: surface.focused
-        fill: Theme.withAlpha(surface.colors.elevated, highlighted ? 0.45 : 0.24)
+        fill: Theme.withAlpha(surface.colors.elevated, surface.singleLine ? (highlighted ? 0.45 : 0.24) : 0.10)
     }
     color: Theme.mix(baseColor, colors.tone, focused ? 0.07 : 0.05)
     Behavior on color {

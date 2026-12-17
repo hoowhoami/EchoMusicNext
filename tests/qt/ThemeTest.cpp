@@ -2076,6 +2076,78 @@ Window {
         QTRY_VERIFY(!current());
     }
 
+    void glassControlMotion()
+    {
+        ThemeSession session;
+        session.theme.attachToEngine(session.engine);
+        QVERIFY(Test::registerGlassTheme(session.theme.extensions(), session.directory));
+        QVERIFY(session.theme.extensions()->chooseTheme(Test::glassThemeKey));
+        session.theme.setMotionEnabled(true);
+        QQmlComponent component(&session.engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Theme
+import EchoMusic.Controls
+Window {
+    width: 416; height: 256; visible: true
+    color: Theme.shell
+    EchoDetailTabs { x: 32; width: 352; labels: ["歌曲", "专辑", "歌手"]; onPicked: i => currentIndex = i }
+    EchoTabBar { x: 24; y: 66; width: 368; labels: ["推荐", "收藏", "最近播放"]; onPicked: i => currentIndex = i }
+    EchoTextField { x: 24; y: 130; width: 240; placeholderText: "搜索音乐" }
+    EchoButton { objectName: "action"; x: 280; y: 130; width: 112; text: "播放全部" }
+    EchoSwitch { x: 24; y: 198; checked: true }
+    EchoSlider { x: 86; y: 198; width: 244; value: 0.62 }
+    EchoCheckBox { x: 356; y: 201; checked: true }
+})",
+                          QUrl("qrc:/glass-controls.qml"));
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto item = [window](const QString &name) { return visual(window->contentItem(), name); };
+        for (auto name :
+             {"switchGlass", "switchThumbGlass", "checkGlass", "sliderGlass", "detailTabGlass"}) {
+            QTRY_VERIFY(item(name) && visual(item(name), "glassButtonSurface"));
+        }
+        auto *action = item("action");
+        QVERIFY(action);
+        auto *plate = visual(action, "glassButtonSurface");
+        QVERIFY(plate);
+        const auto box = action->mapRectToScene(action->boundingRect());
+        const auto face = [plate] { return plate->mapRectToScene(plate->boundingRect()); };
+        const auto rest = face();
+        const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
+        for (bool dark : {false, true}) {
+            session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+            QTest::qWait(320);
+            render(window);
+            if (!captures.isEmpty() && QDir().mkpath(captures))
+                QVERIFY(window->grabWindow().save(captures +
+                                                  (dark ? "/dark.png" : "/light-controls.png")));
+            QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, box.center().toPoint());
+            QTRY_VERIFY(qAbs(face().width() - rest.width() - 2.2) < .02);
+            QTRY_VERIFY(qAbs(face().height() - rest.height() - .9) < .02);
+            QCOMPARE(action->property("visualScale").toReal(), 1.);
+            QCOMPARE(action->mapRectToScene(action->boundingRect()), box);
+            QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, box.center().toPoint());
+            QTRY_COMPARE(face(), rest);
+        }
+        click(window, item("tab-2"));
+        auto *lens = item("tabSelectionGlass");
+        QVERIFY(lens);
+        QTRY_VERIFY(lens->property("stretch").toReal() > .2);
+        click(window, item("tab-0"));
+        QTRY_VERIFY(lens->property("stretch").toReal() < -.05);
+        session.theme.setMotionEnabled(false);
+        QTRY_COMPARE(lens->property("stretch").toReal(), 0.);
+        window->hide();
+        QTRY_VERIFY(!visual(action, "glassButtonSurface"));
+        window->show();
+        QTRY_VERIFY(visual(action, "glassButtonSurface"));
+        session.theme.selectEcho();
+        QTRY_VERIFY(!item("tabSelectionGlass") && !visual(action, "glassButtonSurface"));
+    }
+
     void glassTitleAndScrollEdges()
     {
         ThemeSession session;
@@ -2172,6 +2244,15 @@ Window {
         QTRY_VERIFY(active(top)->property("adjacent").toBool());
         QTRY_VERIFY(active(bottom)->property("adjacent").toBool());
         QCOMPARE(view->size(), viewport);
+        auto *title = session.item("titleScrollCapture");
+        auto *panel = session.item("playerScrollGlass");
+        QVERIFY(title && panel);
+        QTRY_VERIFY(title->property("texture").value<QObject *>());
+        QCOMPARE(title->property("artwork").value<QObject *>(),
+                 top->property("softened").value<QObject *>());
+        QCOMPARE(panel->property("artwork").value<QObject *>(),
+                 bottom->property("softened").value<QObject *>());
+        QCOMPARE(panel->property("drift").toReal(), 0.);
         capture("scroll");
         const auto withEdges = session.window->grabWindow();
         top->setVisible(false);
@@ -2185,6 +2266,38 @@ Window {
             QVERIFY(withEdges.copy(pixels) != clipped.copy(pixels));
             edge->setVisible(true);
         }
+        session.theme.setMotionEnabled(true);
+        QVERIFY(QMetaObject::invokeMethod(view, "flick", Q_ARG(qreal, 0), Q_ARG(qreal, -920)));
+        QTRY_VERIFY(panel->property("drift").toReal() < -.01);
+        QTRY_VERIFY(title->property("drift").toReal() < -.01);
+        QVERIFY(QMetaObject::invokeMethod(view, "cancelFlick"));
+        QTRY_COMPARE(panel->property("drift").toReal(), 0.);
+        QVERIFY(QMetaObject::invokeMethod(view, "flick", Q_ARG(qreal, 0), Q_ARG(qreal, 740)));
+        QTRY_VERIFY(panel->property("drift").toReal() > .01);
+        session.theme.setMotionEnabled(false);
+        QCOMPARE(panel->property("drift").toReal(), 0.);
+        QVERIFY(QMetaObject::invokeMethod(view, "cancelFlick"));
+        if (qEnvironmentVariableIsSet("ECHO_THEME_MOTION_FRAMES") && !captures.isEmpty()) {
+            session.theme.setMotionEnabled(true);
+            QVERIFY(view->setProperty("contentY", 64.));
+            QElapsedTimer timer;
+            timer.start();
+            for (qreal velocity : {-1400., 1250.}) {
+                QVERIFY(QMetaObject::invokeMethod(view, "flick", Q_ARG(qreal, 0),
+                                                  Q_ARG(qreal, velocity)));
+                const auto until = timer.elapsed() + 1050;
+                while (timer.elapsed() < until) {
+                    QTest::qWait(12);
+                    const auto frame =
+                        session.window->grabWindow().scaledToWidth(1150, Qt::SmoothTransformation);
+                    QVERIFY(frame.save(captures + QString("/edge-%1.jpg").arg(timer.elapsed()),
+                                       "JPG", 96));
+                }
+            }
+            QVERIFY(QMetaObject::invokeMethod(view, "cancelFlick"));
+            session.theme.setMotionEnabled(false);
+        }
+        QVERIFY(view->setProperty("contentY", 236.));
         session.theme.setMode(ThemeStore::Light);
         capture("light");
         session.theme.setTransparency(25);
@@ -2201,6 +2314,7 @@ Window {
         QVERIFY(view->setProperty("contentY", end));
         QTRY_VERIFY(view->property("atYEnd").toBool());
         QTRY_VERIFY(!active(bottom));
+        QTRY_VERIFY(!active(panel));
         capture("end");
         QVERIFY(!active(bottom));
         session.theme.selectEcho();
@@ -2299,6 +2413,19 @@ Window {
             return;
         }
         QTRY_VERIFY(ready(search) && ready(player) && !material->isVisible());
+        QTRY_VERIFY(session.item("titleNavigationGlassGroup"));
+        QVERIFY(session.item("titleNavigationGlassGroup")->property("buttonGroup").toBool());
+        session.theme.setFloatingFrosted(true);
+        click(session.window, session.item("appearanceAction"));
+        QTRY_VERIFY(session.item("floatingFrostControl"));
+        drawer = page->property("appearanceDrawer").value<QObject *>();
+        QVERIFY(drawer);
+        QTRY_VERIFY(ready(visual(session.window->contentItem(), "floatingGlassLens")));
+        snapshot("frost");
+        session.theme.setFloatingFrosted(false);
+        QTRY_VERIFY(!visual(session.window->contentItem(), "floatingGlassLens"));
+        QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
+        QTRY_VERIFY(!drawer);
         const auto path = session.directory.filePath("glass.png");
         QVERIFY(before.save(path));
         QCOMPARE(session.theme.shell(), echoShell);
@@ -2411,8 +2538,18 @@ Window {
             render(session.window);
             QTRY_VERIFY(aligned());
         }
-        for (const auto &name : {"titlebarBackAction", "sidebarCollapseTrigger", "appearanceAction",
-                                 "playerbar-action-play-toggle", "playerbar-action-volume"}) {
+        // A button group has a single optical surface. The clickable
+        // members keep only their local hover/press wash.
+        for (auto name :
+             {"titlebarBackAction", "titlebarForwardAction", "playerbar-action-play-toggle",
+              "playerbar-action-volume", "playerbarMoreAction"}) {
+            auto *member = session.item(name);
+            QVERIFY2(member, name);
+            QTRY_VERIFY(visual(member, "glassGroupFeedback"));
+            QVERIFY(!visual(member, "glassButtonLens"));
+        }
+        for (auto name : {"titleNavigationGlassGroup", "playerbarCenterActions",
+                          "playerbarRightActions", "sidebarCollapseTrigger", "appearanceAction"}) {
             auto *action = session.item(name);
             QVERIFY2(action, name);
             QTRY_VERIFY(visual(action, "glassButtonSurface"));
@@ -2446,8 +2583,11 @@ Window {
         const QRect crop((rect.topLeft() * dpr).toPoint(), (rect.size() * dpr).toSize());
         auto *scrollLens = session.item("playerScrollGlass");
         QTRY_VERIFY(ready(scrollLens));
+        auto *edge = session.item("playerScrollEdge");
+        QVERIFY(edge);
         QTRY_COMPARE(scrollLens->property("artwork").value<QObject *>(),
-                     list->property("contentItem").value<QObject *>());
+                     edge->property("softened").value<QObject *>());
+        QCOMPARE(scrollLens->property("flowView").value<QObject *>(), list);
         auto *panel = scrollLens->property("target").value<QQuickItem *>();
         QVERIFY(panel);
         const auto bounds = panel->mapRectToScene(panel->boundingRect());
@@ -2515,7 +2655,7 @@ Window {
                 QElapsedTimer timer;
                 timer.start();
                 do {
-                    render(session.window);
+                    QTest::qWait(12);
                     const auto stamp = timer.elapsed();
                     const auto frame = session.window->grabWindow().copy(area);
                     QVERIFY(frame.save(captures + QString("/tab-%1-%2.png").arg(index).arg(stamp)));

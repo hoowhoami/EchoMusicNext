@@ -7,6 +7,7 @@ Item {
     id: view
     required property EchoPluginGraphics graphics
     property alias radius: lens.radius
+    property alias buttonGroup: lens.buttonGroup
     property alias thickness: lens.thickness
     property alias refraction: lens.refraction
     property alias dispersion: lens.dispersion

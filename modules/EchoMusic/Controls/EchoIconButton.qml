@@ -42,16 +42,15 @@ ToolButton {
     property real playIconOffset: 0
     property bool scaleFeedback: false
     property bool floatingAction: Theme.store.liquidGlass
+    property bool sharedGlass: false
     property EchoGlassSurface glassBackdrop: null
     // Native window chrome can leave less room for the lens than the hit area.
     property real glassDiameterLimit: Infinity
     property real pressedScale: 0.9
     readonly property bool scaleAnimationAllowed: visualContentActive && visible && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized && Theme.store.motionEnabled
     property real visualScale: {
-        if (!enabled || !visualContentActive || !visible)
+        if (floatingAction || !enabled || !visualContentActive || !visible)
             return 1;
-        if (floatingAction)
-            return down ? 1 - Theme.glassElasticity * .08 : 1;
         return scaleFeedback ? down ? pressedScale : hovered ? 1.1 : 1 : 1;
     }
     onScaleAnimationAllowedChanged: if (!scaleAnimationAllowed)
@@ -60,8 +59,8 @@ ToolButton {
         enabled: control.scaleAnimationAllowed
         NumberAnimation {
             id: scaleAnimation
-            duration: control.floatingAction && !control.down ? Theme.panelDuration : Theme.normalDuration
-            easing.type: control.floatingAction ? Easing.OutBack : Easing.BezierSpline
+            duration: Theme.normalDuration
+            easing.type: Easing.BezierSpline
             easing.bezierCurve: Theme.easeStandard
         }
     }
@@ -102,12 +101,13 @@ ToolButton {
         height: width
         presented: control.floatingAction && control.visualContentActive && !control.publicPart.replaced
         backdrop: control.glassBackdrop
+        onPane: control.sharedGlass
         standaloneAction: true
         scale: width > 0 ? Math.min(control.visualScale, control.glassDiameterLimit / width) : 1
         pressed: control.down
         highlighted: control.hoverHighlighted || control.visualFocus
         radius: control.publicPart.value("radius", Theme.buttonRadius(width, height))
-        fill: !control.enabled && !control.hoverWhenDisabled ? Theme.withAlpha(control.colors.elevated, .05) : grouped && !control.animatePlayPause ? "transparent" : Theme.glassButtonFill
+        fill: control.sharedGlass ? "transparent" : !control.enabled && !control.hoverWhenDisabled ? Theme.withAlpha(control.colors.elevated, .05) : grouped && !control.animatePlayPause ? "transparent" : Theme.glassButtonFill
     }
     background: EchoContentLoader {
         active: control.visualContentActive && control.visible && control.Window.window !== null && control.Window.window.visible && control.Window.window.visibility !== Window.Minimized && !control.publicPart.replaced && (control.publicPart.value("background", Qt.rgba(0, 0, 0, 0)).a > 0 || control.publicPart.value("borderWidth", 0) > 0 || control.visualFocus || !control.floatingAction && control.hoverBackground && control.hoverHighlighted)

@@ -446,6 +446,20 @@ Window {
     }
     QTRY_VERIFY(ready());
     QTRY_COMPARE(pixel(20, 44), QColor(Qt::blue));
+    // A single capsule spans the entire mount even if the caller's
+    // normal radius is square. Only the outside corners reveal the base.
+    QVERIFY(glass->setProperty("radius", 0));
+    QVERIFY(glass->setProperty("tint", QColor(Qt::green)));
+    QTRY_COMPARE(pixel(17, 21), QColor(Qt::green));
+    QVERIFY(glass->setProperty("buttonGroup", true));
+    QTRY_COMPARE(pixel(17, 21), QColor(Qt::blue));
+    for (int x = 40; x < 72; ++x) {
+        QCOMPARE(pixel(x, 21), QColor(Qt::green));
+        QCOMPARE(pixel(x, 66), QColor(Qt::green));
+    }
+    QVERIFY(glass->setProperty("tint", QColor(Qt::transparent)));
+    QVERIFY(glass->setProperty("buttonGroup", false));
+    QVERIFY(glass->setProperty("radius", 20));
     glass->setProperty("refraction", 1);
     QTRY_COMPARE(pixel(20, 44), QColor(Qt::red));
     QCOMPARE(pixel(17, 21), QColor(Qt::blue));

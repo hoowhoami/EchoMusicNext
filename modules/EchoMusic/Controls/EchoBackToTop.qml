@@ -101,7 +101,7 @@ Item {
                     event.accepted = true;
                 }
             }
-            visualScale: owner.animate && down ? Theme.store.liquidGlass ? 1 - .08 * Theme.glassElasticity : .96 : 1
+            visualScale: owner.animate && down && !Theme.store.liquidGlass ? .96 : 1
             contentItem: EchoIcon {
                 visualScale: button.visualScale
                 name: button.glyph

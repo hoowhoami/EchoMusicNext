@@ -118,7 +118,7 @@ Rectangle {
     EchoMotionScope {
         id: motion
         target: tabs
-        animations: [slide, stretch]
+        animations: [slide, trail]
     }
     Accessible.role: radioGroup ? Accessible.Grouping : Accessible.PageTabList
     Accessible.name: accessibleName
@@ -135,28 +135,44 @@ Rectangle {
         property real head: tabs.shownIndex
         property real tail: tabs.shownIndex
         readonly property real span: elastic ? Math.min(Math.abs(head - tail) * step * Theme.glassElasticity, Math.max(0, tabs.tabWidth * .55)) : 0
+        // Reverse the leading edge immediately, even if the old tail
+        // has barely moved. Both positions continue from the current frame.
+        readonly property real strain: Math.sign(tabs.shownIndex - centerIndex) * span / Math.max(1, tabs.tabWidth * .55)
         readonly property real centerIndex: elastic ? (head + tail) * .5 : head
-        x: tabs.inset + step * centerIndex - span * .5
+        readonly property real offset: step * centerIndex - span * .5
+        x: tabs.inset + (elastic ? Math.max(0, Math.min(offset, tabs.width - 2 * tabs.inset - width)) : offset)
         anchors.verticalCenter: parent.verticalCenter
         width: tabs.tabWidth + span
-        height: tabs.height - tabs.inset * 2 - Math.min(4, span * .1)
+        height: tabs.height - tabs.inset * 2 - 2 * Math.abs(strain)
         radius: tabs.liquid ? height / 2 : Theme.itemRadius
-        color: tabs.liquid ? Theme.withAlpha(tabs.colors.elevated, .78) : tabs.selectionColor
+        color: tabs.liquid ? "transparent" : tabs.selectionColor
         visible: tabs.shownIndex >= 0 && tabs.shownIndex < tabs.shownLabels.length
-        EchoGlassButton {
-            objectName: "tabSelectionGlass"
+        // A single moving contour clips both the fill and the reflection.
+        Loader {
             anchors.fill: parent
-            backdrop: glass.ready ? glass : null
-            pressed: tabs.held
-            highlighted: selection.span > 0
-            fill: Theme.withAlpha(tabs.colors.accent, tabs.held ? .15 : .075)
+            active: tabs.liquid && visible
+            sourceComponent: EchoLiquidGlass {
+                objectName: "tabSelectionGlass"
+                themed: true
+                interactive: false
+                ambient: true
+                source: glass.texture
+                textureRect: source && tabs.width > 0 && tabs.height > 0 ? Qt.rect(selection.x / tabs.width, selection.y / tabs.height, width / tabs.width, height / tabs.height) : Qt.rect(0, 0, 1, 1)
+                stretch: selection.strain
+                drift: glass.drift
+                radius: selection.radius
+                highlight: 0.1
+                tint: Qt.tint(Theme.withAlpha(tabs.colors.elevated, .78), Theme.withAlpha(tabs.colors.accent, tabs.held ? .15 : .075 + .095 * Math.abs(selection.strain)))
+                fallbackColor: tint
+            }
         }
         Behavior on tail {
             enabled: motion.allowed && selection.elastic
             NumberAnimation {
-                id: stretch
-                duration: Theme.panelDuration + Theme.fastDuration
-                easing.type: Easing.InOutCubic
+                id: trail
+                duration: Theme.panelDuration + Theme.normalDuration
+                easing.type: Easing.BezierSpline
+                easing.bezierCurve: Theme.easeGlassTrail
             }
         }
         Behavior on head {

@@ -55,13 +55,7 @@ EchoActionButton {
     }
     readonly property bool liquid: Theme.store.liquidGlass
     // Never resize the hit target in response to its own hover or press.
-    property real visualScale: {
-        if (!enabled || !feedback.allowed)
-            return 1;
-        if (!liquid)
-            return down ? 0.98 : 1;
-        return down ? 1 - Theme.glassElasticity * .08 : 1;
-    }
+    property real visualScale: enabled && feedback.allowed && !liquid && down ? 0.98 : 1
     topPadding: 0
 
     background: EchoActionBackground {
@@ -91,7 +85,7 @@ EchoActionButton {
             id: response
             duration: Theme.store.liquidGlass && !control.down ? Theme.panelDuration : Theme.fastDuration
             easing.bezierCurve: Theme.easeStandard
-            easing.type: Theme.store.liquidGlass ? Easing.OutBack : Easing.BezierSpline
+            easing.type: Easing.BezierSpline
         }
     }
 }

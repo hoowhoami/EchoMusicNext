@@ -56,6 +56,16 @@ EchoUiPartHost {
             Layout.minimumWidth: bar.stacked ? 0 : 210
             Layout.preferredHeight: bar.captionHeight
             Layout.fillWidth: true
+            EchoGlassButton {
+                id: navigationGroup
+                objectName: "titleNavigationGlassGroup"
+                x: navigation.x + back.x
+                y: navigation.y + back.y
+                width: reload.x + reload.width - back.x
+                height: back.height
+                buttonGroup: true
+                backdrop: bar.glassBackdrop
+            }
             // Keep the focused editor and its popup anchor alive when wrapping.
             EchoUiRow {
                 id: navigation
@@ -66,8 +76,10 @@ EchoUiPartHost {
                 height: bar.stacked ? 40 : bar.captionHeight
                 spacing: 4
                 EchoIconButton {
+                    id: back
                     glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
+                    sharedGlass: navigationGroup.active
                     objectName: "titlebarBackAction"
                     glyph: "chevron-left"
                     text: qsTr("后退")
@@ -78,6 +90,7 @@ EchoUiPartHost {
                 EchoIconButton {
                     glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
+                    sharedGlass: navigationGroup.active
                     objectName: "titlebarForwardAction"
                     glyph: "chevron-right"
                     text: qsTr("前进")
@@ -86,8 +99,10 @@ EchoUiPartHost {
                     padding: 6
                 }
                 EchoIconButton {
+                    id: reload
                     glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
+                    sharedGlass: navigationGroup.active
                     glyph: "refresh"
                     text: qsTr("刷新")
                     onClicked: bar.router.refresh()
@@ -106,6 +121,16 @@ EchoUiPartHost {
         }
         ListView {
             id: toolbar
+            EchoGlassButton {
+                id: toolbarGroup
+                objectName: "titleToolbarGlassGroup"
+                z: -1
+                width: toolbar.count * 38 - toolbar.spacing
+                height: toolbar.height
+                presented: toolbar.count > 1
+                buttonGroup: true
+                backdrop: bar.glassBackdrop
+            }
             objectName: "titlebarToolbar"
             visible: !bar.stacked && count > 0
             Layout.preferredWidth: count * 38
@@ -155,6 +180,7 @@ EchoUiPartHost {
             }
             delegate: ShellActionButton {
                 id: actionButton
+                sharedGlass: toolbarGroup.active
                 glassBackdrop: bar.glassBackdrop
                 cursorShape: Qt.ArrowCursor
                 actions: bar.controller.titlebarActions

@@ -7,10 +7,15 @@ import EchoMusic.Theme
 Loader {
     id: glassSurface
     required property Item artwork
+    // The player samples contentItem, while tabs sample the viewport itself.
+    property Flickable flowView: artwork as Flickable
+    readonly property real drift: (item as Lens)?.drift ?? 0
     required property Item target
     property Item hoverTarget: target
     required property color tint
     required property real radius
+    property real clarity: 0
+    property bool clearGlass: false
     property bool captureOnly: false
     property real thickness: 16
     property bool pressed: false
@@ -33,6 +38,19 @@ Loader {
         id: lens
         readonly property bool ready: glass.ready
         readonly property Item texture: drawable ? capture : null
+        // Share one bounded response with all buttons on this surface.
+        readonly property real velocity: motion.allowed && glassSurface.flowView?.visible && Theme.glassElasticity > 0 ? glassSurface.flowView.verticalVelocity : 0
+        readonly property real drag: -velocity / (650 + Math.abs(velocity))
+        property real wake: drag
+        readonly property real drift: Theme.glassElasticity * (0.25 * drag + 0.75 * wake)
+        Behavior on wake {
+            enabled: motion.allowed && Theme.glassElasticity > 0
+            NumberAnimation {
+                id: settle
+                duration: lens.drag === 0 ? Theme.panelDuration : Theme.fastDuration
+                easing.type: lens.drag === 0 ? Easing.OutBack : Easing.OutCubic
+            }
+        }
         EchoPopupAnchor {
             id: placement
             item: glassSurface.target
@@ -68,19 +86,22 @@ Loader {
             interactive: false
             readonly property real lift: glassSurface.elevation * (1 - pressure * 0.72 + hoverLift * 0.48)
             pressure: glassSurface.pressed ? 1 : 0
+            drift: lens.drift
             hoverLift: glassSurface.lifted ? Theme.glassElasticity : 0
             blur: glassSurface.blur
+            clarity: glassSurface.clarity
+            clearGlass: glassSurface.clearGlass
             EchoMotionScope {
                 id: motion
-                target: glass
-                animations: [pressAnimation, liftAnimation]
+                target: lens
+                animations: [pressAnimation, liftAnimation, settle]
             }
             Behavior on pressure {
                 enabled: motion.allowed
                 NumberAnimation {
                     id: pressAnimation
-                    duration: glassSurface.pressed ? Theme.fastDuration : Theme.panelDuration
-                    easing.type: glassSurface.pressed ? Easing.OutCubic : Easing.OutBack
+                    duration: Theme.glassPressDuration
+                    easing.type: Easing.OutCubic
                 }
             }
             Behavior on hoverLift {
@@ -92,10 +113,10 @@ Loader {
                 }
             }
             objectName: glassSurface.objectName + "Lens"
-            x: placement.rect.x
-            y: placement.rect.y
-            width: placement.rect.width
-            height: placement.rect.height
+            x: placement.rect.x - outsetX
+            y: placement.rect.y - outsetY
+            width: placement.rect.width + 2 * outsetX
+            height: placement.rect.height + 2 * outsetY
             source: lens.drawable ? capture : null
             radius: glassSurface.radius
             thickness: glassSurface.thickness

@@ -10,6 +10,7 @@ import EchoMusic.Library
 EchoUiPartHost {
     id: sidebar
     property EchoGlassSurface glassBackdrop: null
+    readonly property Flickable scrollView: sidebarScroll
     AppearanceHost {
         anchors.fill: parent
         entry: Theme.store.extensions.theme

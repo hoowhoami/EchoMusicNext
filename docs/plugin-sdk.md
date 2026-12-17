@@ -32,7 +32,7 @@
 
 歌单解析器可在 `target.query` 传入创建者 `userid` 和公开歌单 `specialid`，两者均为正整数的十进制字符串。宿主查询正式集合 ID 后打开详情。直接查询支持 `kugou.playlistSpecialId`，详见[分享指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sharing-clipboard.md)。
 
-主窗口挂载组件声明 `graphics.liquidGlass` 功能、`graphics` 和 `backdropRead` 能力并获授权后，可直接用 `LiquidGlass { anchors.fill: parent; graphics: view.plugin.graphics }` 作背景。宿主提供折射、色散、指针高光和缺少纹理时的主题色回退。从 0.1.15 起，安装并启用「液态玻璃」插件后，可在「个性主题 → 主题 → 静态」预览和选用。插件主题声明 `appearance.liquidGlass` 与 `material.style = "liquidGlass"` 即可复用宿主绘制的按钮和播放栏，不获得原始画面，与「弹出层毛玻璃」和插件背景读取授权相互独立。详见[共享主题材质](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md)。
+主窗口挂载组件声明 `graphics.liquidGlass` 功能、`graphics` 和 `backdropRead` 能力并获授权后，可直接用 `LiquidGlass { anchors.fill: parent; graphics: view.plugin.graphics }` 作背景。宿主提供折射、色散、指针高光和缺少纹理时的主题色回退。按钮组在整行下方放一个 `LiquidGlass`，设 `buttonGroup: true`，即可使用两端半圆、上下平直的共用玻璃面。从 0.1.15 起，安装并启用「液态玻璃」插件后，可在「个性主题 → 主题 → 静态」预览和选用。插件主题声明 `appearance.liquidGlass` 与 `material.style = "liquidGlass"` 即可复用宿主绘制的按钮和播放栏，不获得原始画面，与「弹出层毛玻璃」和插件背景读取授权相互独立。详见[共享主题材质](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md)。
 
 自定义效果可通过 `graphics.backdropTexture` 和独立的 `backdropRead` 授权，用 `BackdropTexture.texture` 绑定 ShaderEffect 或导入 GPU 画布。浮层可采主场景，场景内挂载采主题背景层，未开放的场景返回空。详见[纹理源与回退](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/gpu-texture-sources.md)。
 

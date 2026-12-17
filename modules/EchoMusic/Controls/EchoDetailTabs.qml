@@ -92,7 +92,24 @@ Flickable {
         const value = root.counts[index];
         return value !== undefined && value !== null && value !== "";
     }
+    EchoMotionScope {
+        id: selectionMotion
+        target: root
+        animations: [slide, resize]
+    }
+    EchoGlassButton {
+        objectName: root.objectNamePrefix + "detailTabGlass"
+        presented: root.activeTabItem !== null
+        x: indicator.x - padding
+        y: root.tabBoxTop
+        readonly property real padding: Math.min(8, root.spacing / 2)
+        width: indicator.width + 2 * padding
+        height: root.tabBoxHeight
+        fill: Theme.withAlpha(Theme.accent, .12)
+    }
     EchoDivider {
+        id: indicator
+        visible: !Theme.store.liquidGlass
         objectName: root.objectNamePrefix + "detailTabIndicator"
         y: root.tabBoxTop + root.tabBoxHeight - 2
         thickness: 2
@@ -101,16 +118,18 @@ Flickable {
         x: root.activeTabItem ? root.activeTabItem.x : 0
         width: root.activeTabItem ? root.activeTabItem.width : 0
         Behavior on x {
-            enabled: Theme.normalDuration > 0
+            enabled: selectionMotion.allowed
             NumberAnimation {
+                id: slide
                 duration: Theme.normalDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
             }
         }
         Behavior on width {
-            enabled: Theme.normalDuration > 0
+            enabled: selectionMotion.allowed
             NumberAnimation {
+                id: resize
                 duration: Theme.normalDuration
                 easing.type: Easing.BezierSpline
                 easing.bezierCurve: Theme.easeStandard
