@@ -41,7 +41,17 @@ EchoUiPartHost {
         anchors.fill: parent
         acceptedButtons: Qt.AllButtons
     }
+    EchoGlassButton {
+        objectName: "titleWindowGlassGroup"
+        backdrop: bar.glassBackdrop
+        x: header.x + more.x
+        y: header.y + more.y
+        width: windowActions.x + windowActions.width - more.x
+        height: more.height
+        buttonGroup: true
+    }
     EchoUiRow {
+        id: header
         partRole: "layout.titlebar"
         partKey: "row1"
         anchors.left: parent.left
@@ -57,7 +67,6 @@ EchoUiPartHost {
             Layout.preferredHeight: bar.captionHeight
             Layout.fillWidth: true
             EchoGlassButton {
-                id: navigationGroup
                 objectName: "titleNavigationGlassGroup"
                 x: navigation.x + back.x
                 y: navigation.y + back.y
@@ -77,9 +86,8 @@ EchoUiPartHost {
                 spacing: 4
                 EchoIconButton {
                     id: back
-                    glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
-                    sharedGlass: navigationGroup.active
+                    feedbackRadius: Theme.buttonRadius(width, height)
                     objectName: "titlebarBackAction"
                     glyph: "chevron-left"
                     text: qsTr("后退")
@@ -88,9 +96,8 @@ EchoUiPartHost {
                     padding: 6
                 }
                 EchoIconButton {
-                    glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
-                    sharedGlass: navigationGroup.active
+                    feedbackRadius: Theme.buttonRadius(width, height)
                     objectName: "titlebarForwardAction"
                     glyph: "chevron-right"
                     text: qsTr("前进")
@@ -100,9 +107,8 @@ EchoUiPartHost {
                 }
                 EchoIconButton {
                     id: reload
-                    glassBackdrop: bar.glassBackdrop
                     hoverWhenDisabled: true
-                    sharedGlass: navigationGroup.active
+                    feedbackRadius: Theme.buttonRadius(width, height)
                     glyph: "refresh"
                     text: qsTr("刷新")
                     onClicked: bar.router.refresh()
@@ -122,12 +128,11 @@ EchoUiPartHost {
         ListView {
             id: toolbar
             EchoGlassButton {
-                id: toolbarGroup
                 objectName: "titleToolbarGlassGroup"
                 z: -1
                 width: toolbar.count * 38 - toolbar.spacing
                 height: toolbar.height
-                presented: toolbar.count > 1
+                presented: toolbar.count > 0
                 buttonGroup: true
                 backdrop: bar.glassBackdrop
             }
@@ -180,8 +185,6 @@ EchoUiPartHost {
             }
             delegate: ShellActionButton {
                 id: actionButton
-                sharedGlass: toolbarGroup.active
-                glassBackdrop: bar.glassBackdrop
                 cursorShape: Qt.ArrowCursor
                 actions: bar.controller.titlebarActions
                 projection: ShellActionModel.Toolbar
@@ -245,8 +248,8 @@ EchoUiPartHost {
         }
         EchoIconButton {
             id: more
-            glassBackdrop: bar.glassBackdrop
             hoverWhenDisabled: true
+            feedbackRadius: Theme.buttonRadius(width, height)
             objectName: "titlebarMoreAction"
             Layout.leftMargin: 12
             glyph: "dots"
@@ -262,7 +265,6 @@ EchoUiPartHost {
         }
         WindowActions {
             id: windowActions
-            glassBackdrop: bar.glassBackdrop
             objectName: "titlebarWindowActions"
             service: bar.windowService
             settings: bar.settings

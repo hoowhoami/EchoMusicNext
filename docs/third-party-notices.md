@@ -5,7 +5,8 @@ EchoMusicNext 采用 GPL-3.0-only。第三方代码、库和资源保留各自�
 | 组件或资源 | 使用与来源 | 许可材料 |
 | --- | --- | --- |
 | EchoMusic / hoowhoami | 原生核心、主题与调色算法、均衡器曲线、等级星球插画、应用与托盘图标、验证加载环及刷新图形；各原生模块来源见 `crates/*/SOURCE.json` | Copyright (c) 2026 hoowhoami；GPL-3.0-only，见[项目许可](../LICENSE) |
-| MyGo / egoist | 参考 [plugins/glass](https://github.com/egoist/mygo/tree/main/plugins/glass) 的折射曲线、明暗映射、相邻曲面融合和按压参数，以 Qt Quick 与 GLSL 实现 | Copyright (c) 2026 MyGo contributors，见 [MIT 原文](licenses/mygo-MIT.txt) |
+| liquidglass / shayann07 | 从 [Qt Quick 移植](https://github.com/shayann07/liquidglass/tree/9effb52bcb9d36e8048666b935f9d4ac46b99b47/ports/qt) 引入 GlassEffect.qml、material.js 和顶点与片段着色器。片段着色器适配共享纹理坐标、预乘透明度、局部取色和长边折射。透明及弹性控件单独移植同源折射曲线、取色和光照 | Copyright 2026 Shayan，[Apache-2.0](licenses/liquidglass/LICENSE)、[NOTICE](licenses/liquidglass/NOTICE) |
+| MyGo / egoist | 参考 [plugins/glass](https://github.com/egoist/mygo/tree/main/plugins/glass) 的相邻曲面融合和按压参数，以 Qt Quick 与 GLSL 实现 | Copyright (c) 2026 MyGo contributors，见 [MIT 原文](licenses/mygo-MIT.txt) |
 | PeriTray / oneday5799 | 任务栏子窗口挂载顺序（先改 WS_CHILD 再 SetParent）、SetParent 返回值双判、UIA 占用区与空闲区布局的判据参考；来源 revision `aee4ea69a1019431138bc312f447222fd82d6a5e` 的 `src-tauri/src/taskbar_layout.rs`、`src-tauri/src/taskbar_widget.rs`，本项目在 Qt/C++ 中重写并保留来源注释 | Copyright (c) 2026 oneday5799；GPL-3.0-only，见[上游许可](https://github.com/oneday5799/PeriTray/blob/main/LICENSE) |
 | KugouMusicApi / MakcRe、Lines 等 | 请求地址、参数、协议常量、签名和加密协议参考 | Copyright (c) 2023 MakcRe；[MIT 原文](licenses/kugou-music-api-MIT.txt) |
 | Qt 6.12.1 / The Qt Company Ltd. 及贡献者 | 实际链接的 Core、Gui、Widgets、Qml、Quick、QuickShapes、QuickEffects、QuickControls2、QuickDialogs2、Multimedia、Svg、Sql、Network、WebSockets 等模块；Test 用于测试，ShaderTools 用于构建 | 各模块自带版权、GPL/LGPL 和第三方许可；[Qt 许可说明](https://doc.qt.io/qt-6/licensing.html) |

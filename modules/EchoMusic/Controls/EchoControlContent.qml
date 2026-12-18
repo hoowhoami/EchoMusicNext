@@ -37,7 +37,10 @@ QtObject {
         Rectangle {
             id: plate
             scale: ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.visualScale ?? 1
-            radius: ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.publicPart.value("radius", Theme.buttonRadius(width, height)) ?? Theme.controlRadius
+            radius: {
+                const owner = ((plate.parent as EchoContentLoader)?.owner as EchoIconButton);
+                return owner ? owner.publicPart.value("radius", owner.feedbackRadius) : Theme.controlRadius;
+            }
             color: ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.publicPart.value("background", ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.hoverBackground && ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.hoverHighlighted ? ((plate.parent as EchoContentLoader)?.owner as EchoIconButton).colors.hover : "transparent") ?? Qt.rgba(0, 0, 0, 0)
             border.width: ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.publicPart.value("borderWidth", ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.visualFocus ? 2 : 0) ?? 0
             border.color: ((plate.parent as EchoContentLoader)?.owner as EchoIconButton)?.publicPart.value("borderColor", Theme.accent) ?? Theme.accent

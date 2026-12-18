@@ -351,7 +351,7 @@ Item {
                             }
                             EchoSoftButton {
                                 objectName: "commentFloorMore"
-                                plain: !Theme.store.liquidGlass
+                                plain: true
                                 size: EchoControlSize.Standard
                                 leftPadding: 12
                                 rightPadding: 12

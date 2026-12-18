@@ -135,10 +135,10 @@ QtObject {
     readonly property real defaultGlassElasticity: 0.6
     readonly property real glassElasticity: store.liquidGlass && store.motionEnabled ? (glassMaterial.elasticity ?? defaultGlassElasticity) : 0
     readonly property int glassPressDuration: store.motionEnabled ? 150 : 0
-    readonly property int controlRadius: store.liquidGlass ? 14 : 6
-    readonly property int itemRadius: store.liquidGlass ? 14 : 6
-    readonly property int cardRadius: store.liquidGlass ? 18 : 10
-    readonly property int mediaRadius: store.liquidGlass ? 10 : 6
+    readonly property int controlRadius: 6
+    readonly property int itemRadius: 6
+    readonly property int cardRadius: 10
+    readonly property int mediaRadius: 6
     function buttonRadius(width: real, height: real): real {
         return store.liquidGlass ? Math.max(0, Math.min(width, height) / 2) : controlRadius;
     }

@@ -106,27 +106,6 @@ Slider {
         }
     }
     handle: Rectangle {
-        id: knob
-        EchoMotionScope {
-            id: knobMotion
-            target: knob
-            animations: [stretch]
-        }
-        property real squeeze: Theme.store.liquidGlass && control.pressed && knobMotion.allowed ? Theme.glassElasticity : 0
-        Behavior on squeeze {
-            enabled: knobMotion.allowed && Theme.store.liquidGlass
-            NumberAnimation {
-                id: stretch
-                duration: Theme.panelDuration
-                easing.type: Easing.OutBack
-            }
-        }
-        transform: Scale {
-            origin.x: knob.width / 2
-            origin.y: knob.height / 2
-            xScale: 1 + knob.squeeze * (control.horizontal ? 0.34 : 0.08)
-            yScale: 1 + knob.squeeze * (control.horizontal ? 0.08 : 0.34)
-        }
         opacity: !control.progress || control.hovered || control.pressed || control.visualFocus ? 1 : 0
         Behavior on opacity {
             NumberAnimation {
@@ -138,16 +117,7 @@ Slider {
         implicitWidth: 12
         implicitHeight: 12
         radius: 6
-        readonly property color face: formPart.value("foreground", "white")
-        color: Theme.store.liquidGlass ? Theme.withAlpha(face, face.a * (control.pressed ? .5 : .85)) : face
-        EchoGlassButton {
-            objectName: "sliderGlass"
-            anchors.fill: parent
-            standaloneAction: true
-            presented: knob.opacity > 0
-            pressed: control.pressed
-            highlighted: control.hovered || control.visualFocus
-        }
+        color: formPart.value("foreground", "white")
         border.width: formPart.value("borderWidth", control.visualFocus ? 1 : 0.5)
         border.color: formPart.value("borderColor", Theme.withAlpha(control.colors.text, 0.24))
     }

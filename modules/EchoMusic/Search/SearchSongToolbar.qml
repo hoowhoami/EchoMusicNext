@@ -70,7 +70,7 @@ Rectangle {
                 Layout.preferredWidth: Math.min(180, Math.max(112, toolbar.width - typeTabs.implicitWidth - playButton.implicitWidth - 36 - actionsRow.spacing * 4))
                 Layout.minimumWidth: toolbar.width < 380 ? 80 : 112
                 Layout.preferredHeight: 36
-                singleLine: true
+                radius: Theme.controlRadius
                 focused: filter.activeFocus
                 RowLayout {
                     anchors.fill: parent

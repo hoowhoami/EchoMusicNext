@@ -9,7 +9,7 @@ Switch {
     EchoMotionScope {
         id: motion
         target: control
-        animations: [trackColor, trackBorder, knobMove, knobStretch]
+        animations: [trackColor, trackBorder, knobMove]
     }
     EchoUiPart {
         id: formPart
@@ -52,37 +52,15 @@ Switch {
                 easing.bezierCurve: Theme.easeStandard
             }
         }
-        EchoGlassButton {
-            objectName: "switchGlass"
-            anchors.fill: parent
-            radius: parent.radius
-            highlighted: control.hovered || control.visualFocus
-        }
         Rectangle {
-            readonly property real inset: control.compact ? 3 : 4
-            x: inset + (parent.width - width - 2 * inset) * (Theme.store.liquidGlass ? control.visualPosition : control.checked ? 1 : 0)
+            x: control.checked ? parent.width - width - (control.compact ? 3 : 4) : (control.compact ? 3 : 4)
             y: control.compact ? 3 : 4
-            height: control.compact ? 14 : 16
-            width: height * (Theme.store.liquidGlass && control.down && motion.allowed ? 1 + 0.6 * Theme.glassElasticity : 1)
-            radius: height / 2
-            Behavior on width {
-                enabled: motion.allowed && Theme.store.liquidGlass
-                NumberAnimation {
-                    id: knobStretch
-                    duration: Theme.normalDuration
-                    easing.type: Easing.OutBack
-                }
-            }
-            readonly property color face: formPart.value("foreground", "white")
-            color: Theme.store.liquidGlass ? Theme.withAlpha(face, face.a * (control.down ? .65 : .88)) : face
-            EchoGlassButton {
-                objectName: "switchThumbGlass"
-                anchors.fill: parent
-                pressed: control.down
-                standaloneAction: true
-            }
+            width: control.compact ? 14 : 16
+            height: width
+            radius: width / 2
+            color: formPart.value("foreground", "white")
             Behavior on x {
-                enabled: motion.allowed && !(Theme.store.liquidGlass && control.down)
+                enabled: motion.allowed
                 NumberAnimation {
                     id: knobMove
                     duration: Theme.fastDuration

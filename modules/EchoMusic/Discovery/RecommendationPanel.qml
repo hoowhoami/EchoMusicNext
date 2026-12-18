@@ -286,7 +286,7 @@ Item {
             glyph: "chevron-right"
             glyphAfterText: true
             glyphSize: 14
-            plain: !Theme.store.liquidGlass
+            plain: true
             hoverBackground: false
             leftPadding: plain ? 4 : EchoControlSize.buttonPaddingFor(size)
             rightPadding: plain ? 0 : leftPadding

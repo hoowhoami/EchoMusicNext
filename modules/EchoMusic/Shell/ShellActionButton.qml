@@ -128,10 +128,8 @@ EchoIconButton {
     background: Rectangle {
         id: plate
         scale: button.visualScale
-        radius: button.floatingAction ? Theme.buttonRadius(width, height) : button.animatePlayPause ? 19 : Theme.controlRadius
+        radius: button.player ? button.animatePlayPause ? 19 : Theme.controlRadius : Theme.buttonRadius(width, height)
         color: {
-            if (button.floatingAction)
-                return "transparent";
             if (button.animatePlayPause)
                 return button.playbackLoading || button.lyricStyle && button.hoverHighlighted || !button.lyricStyle && Theme.dark ? button.colors.hover : button.colors.mutedSurface;
             return !button.player && button.hoverHighlighted ? button.colors.hover : "transparent";

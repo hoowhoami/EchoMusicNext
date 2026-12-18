@@ -53,9 +53,8 @@ EchoActionButton {
         target: control
         animations: [response]
     }
-    readonly property bool liquid: Theme.store.liquidGlass
     // Never resize the hit target in response to its own hover or press.
-    property real visualScale: enabled && feedback.allowed && !liquid && down ? 0.98 : 1
+    property real visualScale: enabled && feedback.allowed && down ? 0.98 : 1
     topPadding: 0
 
     background: EchoActionBackground {
@@ -83,7 +82,7 @@ EchoActionButton {
         enabled: feedback.allowed
         NumberAnimation {
             id: response
-            duration: Theme.store.liquidGlass && !control.down ? Theme.panelDuration : Theme.fastDuration
+            duration: Theme.fastDuration
             easing.bezierCurve: Theme.easeStandard
             easing.type: Easing.BezierSpline
         }

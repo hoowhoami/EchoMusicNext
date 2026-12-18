@@ -24,7 +24,6 @@ EchoUiPartHost {
     signal metadataPageOpened
     readonly property alias coverItem: playerCover
     property Item lastActionAnchor: bar
-    property EchoGlassSurface glassBackdrop: null
     property bool lyricStyle: false
     // Decorations above the bar occupy page space even though they render
     // outside its fixed control geometry. The composition root forwards this.
@@ -168,7 +167,6 @@ EchoUiPartHost {
                 }
                 PlayerActionStrip {
                     objectName: "playerbarLeftActions"
-                    glassBackdrop: bar.glassBackdrop
                     y: bar.lyricStyle ? 28 : 34
                     width: implicitWidth
                     height: 28
@@ -208,7 +206,6 @@ EchoUiPartHost {
                 PlayerActionStrip {
                     id: centerActions
                     objectName: "playerbarCenterActions"
-                    glassBackdrop: bar.glassBackdrop
                     x: (center.width - width) / 2
                     width: implicitWidth
                     height: 40
@@ -251,8 +248,6 @@ EchoUiPartHost {
                 spacing: 4
                 PlayerActionStrip {
                     id: rightActions
-                    trailingWidth: rightRow.spacing + more.width
-                    glassBackdrop: bar.glassBackdrop
                     objectName: "playerbarRightActions"
                     Layout.preferredWidth: implicitWidth
                     Layout.preferredHeight: 40
@@ -267,8 +262,6 @@ EchoUiPartHost {
                 }
                 EchoIconButton {
                     id: more
-                    sharedGlass: rightActions.groupActive
-                    glassBackdrop: bar.glassBackdrop
                     hoverBackground: false
                     objectName: "playerbarMoreAction"
                     colors: bar.colors

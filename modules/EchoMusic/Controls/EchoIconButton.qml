@@ -41,18 +41,9 @@ ToolButton {
     property bool visualContentActive: true
     property real playIconOffset: 0
     property bool scaleFeedback: false
-    property bool floatingAction: Theme.store.liquidGlass
-    property bool sharedGlass: false
-    property EchoGlassSurface glassBackdrop: null
-    // Native window chrome can leave less room for the lens than the hit area.
-    property real glassDiameterLimit: Infinity
     property real pressedScale: 0.9
     readonly property bool scaleAnimationAllowed: visualContentActive && visible && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized && Theme.store.motionEnabled
-    property real visualScale: {
-        if (floatingAction || !enabled || !visualContentActive || !visible)
-            return 1;
-        return scaleFeedback ? down ? pressedScale : hovered ? 1.1 : 1 : 1;
-    }
+    property real visualScale: scaleFeedback && enabled && visualContentActive && visible ? down ? pressedScale : hovered ? 1.1 : 1 : 1
     onScaleAnimationAllowedChanged: if (!scaleAnimationAllowed)
         scaleAnimation.complete()
     Behavior on visualScale {
@@ -66,6 +57,7 @@ ToolButton {
     }
     property ThemeColors colors: Theme.colors
     property bool hoverBackground: true
+    property real feedbackRadius: Theme.controlRadius
     property bool hoverWhenDisabled: false
     // Qt 6 delivers hover to disabled controls. A locally unavailable titlebar
     // action can highlight, while an entire disabled overlay subtree cannot.
@@ -94,23 +86,8 @@ ToolButton {
         sourceComponent: control.animatePlayPause ? EchoControlContent.playPauseIcon : EchoControlContent.icon
     }
     padding: 7
-    EchoGlassButton {
-        z: -2
-        anchors.centerIn: parent
-        width: Math.min(control.width, control.height)
-        height: width
-        presented: control.floatingAction && control.visualContentActive && !control.publicPart.replaced
-        backdrop: control.glassBackdrop
-        onPane: control.sharedGlass
-        standaloneAction: true
-        scale: width > 0 ? Math.min(control.visualScale, control.glassDiameterLimit / width) : 1
-        pressed: control.down
-        highlighted: control.hoverHighlighted || control.visualFocus
-        radius: control.publicPart.value("radius", Theme.buttonRadius(width, height))
-        fill: control.sharedGlass ? "transparent" : !control.enabled && !control.hoverWhenDisabled ? Theme.withAlpha(control.colors.elevated, .05) : grouped && !control.animatePlayPause ? "transparent" : Theme.glassButtonFill
-    }
     background: EchoContentLoader {
-        active: control.visualContentActive && control.visible && control.Window.window !== null && control.Window.window.visible && control.Window.window.visibility !== Window.Minimized && !control.publicPart.replaced && (control.publicPart.value("background", Qt.rgba(0, 0, 0, 0)).a > 0 || control.publicPart.value("borderWidth", 0) > 0 || control.visualFocus || !control.floatingAction && control.hoverBackground && control.hoverHighlighted)
+        active: control.visualContentActive && control.visible && control.Window.window !== null && control.Window.window.visible && control.Window.window.visibility !== Window.Minimized && !control.publicPart.replaced && (control.publicPart.value("background", Qt.rgba(0, 0, 0, 0)).a > 0 || control.publicPart.value("borderWidth", 0) > 0 || control.visualFocus || control.hoverBackground && control.hoverHighlighted)
         sourceComponent: EchoControlContent.iconButtonBackground
     }
 }

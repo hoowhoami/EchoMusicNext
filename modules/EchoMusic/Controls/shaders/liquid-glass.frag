@@ -1,4 +1,9 @@
-// SPDX-License-Identifier: GPL-3.0-only
+// SPDX-License-Identifier: GPL-3.0-only AND Apache-2.0
+// Adapted from shayann07/liquidglass 9effb52, ports/qt/LiquidGlass/
+// shaders/liquidglass.frag and material.js. Copyright 2026 Shayan.
+// Changes: specialize the measured resting lens and in-app Tint 50 for
+// local premultiplied Qt textures, shared UVs, tab motion and SDK controls.
+// See docs/licenses/liquidglass/{LICENSE,NOTICE}.
 #version 440
 layout(location = 0) in vec2 qt_TexCoord0;
 layout(location = 0) out vec4 fragColor;
@@ -12,51 +17,163 @@ layout(std140, binding = 0) uniform buf
     float refraction;
     float dispersion;
     float blur;
+    float toneLod;
     float highlight;
     vec4 tint;
     vec2 light;
     vec4 textureRect;
     float hasTexture;
-    float fixedLight;
-    float lightFace;
+    float materialStrength;
+    float dark;
     vec2 flow;
     float compression;
-    vec4 tone;
-    vec4 paneBase;
 };
 layout(binding = 1) uniform sampler2D source;
 
-vec4 sampleGlass(vec2 uv, vec2 split)
+// Upstream GlassRestMap.Measured. Source depth in units of the rim width.
+// The Hermite segment rejoins the unbent image with unit slope.
+float restSourceMeasured(float u)
 {
-    uv = textureRect.xy + uv * textureRect.zw;
-    split *= textureRect.zw;
-    vec4 c = texture(source, uv);
-    if (dot(split, split) > 0.0) {
-        vec4 red = texture(source, uv - split);
-        vec4 blue = texture(source, uv + split);
-        c.r = min(red.r, c.a);
-        c.b = min(blue.b, c.a);
+    if (u >= 0.833333) {
+        return u;
     }
-    // Small, bounded aperture on the local background texture.
-    if (blur > 0.0) {
-        vec2 a = vec2(0.25, 0.0) * textureRect.zw * blur / viewSize;
-        vec2 b = vec2(0.0, 0.25) * textureRect.zw * blur / viewSize;
-        c = (4.0 * c + texture(source, uv + a) + texture(source, uv - a) + texture(source, uv + b) +
-             texture(source, uv - b)) *
-            0.125;
+    if (u >= 0.729167) {
+        float h = 0.104166;
+        float t = (u - 0.729167) / h;
+        float t2 = t * t;
+        float t3 = t2 * t;
+        return (2.0 * t3 - 3.0 * t2 + 1.0) * 0.745278 + (t3 - 2.0 * t2 + t) * h * 0.608446 +
+               (-2.0 * t3 + 3.0 * t2) * 0.833333 + (t3 - t2) * h * 1.000000;
     }
-    return c;
+    if (u >= 0.625000) {
+        return 0.681898 + 0.608446 * (u - 0.625000);
+    }
+    if (u >= 0.532407) {
+        return 0.649884 + 0.345750 * (u - 0.532407);
+    }
+    if (u >= 0.439815) {
+        return 0.642755 + 0.076994 * (u - 0.439815);
+    }
+    if (u >= 0.347222) {
+        return 0.661713 - 0.204746 * (u - 0.347222);
+    }
+    if (u >= 0.300926) {
+        return 0.681921 - 0.436496 * (u - 0.300926);
+    }
+    if (u >= 0.254630) {
+        return 0.711296 - 0.634504 * (u - 0.254630);
+    }
+    if (u >= 0.219907) {
+        return 0.741898 - 0.881317 * (u - 0.219907);
+    }
+    if (u >= 0.185185) {
+        return 0.784259 - 1.220005 * (u - 0.185185);
+    }
+    if (u >= 0.162037) {
+        return 0.823079 - 1.677033 * (u - 0.162037);
+    }
+    if (u >= 0.138889) {
+        return 0.875903 - 2.282012 * (u - 0.138889);
+    }
+    if (u >= 0.127315) {
+        return 0.912037 - 3.121998 * (u - 0.127315);
+    }
+    if (u >= 0.104167) {
+        return 0.967593 - 2.400034 * (u - 0.104167);
+    }
+    if (u >= 0.081019) {
+        return 1.025463 - 2.499999 * (u - 0.081019);
+    }
+    if (u >= 0.057870) {
+        return 1.115741 - 3.899868 * (u - 0.057870);
+    }
+    if (u >= 0.034722) {
+        return 1.229167 - 4.900033 * (u - 0.034722);
+    }
+    if (u >= 0.011574) {
+        return 1.412037 - 7.900036 * (u - 0.011574);
+    }
+    return 1.412037;
 }
 
-// Quartic bezel profile, viewed head-on through glass of index 1.5.
-// The ratio is tan(incidence - transmission), from Snell's law.
-float bezelSlope(float u)
+// Positions are in lens-local logical pixels. A sub-lens can see the
+// surrounding area of its owner's capture but never another source.
+vec4 backdropAt(vec2 p, float lod)
 {
-    float u3 = u * u * u;
-    vec2 n = normalize(vec2(pow(max(0.0, 1.0 - u * u3), 0.75), u3));
-    float s = n.y / 1.5;
-    float c = sqrt(1.0 - s * s);
-    return (n.y * c - n.x * s) / (n.x * c + n.y * s);
+    return textureLod(source, textureRect.xy + p / viewSize * textureRect.zw, lod);
+}
+
+vec4 backdropAt(vec2 p)
+{
+    return backdropAt(p, 0.0);
+}
+
+vec4 detailAt(vec2 p, float r)
+{
+    if (r < 0.25)
+        return backdropAt(p);
+    return (backdropAt(p + vec2(r, 0.0)) + backdropAt(p - vec2(r, 0.0)) +
+            backdropAt(p + vec2(0.0, r)) + backdropAt(p - vec2(0.0, r))) *
+           0.25;
+}
+
+// Qt port's two staggered six-sample rings. Only textured material
+// needs a wide tone estimate. Pre-blurred panes bypass it.
+vec4 wideAt(vec2 p, float s)
+{
+    vec4 sum = backdropAt(p, toneLod);
+    const float w1 = 0.6065, w2 = 0.1353;
+    for (int i = 0; i < 6; ++i) {
+        float a = float(i) * 1.0471976;
+        float b = a + 0.5235988;
+        sum += backdropAt(p + vec2(cos(a), sin(a)) * s, toneLod) * w1;
+        sum += backdropAt(p + vec2(cos(b), sin(b)) * (2.0 * s), toneLod) * w2;
+    }
+    return sum / (1.0 + 6.0 * (w1 + w2));
+}
+
+vec3 straightColor(vec4 c)
+{
+    return c.rgb / max(c.a, 0.0001);
+}
+
+vec4 materialAt(vec2 base, vec2 push, float edgeWeight)
+{
+    vec2 p = base + push;
+    float reach = materialStrength > 0.0 ? blur / 18.0 : blur * .25;
+    vec4 detail = detailAt(p, reach * (1.0 - edgeWeight));
+    if (dispersion > 0.0 && edgeWeight > 0.0) {
+        vec2 split = push * dispersion * edgeWeight;
+        detail.r = mix(detail.r, straightColor(backdropAt(p + split)).r * detail.a, edgeWeight);
+        detail.b = mix(detail.b, straightColor(backdropAt(p - split)).b * detail.a, edgeWeight);
+    }
+    // Transparent overlays must not grow an opaque halo over the artwork.
+    if (materialStrength == 0.0 || detail.a == 0.0)
+        return detail;
+    vec3 sharp = straightColor(detail);
+    vec3 bg = sharp;
+    if (blur > 0.0) {
+        vec4 wide = wideAt(base, min(15.5, 15.5 * blur / 6.0));
+        vec3 tone = straightColor(wide);
+        vec3 delta = sharp - tone;
+        vec3 body = tone + delta * mix(.273, .277, dark) + abs(delta) * mix(.22, -.22, dark);
+        // Keep the refracted image in the shoulder. Averaging it back
+        // into the unshifted tone here would cancel the strongest bend.
+        bg = mix(body, sharp, .86 * edgeWeight);
+    }
+    // The upstream per-channel bow and chroma correction cancel on the
+    // chromatic component. Apply the bow once to the neutral axis.
+    bg = clamp(bg, 0.0, 1.0);
+    float y = dot(bg, vec3(.2126, .7152, .0722));
+    vec3 gain = mix(vec3(.988, .952, .979), vec3(1.317, 1.256, 1.314), dark);
+    vec3 slope = mix(vec3(-.076, .028, -.045), vec3(-.427, -.351, -.429), dark);
+    float opacity = mix(127.0, 102.0, dark) / 255.0;
+    float grey = mix(y, 1.0 - dark, opacity) + mix(5.5, 31.72, dark) / 255.0 +
+                 dark * (101.01 / 255.0) * y * (1.0 - y);
+    // Leave headroom for reflected light on Echo's nearly white canvas.
+    grey -= (1.0 - dark) * .064 * smoothstep(.66, 1.0, y);
+    vec3 col = grey + (bg - y) * (gain + slope * y);
+    return vec4(mix(sharp, clamp(col, 0.0, 1.0), materialStrength) * detail.a, detail.a);
 }
 
 // Join the two ends of a moving tab. Distance and its gradient blend together
@@ -98,73 +215,65 @@ void main()
     }
     float edge = max(length(vec2(dFdx(depth), dFdy(depth))), 0.0001);
     float coverage = clamp(0.5 + depth / edge, 0.0, 1.0);
-    float limit = min(halfSize.x, halfSize.y);
-    // A curved cross section displaces samples across the body, with a
-    // much steeper slope at the meniscus. Pressure changes the focal length.
-    float band = max(0.001, min(min(limit, 36.0), thickness * 2.6));
-    float t = clamp(1.0 - depth / band, 0.0, 1.0);
-    float slope = bezelSlope(t);
-    float focus = min(2.0 * thickness * refraction, 1.25 * limit);
-    vec2 direction = light / max(length(light), 0.05);
-    // Tangential magnification bends a straight line crossing a long pill,
-    // including away from the two round ends.
-    vec2 local = p / halfSize;
-    vec2 tangent = local * (1.0 - local * local) * (1.0 - abs(normal));
-    // Bend the interior in the direction of motion. The rim has less
-    // freedom to move, so a straight line through the glass flexes.
-    vec2 wave = flow * (0.88 - 0.76 * t * t);
-    wave += compression * vec2(local.x, -local.y) * (1.0 - t) * 1.4;
-    vec2 offset =
-        (normal * slope + tangent * (0.09 + 0.65 * t * t) + light * 0.18 * (1.0 - t) + wave) *
-        focus / viewSize;
-    vec4 c = hasTexture > 0.5 ? sampleGlass(qt_TexCoord0 - offset, offset * dispersion * 0.65)
-                              : vec4(0.0);
-    // A scrolling edge contributes only the colour of the passing rows.
-    // Restore the same base used at rest before applying the pane tone.
-    c += paneBase * (1.0 - c.a);
-    if (fixedLight > 0.5 && c.a > 0.0001) {
-        vec3 rgb = clamp(c.rgb / c.a, 0.0, 1.0);
-        float luma = dot(rgb, vec3(0.2126, 0.7152, 0.0722));
-        float mapped = mix(tone.y, tone.x, pow(max(0.0, 1.0 - luma), tone.z));
-        c.rgb = clamp(mapped + (rgb - luma) * (tone.y - tone.x) * tone.w, 0.0, 1.0) * c.a;
+    if (coverage <= 0.0) {
+        fragColor = vec4(0.0);
+        return;
     }
-    c = tint + c * (1.0 - tint.a);
 
-    // Local specular reflections fall away around the curve. Keep straight
-    // edges clear instead of drawing a ring around the entire silhouette.
-    float facing = dot(normal, direction);
-    float spec = pow(max(facing, 0.0), 9.0) + 0.54 * pow(max(-facing, 0.0), 14.0);
-    if (fixedLight > 0.5)
-        spec = normal.y * normal.y * (normal.y < 0.0 ? 1.0 : 0.72);
-    float glint = exp(-max(0.0, depth / edge - 0.75) * 1.1);
-    float bloom = max(facing, 0.0) * t * t * 0.22;
-    // Stationary controls have no independent content passing underneath.
-    // Refract the incident light field without allocating a capture per row.
-    vec2 ray = local - 2.0 * offset;
-    vec2 delta = ray - light * 1.35;
-    float reflection =
-        (1.0 - fixedLight) * (1.0 - hasTexture) * 0.28 * exp(-1.8 * dot(delta, delta));
-    // The same displacement carries a broad reflection across untextured
-    // controls. At rest the directional light field is unchanged.
-    if (compression != 0.0 || any(notEqual(flow, vec2(0.0)))) {
-        float crest = local.y + 0.65 - 1.9 * compression - 0.9 * flow.y + 0.25 * local.x * local.x;
-        float sheen = abs(compression) * (1.0 - smoothstep(0.0, 0.75, abs(crest)));
-        sheen += max(0.0, dot(normal, flow)) * t * t;
-        c = mix(c, vec4(1.0), min(0.22, highlight * sheen));
+    float limit = min(halfSize.x, halfSize.y);
+    float band = min(.72 * limit, thickness * .88);
+    float u = clamp(depth / max(band, .001), 0.0, 1.0);
+    float rim = 1.0 - u;
+    float shift = 0.0;
+    if (u < 1.0 && refraction > 0.0) {
+        float corner = smoothstep(-max(.2 * cornerRadius, 1.0), 0.0, min(q.x, q.y));
+        // Preserve the measured fold along long player edges too. A square
+        // sidebar still has a flat face, with no rounded lens at its seam.
+        corner = mix(corner, 1.0, smoothstep(.5, .85, cornerRadius / limit));
+        float fold = max(corner, .8 * smoothstep(.0, .5, cornerRadius / limit));
+        float rest = mix(u + .06 * rim * rim, restSourceMeasured(u), fold);
+        float formed = u < .28   ? .71 + 1.2857 * (.28 - u)
+                       : u < .52 ? .70
+                       : u < .9  ? .71 + .5 * (u - .52)
+                                 : u;
+        float src = mix(rest, formed, clamp(compression, 0.0, 1.0));
+        shift = max(0.0, src - u) * band * smoothstep(0.0, 1.5, depth / edge);
     }
-    if (lightFace > 0.5) {
-        // On pale backgrounds white alone loses the contour. The grazing
-        // reflection is darkest on the flanks and thins to a faint hairline
-        // at the poles. Measure it in physical pixels at every scale.
-        float strength = min(1.0, highlight / 0.24);
-        float rim = 1.0 - smoothstep(0.5, 1.5, depth / edge);
-        float flank = normal.x * normal.x;
-        float sheen = (1.0 - flank) * exp(-max(0.0, depth - 1.15) * 0.52);
-        c *= 0.31;
-        c = mix(c, vec4(1.0), min(1.0, sheen * (highlight / 0.24)));
-        c = mix(c, vec4(0.0, 0.0, 0.0, 1.0), (0.12 + 0.13 * flank) * rim * strength);
-    } else {
-        c = mix(c, vec4(1.0), clamp(highlight * (spec * glint + bloom + reflection), 0.0, 1.0));
+    vec2 local = p / halfSize;
+    vec2 wave = flow * (.88 - .76 * rim * rim);
+    wave += compression * vec2(local.x, -local.y) * u * 1.4;
+    vec2 base = qt_TexCoord0 * viewSize - wave * min(thickness, limit) * refraction;
+    // Add a small longitudinal curvature to the broad face. Pure normal
+    // displacement leaves a vertical cover edge perfectly straight.
+    vec2 slope = normal + .32 * local * (1.0 - abs(normal));
+    vec2 push = -slope * shift * (refraction / .65);
+    vec4 c = hasTexture > .5 ? materialAt(base, push, rim * rim) : vec4(0.0);
+    // Theme tints already sit over a toned substrate. SDK tint remains
+    // an exact, premultiplied source-over operation.
+    vec4 wash = tint * (1.0 - .68 * materialStrength * hasTexture);
+    c = wash + c * (1.0 - wash.a);
+
+    // Measured resting chamfer and inward glow, with an inset contour
+    // so the geometry and the host's clip remain identical at every DPR.
+    if (highlight > 0.0) {
+        float facing = abs(dot(normal, light / max(length(light), .05)));
+        float bevel = min(1.6, limit);
+        float chamfer = 1.0 - smoothstep(-.201 * bevel, .835 * bevel, depth);
+        float glow = .05 * exp(-max(depth - .67 * bevel, 0.0) / bevel) * facing;
+        float shine = highlight * (pow(facing, 2.6) * chamfer + glow / .27);
+        float contour = (1.0 - smoothstep(.55, 1.55, depth / edge)) * (1.0 - .78 * facing);
+        float shadow = contour * highlight * mix(.58, .25, dark);
+        if (materialStrength > 0.0) {
+            // The outer reflection and the darker, inward-facing shoulder
+            // are distinct even when there is no image behind the glass.
+            float shoulder = smoothstep(.35, 1.9, depth) * rim * rim;
+            float glint = pow(facing, 5.0);
+            shadow += highlight * shoulder * (.66 - .36 * glint);
+            shine += highlight * (.62 * chamfer * glint + .24 * rim * rim * glint);
+        }
+        c = mix(c, vec4(0.0, 0.0, 0.0, 1.0), shadow);
+        c.rgb += vec3(shine);
+        c.a += (1.0 - c.a) * min(shine, 1.0);
     }
     fragColor = vec4(min(c.rgb, vec3(c.a)), c.a) * (qt_Opacity * coverage);
 }

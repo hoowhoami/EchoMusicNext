@@ -45,7 +45,6 @@ EchoSoftButton {
     }
     background: EchoActionBackground {
         scale: control.visualScale
-        pressed: liquid && control.down
         publicPart: control.publicPart
         visible: !control.publicPart.replaced
         colors: control.colors

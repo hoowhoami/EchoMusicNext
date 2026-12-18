@@ -18,7 +18,6 @@ EchoInputBackground {
     // Focus changes the field fill, never the editor or popup geometry.
     implicitHeight: Theme.store.liquidGlass ? 34 : 30
     radius: Theme.buttonRadius(width, height)
-    externalGlass: true
     focused: input.activeFocus
     function dismissSearch() {
         if (panelOwner.item)

@@ -292,21 +292,16 @@ ApplicationWindow {
                 Item {
                     EchoGlassSurface {
                         objectName: "searchGlass"
+                        shellLens: true
                         target: titleBar.searchItem
                         artwork: windowArtwork.artworkLayer
                         visible: windowArtwork.opacity > 0
                         radius: target ? Theme.buttonRadius(target.width, target.height) : 0
                         thickness: 12
                         lifted: titleBar.searchItem?.activeFocus ?? false
-                        tint: Theme.withAlpha(Theme.shell, 0.4)
-                    }
-                    Binding {
-                        target: sidebar
-                        property: "glassBackdrop"
-                        value: sidebarGlass
+                        tint: Theme.withAlpha(Theme.shell, 0.5)
                     }
                     EchoGlassSurface {
-                        id: sidebarGlass
                         objectName: "sidebarGlass"
                         flowView: sidebar.scrollView
                         clarity: .5
@@ -323,18 +318,14 @@ ApplicationWindow {
                     EchoGlassSurface {
                         id: playerGlass
                         objectName: "playerGlass"
+                        shellLens: true
                         target: playerPanel
                         artwork: windowArtwork.artworkLayer
                         visible: windowArtwork.opacity > 0
                         radius: Theme.shellRadius
                         thickness: 28
                         elevation: 5
-                        tint: Theme.withAlpha(Theme.panelColor, Theme.panelColor.a * 0.78)
-                    }
-                    Binding {
-                        target: playerBar
-                        property: "glassBackdrop"
-                        value: playerScrollGlass.ready ? playerScrollGlass : playerGlass
+                        tint: Theme.panelColor
                     }
                     Rectangle {
                         objectName: "themePlayerPanelMaterial"
@@ -450,7 +441,7 @@ ApplicationWindow {
                                 ScrollEdge {
                                     id: titleEdge
                                     objectName: "titleScrollEdge"
-                                    background: windowArtwork
+                                    titleTexture: titleScrollCapture.texture
                                     z: -1
                                     view: initialRouteHost.playerView
                                     leading: true
@@ -462,24 +453,29 @@ ApplicationWindow {
                                     objectName: "titleScrollCapture"
                                     target: titleBar
                                     visible: windowArtwork.visible && windowArtwork.opacity > 0
-                                    artwork: titleEdge.softened ?? windowArtwork.artworkLayer
+                                    artwork: titleEdge.backdrop ?? windowArtwork.artworkLayer
                                     flowView: titleEdge.view
                                     captureOnly: true
                                     radius: 0
                                     tint: "transparent"
                                 }
-                                EchoGlassSurface {
+                                EchoGlassButton {
                                     objectName: "searchScrollGlass"
                                     z: -0.5
-                                    target: titleBar.searchItem
-                                    artwork: titleEdge.softened
-                                    clearGlass: true
-                                    flowView: titleEdge.view
-                                    radius: target ? target.height / 2 : 0
-                                    tint: "transparent"
-                                    highlight: 0
-                                    elevation: 0
+                                    buttonGroup: true
+                                    shadowed: false
+                                    presented: titleEdge.backdrop !== null
+                                    backdrop: titleScrollCapture
                                     opacity: titleEdge.opacity
+                                    EchoPopupAnchor {
+                                        id: searchRegion
+                                        item: titleBar.searchItem
+                                        coordinateItem: titleBar
+                                    }
+                                    x: searchRegion.rect.x
+                                    y: searchRegion.rect.y
+                                    width: searchRegion.rect.width
+                                    height: searchRegion.rect.height
                                 }
                                 Layout.fillWidth: true
                                 Layout.preferredHeight: implicitHeight
@@ -516,9 +512,7 @@ ApplicationWindow {
                         }
                         ScrollEdge {
                             id: playerEdge
-                            extension: Theme.playerHeight
                             objectName: "playerScrollEdge"
-                            background: windowArtwork
                             view: initialRouteHost.playerView
                             leading: false
                             outside: Theme.playerGap
@@ -543,16 +537,13 @@ ApplicationWindow {
                             objectName: "playerScrollGlass"
                             visible: windowArtwork.visible && windowArtwork.opacity === 1
                             target: playerPanel
-                            // Never sample the unfiltered rows a second time.
-                            artwork: playerEdge.softened
-                            clearGlass: true
+                            artwork: playerEdge.backdrop
+                            shellLens: true
                             flowView: initialRouteHost.playerView
                             radius: Theme.shellRadius
                             thickness: 28
-                            blur: 16
-                            tint: "transparent"
+                            tint: Theme.panelColor
                             elevation: 0
-                            highlight: 0
                             opacity: playerEdge.opacity
                         }
                         PlayerBar {

@@ -9,10 +9,7 @@ ListView {
     id: strip
     required property ShellActionModel actions
     required property int zone
-    property EchoGlassSurface glassBackdrop: null
     property bool compact: false
-    property real trailingWidth: 0
-    readonly property bool groupActive: group.active
     property bool playbackLoading: false
     property PlaybackService playback: null
     property bool lyricStyle: false
@@ -32,17 +29,6 @@ ListView {
         actions: strip.actions
         zone: strip.zone
         includePlaybackPageActions: strip.lyricStyle
-    }
-    EchoGlassButton {
-        id: group
-        objectName: "playerActionGlassGroup"
-        presented: (strip.count > 1 || strip.count > 0 && strip.trailingWidth > 0) && !strip.lyricStyle
-        buttonGroup: true
-        backdrop: strip.glassBackdrop
-        z: -1
-        width: strip.implicitWidth + strip.trailingWidth
-        height: strip.compact ? 28 : 36
-        y: (strip.height - height) / 2
     }
     delegate: Item {
         id: slot
@@ -84,8 +70,6 @@ ListView {
             visualContentActive: !slot.pooled
             projection: strip.zone
             player: true
-            glassBackdrop: strip.glassBackdrop
-            sharedGlass: group.active
             playbackLoading: strip.playbackLoading
             lyricStyle: strip.lyricStyle
             compact: strip.compact

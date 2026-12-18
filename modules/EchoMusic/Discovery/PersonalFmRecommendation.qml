@@ -78,7 +78,7 @@ Item {
                 text: qsTr("更多")
                 glyph: "chevron-right"
                 glyphAfterText: true
-                plain: !Theme.store.liquidGlass
+                plain: true
                 hoverBackground: false
                 size: EchoControlSize.Small
                 onClicked: panel.router.navigate("personal-fm")

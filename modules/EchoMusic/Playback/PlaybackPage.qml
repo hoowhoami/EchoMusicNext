@@ -401,13 +401,23 @@ Popup {
                         sourceComponent: page.windowActions
                     }
                     EchoIconButton {
+                        id: collapseAction
                         objectName: "playbackCollapseAction"
                         opacity: motion.hostOpacity
                         // AppKit owns its default buttons; the adjacent action uses
                         // their read-only window bounds converted to page coordinates.
                         x: page.hasNativeWindowControls ? (page.nativeWindowControlsBounds.x + page.nativeWindowControlsBounds.width) / page.uiScale + 8 : 16
                         y: page.hasNativeWindowControls ? (page.nativeWindowControlsBounds.y + page.nativeWindowControlsBounds.height / 2) / page.uiScale - height / 2 : (parent.height - height) / 2
-                        glassDiameterLimit: 2 * (y + height / 2)
+                        EchoGlassButton {
+                            z: -2
+                            anchors.centerIn: parent
+                            width: Math.max(0, Math.min(collapseAction.width, collapseAction.height + 2 * collapseAction.y))
+                            height: width
+                            presented: !collapseAction.publicPart.replaced
+                            pressed: collapseAction.down
+                            highlighted: collapseAction.hoverHighlighted || collapseAction.visualFocus
+                        }
+                        feedbackRadius: Theme.buttonRadius(width, height)
                         hoverBackground: Qt.platform.os !== "osx"
                         implicitWidth: 34
                         implicitHeight: 34

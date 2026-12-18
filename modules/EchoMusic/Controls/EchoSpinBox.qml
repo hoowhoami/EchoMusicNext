@@ -139,18 +139,18 @@ T.DoubleSpinBox {
             anchors.fill: parent
             solid: true
             strokeColor: control.colors.controlBorder
-            radius: parent.radius
+            radius: Theme.controlRadius
         }
         colors: control.colors
         focused: input.activeFocus
-        singleLine: true
+        radius: Theme.controlRadius
     }
     up.indicator: Rectangle {
         x: control.width - width - 1
         y: 1
         width: control.indicatorWidth - 1
         height: control.height / 2 - 1
-        topRightRadius: Theme.buttonRadius(control.width, control.height) - 1
+        topRightRadius: Theme.controlRadius - 1
         color: !control.canIncrease ? "transparent" : control.up.pressed ? control.colors.neutralPressed : control.up.hovered ? control.colors.hover : "transparent"
         EchoDivider {
             height: parent.height
@@ -171,7 +171,7 @@ T.DoubleSpinBox {
         y: control.height / 2
         width: control.indicatorWidth - 1
         height: control.height / 2 - 1
-        bottomRightRadius: Theme.buttonRadius(control.width, control.height) - 1
+        bottomRightRadius: Theme.controlRadius - 1
         color: !control.canDecrease ? "transparent" : control.down.pressed ? control.colors.neutralPressed : control.down.hovered ? control.colors.hover : "transparent"
         EchoDivider {
             height: parent.height

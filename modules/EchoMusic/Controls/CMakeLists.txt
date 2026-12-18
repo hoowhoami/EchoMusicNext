@@ -12,6 +12,7 @@ set_source_files_properties(EchoUiAnchorPadding.qml PROPERTIES QT_QML_INTERNAL_T
 set_source_files_properties(EchoPopupCoordinator.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(EchoControlSize.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 set_source_files_properties(EchoListPositioning.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(vendor/liquidglass/GlassEffect.qml PROPERTIES QT_QML_INTERNAL_TYPE TRUE)
 qt_add_qml_module(
     echo_controls
     STATIC
@@ -218,6 +219,8 @@ qt_add_qml_module(
     EchoSurfaceShadow.qml
     EchoFloatingSurface.qml
     EchoLiquidGlass.qml
+    vendor/liquidglass/GlassEffect.qml
+    vendor/liquidglass/material.js
     EchoGlassButton.qml
     EchoGlassSurface.qml
     EchoPopupSurface.qml
@@ -395,6 +398,8 @@ qt_add_shaders(
     shaders/action-shadow.frag
     shaders/skeleton-shimmer.frag
     shaders/liquid-glass.frag
+    vendor/liquidglass/shaders/liquidglass.vert
+    vendor/liquidglass/shaders/liquidglass.frag
     shaders/cover-rounded.frag
 )
 target_link_libraries(

@@ -88,7 +88,6 @@ Item {
         EchoIconButton {
             id: button
             objectName: "backToTopButton"
-            floatingAction: false
             anchors.fill: parent
             glyph: "arrow-up"
             text: qsTr("回到顶部")

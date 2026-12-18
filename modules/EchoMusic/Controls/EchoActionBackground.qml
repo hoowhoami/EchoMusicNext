@@ -20,9 +20,8 @@ Rectangle {
     property bool danger: false
     property bool pressed: false
     property bool highlighted: false
-    readonly property bool liquid: Theme.store.liquidGlass
-    radius: visual("radius", Theme.buttonRadius(width, height))
-    readonly property color neutralFill: liquid ? Theme.glassButtonFill : pressed ? colors.neutralPressed : highlighted ? colors.hover : colors.mutedSurface
+    radius: visual("radius", Theme.controlRadius)
+    readonly property color neutralFill: pressed ? colors.neutralPressed : highlighted ? colors.hover : colors.mutedSurface
     color: visual("background", danger ? Theme.withAlpha(colors.danger, pressed ? 0.16 : highlighted ? 0.12 : 0.08) : accent ? Theme.withAlpha(colors.accent, pressed ? 0.22 : highlighted ? 0.18 : 0.12) : neutralFill)
     border.width: visual("borderWidth", 0)
     border.color: visual("borderColor", "transparent")
@@ -36,20 +35,13 @@ Rectangle {
             easing.bezierCurve: Theme.easeStandard
         }
     }
-    EchoGlassButton {
-        anchors.fill: parent
-        radius: actionSurface.radius
-        standaloneAction: true
-        pressed: actionSurface.pressed
-        highlighted: actionSurface.highlighted
-    }
     EchoSurfaceShadow {
         anchors.fill: parent
         surface: actionSurface
         z: -1
         radius: actionSurface.radius
-        blur: actionSurface.liquid && !actionSurface.pressed ? 6 : 2.4
-        offset: Qt.vector2d(0, actionSurface.liquid && !Theme.dark ? 3 : 1)
-        color: Qt.rgba(0, 0, 0, actionSurface.liquid ? Theme.dark ? .045 : .023 : .06)
+        blur: 2.4
+        offset: Qt.vector2d(0, 1)
+        color: Qt.rgba(0, 0, 0, .06)
     }
 }

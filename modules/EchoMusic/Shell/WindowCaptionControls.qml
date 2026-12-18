@@ -6,14 +6,13 @@ import EchoMusic.Shell
 
 WindowActionGroup {
     id: controls
-    property EchoGlassSurface glassBackdrop: null
     required property WindowController service
     property ThemeColors colors: Theme.colors
     visible: !service.fullscreen
     EchoIconButton {
-        glassBackdrop: controls.glassBackdrop
         cursorShape: Qt.ArrowCursor
         hoverWhenDisabled: true
+        feedbackRadius: Theme.buttonRadius(width, height)
         objectName: "windowMinimizeAction"
         colors: controls.colors
         padding: 9.5
@@ -23,9 +22,9 @@ WindowActionGroup {
         onClicked: controls.service.minimize()
     }
     EchoIconButton {
-        glassBackdrop: controls.glassBackdrop
         cursorShape: Qt.ArrowCursor
         hoverWhenDisabled: true
+        feedbackRadius: Theme.buttonRadius(width, height)
         objectName: "windowMaximizeAction"
         colors: controls.colors
         padding: 10
@@ -36,9 +35,9 @@ WindowActionGroup {
     }
     EchoIconButton {
         id: closeAction
-        glassBackdrop: controls.glassBackdrop
         cursorShape: Qt.ArrowCursor
         hoverWhenDisabled: true
+        feedbackRadius: Theme.buttonRadius(width, height)
         objectName: "windowCloseAction"
         colors: controls.colors
         padding: 9
@@ -48,13 +47,13 @@ WindowActionGroup {
         onClicked: controls.service.close()
         foreground: hoverHighlighted ? "#ffffff" : visualFocus ? colors.text : colors.iconMain
         background: Rectangle {
-            radius: Theme.buttonRadius(width, height)
+            radius: closeAction.feedbackRadius
             color: closeAction.hoverHighlighted ? "#c42b1c" : "transparent"
             EchoDashedFrame {
                 anchors.fill: parent
                 solid: true
                 strokeColor: Theme.accent
-                radius: parent.radius
+                radius: closeAction.feedbackRadius
                 thickness: closeAction.visualFocus ? 2 : 0
                 visible: closeAction.visualFocus
             }

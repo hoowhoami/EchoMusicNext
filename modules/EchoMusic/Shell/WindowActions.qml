@@ -7,7 +7,6 @@ import EchoMusic.Shell
 // A fixed-width window-action group shared by main and overlay headers.
 WindowActionGroup {
     id: actions
-    property EchoGlassSurface glassBackdrop: null
     required property WindowController service
     required property ShellSettings settings
     property ThemeColors colors: Theme.colors
@@ -15,8 +14,8 @@ WindowActionGroup {
     property bool compact: false
     property bool showMiniPlayer: true
     EchoIconButton {
-        glassBackdrop: actions.glassBackdrop
         hoverWhenDisabled: true
+        feedbackRadius: Theme.buttonRadius(width, height)
         objectName: "windowMiniPlayerAction"
         visible: actions.showMiniPlayer && (!actions.compact || actions.service.fullscreen)
         glyph: "picture-in-picture"
@@ -26,8 +25,8 @@ WindowActionGroup {
         onClicked: actions.service.floating.toggleMini()
     }
     EchoIconButton {
-        glassBackdrop: actions.glassBackdrop
         hoverWhenDisabled: true
+        feedbackRadius: Theme.buttonRadius(width, height)
         objectName: "windowFullscreenAction"
         visible: !actions.nativeCaption && actions.settings.showFullscreenButton && (!actions.compact || actions.service.fullscreen)
         glyph: "arrows-maximize"
@@ -38,7 +37,6 @@ WindowActionGroup {
         onClicked: actions.service.toggleFullscreen()
     }
     WindowCaptionControls {
-        glassBackdrop: actions.glassBackdrop
         objectName: "windowCaptionControls"
         visible: !actions.nativeCaption && !actions.service.fullscreen
         service: actions.service

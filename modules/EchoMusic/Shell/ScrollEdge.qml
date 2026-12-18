@@ -7,15 +7,13 @@ import EchoMusic.Controls
 Loader {
     id: edge
     required property Flickable view
-    required property Item background
     required property bool leading
     required property real outside
-    // Continue the same gradient underneath a floating bar. The visible
-    // strip stops at its edge, the bar samples the rest of the same result.
-    property real extension: 0
-    readonly property Item softened: (item as Strip)?.softened ?? null
+    property Item titleTexture: null
+    // Only publish the view's content. Each lens owner captures its own
+    // region of that item, without drawing a blurred copy over the page.
+    readonly property Item backdrop: (item as Strip)?.adjacent ? view?.contentItem ?? null : null
     readonly property real feather: 24
-    clip: extension > 0
     height: outside + feather
     readonly property real remaining: !view ? 0 : leading ? view.contentY - view.originY : view.originY + view.contentHeight - view.contentY - view.height
     active: visible && width > 0 && view !== null && remaining > 0 && !(leading ? view.atYBeginning : view.atYEnd)
@@ -23,7 +21,6 @@ Loader {
     sourceComponent: Strip {}
     component Strip: Item {
         id: strip
-        readonly property Item softened: adjacent ? blend : null
         EchoPopupAnchor {
             id: bounds
             item: strip
@@ -34,40 +31,23 @@ Loader {
         readonly property real seam: edge.leading ? -bounds.rect.y : (edge.view?.height ?? 0) - bounds.rect.y
         // Some pages reserve a small bottom inset inside the feather.
         readonly property bool adjacent: bounds.available && (edge.leading ? Math.abs(seam - edge.outside) < 1 : seam > 0 && seam <= edge.feather + 1)
+        // Complete the gap up to the player, including a page's bottom
+        // inset. The player capture starts where this one ends.
         ShaderEffectSource {
-            id: rows
+            id: gap
             visible: false
-            sourceItem: strip.adjacent ? edge.view?.contentItem ?? null : null
-            sourceRect: Qt.rect(bounds.rect.x + (edge.view?.contentX ?? 0), bounds.rect.y + (edge.view?.contentY ?? 0), bounds.rect.width, bounds.rect.height + edge.extension)
-            textureSize: Qt.size(Math.max(1, Math.ceil(strip.width / 2)), Math.max(1, Math.ceil(blend.height / 2)))
-            mipmap: true
-            smooth: true
-        }
-        // Replace the sharp image inside the viewport with the same local
-        // backdrop used outside it, including the current cover atmosphere.
-        EchoPopupAnchor {
-            id: behind
-            item: strip
-            coordinateItem: edge.background
-        }
-        ShaderEffectSource {
-            id: backdrop
-            visible: false
-            sourceItem: strip.adjacent && behind.available ? edge.background : null
-            sourceRect: Qt.rect(behind.rect.x, behind.rect.y, behind.rect.width, behind.rect.height + edge.extension)
-            textureSize: rows.textureSize
+            sourceItem: edge.leading ? null : edge.backdrop
+            sourceRect: Qt.rect(bounds.rect.x + (edge.view?.contentX ?? 0), (edge.view?.contentY ?? 0) + (edge.view?.height ?? 0), strip.width, continuation.height)
             smooth: true
         }
         ShaderEffect {
-            id: blend
+            id: continuation
+            visible: strip.adjacent && source !== null
+            y: edge.leading ? 0 : strip.seam
             width: strip.width
-            height: strip.height + edge.extension
-            visible: strip.adjacent
-            property var source: rows
-            property size extent: Qt.size(width, height)
-            property real direction: edge.leading ? 1 : -1
-            property real feather: edge.leading ? edge.feather : Math.max(1, strip.seam)
-            property var base: backdrop
+            height: Math.max(0, edge.leading ? strip.seam : strip.height - strip.seam)
+            property var source: edge.leading ? edge.titleTexture : gap
+            property real leading: edge.leading ? 1 : 0
             fragmentShader: "qrc:/qt/qml/EchoMusic/Shell/shaders/scroll-edge.frag.qsb"
         }
     }

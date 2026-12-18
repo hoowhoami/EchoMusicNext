@@ -61,11 +61,10 @@ TextField {
         }
     }
     background: EchoInputBackground {
-        singleLine: true
         colors: control.colors
         focused: control.activeFocus
         color: formPart.value("background", Theme.withAlpha(colors.tone, focused ? 0.07 : 0.05))
-        radius: formPart.value("radius", Theme.buttonRadius(width, height))
+        radius: formPart.value("radius", Theme.controlRadius)
         border.width: formPart.value("borderWidth", 0)
         border.color: formPart.value("borderColor", "transparent")
     }

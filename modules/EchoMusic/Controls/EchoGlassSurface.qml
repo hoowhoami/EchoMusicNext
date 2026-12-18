@@ -15,7 +15,7 @@ Loader {
     required property color tint
     required property real radius
     property real clarity: 0
-    property bool clearGlass: false
+    property bool shellLens: false
     property bool captureOnly: false
     property real thickness: 16
     property bool pressed: false
@@ -30,6 +30,7 @@ Loader {
     // Capture is optical only. Stop hover at the input surface, including
     // gaps between its children, without swallowing clicks or wheel events.
     HoverHandler {
+        id: surfaceHover
         parent: glassSurface.hoverTarget
         enabled: glassSurface.active && !glassSurface.captureOnly
         blocking: true
@@ -68,6 +69,7 @@ Loader {
             sourceItem: lens.drawable ? glassSurface.artwork : null
             sourceRect: bounds.rect
             textureSize: Qt.size(Math.max(1, Math.ceil(bounds.rect.width)), Math.max(1, Math.ceil(bounds.rect.height)))
+            mipmap: glassSurface.artwork instanceof Flickable || glassSurface.artwork === glassSurface.flowView?.contentItem
             smooth: true
         }
         EchoSurfaceShadow {
@@ -86,15 +88,26 @@ Loader {
             interactive: false
             readonly property real lift: glassSurface.elevation * (1 - pressure * 0.72 + hoverLift * 0.48)
             pressure: glassSurface.pressed ? 1 : 0
+            // Use the input surface's coordinates even when the lens is
+            // drawn in the background. Pointer motion only steers the light.
+            lightX: motion.allowed && highlight > 0 && surfaceHover.hovered && surfaceHover.parent.width > 0 ? 2 * surfaceHover.point.position.x / surfaceHover.parent.width - 1 : -.62
             drift: lens.drift
             hoverLift: glassSurface.lifted ? Theme.glassElasticity : 0
             blur: glassSurface.blur
             clarity: glassSurface.clarity
-            clearGlass: glassSurface.clearGlass
+            shellLens: glassSurface.shellLens
             EchoMotionScope {
                 id: motion
                 target: lens
-                animations: [pressAnimation, liftAnimation, settle]
+                animations: [pressAnimation, liftAnimation, settle, reflection]
+            }
+            Behavior on lightX {
+                enabled: motion.allowed
+                SmoothedAnimation {
+                    id: reflection
+                    velocity: 8
+                    duration: Theme.fastDuration
+                }
             }
             Behavior on pressure {
                 enabled: motion.allowed

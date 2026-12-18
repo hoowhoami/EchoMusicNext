@@ -97,19 +97,7 @@ Flickable {
         target: root
         animations: [slide, resize]
     }
-    EchoGlassButton {
-        objectName: root.objectNamePrefix + "detailTabGlass"
-        presented: root.activeTabItem !== null
-        x: indicator.x - padding
-        y: root.tabBoxTop
-        readonly property real padding: Math.min(8, root.spacing / 2)
-        width: indicator.width + 2 * padding
-        height: root.tabBoxHeight
-        fill: Theme.withAlpha(Theme.accent, .12)
-    }
     EchoDivider {
-        id: indicator
-        visible: !Theme.store.liquidGlass
         objectName: root.objectNamePrefix + "detailTabIndicator"
         y: root.tabBoxTop + root.tabBoxHeight - 2
         thickness: 2

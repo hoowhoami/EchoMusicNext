@@ -80,16 +80,9 @@ Rectangle {
     }
     implicitHeight: compact ? 32 : 44
     property Flickable glassBackdrop: null
-    readonly property bool liquid: Theme.store.liquidGlass
+    readonly property bool liquid: Theme.store.liquidGlass && glassBackdrop !== null
     radius: liquid ? height / 2 : Theme.itemRadius
     color: glass.ready ? "transparent" : glassBackdrop ? Theme.shell : tabs.colors.mutedSurface
-    EchoGlassButton {
-        anchors.fill: parent
-        presented: !tabs.glassBackdrop
-        pressed: tabs.held
-        radius: tabs.radius
-        fill: Theme.withAlpha(tabs.colors.elevated, 0.22)
-    }
     EchoGlassSurface {
         id: glass
         objectName: "tabGlass"
@@ -155,7 +148,8 @@ Rectangle {
                 objectName: "tabSelectionGlass"
                 themed: true
                 interactive: false
-                ambient: true
+                // Keep the accent readable over the already toned track.
+                clearGlass: true
                 source: glass.texture
                 textureRect: source && tabs.width > 0 && tabs.height > 0 ? Qt.rect(selection.x / tabs.width, selection.y / tabs.height, width / tabs.width, height / tabs.height) : Qt.rect(0, 0, 1, 1)
                 stretch: selection.strain

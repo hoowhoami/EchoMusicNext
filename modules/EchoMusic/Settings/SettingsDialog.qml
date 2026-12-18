@@ -302,13 +302,7 @@ Popup {
                             opacity: entry.enabled ? 1 : 0.35
                         }
                         background: Rectangle {
-                            radius: Theme.store.liquidGlass ? Theme.buttonRadius(width, height) : Theme.itemRadius
-                            EchoGlassButton {
-                                anchors.fill: parent
-                                presented: entry.enabled && (entry.hovered || entry.visualFocus || entry.down || navigation.current === entry.sectionKey)
-                                pressed: entry.down
-                                highlighted: entry.hovered || entry.visualFocus
-                            }
+                            radius: Theme.itemRadius
                             color: navigation.current === entry.sectionKey ? Theme.withAlpha(Theme.accent, 0.14) : entry.hovered && entry.enabled ? Theme.floating.hover : "transparent"
                         }
                     }

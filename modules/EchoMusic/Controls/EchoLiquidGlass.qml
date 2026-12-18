@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import EchoMusic.Theme
+import "vendor/liquidglass/material.js" as Material
 
 // Consume an already scoped texture. Its owner controls capture and lifetime.
 Item {
@@ -9,6 +10,7 @@ Item {
     // Only host controls may draw lighting on an untextured surface.
     // The plugin component still fails closed without its scoped texture.
     property bool ambient: false
+    property bool shellLens: false
     property bool themed: false
     readonly property var material: themed ? Theme.glassMaterial : ({})
     // Sub-lenses share the same capture. Bounds are normalized texture UVs.
@@ -20,7 +22,6 @@ Item {
     property real blur: 8
     property real highlight: 0.8
     property bool interactive: true
-    property bool lightFace: false
     property real pressure: 0
     // At default elasticity the pressed face grows by a fixed number of
     // logical pixels, independent of the control's aspect ratio (MyGo Glass).
@@ -35,6 +36,7 @@ Item {
     property bool clearGlass: false
     property real clarity: 0
     property real hoverLift: 0
+    property real lightX: -.62
     property color tint: Theme.withAlpha(Theme.floating.elevated, 0.18)
     property color fallbackColor: Theme.floating.elevated
     readonly property real cornerRadius: buttonGroup ? Math.min(width, height) / 2 : bounded(radius, Math.min(width, height) / 2)
@@ -55,27 +57,66 @@ Item {
         anchors.fill: parent
         active: glass.visible && (glass.ambient || ((glass.themed || glass.enabled) && glass.source !== null)) && width > 0 && height > 0 && glass.Window.window !== null && glass.Window.window.visible && glass.Window.window.visibility !== Window.Minimized && GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
         readonly property ShaderEffect shader: item as ShaderEffect
-        sourceComponent: ShaderEffect {
-            property var source: glass.source
-            property real lightFace: glass.lightFace ? 1 : 0
-            property real fixedLight: glass.buttonGroup || (glass.themed && !glass.interactive) ? 1 : 0
-            property vector2d flow: Qt.vector2d(glass.buttonGroup ? 0 : glass.stretch, glass.drift)
-            property color paneBase: glass.buttonGroup && glass.themed && glass.source !== null ? Theme.shell : "transparent"
-            // Regular glass compresses luminance while retaining chroma.
-            // Large panes can gradually reveal more of the original artwork.
-            readonly property real sizeFactor: Math.max(0, Math.min(1, (Math.min(width, height) - 100) / 100))
-            readonly property real clarity: glass.bounded(glass.clarity, 1) * sizeFactor * sizeFactor * (3 - 2 * sizeFactor)
-            property vector4d tone: {
-                if (!glass.themed)
-                    return Qt.vector4d(0, 1, 1, 1);
-                if (glass.clearGlass)
-                    return Qt.vector4d(.125, 1.082, 1, 1);
-                const first = Math.min(1, 2 * clarity);
-                const second = Math.max(0, 2 * clarity - 1);
-                if (Theme.dark)
-                    return Qt.vector4d(.15 - .05 * second, .51 + .09 * first + .25 * second, 2, 2.2);
-                return Qt.vector4d(.541 - .191 * first - .15 * second, 1, 1.2, 1);
+        sourceComponent: glass.shellLens ? shellMaterial : adaptableMaterial
+    }
+    // The shell runs the upstream Qt Quick material. The host owns the
+    // capture, so scrolling only changes its sourceRect and the UV offset.
+    Component {
+        id: shellMaterial
+        GlassEffect {
+            vertexShader: "qrc:/qt/qml/EchoMusic/Controls/vendor/liquidglass/shaders/liquidglass.vert.qsb"
+            fragmentShader: "qrc:/qt/qml/EchoMusic/Controls/vendor/liquidglass/shaders/liquidglass.frag.qsb"
+            source: glass.source
+            field: source
+            readonly property real density: Screen.devicePixelRatio
+            readonly property color base: Theme.shell
+            readonly property real band: Math.min(height * .36, glass.bounded(glass.material.thickness ?? glass.thickness, 64) * .88)
+            readonly property real bend: glass.bounded(glass.material.refraction ?? glass.refraction, 1)
+            readonly property real lightLength: Math.sqrt(1 + glass.lightX * glass.lightX)
+            uLight: Qt.point(glass.lightX / lightLength, -1 / lightLength)
+            uLayerSize: Qt.point(width * density, height * density)
+            uBase: Qt.vector3d(base.r, base.g, base.b)
+            uBackdrop: Qt.vector4d(glass.textureRect.x, glass.textureRect.y - glass.textureRect.height * glass.drift * band * bend / Math.max(height, 1), glass.textureRect.width, glass.textureRect.height)
+            uRefractBand: band * density * bend / .65
+            uRestMap: 1
+            uOuterContour: Qt.point(.18, .25)
+            uTopShade: Qt.point(.045, 6 * density)
+            uEdgeShadow: Theme.dark ? .025 : .065
+            uInnerShadow: Theme.dark ? .035 : .09
+            uSpecular: glass.bounded(glass.material.highlight ?? glass.highlight, 1)
+            uAberration: glass.bounded(glass.material.dispersion ?? .07, 1)
+            uBlur: density * glass.bounded(glass.material.blur ?? glass.blur, 16) / 18
+            readonly property var parameters: Material.uniforms({
+                radius: glass.cornerRadius,
+                tintAmount: glass.buttonGroup ? 50 : Math.round(glass.tint.a * 100),
+                dark: Theme.dark
+            }, width * density, height * density, density)
+            function configure(): void {
+                // Keep frequently changing bindings out of setUniforms.
+                const values = Object.assign({}, parameters);
+                for (const key of ["uLight", "uBackdrop", "uRefractBand", "uSpecular", "uAberration", "uBlur"])
+                    delete values[key];
+                values.uPad = [0];
+                values.uBevel = [1.7 * density];
+                values.uSpecularPow = [2.6];
+                // Leave room for specular reflections on a white page.
+                if (!Theme.dark)
+                    values.uTint = [.89, .9, .92, values.uTint[3]];
+                setUniforms(values);
             }
+            Component.onCompleted: configure()
+            onParametersChanged: configure()
+        }
+    }
+    Component {
+        id: adaptableMaterial
+        ShaderEffect {
+            property var source: glass.source
+            property vector2d flow: Qt.vector2d(glass.buttonGroup ? 0 : glass.stretch, glass.drift)
+            // The SDK and the moving selection retain the
+            // source alpha. Only the host applies the in-app material tone.
+            property real materialStrength: glass.themed && !glass.clearGlass ? 1 - glass.bounded(glass.clarity, 1) * .6 : 0
+            property real dark: Theme.dark ? 1 : 0
             property real compression: glass.themed ? Theme.glassElasticity * glass.pressure : 0
             property real hasTexture: glass.source !== null ? 1 : 0
             property rect textureRect: glass.textureRect
@@ -84,10 +125,11 @@ Item {
             property real thickness: glass.bounded(glass.material.thickness ?? glass.thickness, Math.min(64, width / 2, height / 2))
             property real refraction: glass.bounded(glass.material.refraction ?? glass.refraction, 1) * (1 - 0.52 * glass.pressure + 0.18 * glass.hoverLift)
             property real dispersion: glass.bounded(glass.material.dispersion ?? glass.dispersion, 1)
-            property real blur: glass.bounded(glass.material.blur ?? (!glass.themed ? glass.blur : glass.clearGlass ? 1 : Math.min(glass.blur, 10 - 8 * clarity)), 16)
+            property real blur: glass.bounded(glass.material.blur ?? (glass.clearGlass ? 1 : glass.blur), 16)
+            property real toneLod: (glass.source as ShaderEffectSource)?.mipmap ? Math.log2(Math.max(1, Math.min(12, blur * 2))) : 0
             property real highlight: glass.highlight === 0 ? 0 : glass.bounded(glass.material.highlight ?? glass.highlight, 1)
             property color tint: glass.tint
-            property vector2d light: pointer.enabled && pointer.hovered ? Qt.vector2d(pointer.point.position.x / width - 0.5, pointer.point.position.y / height - 0.5) : Qt.vector2d(-0.32, -0.5)
+            property vector2d light: pointer.enabled && pointer.hovered ? Qt.vector2d(pointer.point.position.x / width - 0.5, pointer.point.position.y / height - 0.5) : Qt.vector2d(glass.themed ? glass.lightX : 0, -1)
             HoverHandler {
                 id: pointer
                 enabled: !glass.buttonGroup && glass.interactive && Theme.store.motionEnabled

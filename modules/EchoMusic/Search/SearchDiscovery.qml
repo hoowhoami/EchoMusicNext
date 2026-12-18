@@ -92,14 +92,7 @@ ColumnLayout {
                         onClicked: discovery.keywordPicked(modelData)
                         background: Rectangle {
                             color: chip.hovered || chip.visualFocus ? discovery.colors.hover : "transparent"
-                            radius: Theme.buttonRadius(width, height)
-                            EchoGlassButton {
-                                anchors.fill: parent
-                                presented: chip.shown && discovery.pageActive
-                                pressed: chip.down
-                                highlighted: chip.hovered || chip.visualFocus
-                                fill: Theme.withAlpha(discovery.colors.elevated, highlighted ? 0.42 : 0.18)
-                            }
+                            radius: Theme.controlRadius
                             border.width: chip.visualFocus ? 1 : 0
                             border.color: discovery.colors.accentText
                         }

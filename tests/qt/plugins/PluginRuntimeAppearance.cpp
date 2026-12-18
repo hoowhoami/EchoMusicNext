@@ -578,7 +578,19 @@ void PluginRuntimeTest::appearanceCatalogConfigurationAndRetirement()
 import QtQuick
 import EchoMusic.Controls
 Window {
- width: 310; height: 190; visible: true
+ width: 310; height: 245; visible: true
+ Rectangle { id: artwork; anchors.fill: parent; color: "white" }
+ EchoGlassSurface {
+     id: capture
+     target: group; artwork: artwork; captureOnly: true
+     radius: 0; tint: "transparent"
+ }
+ EchoGlassButton {
+     id: group
+     objectName: "glassGroup"
+     backdrop: capture; buttonGroup: true
+     x: 16; y: 190; width: 110; height: 36
+ }
  EchoButton { objectName: "glassAction"; text: "播放"; width: 110; height: 36; x: 16; y: 20 }
  EchoIconButton { objectName: "glassIcon"; glyph: "play"; width: 32; height: 44; x: 150; y: 16 }
  EchoSoftButton { objectName: "glassSoft"; text: "更多"; width: 110; height: 36; x: 16; y: 76 }
@@ -591,27 +603,25 @@ Window {
     QVERIFY2(controls, qPrintable(buttons.errorString()));
     auto *window = qobject_cast<QQuickWindow *>(controls.get());
     QVERIFY(QTest::qWaitForWindowExposed(window));
-    auto *button = visual(window->contentItem(), "glassAction");
-    auto *icon = visual(window->contentItem(), "glassIcon");
-    QVERIFY(button && icon);
+    auto *group = visual(window->contentItem(), "glassGroup");
+    QVERIFY(group);
     for (const auto &name :
          {"glassAction", "glassIcon", "glassSoft", "glassSelect", "glassInput", "glassSpin"}) {
         auto *action = visual(window->contentItem(), name);
         QVERIFY2(action, name);
-        QTRY_VERIFY(visual(action, "glassButtonLens"));
-        auto *lens = visual(action, "glassButtonLens");
-        QCOMPARE(lens->property("material").toMap().value("refraction").toDouble(), .75);
-        QCOMPARE(lens->property("cornerRadius").toDouble(),
-                 qMin(action->width(), action->height()) / 2);
-        if (action == icon)
-            QCOMPARE(lens->height(), lens->width());
+        QVERIFY(!visual(action, "glassButtonLens"));
     }
+    QTRY_VERIFY(visual(group, "glassButtonLens"));
+    auto *lens = visual(group, "glassButtonLens");
+    QVERIFY(lens->property("shellLens").toBool());
+    QCOMPARE(lens->property("material").toMap().value("refraction").toDouble(), .75);
+    QCOMPARE(lens->property("cornerRadius").toDouble(), group->height() / 2);
     QVERIFY(host.theme.overrides().put(
         "standard", {{"light", QVariantMap{{"material", QVariantMap{{"style", "standard"}}}}}}, 1,
         {}));
-    QTRY_VERIFY(!visual(button, "glassButtonLens"));
+    QTRY_VERIFY(!visual(group, "glassButtonLens"));
     host.theme.overrides().remove("standard");
-    QTRY_VERIFY(visual(button, "glassButtonLens"));
+    QTRY_VERIFY(visual(group, "glassButtonLens"));
     QCOMPARE(host.theme.main(), QColor("#cee1ed"));
     host.theme.setMode(ThemeStore::Dark);
     QCOMPARE(host.theme.main(), QColor("#102030"));
@@ -623,7 +633,7 @@ Window {
     QVERIFY(catalog->theme() == nullptr);
     QCOMPARE(catalog->selectedTheme(), selected);
     QVERIFY(!host.theme.liquidGlass());
-    QTRY_VERIFY(!visual(icon, "glassButtonLens"));
+    QTRY_VERIFY(!visual(group, "glassButtonLens"));
     QVERIFY(host.theme.main() != QColor("#102030"));
     QVERIFY(host.runtime.setEnabled(installation, true));
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);

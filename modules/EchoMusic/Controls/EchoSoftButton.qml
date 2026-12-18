@@ -46,9 +46,8 @@ EchoActionButton {
     opacity: enabled ? 1 : 0.6
     hoverEnabled: true
     enabled: !loading
-    readonly property bool liquid: Theme.store.liquidGlass && !plain
     // Never resize the hit target in response to its own hover or press.
-    property real visualScale: enabled && feedback.allowed && !liquid && down ? 0.98 : 1
+    property real visualScale: enabled && feedback.allowed && down ? 0.98 : 1
     EchoMotionScope {
         id: feedback
         target: button
