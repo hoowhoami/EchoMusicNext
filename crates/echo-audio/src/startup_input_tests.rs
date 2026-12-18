@@ -27,14 +27,42 @@ fn wav() -> Vec<u8> {
 }
 #[test]
 fn startup_first_pcm_disables_budget_without_dropping_audio() {
-    let bytes = wav();
+    for ranges in [false, true] {
+        let pcm = read_fixture(wav(), ranges, None);
+        assert_eq!(pcm.iter().map(|c| c.frames).sum::<usize>(), 4096);
+    }
+}
+
+#[test]
+fn cached_seek_during_partial_flac_packet_preserves_every_sample() {
+    let bytes = include_bytes!("../tests/fixtures/embedded-metadata.flac");
+    let uninterrupted = read_fixture(bytes.to_vec(), true, None);
+    assert_eq!(
+        uninterrupted.iter().map(|c| c.frames).sum::<usize>(),
+        882_000
+    );
+    // Byte 270001 is inside a FLAC frame. Keep the HTTP body open across
+    // the seek so a transport interrupt would leave a partial frame in AVIO.
+    let replay = read_fixture(bytes.to_vec(), true, Some(270_001));
+    assert!(
+        replay == uninterrupted,
+        "cached seek changed decoded FLAC samples or timestamps"
+    );
+}
+
+fn read_fixture(
+    bytes: Vec<u8>,
+    ranges: bool,
+    split: Option<usize>,
+) -> Vec<shared::DecodedAudioChunk> {
+    let (release, go) = std::sync::mpsc::channel();
     let listener = TcpListener::bind("127.0.0.1:0").unwrap();
-    let url = format!("http://{}/audio.wav", listener.local_addr().unwrap());
+    let url = format!("http://{}/audio", listener.local_addr().unwrap());
     listener.set_nonblocking(true).unwrap();
     let (stop, wait) = std::sync::mpsc::channel();
     let server = thread::spawn(move || {
         loop {
-            if wait.try_recv().is_ok() {
+            if !matches!(wait.try_recv(), Err(std::sync::mpsc::TryRecvError::Empty)) {
                 break;
             }
             let (mut socket, _) = match listener.accept() {
@@ -45,6 +73,7 @@ fn startup_first_pcm_disables_budget_without_dropping_audio() {
                 }
                 Err(error) => panic!("fixture accept: {error}"),
             };
+            socket.set_nonblocking(false).unwrap();
             socket
                 .set_read_timeout(Some(Duration::from_secs(1)))
                 .unwrap();
@@ -59,7 +88,8 @@ fn startup_first_pcm_disables_budget_without_dropping_audio() {
             let request = String::from_utf8_lossy(&header).to_ascii_lowercase();
             let range = request
                 .lines()
-                .find_map(|l| l.strip_prefix("range: bytes="));
+                .find_map(|l| l.strip_prefix("range: bytes="))
+                .filter(|_| ranges);
             let (start, end) = range
                 .map(|v| {
                     let (start, end) = v.split_once('-').unwrap();
@@ -75,32 +105,69 @@ fn startup_first_pcm_disables_budget_without_dropping_audio() {
                 .unwrap_or((0, bytes.len() - 1));
             assert!(start <= end);
             let body = &bytes[start..=end];
-            let _ = write!(
-                socket,
-                "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
-                body.len(),
-                bytes.len()
-            );
-            let _ = socket.write_all(body);
+            if ranges {
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 206 Partial Content\r\nContent-Length: {}\r\nContent-Range: bytes {start}-{end}/{}\r\nAccept-Ranges: bytes\r\nConnection: close\r\n\r\n",
+                    body.len(),
+                    bytes.len()
+                );
+            } else {
+                let _ = write!(
+                    socket,
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\nConnection: close\r\n\r\n",
+                    body.len()
+                );
+            }
+            if let Some(offset) = split.filter(|_| start == 0) {
+                let (first, second) = body.split_at(offset);
+                socket.write_all(first).unwrap();
+                go.recv_timeout(Duration::from_secs(5)).unwrap();
+                socket.write_all(second).unwrap();
+            } else {
+                let _ = socket.write_all(body);
+            }
         }
     });
     let mut decoder = decoder::open_decoder(
         url,
         None,
-        Default::default(),
+        if split.is_some() {
+            ffmpeg_audio::PacketCacheOptions::new(1_000_000, 500_000, Duration::from_secs(30))
+                .with_disk_cache(true, None)
+        } else {
+            Default::default()
+        },
         &stream::StreamOptions::default(),
     )
     .unwrap();
-    let mut frames = 0;
+    if let Some(offset) = split {
+        decoder.decode_next_chunk().unwrap().unwrap();
+        let deadline = Instant::now() + Duration::from_secs(3);
+        while decoder.input_bytes_for_test() < offset as u64 {
+            assert!(
+                Instant::now() < deadline,
+                "demux did not reach partial packet"
+            );
+            thread::sleep(Duration::from_millis(2));
+        }
+        decoder.decoder_interrupt().request_seek();
+        assert!(!decoder.interrupt_handle().load(Ordering::Acquire));
+        decoder.seek(0.0).unwrap();
+        assert!(!decoder.interrupt_handle().load(Ordering::Acquire));
+        release.send(()).unwrap();
+    }
+    let mut chunks = Vec::new();
     while let Some(chunk) = decoder.decode_next_chunk().unwrap() {
-        frames += chunk.frames;
+        chunks.push(chunk);
     }
     let active = decoder.startup_budget_active_for_test();
     drop(decoder);
     let _ = stop.send(());
     server.join().unwrap();
-    assert_eq!(frames, 4096);
+
     assert!(!active);
+    chunks
 }
 #[test]
 fn startup_partial_header_stall_returns_network_failure_before_backoff() {

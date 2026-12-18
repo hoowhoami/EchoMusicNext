@@ -3,6 +3,7 @@ import QtQuick
 import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
+import EchoMusic.Playback
 
 EchoActionButton {
     id: card
@@ -79,24 +80,26 @@ EchoActionButton {
                 active: card && card.entryKey === "photoWall"
                 sourceComponent: Item {
                     id: sample
+                    clip: true
+                    readonly property list<color> swatches: ["#493d58", "#506a83", "#397d87", "#ab605e", "#aa9562", "#6a769a", "#706485", "#a75542", "#eabb80", "#21617c", "#945956", "#688471", "#c19f81"]
                     PhotoWallLayout {
                         id: mini
-                        width: 1200
-                        height: 680
-                        count: 12
-                        expanded: true
+                        viewport: Qt.size(1200, 800)
+                        quality: 0
+                        songs: sample.swatches.length
+                        Component.onCompleted: advance(0)
                     }
                     Repeater {
-                        model: ["#493d58", "#506a83", "#397d87", "#ab605e", "#aa9562", "#6a769a", "#706485", "#a75542", "#eabb80", "#21617c", "#945956", "#688471", "#c19f81"]
+                        model: mini
                         Rectangle {
-                            required property string modelData
-                            required property int index
-                            readonly property rect slotRect: mini.cells[index]
-                            width: Math.max(0, slotRect.width / mini.width * sample.width - 1)
-                            height: Math.max(0, slotRect.height / mini.height * sample.height - 1)
-                            x: slotRect.x / mini.width * sample.width
-                            y: slotRect.y / mini.height * sample.height
-                            color: modelData
+                            required property int song
+                            required property rect bounds
+                            width: Math.max(0, bounds.width * sample.width / 1200 - 1)
+                            height: Math.max(0, bounds.height * sample.height / 800 - 1)
+                            x: bounds.x * sample.width / 1200
+                            y: bounds.y * sample.height / 800
+                            radius: Theme.microRadius
+                            color: sample.swatches[song]
                         }
                     }
                     Column {

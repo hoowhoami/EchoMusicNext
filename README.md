@@ -188,7 +188,7 @@ python3.12 scripts/build.py --preset release --distribution
 - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)：音乐平台请求协议参考。
 - [Apple Music like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics)：歌词视觉参考。
 - [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)：播放页的部分视觉参考。
-- [Folia](https://github.com/chthollyphile/folia-major)：照片墙布局与交互参考。
+- [Folia](https://github.com/chthollyphile/folia-major)：照片墙布局与交互参考，现版对照 [folia-style 的照片墙](https://github.com/EchoMusic-org/folia-style/tree/95f99ce544a296769af7fa2f5ce57b3c09368a67/folia/modes/wall)。
 - [ffmpeg-audio](https://github.com/apoint123/ffmpeg-audio)：FFmpeg 音频解码。
 - [soundtouch-rs](https://github.com/apoint123/soundtouch-rs)：音频变速处理。
 - [Tabler Icons](https://github.com/tabler/tabler-icons)：界面图标。

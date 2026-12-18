@@ -88,8 +88,9 @@ void PlaylistDetailService::playPlaylist(const QString &resourceId, quint64 clou
     m_pendingPlayListId = cloudId;
     m_pendingResource = resourceId;
     m_pendingPlaySequence = m_playback.clock().value("trackSeq", "0").toString();
-    m_pendingPlayback = new PlaylistDetailContext(m_api, m_playback, m_library, m_mutations,
-                                                  m_metadata, resourceId, m_network, this);
+    m_pendingPlayback =
+        new PlaylistDetailContext(m_api, m_playback, m_library, m_mutations, m_metadata, resourceId,
+                                  m_network, this, previousPublication(resourceId));
     connect(m_pendingPlayback.data(), &PlaylistDetailContext::changed, this,
             &PlaylistDetailService::settlePlayback);
     connect(m_pendingPlayback->songs(), &SongCatalogModel::readFailed, this,
@@ -148,23 +149,30 @@ PlaylistDetailService::~PlaylistDetailService()
         delete context.data();
     m_contexts.clear();
 }
+const SnapshotRefresh *PlaylistDetailService::previousPublication(const QString &resourceId) const
+{
+    // Both refresh and sidebar playback start fresh reads. Carry the latest
+    // same-session version and removal guards, never the page's song payloads.
+    const SnapshotRefresh *publication = nullptr;
+    quint64 previousInstance = 0;
+    for (auto it = m_contexts.cbegin(); it != m_contexts.cend(); ++it)
+        if (it.value() && it.key()->resourceId() == resourceId &&
+            it.value()->m_publication.sameScope(m_api.sessionRevision(), resourceId) &&
+            it.key()->instanceId().toULongLong() > previousInstance) {
+            publication = &it.value()->m_publication;
+            previousInstance = it.key()->instanceId().toULongLong();
+        }
+    return publication;
+}
 PlaylistDetailContext *PlaylistDetailService::contextFor(RouteContext *route)
 {
     if (m_closed || !route || route->name() != "playlist-detail")
         return nullptr;
     if (auto *existing = m_contexts.value(route).data())
         return existing;
-    const SnapshotRefresh *previousPublication = nullptr;
-    quint64 previousInstance = 0;
-    for (auto it = m_contexts.cbegin(); it != m_contexts.cend(); ++it)
-        if (it.value() && it.key()->resourceId() == route->resourceId() &&
-            it.value()->m_publication.sameScope(m_api.sessionRevision(), route->resourceId()) &&
-            it.key()->instanceId().toULongLong() > previousInstance) {
-            previousPublication = &it.value()->m_publication;
-            previousInstance = it.key()->instanceId().toULongLong();
-        }
-    auto *context = new PlaylistDetailContext(m_api, m_playback, m_library, m_mutations, m_metadata,
-                                              *route, m_network, m_authors, previousPublication);
+    auto *context =
+        new PlaylistDetailContext(m_api, m_playback, m_library, m_mutations, m_metadata, *route,
+                                  m_network, m_authors, previousPublication(route->resourceId()));
     if (m_collections) {
         context->attachCollections(*m_collections);
         m_collections->ensureLoaded();

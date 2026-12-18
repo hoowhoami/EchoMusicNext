@@ -9,23 +9,6 @@ ColumnLayout {
     id: form
     required property LyricAppearance appearance
     spacing: 18
-    component PanKey: EchoSelect {
-        colors: Theme.floating
-        options: [
-            {
-                label: qsTr("Shift + 滚轮"),
-                value: "shift"
-            },
-            {
-                label: qsTr("Ctrl + 滚轮"),
-                value: "ctrl"
-            },
-            {
-                label: Qt.platform.os === "osx" ? qsTr("Option + 滚轮") : qsTr("Alt + 滚轮"),
-                value: "alt"
-            }
-        ]
-    }
     LyricSkinSection {
         heading: qsTr("照片墙")
         LyricSkinSettingRow {
@@ -83,37 +66,75 @@ ColumnLayout {
         }
     }
     LyricSkinSection {
-        heading: qsTr("画布交互")
-        LyricSkinToggleRow {
-            objectName: "photoWallClickPlay"
-            heading: qsTr("单击播放")
-            hint: checked ? qsTr("单击其他封面直接切歌") : qsTr("单击放大封面，点播放按钮切歌")
-            checked: form.appearance.wallClickPlay
-            onToggled: value => form.appearance.wallClickPlay = value
-        }
+        heading: qsTr("画布")
         LyricSkinSettingRow {
-            heading: qsTr("左右移动")
-            hint: qsTr("单独滚动滚轮可缩放画布")
+            heading: qsTr("画质")
+            hint: qsTr("单击聚焦，双击播放，右键切换漫游。拖动或双指滑动平移，滚轮或捏合缩放。")
             action: Component {
-                PanKey {
-                    objectName: "photoWallHorizontalKey"
-                    Accessible.name: qsTr("左右移动画布")
-                    value: form.appearance.wallHorizontalKey
-                    onValueEdited: key => form.appearance.wallHorizontalKey = key
+                EchoSelect {
+                    objectName: "photoWallQuality"
+                    Accessible.name: qsTr("画质")
+                    colors: Theme.floating
+                    options: [
+                        {
+                            label: qsTr("自动"),
+                            value: "auto"
+                        },
+                        {
+                            label: qsTr("极高"),
+                            value: "ultra"
+                        },
+                        {
+                            label: qsTr("高"),
+                            value: "high"
+                        },
+                        {
+                            label: qsTr("中"),
+                            value: "medium"
+                        },
+                        {
+                            label: qsTr("低"),
+                            value: "low"
+                        },
+                        {
+                            label: qsTr("极简"),
+                            value: "minimal"
+                        }
+                    ]
+                    value: form.appearance.wallQuality
+                    onValueEdited: nextValue => form.appearance.wallQuality = nextValue
                 }
             }
         }
-        LyricSkinSettingRow {
-            heading: qsTr("上下移动")
-            hint: qsTr("选同一个键会互换方向")
-            action: Component {
-                PanKey {
-                    objectName: "photoWallVerticalKey"
-                    Accessible.name: qsTr("上下移动画布")
-                    value: form.appearance.wallVerticalKey
-                    onValueEdited: key => form.appearance.wallVerticalKey = key
-                }
-            }
+        LyricSkinRangeRow {
+            objectName: "photoWallSpeed"
+            heading: qsTr("漂移速度")
+            from: 0
+            to: 3
+            stepSize: 0.1
+            value: form.appearance.wallSpeed
+            valueLabel: value.toFixed(1) + "×"
+            onMoved: value => form.appearance.wallSpeed = value
+        }
+        LyricSkinRangeRow {
+            objectName: "photoWallCardScale"
+            heading: qsTr("卡片大小")
+            from: 0.7
+            to: 1.4
+            stepSize: 0.05
+            value: form.appearance.wallCardScale
+            valueLabel: Math.round(value * 100) + "%"
+            onMoved: value => form.appearance.wallCardScale = value
+        }
+        LyricSkinRangeRow {
+            objectName: "photoWallLift"
+            heading: qsTr("悬停抬升")
+            from: 0
+            to: 24
+            stepSize: 2
+            value: form.appearance.wallLift
+            valueLabel: Math.round(value) + " px"
+            onMoved: value => form.appearance.wallLift = value
         }
     }
     EchoSoftButton {
@@ -121,13 +142,14 @@ ColumnLayout {
         Layout.alignment: Qt.AlignRight
         text: qsTr("恢复全部默认")
         colors: Theme.floating
-        enabled: form.appearance.wallHorizontalKey !== "shift" || form.appearance.wallVerticalKey !== "ctrl" || form.appearance.wallClickPlay || form.appearance.wallSource !== "queue" || form.appearance.wallImages !== "mixed"
+        enabled: form.appearance.wallQuality !== "auto" || form.appearance.wallSpeed !== 1 || form.appearance.wallCardScale !== 1 || form.appearance.wallLift !== 12 || form.appearance.wallSource !== "queue" || form.appearance.wallImages !== "covers"
         onClicked: {
-            form.appearance.wallHorizontalKey = "shift";
-            form.appearance.wallVerticalKey = "ctrl";
-            form.appearance.wallClickPlay = false;
+            form.appearance.wallQuality = "auto";
+            form.appearance.wallSpeed = 1;
+            form.appearance.wallCardScale = 1;
+            form.appearance.wallLift = 12;
             form.appearance.wallSource = "queue";
-            form.appearance.wallImages = "mixed";
+            form.appearance.wallImages = "covers";
         }
     }
 }

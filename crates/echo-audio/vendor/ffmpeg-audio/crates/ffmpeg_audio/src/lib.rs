@@ -19,7 +19,8 @@ use std::{
 };
 
 pub use decode::{
-    PacketCacheOptions, PacketCacheSeekableRange, PacketCacheStats, ScanMode, SeekMode,
+    DecoderInterrupt, PacketCacheOptions, PacketCacheSeekableRange, PacketCacheStats, ScanMode,
+    SeekMode,
 };
 pub use error::{AudioError, FfErrorExt, Result};
 pub use ffmpeg_audio_sys as sys;
@@ -42,6 +43,10 @@ pub struct AudioCover {
 #[derive(Clone, Copy, Debug, Default)]
 pub struct InputOptions {
     pub live: bool,
+    /// Length of the entire entity, never the length of a partial response.
+    pub byte_length: Option<u64>,
+    /// The transport cannot restore a cursor after a destructive seek.
+    pub sequential: bool,
 }
 
 pub struct AudioReader {
@@ -133,7 +138,7 @@ impl AudioReader {
     {
         init_ffmpeg_logging();
 
-        let io_ctx = IoContext::new_with_interrupt(source, interrupt)?;
+        let io_ctx = IoContext::new_with_interrupt(source, interrupt)?.with_input_options(input);
         let demuxer = Demuxer::new_with_audio_stream(io_ctx, audio_stream_ordinal)?;
         Self::from_demuxer(demuxer, packet_cache_options, input.live)
     }
@@ -205,6 +210,16 @@ impl AudioReader {
 
     pub fn receive_frame(&mut self) -> Result<Option<AudioFrame<'_>>> {
         self.engine.receive_frame()
+    }
+
+    /// Context for the most recent decode error. Read only on a failed receive.
+    pub fn failure_context(&self) -> &str {
+        &self.engine.failure_context
+    }
+
+    #[must_use]
+    pub fn interrupt_handle(&self) -> DecoderInterrupt {
+        self.engine.interrupt_handle()
     }
 
     #[must_use]

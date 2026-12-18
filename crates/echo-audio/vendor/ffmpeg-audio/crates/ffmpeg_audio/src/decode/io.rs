@@ -23,6 +23,7 @@ struct IoOpaque {
     av_class: *const sys::AVClass,
     location: *mut std::ffi::c_char,
     source: Box<dyn ReadSeek>,
+    input: crate::InputOptions,
     interrupt: Arc<AtomicBool>,
 }
 
@@ -45,6 +46,7 @@ impl IoContext {
             av_class: std::ptr::null(),
             location: std::ptr::null_mut(),
             source: boxed_source,
+            input: crate::InputOptions::default(),
             interrupt: interrupt.clone(),
         }));
 
@@ -77,6 +79,17 @@ impl IoContext {
                 interrupt,
             })
         }
+    }
+
+    pub(crate) fn with_input_options(self, input: crate::InputOptions) -> Self {
+        // Both allocations are owned by this context and not yet handed to FFmpeg.
+        unsafe {
+            (*self.opaque_ptr).input = input;
+            if input.sequential {
+                (*self.ctx).seekable = 0;
+            }
+        }
+        self
     }
 
     pub(crate) fn with_location(self, location: &str) -> Result<Self> {
@@ -128,11 +141,20 @@ impl IoContext {
             Ok(n) => n as c_int,
             Err(err) if err.kind() == ErrorKind::Interrupted => sys::AVERROR_EXIT,
             Err(error) => {
-                if let Ok(message) = std::ffi::CString::new(format!("media input read failed: {error}\n")) {
-                    unsafe { sys::av_log(std::ptr::null_mut(), sys::AV_LOG_WARNING as i32, c"%s".as_ptr(), message.as_ptr()); }
+                if let Ok(message) =
+                    std::ffi::CString::new(format!("media input read failed: {error}\n"))
+                {
+                    unsafe {
+                        sys::av_log(
+                            std::ptr::null_mut(),
+                            sys::AV_LOG_WARNING as i32,
+                            c"%s".as_ptr(),
+                            message.as_ptr(),
+                        );
+                    }
                 }
                 sys::averror(libc::EIO)
-            },
+            }
         }
     }
 
@@ -147,7 +169,16 @@ impl IoContext {
         }
         let source = &mut opaque.source;
 
+        let whence = whence & !sys::AVSEEK_FORCE.cast_signed();
         if whence == sys::AVSEEK_SIZE.cast_signed() {
+            // A size query must not drain a sequential body or reopen a Range.
+            if let Some(size) = opaque.input.byte_length {
+                return i64::try_from(size)
+                    .unwrap_or_else(|_| i64::from(sys::averror(libc::EOVERFLOW)));
+            }
+            if opaque.input.sequential {
+                return i64::from(sys::averror(libc::ENOSYS));
+            }
             let Ok(current) = source.stream_position() else {
                 return i64::from(sys::averror(libc::ENOSYS));
             };
@@ -163,7 +194,10 @@ impl IoContext {
             return size.cast_signed();
         }
 
-        let seek_from = match whence & (!sys::AVSEEK_FORCE.cast_signed()) {
+        if opaque.input.sequential {
+            return i64::from(sys::averror(libc::ENOSYS));
+        }
+        let seek_from = match whence {
             0 => SeekFrom::Start(offset.cast_unsigned()),
             1 => SeekFrom::Current(offset),
             2 => SeekFrom::End(offset),

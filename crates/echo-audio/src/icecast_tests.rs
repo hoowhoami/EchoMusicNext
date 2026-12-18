@@ -344,16 +344,10 @@ fn icecast_reader_applies_bounded_live_cache_before_decoding() {
     });
     let flag = Arc::new(AtomicBool::new(false));
     let source = server.source(flag.clone());
-    let live = source.is_live();
+    let options = source.input_options();
     let cache = ffmpeg_audio::PacketCacheOptions::default().with_disk_cache(true, None);
-    let mut reader = ffmpeg_audio::AudioReader::new_input(
-        source,
-        None,
-        cache,
-        flag.clone(),
-        ffmpeg_audio::InputOptions { live },
-    )
-    .unwrap();
+    let mut reader =
+        ffmpeg_audio::AudioReader::new_input(source, None, cache, flag.clone(), options).unwrap();
     assert!(reader.is_live());
     assert!(reader.duration().is_none());
     assert!(

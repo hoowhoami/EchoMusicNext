@@ -135,6 +135,12 @@ public:
     {
         open(QIODevice::ReadWrite);
     }
+    ~CacheDevice() override
+    {
+        // Qt HTTP replies drop their borrowed writer on aboutToClose().
+        // QBuffer's destructor alone does not send that notification.
+        close();
+    }
     QNetworkCacheMetaData metadata;
     bool failed = false;
 
@@ -365,6 +371,43 @@ private:
     const std::shared_ptr<ImageDiskCacheOwner> m_owner;
     QSet<CacheDevice *> m_pending;
 };
+
+// The pixmap reader may fetch one URL at different decode sizes concurrently.
+// Qt cancels cache writes by URL, not by reply. Give one reply the write lease
+// and let the others read the cache or download normally. Otherwise, closing
+// one reply can detach another writer halfway through a chunked response and
+// Qt can subsequently cache just the remaining chunks.
+class PixmapNetworkManager final : public QNetworkAccessManager
+{
+public:
+    using QNetworkAccessManager::QNetworkAccessManager;
+
+protected:
+    QNetworkReply *createRequest(Operation operation, const QNetworkRequest &request,
+                                 QIODevice *outgoing) override
+    {
+        const auto url = request.url();
+        if (operation != GetOperation || outgoing ||
+            (url.scheme() != "http" && url.scheme() != "https") ||
+            !request.attribute(QNetworkRequest::CacheSaveControlAttribute, true).toBool())
+            return QNetworkAccessManager::createRequest(operation, request, outgoing);
+        if (m_writers->contains(url)) {
+            auto reader = request;
+            reader.setAttribute(QNetworkRequest::CacheSaveControlAttribute, false);
+            return QNetworkAccessManager::createRequest(operation, reader, outgoing);
+        }
+        m_writers->insert(url);
+        auto *reply = QNetworkAccessManager::createRequest(operation, request, outgoing);
+        // An interrupted response with Content-Length can still remove its
+        // cache entry from the reply destructor, after finished().
+        connect(reply, &QObject::destroyed, this,
+                [writers = m_writers, url] { writers->remove(url); });
+        return reply;
+    }
+
+private:
+    const std::shared_ptr<QSet<QUrl>> m_writers = std::make_shared<QSet<QUrl>>();
+};
 } // namespace
 namespace
 {
@@ -398,11 +441,12 @@ QmlImageNetworkFactory::QmlImageNetworkFactory(QString directory, qint64 maximum
 QmlImageNetworkFactory::~QmlImageNetworkFactory() = default;
 QNetworkAccessManager *QmlImageNetworkFactory::create(QObject *parent)
 {
-    auto *manager = new QNetworkAccessManager(parent);
     // XMLHttpRequest on the GUI must never synchronously read disk. Qt Quick
     // HTTP artwork uses its background pixmap reader and receives the cache.
-    if (!QThread::isMainThread())
-        manager->setCache(new ImageDiskCacheAdapter(m_cache, manager));
+    if (QThread::isMainThread())
+        return new QNetworkAccessManager(parent);
+    auto *manager = new PixmapNetworkManager(parent);
+    manager->setCache(new ImageDiskCacheAdapter(m_cache, manager));
     return manager;
 }
 QNetworkAccessManager *QmlImageNetworkFactory::createImageClient(QObject *parent, qint64 maximum)

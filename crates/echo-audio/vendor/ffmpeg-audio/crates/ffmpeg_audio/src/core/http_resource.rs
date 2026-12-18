@@ -94,6 +94,7 @@ impl HttpResourceSession {
             return Err(HttpError::Cancelled.into());
         }
         self.runtime.as_ref().unwrap().block_on(async {
+            if let Some(budget) = &self.startup_budget { budget.begin_request("resource", url, offset, None); }
             let request = self.client.get(parsed);
             let request = if offset > 0 || end.is_some() {
                 request.header(header::RANGE, format!("bytes={offset}-{}", end.map(|v| (v-1).to_string()).unwrap_or_default()))
@@ -101,9 +102,12 @@ impl HttpResourceSession {
             let response = tokio::select! {
                 () = self.cancelled() => return Err(HttpError::Cancelled.into()),
                 result = network_wait(self.startup_budget.as_deref(), self.timeout, request.send()) => result
-                    .map_err(|_| HttpError::Timeout)?.map_err(|e| HttpError::Transport(e.to_string()))?,
+                    .map_err(|_| HttpError::Timeout)?.map_err(|e| {
+                        if let Some(budget) = &self.startup_budget { budget.transport_error(&e); }
+                        HttpError::Transport(e.without_url().to_string())
+                    })?,
             };
-            if let Some(budget) = &self.startup_budget { budget.notify("response_headers"); }
+            if let Some(budget) = &self.startup_budget { budget.response(&response); budget.notify("response_headers"); }
             if !response.status().is_success() { return Err(HttpError::Status(response.status().as_u16()).into()); }
             if (offset > 0 || end.is_some()) && response.status() != StatusCode::PARTIAL_CONTENT {
                 return Err(HttpError::UnsupportedRange.into());
@@ -116,7 +120,7 @@ impl HttpResourceSession {
                 if !bounds.is_some_and(|(start, last)| start == offset && last >= start &&
                     last.checked_add(1).is_some_and(|limit| end.is_none_or(|end| limit == end)) &&
                     response.content_length().is_none_or(|length| length == last - start + 1)) {
-                    return Err(HttpError::InvalidContentRange(range.to_string()).into());
+                    return Err(HttpError::InvalidContentRange("invalid resource byte range".into()).into());
                 }
             }
             let effective_url = response.url().to_string();
@@ -192,7 +196,7 @@ impl Read for HttpResource {
         }
         if count > 0 {
             if let Some(budget) = &self.session.startup_budget {
-                budget.notify("first_byte");
+                budget.record_read(count);
             }
         }
         self.position += count as u64;

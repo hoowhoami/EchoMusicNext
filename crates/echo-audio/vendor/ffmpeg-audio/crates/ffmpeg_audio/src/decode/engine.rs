@@ -50,6 +50,8 @@ pub struct DecodeEngine {
 
     /// Where reading stands.
     cursor: ReadCursor,
+    // Fixed labels and packet metadata only, never appended to user-facing errors.
+    pub(crate) failure_context: String,
 }
 
 impl DecodeEngine {
@@ -64,6 +66,7 @@ impl DecodeEngine {
             decoder,
             timeline,
             cursor: ReadCursor::default(),
+            failure_context: String::new(),
         })
     }
 
@@ -116,22 +119,38 @@ impl DecodeEngine {
                     }
                 }
                 Err(AudioError::Eagain) => {
-                    if let Some(packet) = self.read_packet()? {
-                        self.decoder.send_packet(packet.as_ptr())?;
+                    let packet = self.read_packet().inspect_err(|error| {
+                        self.failure_context = if matches!(error, AudioError::FFmpeg(..)) {
+                            "call=av_read_frame".into()
+                        } else {
+                            "call=packet_cache_read".into()
+                        };
+                    })?;
+                    if let Some(packet) = packet {
+                        self.decoder.send_packet(packet.as_ptr()).inspect_err(|_| {
+                            // CachedPacket still owns this reference, including after disk restore.
+                            let packet = unsafe { &*packet.as_ptr() };
+                            self.failure_context = format!("call=avcodec_send_packet packet_pos={} packet_size={} packet_flags={}", packet.pos, packet.size, packet.flags);
+                        })?;
                     } else {
                         if self.decoder.is_flushing() {
                             self.cursor.record_exhaustion();
                             return Ok(None);
                         }
 
-                        self.decoder.send_eof_flush()?;
+                        self.decoder.send_eof_flush().inspect_err(|_| {
+                            self.failure_context = "call=avcodec_send_packet_flush".into();
+                        })?;
                     }
                 }
                 Ok(None) => {
                     self.cursor.record_exhaustion();
                     return Ok(None);
                 }
-                Err(e) => return Err(e),
+                Err(e) => {
+                    self.failure_context = "call=avcodec_receive_frame".into();
+                    return Err(e);
+                }
             }
         }
     }
@@ -320,6 +339,10 @@ impl DecodeEngine {
     /// * `None` if no frames have been successfully decoded yet, or immediately after a seek.
     pub const fn stream_position(&self) -> Option<Duration> {
         self.cursor.stream_position()
+    }
+
+    pub(crate) fn interrupt_handle(&self) -> super::DecoderInterrupt {
+        self.packet_cache.interrupt_handle()
     }
 
     pub fn packet_cache_stats(&self) -> PacketCacheStats {

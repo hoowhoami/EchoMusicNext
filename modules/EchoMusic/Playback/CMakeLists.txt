@@ -10,8 +10,12 @@ qt_add_qml_module(
     CoverTrim.h
     CoverTrim.cpp
     PlaybackTypes.h
+    PhotoWallLayout.h
+    PhotoWallLayout.cpp
     PhotoWallPointer.h
     PhotoWallPointer.cpp
+    PhotoWallTouchpad.h
+    PhotoWallTouchpad.cpp
     LyricLine.h
     LyricLine.cpp
     LyricClock.h
@@ -34,7 +38,6 @@ qt_add_qml_module(
     SimplePlayback.qml
     PortraitPlayback.qml
     PhotoWallCanvas.qml
-    PhotoWallLayout.qml
     PhotoWallPlayback.qml
     PhotoWallSettings.qml
     PhotoWallTile.qml
@@ -123,6 +126,7 @@ qt_add_shaders(
     shaders/background-mesh.frag
     shaders/lyric-fluid.frag
     shaders/cover-highlight.frag
+    shaders/photo-wall.frag
     shaders/lyric-mask.vert
     shaders/lyric-mask.frag
 )

@@ -22,6 +22,8 @@ class PhotoWallModel : public QObject
     Q_PROPERTY(int capacity READ capacity WRITE setCapacity NOTIFY capacityChanged)
     Q_PROPERTY(QVariantList tiles READ tiles NOTIFY changed)
     Q_PROPERTY(int page READ page NOTIFY changed)
+    Q_PROPERTY(int total MEMBER m_total NOTIFY changed)
+    Q_PROPERTY(int currentIndex MEMBER m_currentIndex NOTIFY changed)
     Q_PROPERTY(int pages READ pages NOTIFY changed)
     Q_PROPERTY(QVariantMap neighbors READ neighbors NOTIFY neighborsChanged)
     Q_PROPERTY(QString message READ message NOTIFY changed)
@@ -96,7 +98,7 @@ private:
     quint64 m_generation = 0, m_request = 0;
     quint64 m_queueRevision = 0;
     QList<int> m_rows;
-    int m_previousPage = -1;
+    int m_total = 0, m_currentIndex = 0;
     PlaybackTracks m_tracks;
     QVariantList m_tiles;
     HistoryPayloadLease m_lease;

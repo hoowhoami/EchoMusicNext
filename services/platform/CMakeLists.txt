@@ -16,6 +16,10 @@ add_library(
     SceneGraphConfiguration.cpp
     WindowBackdrop.h
     WindowBackdrop.cpp
+    PrecisionTouchpad.h
+    PrecisionTouchpad.cpp
+    TouchpadGesture.h
+    TouchpadGesture.cpp
     HyprlandWindowBackdrop.h
     HyprlandWindowBackdrop.cpp
     WaylandBackgroundEffect.h
@@ -105,6 +109,7 @@ if(WIN32)
                 shlwapi
                 shell32
                 propsys
+                hid
                 ole32
                 oleaut32
                 uuid

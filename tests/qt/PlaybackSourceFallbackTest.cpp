@@ -161,8 +161,14 @@ public:
         p.m_resolvedQuality = "standard";
         p.m_sourceKind = p.m_sourcePreference = "catalog";
     }
-    static void stalledUrls(PlaybackService &p)
+    static qint64 resumePosition(const PlaybackService &p)
     {
+        return p.m_resumePosition;
+    }
+    static void stalledUrls(PlaybackService &p, qint64 position = 0)
+    {
+        p.m_position = position;
+        p.m_resolvedQuality = "flac";
         p.m_engine.blockSignals(true);
         p.m_ready = true;
         p.m_loaded = p.m_playing = p.m_seamless = false;
@@ -173,7 +179,13 @@ public:
         p.m_sourceKind = "catalog";
         p.m_urls = {"http://127.0.0.1:1/stalled", "http://127.0.0.1:1/backup"};
         p.m_urlIndex = 1;
-        p.beginStartupTiming();
+        if (position > 0) {
+            p.m_loaded = true;
+            p.m_loading = false;
+            p.m_startupTimer.invalidate();
+        } else {
+            p.beginStartupTiming();
+        }
     }
     static int urlIndex(const PlaybackService &p)
     {
@@ -260,7 +272,8 @@ QStringList timingLogRecords;
 QtMessageHandler previousTimingHandler = nullptr;
 void captureTiming(QtMsgType type, const QMessageLogContext &context, const QString &message)
 {
-    if (QString::fromLatin1(context.category) == "echo.playback.source") {
+    if (QString::fromLatin1(context.category) == "echo.playback.source" ||
+        QString::fromLatin1(context.category) == "echo.playback.startup") {
         QMutexLocker lock(&timingLogMutex);
         timingLogRecords.append(message);
     } else if (previousTimingHandler)
@@ -954,14 +967,29 @@ private slots:
         QCOMPARE(failed.size(), 1);
         QVERIFY(!ApiClientTestAccess::pending(f.api, "song_url_auth_merge"));
     }
+    void startupNetworkFailureAdvancesBackupWithoutReportingFinalFailure_data()
+    {
+        QTest::addColumn<qint64>("position");
+        QTest::addColumn<qint64>("resume");
+        QTest::newRow("fresh-input-no-seek") << qint64(0) << qint64(-1);
+        QTest::newRow("preserve-progress") << qint64(13579) << qint64(13579);
+    }
     void startupNetworkFailureAdvancesBackupWithoutReportingFinalFailure()
     {
+        QFETCH(qint64, position);
+        QFETCH(qint64, resume);
         Fixture f;
         QTemporaryDir dir;
         SettingsStore settings(dir.filePath("settings.ini"));
         PlaybackService playback(f.api, settings, nullptr, dir.filePath("playback.sqlite"));
         QTRY_VERIFY(PlaybackServiceTestAccess::engineReady(playback));
-        PlaybackServiceTestAccess::stalledUrls(playback);
+        {
+            QMutexLocker lock(&timingLogMutex);
+            timingLogRecords.clear();
+        }
+        previousTimingHandler = qInstallMessageHandler(captureTiming);
+        const auto restore = qScopeGuard([] { qInstallMessageHandler(previousTimingHandler); });
+        PlaybackServiceTestAccess::stalledUrls(playback, position);
         QSignalSpy failures(&playback, &PlaybackService::failureNotice);
         PlaybackServiceTestAccess::event(
             playback, {{"event", "error"},
@@ -969,9 +997,29 @@ private slots:
                        {"error_code", "network"},
                        {"message", "HTTP startup input failed before first PCM; try next source"}});
         QCOMPARE(PlaybackServiceTestAccess::urlIndex(playback), 2);
+        QCOMPARE(PlaybackServiceTestAccess::resumePosition(playback), resume);
         QVERIFY(playback.loading());
         QVERIFY(PlaybackServiceTestAccess::startupTimingActive(playback));
         QVERIFY(failures.isEmpty());
+        QMutexLocker lock(&timingLogMutex);
+        bool decoderStarted = false;
+        bool playbackFailed = false;
+        for (const auto &line : std::as_const(timingLogRecords)) {
+            QVERIFY(!line.contains("127.0.0.1"));
+            const auto facts = QJsonDocument::fromJson(line.toUtf8()).object();
+            if (facts.value("stage") == "playback_failed")
+                playbackFailed = true;
+            if (facts.value("stage") != "decoder_started")
+                continue;
+            decoderStarted = true;
+            QCOMPARE(facts.value("sequence").toInt(), 18);
+            QCOMPARE(facts.value("url_index").toInt(), 2);
+            QCOMPARE(facts.value("source_kind").toString(), QStringLiteral("catalog"));
+            QCOMPARE(facts.value("quality").toString(), QStringLiteral("flac"));
+            QCOMPARE(facts.value("resume_ms").toInteger(), resume);
+        }
+        QVERIFY(decoderStarted);
+        QCOMPARE(playbackFailed, position > 0);
     }
     void outputFailureEndsStartupTimingWithoutSwitchingUrl()
     {

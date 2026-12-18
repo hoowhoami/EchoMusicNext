@@ -26,11 +26,11 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(EchoMusic::LyricPortraitAppearance *portrait READ portrait CONSTANT)
     Q_PROPERTY(EchoMusic::LyricSimpleAppearance *simple READ simple CONSTANT)
     Q_PROPERTY(bool customized READ customized NOTIFY changed)
-    Q_PROPERTY(QString wallHorizontalKey READ wallHorizontalKey WRITE setWallHorizontalKey NOTIFY
-                   wallInputChanged)
-    Q_PROPERTY(QString wallVerticalKey READ wallVerticalKey WRITE setWallVerticalKey NOTIFY
-                   wallInputChanged)
-    Q_PROPERTY(bool wallClickPlay READ wallClickPlay WRITE setWallClickPlay NOTIFY wallInputChanged)
+    Q_PROPERTY(QString wallQuality READ wallQuality WRITE setWallQuality NOTIFY wallInputChanged)
+    Q_PROPERTY(qreal wallSpeed READ wallSpeed WRITE setWallSpeed NOTIFY wallInputChanged)
+    Q_PROPERTY(
+        qreal wallCardScale READ wallCardScale WRITE setWallCardScale NOTIFY wallInputChanged)
+    Q_PROPERTY(qreal wallLift READ wallLift WRITE setWallLift NOTIFY wallInputChanged)
     Q_PROPERTY(QString wallSource READ wallSource WRITE setWallSource NOTIFY wallChanged)
     Q_PROPERTY(QString wallImages READ wallImages WRITE setWallImages NOTIFY wallChanged)
     Q_PROPERTY(bool fullCoverCustomized READ fullCoverCustomized NOTIFY changed)
@@ -141,21 +141,26 @@ public:
     {
         return m_wallImages;
     }
-    QString wallHorizontalKey() const
+    QString wallQuality() const
     {
-        return m_wallHorizontalKey;
+        return m_wallQuality;
     }
-    QString wallVerticalKey() const
+    void setWallQuality(QString value);
+    qreal wallSpeed() const
     {
-        return m_wallVerticalKey;
+        return m_wallSpeed;
     }
-    void setWallHorizontalKey(const QString &key);
-    void setWallVerticalKey(const QString &key);
-    bool wallClickPlay() const
+    void setWallSpeed(qreal value);
+    qreal wallCardScale() const
     {
-        return m_wallClickPlay;
+        return m_wallCardScale;
     }
-    void setWallClickPlay(bool enabled);
+    void setWallCardScale(qreal value);
+    qreal wallLift() const
+    {
+        return m_wallLift;
+    }
+    void setWallLift(qreal value);
     void setWallSource(const QString &);
     void setWallImages(const QString &);
     bool fullCoverCustomized() const;
@@ -295,12 +300,12 @@ private:
     bool m_bassPulse = false;
     bool sharedCoverCustomized() const;
     void resetSharedCover();
-    void setWallKey(const QString &key, QString &axis, QString &other);
-    QString m_wallHorizontalKey = QStringLiteral("shift");
-    QString m_wallVerticalKey = QStringLiteral("ctrl");
-    bool m_wallClickPlay = false;
+    QString m_wallQuality = "auto";
+    qreal m_wallSpeed = 1;
+    qreal m_wallCardScale = 1;
+    qreal m_wallLift = 12;
     QString m_wallSource = QStringLiteral("queue");
-    QString m_wallImages = QStringLiteral("mixed");
+    QString m_wallImages = QStringLiteral("covers");
     bool m_fullCoverDynamic = true;
     bool m_fullCoverOpaque = true;
     bool m_fullCoverAutoTrim = true;

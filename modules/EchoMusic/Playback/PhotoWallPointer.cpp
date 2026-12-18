@@ -24,7 +24,12 @@ void PhotoWallPointer::observe()
     m_window = next;
     if (m_window)
         m_window->installEventFilter(this);
-    updateSample();
+    // A two-finger gesture need not move the system pointer. Sample once when
+    // the wall becomes interactive again, even if the window stayed focused.
+    if (m_window && m_window->isActive())
+        updateSample(mapFromGlobal(QCursor::pos()));
+    else
+        updateSample();
 }
 void PhotoWallPointer::updateSample(QPointF location, bool held)
 {

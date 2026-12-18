@@ -10,6 +10,7 @@
 #include "PlaybackService.h"
 #include "PluginManager.h"
 #include "PluginRuntime.h"
+#include "PrecisionTouchpad.h"
 #include "AccountController.h"
 #include "ShellSettings.h"
 #include "QQmlApplicationEngine"
@@ -73,6 +74,8 @@ void AppContext::createPlugins()
     pluginHost.network = &network;
     pluginHost.sharing = &shareCommands;
     pluginHost.appIcons = &window.appIcons();
+    // The wall and plugin leases share one process-wide Raw Input registration.
+    pluginHost.touchpad = new PrecisionTouchpad(&engine);
     pluginHost.attachPluginWindow = [&window](QQuickWindow *surface) {
         window.attachPluginWindow(surface);
     };

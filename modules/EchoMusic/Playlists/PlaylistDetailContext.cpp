@@ -18,14 +18,12 @@ PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &pl
                             networkEnabled, &route, authors, previousPublication)
 {
 }
-PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &playback,
-                                             UserPlaylistModel &library,
-                                             PlaylistMutationService &mutations,
-                                             SongMetadataService &metadata,
-                                             const QString &resourceId, bool networkEnabled,
-                                             QObject *parent)
+PlaylistDetailContext::PlaylistDetailContext(
+    ApiClient &api, PlaybackService &playback, UserPlaylistModel &library,
+    PlaylistMutationService &mutations, SongMetadataService &metadata, const QString &resourceId,
+    bool networkEnabled, QObject *parent, const SnapshotRefresh *previousPublication)
     : PlaylistDetailContext(api, playback, library, mutations, metadata, nullptr, resourceId,
-                            networkEnabled, parent, nullptr)
+                            networkEnabled, parent, nullptr, previousPublication)
 {
 }
 PlaylistDetailContext::PlaylistDetailContext(ApiClient &api, PlaybackService &playback,

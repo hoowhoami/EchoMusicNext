@@ -44,11 +44,23 @@ impl InputTiming {
         result
     }
     pub fn stage(&self, stage: &'static str) {
+        self.write(2, stage, "");
+    }
+
+    pub fn transport_stage(&self, level: u32, stage: &'static str, detail: &str) {
+        self.write(
+            level,
+            stage,
+            &format!(" {}{detail}", self.budget.diagnostic()),
+        );
+    }
+
+    fn write(&self, level: u32, stage: &'static str, detail: &str) {
         echo_log::write(
-            2,
+            level,
             "native.playback.input",
             format!(
-                "input={} sequence={} stage={} elapsed_ms={}",
+                "input={} sequence={} stage={} elapsed_ms={}{detail}",
                 self.id,
                 self.sequence,
                 stage,

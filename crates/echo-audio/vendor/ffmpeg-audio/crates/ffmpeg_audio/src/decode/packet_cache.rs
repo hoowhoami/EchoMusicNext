@@ -212,7 +212,7 @@ struct PacketCacheState {
     error: Option<AudioError>,
     read_failed: bool,
     read_cancelled: bool,
-    resume_after_cancel: bool,
+    seek_requested: bool,
     epoch: u64,
     seek_completed_epoch: u64,
     access_clock: u64,
@@ -224,6 +224,37 @@ struct SharedPacketCache {
     changed: Condvar,
     disk_cache: Option<Arc<PacketFile>>,
     disk_cache_error: Option<String>,
+}
+
+/// Seek wakes the packet consumer before command publication. Only a physical
+/// reposition or stop may interrupt AVIO: av_read_frame can return a partial
+/// packet (or leave parser residue) even when AVIO reports AVERROR_EXIT.
+pub struct DecoderInterrupt {
+    cache: std::sync::Weak<SharedPacketCache>,
+    io: Arc<AtomicBool>,
+}
+
+impl DecoderInterrupt {
+    pub fn request_seek(&self) {
+        if let Some(shared) = self.cache.upgrade()
+            && let Ok(mut state) = shared.state.lock()
+        {
+            state.seek_requested = true;
+            if state.seek_completed_epoch < state.epoch {
+                // Supersede a physical seek already waiting on its transport.
+                self.io.store(true, Ordering::Release);
+            }
+            shared.changed.notify_all();
+        }
+    }
+
+    pub fn cancel(&self) {
+        self.io.store(true, Ordering::Release);
+    }
+
+    pub fn reset(&self) {
+        self.io.store(false, Ordering::Release);
+    }
 }
 
 pub(crate) struct PacketCache {
@@ -268,7 +299,7 @@ impl PacketCache {
                 error: None,
                 read_failed: false,
                 read_cancelled: false,
-                resume_after_cancel: false,
+                seek_requested: false,
                 epoch: 0,
                 seek_completed_epoch: 0,
                 access_clock: 0,
@@ -295,6 +326,13 @@ impl PacketCache {
         }
     }
 
+    pub(crate) fn interrupt_handle(&self) -> DecoderInterrupt {
+        DecoderInterrupt {
+            cache: Arc::downgrade(&self.shared),
+            io: self.interrupt.clone(),
+        }
+    }
+
     pub(crate) fn read_packet(&mut self) -> Result<Option<CachedPacket>> {
         let mut state = self
             .shared
@@ -305,6 +343,9 @@ impl PacketCache {
         loop {
             if state.stop {
                 return Ok(None);
+            }
+            if state.seek_requested {
+                return Err(AudioError::from_ffmpeg(sys::AVERROR_EXIT));
             }
             let current_range = state.current_range;
             if state.ranges[current_range].read_index < state.ranges[current_range].base_index {
@@ -401,25 +442,26 @@ impl PacketCache {
 
     fn seek(&mut self, target: Option<Duration>, raw_pts: i64) -> Result<()> {
         self.has_returned_packet = false;
-        // Interrupt an in-flight read before deciding whether this seek can be
-        // satisfied from the current range. The worker owns clearing the flag
-        // once it has observed the request and selected a resume/seek action.
-        self.interrupt.store(true, Ordering::Release);
-        if target.is_some_and(|target| self.try_seek_cached(target)) {
-            return Ok(());
-        }
-
         let mut state = self
             .shared
             .state
             .lock()
             .map_err(|_| AudioError::InvalidData("packet cache lock poisoned".to_string()))?;
+        state.seek_requested = false;
+        if !self.interrupt.load(Ordering::Acquire)
+            && target.is_some_and(|target| apply_cached_seek(&mut state, target))
+        {
+            self.shared.changed.notify_all();
+            return Ok(());
+        }
+        // Retire the old epoch under the same lock before the demux worker
+        // can publish a short packet from the cancelled physical read.
+        self.interrupt.store(true, Ordering::Release);
         let range_index = push_empty_range(&mut state);
         state.current_range = range_index;
         state.error = None;
         state.read_failed = false;
         state.read_cancelled = false;
-        state.resume_after_cancel = false;
         state.pending_seek = Some(raw_pts);
         state.epoch = state.epoch.wrapping_add(1);
         let epoch = state.epoch;
@@ -489,21 +531,10 @@ impl PacketCache {
             has_error: state.read_failed,
         }
     }
-
-    fn try_seek_cached(&mut self, target: Duration) -> bool {
-        let Ok(mut state) = self.shared.state.lock() else {
-            return false;
-        };
-        if !apply_cached_seek(&mut state, target) {
-            return false;
-        }
-        self.shared.changed.notify_all();
-        true
-    }
 }
 
 fn apply_cached_seek(state: &mut PacketCacheState, target: Duration) -> bool {
-    if state.read_failed {
+    if state.read_failed || state.read_cancelled {
         return false;
     }
     let Some((range_index, offset)) = packet_cache_seek_offset(state, target) else {
@@ -516,7 +547,6 @@ fn apply_cached_seek(state: &mut PacketCacheState, target: Duration) -> bool {
     state.pending_seek = None;
     state.error = None;
     state.read_cancelled = false;
-    state.resume_after_cancel = true;
     state.read_hysteresis = false;
     true
 }
@@ -612,20 +642,12 @@ fn run_packet_cache_worker(
                 }
                 if let Some(target) = state.pending_seek.take() {
                     state.read_cancelled = false;
-                    state.resume_after_cancel = false;
                     interrupt.store(false, Ordering::Release);
                     break PacketCacheAction::Seek {
                         target,
                         epoch: state.epoch,
                     };
                 }
-                if state.resume_after_cancel {
-                    state.resume_after_cancel = false;
-                    state.read_cancelled = false;
-                    interrupt.store(false, Ordering::Release);
-                    break PacketCacheAction::Resume;
-                }
-
                 prune_packet_cache(&mut state, &options);
                 let range = &state.ranges[state.current_range];
                 let forward_bytes = packet_cache_forward_bytes(range);
@@ -643,7 +665,6 @@ fn run_packet_cache_worker(
         };
 
         match action {
-            PacketCacheAction::Resume => demuxer.clear_read_interrupt(),
             PacketCacheAction::Seek { target, epoch } => {
                 let result = demuxer.seek_to(target);
                 complete_packet_cache_seek(&shared, epoch, result);
@@ -692,7 +713,6 @@ fn run_packet_cache_worker(
 }
 
 enum PacketCacheAction {
-    Resume,
     Seek { target: i64, epoch: u64 },
     Read { epoch: u64 },
 }
@@ -1015,7 +1035,7 @@ fn set_packet_cache_error(shared: &SharedPacketCache, epoch: u64, error: AudioEr
         }
         if is_interrupt_error(&error) {
             // AVERROR_EXIT acknowledges an intentional control interrupt.
-            // Wait for a cached-seek resume or a real seek instead of
+            // Wait for a physical seek to reset the demuxer instead of
             // poisoning the cache or retrying the sticky AVIO error.
             state.read_cancelled = true;
         } else {
@@ -1116,7 +1136,7 @@ mod tests {
             error: None,
             read_failed: false,
             read_cancelled: false,
-            resume_after_cancel: false,
+            seek_requested: false,
             epoch: 0,
             seek_completed_epoch: 0,
             access_clock: 0,
@@ -1532,7 +1552,38 @@ mod tests {
     }
 
     #[test]
-    fn intentional_read_interrupt_waits_without_poisoning_cached_seek() {
+    fn seek_wakes_packet_consumer_without_interrupting_transport() {
+        let shared = Arc::new(SharedPacketCache {
+            state: Mutex::new(single_range_state(Vec::new(), 0, 0)),
+            changed: Condvar::new(),
+            disk_cache: None,
+            disk_cache_error: None,
+        });
+        let mut cache = PacketCache {
+            shared: shared.clone(),
+            options: PacketCacheOptions::default(),
+            timeline: Timeline::new(sys::AVRational { num: 1, den: 1 }, 0).unwrap(),
+            has_returned_packet: false,
+            interrupt: Arc::new(AtomicBool::new(false)),
+            worker: None,
+        };
+        let handle = cache.interrupt_handle();
+        let (tx, rx) = std::sync::mpsc::channel();
+        let worker = thread::spawn(move || {
+            let read = cache.read_packet();
+            tx.send(
+                matches!(read, Err(AudioError::FFmpeg(code, _)) if code == sys::AVERROR_EXIT)
+                    && !cache.interrupt.load(Ordering::Acquire),
+            )
+            .unwrap();
+        });
+        handle.request_seek();
+        assert!(rx.recv_timeout(Duration::from_secs(2)).unwrap());
+        worker.join().unwrap();
+    }
+
+    #[test]
+    fn interrupted_demux_must_reposition_before_appending_to_cache() {
         let state = single_range_state(
             vec![packet_with_time(10, 11, 100), packet_with_time(11, 12, 100)],
             0,
@@ -1559,9 +1610,11 @@ mod tests {
             packet_cache_seek_offset(&state, Duration::from_millis(10_500)),
             Some((0, 0))
         );
-        assert!(apply_cached_seek(&mut state, Duration::from_millis(10_500)));
-        assert!(!state.read_cancelled);
-        assert!(state.resume_after_cancel);
+        assert!(!apply_cached_seek(
+            &mut state,
+            Duration::from_millis(10_500)
+        ));
+        assert!(state.read_cancelled);
         assert!(!state.read_failed);
     }
 

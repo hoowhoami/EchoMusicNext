@@ -84,7 +84,7 @@ void PhotoWallModel::resetSource()
     m_images = m_playback ? m_playback->lyricAppearance()->wallImages() : QString();
     m_portraits.clear();
     m_page = m_pages = 0;
-    m_previousPage = -1;
+    m_total = m_currentIndex = 0;
     if (m_capacity && m_source == "queue" && m_queue)
         m_page = qMax(0, m_queue->currentIndex()) / m_capacity;
     showMessage({});
@@ -114,12 +114,7 @@ void PhotoWallModel::syncPlayback()
     if (switched || key != m_current) {
         m_current = key;
         emit trackChanged();
-        // A full page can include the first index of the next block because
-        // the current song is already in the centre.
-        const bool onPage = !switched && m_page == m_previousPage &&
-                            m_queueRevision == queue->revision() &&
-                            m_rows.contains(queue->currentIndex());
-        if (m_source == "queue" && m_capacity && !onPage)
+        if (m_source == "queue" && m_capacity)
             m_page = qMax(0, queue->currentIndex()) / m_capacity;
         schedule();
     }
@@ -171,7 +166,7 @@ void PhotoWallModel::setNeighborhood(const QList<int> &pages)
     }
     for (int page : pages) {
         if (page < 0 || page == m_page || page >= m_pages || m_neighbors.contains(page) ||
-            m_neighbors.size() >= 9)
+            m_neighbors.size() >= 16)
             continue;
         auto *block = new PhotoWallModel(this);
         block->m_origin = this;
@@ -208,6 +203,7 @@ void PhotoWallModel::retry()
 }
 void PhotoWallModel::paginate(int count)
 {
+    m_total = count;
     m_pages = (count + m_capacity - 1) / m_capacity;
     m_page = qBound(0, m_page, qMax(0, m_pages - 1));
 }
@@ -253,6 +249,7 @@ void PhotoWallModel::readPage()
         return showMessage({});
     const auto active = m_queue->currentIndex();
     const bool exclude = m_queue->at(active) && m_queue->at(active)->stableKey() == m_current;
+    m_currentIndex = exclude ? active : 0;
     paginate(m_queue->rowCount() - int(exclude));
     const int start = m_page * m_capacity;
     // The current song occupies the central slot, never a hole in the outer ring.
@@ -304,7 +301,7 @@ void PhotoWallModel::showMessage(const QString &text, bool failed)
     if (m_playback && m_playback->metadata())
         m_playback->metadata()->unwatch(this);
     cancelImages();
-    m_pages = 0;
+    m_total = m_currentIndex = m_pages = 0;
     setNeighborhood({});
     m_lease.reset();
     m_historyKeys.clear();
@@ -325,28 +322,16 @@ void PhotoWallModel::publish(PlaybackTracks tracks, int first)
     m_tracks.clear();
     for (int i = 0; i < tracks.size(); ++i) {
         auto &track = tracks[i];
-        if (track.stableKey() == m_current)
+        if (m_source == "queue" && first + i == m_queue->currentIndex() &&
+            track.stableKey() == m_current)
             continue;
         if (m_source != "queue" && m_playback->metadata())
             track.applyPresentation(m_playback->metadata()->complete(track.toCatalog()));
         m_rows.append(first + i);
         m_tracks.append(std::move(track));
     }
-    // Keep the other tiles in place on a same-page track change. Only the
-    // chosen tile trades places with the old centre.
-    if (m_source == "queue" && m_queue) {
-        if (m_previousPage == m_page && oldRows.size() == m_rows.size() &&
-            m_queueRevision == m_queue->revision()) {
-            for (int i = 0; i < oldRows.size(); ++i) {
-                const auto pos = m_rows.indexOf(oldRows.at(i));
-                if (pos >= 0 && pos != i) {
-                    m_rows.swapItemsAt(i, pos);
-                    m_tracks.swapItemsAt(i, pos);
-                }
-            }
-        }
+    if (m_source == "queue" && m_queue)
         m_queueRevision = m_queue->revision();
-    }
     if (m_source != "queue" && m_playback->metadata()) {
         QList<SongMetadataService::Observation> observations;
         for (int i = 0; i < m_tracks.size(); ++i)
@@ -368,7 +353,6 @@ void PhotoWallModel::publish(PlaybackTracks tracks, int first)
                     project();
             });
     }
-    m_previousPage = m_page;
     if (oldRows != m_rows || m_source != "queue")
         emit itemsChanged();
     requestImages();

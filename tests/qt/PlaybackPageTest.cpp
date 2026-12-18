@@ -7238,58 +7238,27 @@ void PlaybackPageTest::photoWallPlaybackAndHistory()
     }
     session.playback.playTracks(tracks, 0, "Silent", "wall-test");
     QTRY_VERIFY_WITH_TIMEOUT(session.playback.playing() && !session.playback.loading(), 15000);
-    QTRY_VERIFY(session.item("photoWallTile-2"));
-    auto *tile = session.item("photoWallTile-2");
-    auto *other = session.item("photoWallTile-1");
-    const auto otherTitle = other->property("songTitle").toString();
-    QTRY_COMPARE(tile->property("songTitle").toString(), tracks[3].title);
-    session.theme.setMotionEnabled(true);
-    const auto center = tile->mapToScene(tile->boundingRect().center()).toPoint();
-    QElapsedTimer previewLatency;
-    previewLatency.start();
-    // Explicit delays keep the two clicks in the same Qt double-click sequence.
-    QTest::mouseClick(session.window, Qt::LeftButton, {}, center, 1);
-    QVERIFY(tile->property("enlarged").toBool());
+    const auto center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    QTRY_VERIFY(session.item("photoWallTile-1-0"));
+    auto *tile = session.item("photoWallTile-1-0");
+    QTRY_COMPARE(tile->property("songTitle").toString(), tracks[1].title);
+    QTest::mouseClick(session.window, Qt::LeftButton, {}, center(tile));
+    QTRY_VERIFY(tile->property("enlarged").toBool());
     QCOMPARE(session.playback.queue()->currentIndex(), 0);
-    const auto selected = previewLatency.elapsed();
-    QTRY_VERIFY(tile->property("moving").toBool());
-    if (qEnvironmentVariableIsSet("ECHO_WALL_CAPTURE"))
-        qInfo() << "wall click to selection / animation (ms)" << selected
-                << previewLatency.elapsed();
-    QTest::mouseClick(session.window, Qt::LeftButton, {}, center, 20);
-    QTRY_VERIFY(!tile->property("moving").toBool());
-    QCOMPARE(session.playback.queue()->currentIndex(), 0);
-    auto *play = findVisual(tile, "photoWallPlay");
-    QVERIFY(play);
-    QTest::mouseClick(session.window, Qt::LeftButton, {},
-                      play->mapToScene(play->boundingRect().center()).toPoint());
-    QTRY_COMPARE(session.playback.queue()->currentIndex(), 3);
-    session.theme.setMotionEnabled(false);
+    QTest::mouseDClick(session.window, Qt::LeftButton, {}, center(tile));
+    QTRY_COMPARE(session.playback.queue()->currentIndex(), 1);
     QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
-    QTRY_COMPARE(tile->property("songTitle").toString(), tracks[0].title);
-    QCOMPARE(other->property("songTitle").toString(), otherTitle);
     QCOMPARE(session.playback.queue()->rowCount(), 6);
     session.playback.lyricAppearance()->setWallSource("history");
-    QTRY_VERIFY(session.item("photoWallTile-0"));
-    QTRY_COMPARE(session.item("photoWallTile-0")->property("songTitle").toString(),
-                 tracks.first().title);
-    QCOMPARE(session.playback.queue()->currentIndex(), 3);
-    auto *history = session.item("photoWallTile-0");
-    const auto hover = history->mapToScene(history->boundingRect().center()).toPoint();
-    QTest::mouseMove(session.window, hover);
-    QTRY_VERIFY(findVisual(history, "photoWallHoverPlay"));
-    auto *direct = findVisual(history, "photoWallHoverPlay");
-    QPointer<QQuickItem> activeButton(direct);
-    const auto buttonPoint = direct->mapToScene(direct->boundingRect().center()).toPoint();
-    QTest::mouseMove(session.window, buttonPoint);
-    QTRY_VERIFY(activeButton && activeButton->property("hovered").toBool());
-    QSignalSpy requested(history, SIGNAL(playRequested()));
-    QTest::mouseClick(session.window, Qt::LeftButton, {}, buttonPoint);
-    QCOMPARE(requested.count(), 1);
+    QTRY_VERIFY(session.item("photoWallTile-1-0"));
+    auto *history = session.item("photoWallTile-1-0");
+    QTRY_COMPARE(history->property("songTitle").toString(), tracks.first().title);
+    QTest::mouseDClick(session.window, Qt::LeftButton, {}, center(history));
     QTRY_COMPARE(session.playback.queue()->currentIndex(), 0);
     QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
     QCOMPARE(session.playback.queue()->rowCount(), 6);
-    // Direct play is opt-in and works on the initial release even at an edge.
     for (int i = 7; i <= 40; ++i) {
         auto extra = tracks.first();
         extra.id = QString::number(i);
@@ -7300,12 +7269,11 @@ void PlaybackPageTest::photoWallPlaybackAndHistory()
     }
     session.playback.queue()->replace(tracks, 0);
     session.playback.lyricAppearance()->setWallSource("queue");
-    QTRY_VERIFY(session.item("photoWallTile-0"));
-    auto *edge = session.item("photoWallTile-0");
+    QTRY_VERIFY(session.item("photoWallTile-1-0"));
+    auto *edge = session.item("photoWallTile-1-0");
     QTRY_COMPARE(edge->property("songTitle").toString(), tracks[1].title);
     const auto point = edge->mapToScene(edge->boundingRect().center()).toPoint();
-    session.playback.lyricAppearance()->setWallClickPlay(true);
-    QTest::mouseClick(session.window, Qt::LeftButton, {}, point);
+    QTest::mouseDClick(session.window, Qt::LeftButton, {}, point);
     QTRY_COMPARE(session.playback.queue()->currentIndex(), 1);
     QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
     session.playback.pause();
@@ -7315,30 +7283,35 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     Session session;
     session.theme.setMotionEnabled(false);
     auto *settings = session.playback.lyricAppearance();
-    QCOMPARE(settings->wallImages(), "mixed");
-    QVERIFY(!settings->wallClickPlay());
-    QCOMPARE(settings->wallHorizontalKey(), "shift");
-    QCOMPARE(settings->wallVerticalKey(), "ctrl");
-    settings->setWallClickPlay(true);
-    settings->setWallHorizontalKey("ctrl");
-    QCOMPARE(settings->wallVerticalKey(), "shift");
-    settings->setWallVerticalKey("alt");
-    settings->setWallVerticalKey("invalid");
-    settings->setWallImages("covers");
+    QCOMPARE(settings->wallImages(), "covers");
+    QCOMPARE(settings->wallSpeed(), 1.);
+    QCOMPARE(settings->wallCardScale(), 1.);
+    QCOMPARE(settings->wallLift(), 12.);
+    QCOMPARE(settings->wallQuality(), "auto");
+    settings->setWallQuality("high");
+    settings->setWallQuality("bogus");
+    settings->setWallSpeed(2);
+    settings->setWallSpeed(-1);
+    settings->setWallCardScale(1.25);
+    settings->setWallLift(22);
+    settings->setWallImages("mixed");
     settings->setWallSource("history");
     {
         LyricAppearance restored(session.settings);
         QCOMPARE(restored.wallSource(), "history");
-        QCOMPARE(restored.wallImages(), "covers");
-        QVERIFY(restored.wallClickPlay());
-        QCOMPARE(restored.wallHorizontalKey(), "ctrl");
-        QCOMPARE(restored.wallVerticalKey(), "alt");
+        QCOMPARE(restored.wallImages(), "mixed");
+        QCOMPARE(restored.wallSpeed(), 2.);
+        QCOMPARE(restored.wallQuality(), "high");
+        QCOMPARE(restored.wallCardScale(), 1.25);
+        QCOMPARE(restored.wallLift(), 22.);
     }
-    settings->setWallHorizontalKey("shift");
-    settings->setWallVerticalKey("ctrl");
-    settings->setWallClickPlay(false);
+    settings->setWallImages("covers");
+    settings->setWallCardScale(1.);
+    settings->setWallSpeed(1.);
+    settings->setWallLift(12.);
     settings->setWallSource("queue");
     const bool profiling = qEnvironmentVariableIsSet("ECHO_WALL_PROFILE");
+    const bool vertical = qEnvironmentVariable("ECHO_WALL_PROFILE") == "vertical";
     const int latency = profiling ? qEnvironmentVariableIntValue("ECHO_WALL_HTTP_MS") : 0;
     if (latency > 0) {
         session.network.enableImageCache(session.directory.filePath("wall-cache"));
@@ -7353,8 +7326,8 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
         "渡口",     "午后四点", "漫游",     "橘色海面", "北纬 37°", "银河旅人",   "晚风",
         "南方的雨", "入夜",     "散步",     "一万公里", "落日飞车", "慢镜头"};
     const QStringList artists{"林屿", "季光", "明澈", "无界乐团", "晚潮", "夏白", "远行者"};
-    QTcpServer covers;
     int requests = 0;
+    QTcpServer covers;
     if (latency > 0) {
         QVERIFY(covers.listen(QHostAddress::LocalHost));
         connect(&covers, &QTcpServer::newConnection, &covers, [&] {
@@ -7368,6 +7341,18 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
                 socket->readAll();
                 QFile image(session.directory.filePath(QString::number(id % 37) + ".png"));
                 QVERIFY(image.open(QIODevice::ReadOnly));
+                if (vertical) {
+                    // A poster can be retired between two chunks while a
+                    // different decode size of the same cover stays visible.
+                    socket->write("HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\n"
+                                  "Content-Type: image/png\r\nConnection: close\r\n\r\n");
+                    socket->write(image.read(image.size() / 2));
+                    QTimer::singleShot(latency, socket, [socket, tail = image.readAll()] {
+                        socket->write(tail);
+                        socket->disconnectFromHost();
+                    });
+                    return;
+                }
                 QTimer::singleShot(latency, socket, [socket, bytes = image.readAll()] {
                     socket->write("HTTP/1.1 200 OK\r\nCache-Control: max-age=3600\r\n"
                                   "Content-Type: image/png\r\nContent-Length: " +
@@ -7413,20 +7398,22 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             painter.end();
             QVERIFY(image.save(path));
         }
-        t.cover = latency > 0 ? QString("http://127.0.0.1:%1/%2").arg(covers.serverPort()).arg(i)
+        t.cover = latency > 0 ? QString("http://127.0.0.1:%1/%2")
+                                    .arg(covers.serverPort())
+                                    .arg(vertical ? i / 3 : i)
                               : QUrl::fromLocalFile(path).toString();
         tracks.append(t);
     }
     session.playback.queue()->replace(tracks, 0);
     PlaybackServiceTestAccess::showTrack(session.playback, tracks.first());
     QVERIFY(session.theme.extensions()->chooseSkin("photoWall"));
-    QTRY_VERIFY(session.item("photoWallTile-0"));
+    QTRY_VERIFY(session.item("photoWallTile-1-0"));
     QPointer<QQuickItem> wall = session.item("photoWallPlayback");
     QVERIFY(wall);
     auto *model = wall->findChild<PhotoWallModel *>();
     QVERIFY(model);
     QVERIFY(!session.item("playbackPageCover"));
-    QVERIFY(model->pages() > 1);
+    QTRY_VERIFY(model->pages() > 1);
     QCOMPARE(model->tiles().size(), model->capacity());
     QCOMPARE(model->tiles().first().toMap()["title"].toString(), tracks.at(1).title);
     const auto capture = qEnvironmentVariable("ECHO_WALL_CAPTURE");
@@ -7439,7 +7426,7 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
         auto *hero = session.item("photoWallCurrent");
         QVERIFY(grid && hero && hero->width() > 60);
         auto *chrome = session.item("playbackWindowChrome");
-        auto *topTile = session.item("photoWallTile-0");
+        auto *topTile = hero;
         QVERIFY(chrome && topTile);
         if (profiling) {
             session.theme.setMotionEnabled(true);
@@ -7450,9 +7437,13 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             const QPointF point =
                 topTile->mapToScene({topTile->width() * .65, topTile->height() * .54});
             const auto global = session.window->mapToGlobal(point);
+            QPointingDevice pad("wall pad", 9005, QInputDevice::DeviceType::TouchPad,
+                                QPointingDevice::PointerType::Finger,
+                                QInputDevice::Capability::Position, 2, 0);
             auto scroll = [&](QPoint delta) {
                 QWheelEvent wheel(point, global, delta, delta * 2, Qt::NoButton, Qt::NoModifier,
-                                  Qt::ScrollUpdate, false);
+                                  Qt::ScrollUpdate, false, Qt::MouseEventNotSynthesized,
+                                  vertical ? &pad : QPointingDevice::primaryPointingDevice());
                 QCoreApplication::sendEvent(session.window, &wheel);
             };
             QMouseEvent move(QEvent::MouseMove, point, global, Qt::NoButton, Qt::NoButton,
@@ -7460,7 +7451,7 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             QCoreApplication::sendEvent(session.window, &move);
             QTest::qWait(latency > 0 ? 2500 : 250);
             const int initial = requests;
-            // Measure two diagonal round trips. Only compare runs made
+            // Measure two round trips. Only compare runs made
             // with the same window backend and render loop.
             qInfo() << "wall renderer" << QGuiApplication::platformName()
                     << session.window->rendererInterface()->graphicsApi();
@@ -7472,7 +7463,8 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             const auto readyArea = [&](auto &&visit, QQuickItem *item) -> qreal {
                 if (!item->isVisible())
                     return 0;
-                if (item == hero || item->objectName().startsWith("photoWallTile-")) {
+                if (item->objectName() == "photoWallCurrent" ||
+                    item->objectName().startsWith("photoWallTile-")) {
                     const auto box = item->mapRectToItem(canvas, item->boundingRect())
                                          .intersected(canvas->boundingRect());
                     return !box.isEmpty() && findVisual(item, "coverMaskEffect")
@@ -7484,6 +7476,11 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
                     area += visit(visit, child);
                 return area;
             };
+            const auto coverage = [&] {
+                return readyArea(readyArea, canvas) / (canvas->width() * canvas->height());
+            };
+            qInfo() << "initial wall coverage" << coverage();
+            QTRY_VERIFY_WITH_TIMEOUT(coverage() > .60, 10000);
             qint64 previous = 0;
             QObject frameContext;
             QTimer timer;
@@ -7494,20 +7491,20 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
                     qInfo() << (measuringHome ? "home interval" : "scroll interval")
                             << intervals.size() << (now - previous) * 1.e-6
                             << canvas->property("panX") << canvas->property("panY")
-                            << canvas->property("remaining");
+                            << canvas->property("zoom");
                 if (previous)
                     intervals.append((now - previous) * 1.e-6);
                 previous = now;
                 if (timer.isActive())
-                    uncovered.append(100 * (1 - readyArea(readyArea, canvas) /
-                                                    (canvas->width() * canvas->height())));
+                    uncovered.append(100 * (1 - coverage()));
             });
             timer.setTimerType(Qt::PreciseTimer);
             QEventLoop loop;
             int step = 0;
+            const auto stride = vertical ? QPoint(0, 64) : QPoint(36, 19);
             connect(&timer, &QTimer::timeout, &loop, [&] {
                 auto start = clock.nsecsElapsed();
-                scroll(step % 120 < 60 ? QPoint(-36, -19) : QPoint(36, 19));
+                scroll(step % 120 < 60 ? -stride : stride);
                 dispatch.append((clock.nsecsElapsed() - start) * 1.e-6);
                 if (++step == 240)
                     loop.quit();
@@ -7531,6 +7528,8 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             QVERIFY(!uncovered.isEmpty());
             report("uncovered %", uncovered);
             qInfo() << "wall requests before / during" << initial << requests - initial;
+            if (vertical && latency > 0)
+                QVERIFY(requests > initial);
             QVERIFY2(intervals.size() > 1 && session.window->isExposed(),
                      "No exposed rendering surface");
             QCOMPARE(canvas->property("panX").toReal(), 0.);
@@ -7552,622 +7551,125 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
             QCOMPARE(canvas->property("panY").toReal(), 0.);
             return;
         }
-        QCOMPARE(grid->y(), 0);
-        QCOMPARE(topTile->y(), 0);
-        QVERIFY(topTile->height() > chrome->height());
+        QCOMPARE(grid->y(), 0.);
         QCOMPARE(grid->height(), wall->height());
         QVERIFY(session.item("playbackTransport")->isVisible());
-        QVERIFY(session.item("photoWallExpandLyrics")->y() >= chrome->height());
-        QVERIFY(session.item("photoWallHeading")->mapToItem(grid, QPointF{}).y() >=
-                chrome->height());
+        QVERIFY(session.item("photoWallHome")->isVisible());
         auto *lyrics = session.item("photoWallLyrics");
-        auto *heading = session.item("photoWallHeading");
-        QVERIFY(lyrics && lyrics->isVisible() && heading);
+        QVERIFY(lyrics && lyrics->isVisible());
+        QCOMPARE(hero->width(), hero->height());
+        const auto face = hero->mapRectToItem(grid, hero->boundingRect());
+        QVERIFY(qAbs(face.center().x() - grid->width() * .5) < .1);
+        QVERIFY(qAbs(face.center().y() - grid->height() * .445) < .1);
         QVERIFY(hero->boundingRect().contains(lyrics->mapRectToItem(hero, lyrics->boundingRect())));
-        QVERIFY(heading->mapRectToItem(grid, heading->boundingRect()).bottom() <
-                lyrics->mapRectToItem(grid, lyrics->boundingRect()).top());
-        QVERIFY(lyrics->height() > hero->property("cell").toRectF().height() * .55);
-        QVERIFY(lyrics->mapRectToItem(grid, lyrics->boundingRect()).bottom() <=
-                grid->height() - wall->property("controlsInset").toReal());
-        QVERIFY(hero->width() > grid->width() * .35);
-        QVERIFY(model->capacity() <= 36);
-        QList<QRectF> cells{hero->mapRectToItem(grid, hero->boundingRect())};
-        for (int i = 0; i < model->tiles().size(); ++i) {
-            auto *tile = session.item(QString("photoWallTile-%1").arg(i));
-            QVERIFY(tile);
-            const auto box = tile->mapRectToItem(grid, tile->boundingRect());
-            QVERIFY(grid->boundingRect().adjusted(-1, -1, 1, 1).contains(box));
-            for (const auto &other : cells)
-                QVERIFY(!box.intersects(other));
-            cells.append(box);
-        }
-        QVERIFY(std::any_of(cells.cbegin(), cells.cend(),
-                            [&](auto box) { return box.bottom() == grid->height(); }));
-        QVERIFY(std::any_of(cells.cbegin() + 1, cells.cend(),
-                            [](auto box) { return box.width() > box.height() * 1.25; }));
+        QVERIFY(lyrics->height() > hero->height() * .5);
+        auto *side = session.item("photoWallTile-1-0");
+        QVERIFY(side && !side->property("enlarged").toBool());
+        QVERIFY(side->width() < hero->width());
+        QVERIFY(!face.intersects(side->mapRectToItem(grid, side->boundingRect())));
+        QTRY_VERIFY(findVisual(hero, "coverMaskEffect"));
+        QTRY_VERIFY(findVisual(side, "coverMaskEffect"));
+        QTRY_VERIFY(session.item("photoWallTile--1-0") &&
+                    findVisual(session.item("photoWallTile--1-0"), "coverMaskEffect"));
+        if (!capture.isEmpty())
+            QTest::qWait(320);
         const auto image = session.window->grabWindow();
         QVERIFY(!image.isNull());
-        const auto center = hero->mapToScene(QPointF(hero->width() * .8, hero->height() * .42)) *
-                            image.devicePixelRatio();
-        QVERIFY(findVisual(hero, "coverMaskEffect"));
-        if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software)
-            QVERIFY(image.pixelColor(center.toPoint()).red() > 90);
         if (!capture.isEmpty())
             QVERIFY(image.save(capture + QString("/wall-%1.png").arg(scale)));
-        session.theme.setMotionEnabled(true);
-        // Real Cocoa hover replays can arrive between synthetic samples.
-        CoverInputIsolation isolatedHover(session.window);
-        // Move across a small poster away from the scene origin without
-        // stopping to let the pressure transition finish between samples.
-        auto *poster = session.item("photoWallTile-1");
-        auto *interaction = findVisual(poster, "photoWallCoverInteraction");
-        QVERIFY(interaction);
-        auto move = [&](QPointF point) {
-            QMouseEvent hover(QEvent::MouseMove, point, session.window->mapToGlobal(point),
-                              Qt::NoButton, Qt::NoButton, Qt::NoModifier);
-            QCoreApplication::sendEvent(session.window, &hover);
-        };
-        const auto bounds = poster->mapRectToScene(poster->boundingRect());
-        for (int i = 0; i <= 14; ++i) {
-            move(poster->mapToScene({poster->width() * (.10 + .04 * i), poster->height() * .52}));
-            QTest::qWait(9);
-        }
-        auto *face = findVisual(poster, "photoWallFace");
-        QVERIFY(session.window->isActive());
-        QVERIFY(interaction->property("live").toBool());
-        QVERIFY(face && interaction->property("tracking").toBool());
-        const auto pose = interaction->property("pose").value<QVector4D>();
-        QVERIFY(pose.x() > 1);
-        QVERIFY(face->mapRectToScene(face->boundingRect()).width() > bounds.width() * 1.04);
-        QCOMPARE(poster->mapRectToScene(poster->boundingRect()), bounds);
-        if (!capture.isEmpty())
-            QVERIFY(
-                session.window->grabWindow().save(capture + QString("/sweep-%1.png").arg(scale)));
-        QTRY_COMPARE(interaction->property("fraction").toReal(), 1.);
-        QVERIFY(poster->property("elevation").toReal() > .9);
-        const auto raised = session.window->grabWindow();
-        if (!capture.isEmpty())
-            QVERIFY(raised.save(capture + QString("/hover-%1.png").arg(scale)));
-        if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
-            // Check that the enlarged face actually paints across the old
-            // gutter. A valid matrix is not enough if an ancestor clips it.
-            const auto sample =
-                QPointF(bounds.left() - scale, bounds.center().y()) * raised.devicePixelRatio();
-            QVERIFY(raised.pixelColor(sample.toPoint()).lightness() >
-                    image.pixelColor(sample.toPoint()).lightness() + 20);
-        }
-        move(poster->mapToScene({poster->width() * .13, poster->height() * .68}));
-        QVERIFY(interaction->property("pose").value<QVector4D>().x() < -3);
-        move({2, 2});
-        QTRY_VERIFY(!poster->property("floating").toBool());
-        QCOMPARE(face->mapRectToScene(face->boundingRect()), bounds);
-        // Wheel delivery is independent of hover delivery. Start without
-        // a preceding mouse move and cross into a new block on the touchpad.
-        auto *viewport = session.item("photoWallCanvas");
-        QVERIFY(viewport);
-        QPointingDevice pad("wall touchpad", 9003, QInputDevice::DeviceType::TouchPad,
-                            QPointingDevice::PointerType::Finger,
-                            QInputDevice::Capability::Position, 1, 0);
-        const auto source = topTile->mapToScene({topTile->width() * .5, topTile->height() * .62});
-        const auto wheel = [&](QPoint pixels, QPoint angles, Qt::ScrollPhase phase) {
-            QWheelEvent e(source, session.window->mapToGlobal(source), pixels, angles, Qt::NoButton,
-                          Qt::NoModifier, phase, false, Qt::MouseEventNotSynthesized,
-                          phase == Qt::NoScrollPhase ? QPointingDevice::primaryPointingDevice()
-                                                     : &pad);
-            QCoreApplication::sendEvent(session.window, &e);
-        };
-        for (const bool touchpad : {false, true}) {
-            move({2, 2});
-            QVERIFY(!viewport->property("hasPointer").toBool());
-            if (!touchpad) {
-                wheel({}, {0, -65}, Qt::NoScrollPhase);
-            } else {
-                // The first strip must already own its texture before any
-                // movement, and keep it through the first fast scroll packets.
-                QTRY_VERIFY(session.item("photoWallTile-1-0-1"));
-                QPointer<QQuickItem> edge = session.item("photoWallTile-1-0-1");
-                QTRY_VERIFY(edge && findVisual(edge, "coverMaskEffect"));
-                QPointer<QQuickItem> texture = findVisual(edge, "coverMaskEffect");
-                wheel({-12, -5}, {-24, -10}, Qt::ScrollBegin);
-                for (int j = 0; j < 9; ++j) {
-                    wheel({-35, -5}, {-70, -10}, j > 5 ? Qt::ScrollMomentum : Qt::ScrollUpdate);
-                    QTest::qWait(10);
-                    QVERIFY(edge && texture && findVisual(edge, "coverMaskEffect") == texture);
-                }
-                wheel({}, {}, Qt::ScrollEnd);
-            }
-            QTRY_VERIFY(!viewport->property("moving").toBool());
-            QVERIFY(viewport->property("hasPointer").toBool());
-            QCOMPARE(viewport->property("pointer").toPointF(), viewport->mapFromScene(source));
-            auto *target = touchpad ? session.item("photoWallTile-1-0-1") : topTile;
-            QVERIFY(target);
-            auto *feedback = findVisual(target, "photoWallCoverInteraction");
-            QVERIFY(feedback);
-            const auto box = target->mapRectToItem(viewport, target->boundingRect())
-                                 .intersected(viewport->boundingRect().adjusted(40, 60, -45, -95));
-            QVERIFY(!box.isEmpty());
-            const auto destination = viewport->mapToScene(box.center());
-            move(destination);
-            QTRY_VERIFY2(target->property("elevation").toReal() > .95,
-                         qPrintable(QString("active=%1 live=%2 tracking=%3 scale=%4 touchpad=%5")
-                                        .arg(session.window->isActive())
-                                        .arg(feedback->property("live").toBool())
-                                        .arg(feedback->property("tracking").toBool())
-                                        .arg(scale)
-                                        .arg(touchpad)));
-            if (touchpad) {
-                // A late end packet still has the old gesture coordinates.
-                wheel({}, {}, Qt::ScrollEnd);
-                QCOMPARE(viewport->property("pointer").toPointF(), box.center());
-            }
-            move(viewport->mapToScene(box.center() + QPointF(10, 0)));
-            QVERIFY(feedback->property("tracking").toBool());
-            QVERIFY(feedback->property("pose").value<QVector4D>().x() > 0);
-            if (!capture.isEmpty())
-                QVERIFY(session.window->grabWindow().save(
-                    capture + QString("/after-%1-%2.png").arg(touchpad).arg(scale)));
-            move({2, 2});
-            QTRY_VERIFY(!target->property("floating").toBool());
-            QVERIFY(QMetaObject::invokeMethod(session.item("photoWallHome"), "clicked"));
-            QTRY_VERIFY(!viewport->property("moving").toBool());
-        }
-        const auto original = hero->width();
-        auto *toggle = session.item("photoWallExpandLyrics");
-        QVERIFY(toggle && toggle->isVisible());
-        session.theme.setMotionEnabled(true);
-        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
-        QTRY_VERIFY_WITH_TIMEOUT(hero->width() < original && hero->property("moving").toBool(),
-                                 500);
-        QVERIFY(!lyrics->isVisible());
-        if (!capture.isEmpty())
-            QVERIFY(
-                session.window->grabWindow().save(capture + QString("/motion-%1.png").arg(scale)));
-        QTRY_VERIFY(!hero->property("moving").toBool());
-        QVERIFY(hero->width() < grid->width() * .33);
-        QTest::qWait(150);
-        if (!capture.isEmpty())
-            QVERIFY(
-                session.window->grabWindow().save(capture + QString("/browse-%1.png").arg(scale)));
-        QVERIFY(QMetaObject::invokeMethod(toggle, "clicked"));
-        QTRY_VERIFY(lyrics->isVisible());
-        QCOMPARE(hero->width(), original);
-        session.theme.setMotionEnabled(false);
     }
-    QPointer<QQuickItem> first = session.item("photoWallTile-0");
-    QVERIFY(first);
-    auto wheelAt = [&](QQuickItem *target, int delta,
-                       Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
-        const auto point = target->mapToScene(target->boundingRect().center());
-        QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), {}, {0, delta},
-                          Qt::NoButton, modifiers, Qt::NoScrollPhase, false);
-        QCoreApplication::sendEvent(session.window, &wheel);
-    };
-    auto *lyrics = session.item("photoWallLyrics");
-    wheelAt(lyrics, -120);
-    QTRY_VERIFY(lyrics->property("browsing").toBool());
-    QVERIFY(QMetaObject::invokeMethod(lyrics, "resumeFollow"));
-    QCOMPARE(model->page(), 0);
-    auto *canvas = session.item("photoWallCanvas");
-    QVERIFY(canvas && !canvas->property("shifted").toBool());
-    auto px = [canvas] { return canvas->property("panX").toReal(); };
-    auto py = [canvas] { return canvas->property("panY").toReal(); };
-    auto pan = [&](QPoint delta) {
-        const auto point = canvas->mapToScene({canvas->width() * .12, canvas->height() * .4});
-        // A zero-angle ScrollUpdate can be suppressed by Qt Quick as a
-        // compatibility packet. Native events carry both, pixels must win.
-        QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), delta, delta * 2,
-                          Qt::NoButton, Qt::NoModifier, Qt::ScrollUpdate, false);
-        QCoreApplication::sendEvent(session.window, &wheel);
-    };
-    auto home = [&] { return QMetaObject::invokeMethod(session.item("photoWallHome"), "clicked"); };
-    wheelAt(session.item("playbackTransport"), -120);
-    QCOMPARE(py(), 0.);
-    auto *hero = session.item("photoWallCurrent");
-    const auto before = hero->mapRectToItem(canvas, hero->boundingRect());
-    auto zoom = [canvas] { return canvas->property("zoom").toReal(); };
-    const auto anchor = first->mapToScene(first->boundingRect().center());
-    const auto uiScale = session.root->property("surfaceScale");
-    QWheelEvent notch(anchor, session.window->mapToGlobal(anchor), {0, 15}, {0, 120}, Qt::NoButton,
-                      Qt::NoModifier, Qt::NoScrollPhase, false);
-    QCoreApplication::sendEvent(session.window, &notch);
-    QCOMPARE(zoom(), 1.1);
-    QVERIFY(hero->boundingRect().contains(lyrics->mapRectToItem(hero, lyrics->boundingRect())));
-    QVERIFY(QLineF(anchor, first->mapToScene(first->boundingRect().center())).length() < 1.);
-    wheelAt(first, 1200);
-    QCOMPARE(zoom(), 1.6);
-    QVERIFY(QMetaObject::invokeMethod(session.item("photoWallZoomReset"), "click"));
-    QCOMPARE(zoom(), 1.);
-    QVERIFY(home());
-    QCOMPARE(px(), 0.);
-    wheelAt(first, -1200);
-    QCOMPARE(zoom(), .6);
-    QTRY_VERIFY(!model->neighbors().isEmpty());
-    if (!capture.isEmpty()) {
-        QTest::qWait(500);
-        QVERIFY(session.window->grabWindow().save(capture + "/zoom-out.png"));
-        QTRY_VERIFY(!session.item("photoWallZoomReset")->isVisible());
-        QVERIFY(session.window->grabWindow().save(capture + "/zoom-settled.png"));
-    }
-    QVERIFY(home());
-    QCOMPARE(zoom(), 1.);
-    wheelAt(first, -120, Qt::ShiftModifier);
-    QCOMPARE(px(), 120.);
-    QCOMPARE(py(), 0.);
-    settings->setWallVerticalKey("shift");
-    wheelAt(canvas, -120, Qt::ShiftModifier);
-    QCOMPARE(py(), 120.);
-    QCOMPARE(px(), 120.);
-    settings->setWallHorizontalKey("shift");
-    QVERIFY(home());
-    QTRY_VERIFY(session.item("photoWallTile-1-0-1"));
-    QVERIFY(model->neighbors().size() <= 8);
-    QPointingDevice touchpad("pinch pad", 9004, QInputDevice::DeviceType::TouchPad,
-                             QPointingDevice::PointerType::Finger,
-                             QInputDevice::Capability::Position, 2, 0);
-    auto pinch = [&](Qt::NativeGestureType type, qreal value) {
-        QNativeGestureEvent gesture(type, &touchpad, 2, anchor, anchor,
-                                    session.window->mapToGlobal(anchor), value, {});
-        QCoreApplication::sendEvent(session.window, &gesture);
-    };
-    QWheelEvent anglesOnly(anchor, session.window->mapToGlobal(anchor), {}, {0, -18}, Qt::NoButton,
-                           Qt::NoModifier, Qt::NoScrollPhase, false, Qt::MouseEventNotSynthesized,
-                           &touchpad);
-    QCoreApplication::sendEvent(session.window, &anglesOnly);
-    QCOMPARE(zoom(), 1.);
-    QCOMPARE(py(), 18.);
-    QVERIFY(home());
-    QCOMPARE(session.root->property("surfaceScale"), uiScale);
-    pinch(Qt::BeginNativeGesture, 0.);
-    pinch(Qt::ZoomNativeGesture, .2);
-    QCOMPARE(zoom(), 1.2);
-    pinch(Qt::EndNativeGesture, 0.);
-    QCOMPARE(zoom(), 1.2);
-    QVERIFY(home());
-    QTRY_VERIFY(!canvas->property("moving").toBool());
-    // Cross both axes repeatedly without lifting the pointer. Neither
-    // component of the trailing motion should snap to zero at a turn.
-    {
-        session.theme.setMotionEnabled(true);
-        CoverInputIsolation isolated(session.window);
-        const auto start = canvas->mapToScene({canvas->width() * .52, canvas->height() * .32});
-        auto sendDrag = [&](QEvent::Type type, const QPointF &at, ulong timestamp) {
-            QMouseEvent event(type, at, session.window->mapToGlobal(at),
-                              type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
-                              type == QEvent::MouseButtonRelease ? Qt::NoButton : Qt::LeftButton,
-                              Qt::NoModifier);
-            event.setTimestamp(timestamp);
-            QCoreApplication::sendEvent(session.window, &event);
-        };
-        sendDrag(QEvent::MouseButtonPress, start, 1000);
-        QPointF previous;
-        qreal peak = 0;
-        qreal maximumStep = 0;
-        for (int i = 1; i <= 96; ++i) {
-            const auto angle = qDegreesToRadians(3.75 * i);
-            const auto delta = QPointF(68 * qSin(angle), 68 * (1 - qCos(angle)));
-            sendDrag(QEvent::MouseMove, start + delta, 1000 + i * 10);
-            const auto pull = canvas->property("pull").toPointF();
-            if (i > 6) {
-                QVERIFY(canvas->property("held").toBool());
-                QVERIFY(QLineF(canvas->mapFromScene(start) - canvas->mapFromScene(start + delta),
-                               QPointF(px(), py()))
-                            .length() < 1.);
-                maximumStep = qMax(maximumStep, QLineF(previous, pull).length());
-            }
-            peak = qMax(peak, QLineF(QPointF(), pull).length());
-            previous = pull;
-            QTest::qWait(9);
-        }
-        // A short reversal and release should continue from the existing
-        // pull rather than clearing it when inertial camera motion begins.
-        sendDrag(QEvent::MouseMove, start - QPointF(4, 0), 1970);
-        const auto reversed = canvas->property("pull").toPointF();
-        QVERIFY(QLineF(previous, reversed).length() < 5.);
-        sendDrag(QEvent::MouseButtonRelease, start - QPointF(4, 0), 1980);
-        QCOMPARE(canvas->property("pull").toPointF(), reversed);
-        qInfo() << "wall circular drag: peak pull / largest step" << peak << maximumStep;
-        QVERIFY(peak > 3.);
-        QVERIFY(maximumStep < 5.);
-        QCOMPARE(wall->property("selection").toInt(), -1);
-        QTRY_VERIFY(!canvas->property("moving").toBool());
-        session.theme.setMotionEnabled(false);
-        QVERIFY(home());
-    }
-    // Do not move the system cursor while exercising the native renderer.
-    auto *pressure = findVisual(first, "photoWallCoverInteraction");
-    QVERIFY(pressure);
-    auto location = [&](qreal x) {
-        return first->mapToScene({first->width() * x, first->height() * .56}).toPoint();
-    };
-    session.theme.setMotionEnabled(true);
-    {
-        CoverInputIsolation isolatedHover(session.window);
-        for (auto x : {.5, .84}) {
-            const auto point = location(x);
-            QMouseEvent hover(QEvent::MouseMove, point, session.window->mapToGlobal(point),
-                              Qt::NoButton, Qt::NoButton, Qt::NoModifier);
-            QCoreApplication::sendEvent(session.window, &hover);
-        }
-        QTRY_COMPARE(pressure->property("pose").value<QVector4D>().z(), 12.f);
-        QVERIFY(pressure->property("strength").toReal() > .2);
-    }
-    const auto press = location(.84);
-    QTest::mousePress(session.window, Qt::LeftButton, {}, press);
-    QTRY_COMPARE_WITH_TIMEOUT(pressure->property("pose").value<QVector4D>().z(), 16.f, 1000);
-    if (!capture.isEmpty())
-        QVERIFY(session.window->grabWindow().save(capture + "/wall-pressure.png"));
-    // Selection must be synchronous with release, not a double-click timeout.
-    QElapsedTimer previewLatency;
-    previewLatency.start();
-    QTest::mouseRelease(session.window, Qt::LeftButton, {}, press);
-    QCOMPARE(wall->property("selection").toInt(), 0);
-    if (!capture.isEmpty())
-        qInfo() << "wall preview release to selection (ms)" << previewLatency.elapsed();
-    QTRY_VERIFY(first && first->property("moving").toBool() && hero->width() < before.width());
-    QVERIFY(!hero->mapRectToItem(canvas, hero->boundingRect())
-                 .intersects(first->mapRectToItem(canvas, first->boundingRect())));
-    if (!capture.isEmpty())
-        QVERIFY(session.window->grabWindow().save(capture + "/expanding.png"));
-    QTRY_VERIFY(!first->property("moving").toBool() && !canvas->property("moving").toBool());
-    QVERIFY(first->width() > canvas->width() * .50);
-    QVERIFY(qAbs(first->mapRectToItem(canvas, first->boundingRect()).center().x() -
-                 canvas->width() / 2) < 2);
-    if (!capture.isEmpty())
-        QVERIFY(session.window->grabWindow().save(capture + "/focused.png"));
-    QVERIFY(home());
-    QTRY_COMPARE(px(), 0.);
-    QTRY_COMPARE(hero->mapRectToItem(canvas, hero->boundingRect()), before);
-    QCOMPARE(wall->property("selection").toInt(), -1);
-    QTcpServer delayedCover;
-    QVERIFY(delayedCover.listen(QHostAddress::LocalHost));
-    const auto delayedIndex = model->capacity() + 2;
-    QFile coverFile(QUrl(tracks.at(delayedIndex).cover).toLocalFile());
-    QVERIFY(coverFile.open(QIODevice::ReadOnly));
-    const auto bytes = coverFile.readAll();
-    tracks[delayedIndex].cover =
-        QString("http://127.0.0.1:%1/cover.png").arg(delayedCover.serverPort());
-    session.playback.queue()->replace(tracks, 0);
-    session.theme.setMotionEnabled(true);
-    QTest::qWait(50);
-    wheelAt(first, -120,
-            QOperatingSystemVersion::currentType() == QOperatingSystemVersion::MacOS
-                ? Qt::MetaModifier
-                : Qt::ControlModifier);
-    QTRY_VERIFY_WITH_TIMEOUT(py() > 0 && py() < 120, 500);
-    QTRY_COMPARE(py(), 120.);
-    pan({-20, 0});
-    QCOMPARE(px(), 20.);
-    pan({20, 0});
-    QCOMPARE(px(), 0.);
-    QCOMPARE(hero->mapRectToItem(canvas, hero->boundingRect()), before.translated(0, -120));
-    QPointer<QQuickItem> originalImage = findVisual(first, "coverMaskEffect");
-    QVERIFY(originalImage);
-    pan({-50, 74});
-    QCOMPARE(px(), 50.);
-    QCOMPARE(py(), 46.);
-    QVERIFY(canvas->property("recoiling").toBool());
-    auto *trailing = session.item("photoWallTile-1");
-    QVERIFY(trailing);
-    QVERIFY(trailing->property("sway").toPointF().x() > 2);
-    // The independently snapped photo used to extend one bright device
-    // pixel past the dimming layer during fractional motion. Inspect the sky
-    // at the top of a non-hovered tile, away from the title and controls.
-    auto *edgeTile = session.item("photoWallTile-3");
-    QVERIFY(edgeTile);
-    auto *edgeFace = findVisual(edgeTile, "photoWallFace");
-    auto *aligned = findVisual(edgeTile, "coverAlignedSurface");
-    QVERIFY(edgeFace && aligned);
-    QCOMPARE(aligned->mapRectToScene(aligned->boundingRect()),
-             edgeFace->mapRectToScene(edgeFace->boundingRect()));
-    const auto pulledFrame = session.window->grabWindow();
-    if (!capture.isEmpty())
-        QVERIFY(pulledFrame.save(capture + "/pull.png"));
-    if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
-        const auto top =
-            (edgeFace->mapToScene({edgeFace->width() * .12, 0}) * pulledFrame.devicePixelRatio())
-                .toPoint();
-        QVERIFY(pulledFrame.rect().adjusted(0, 1, 0, -3).contains(top));
-        const int sky = qGray(pulledFrame.pixel(top + QPoint(0, 3)));
-        QVERIFY(sky > 35);
-        for (int dy = -1; dy <= 1; ++dy)
-            QVERIFY(qGray(pulledFrame.pixel(top + QPoint(0, dy))) <= sky + 8);
-    }
-    QVERIFY(pressure->property("live").toBool());
-    QTRY_VERIFY(!canvas->property("recoiling").toBool());
-    QCOMPARE(trailing->property("sway").toPointF(), QPointF());
-    QTRY_VERIFY(delayedCover.hasPendingConnections());
-    auto *client = delayedCover.nextPendingConnection();
-    QVERIFY(client);
-    QTRY_VERIFY(client->bytesAvailable() > 0);
-    client->readAll();
-    QTest::qWait(160);
-    QCOMPARE(model->page(), 0);
-    QCOMPARE(session.playback.queue()->currentIndex(), 0);
-    QVERIFY(first && originalImage && findVisual(first, "coverMaskEffect") == originalImage);
-    client->write("HTTP/1.1 200 OK\r\nContent-Type: image/png\r\nContent-Length: " +
-                  QByteArray::number(bytes.size()) + "\r\nConnection: close\r\n\r\n" + bytes);
-    client->disconnectFromHost();
-    pan({-int(canvas->width() * .63), -int(canvas->height() * .26)});
-    QTRY_VERIFY(session.item("photoWallTile-1-0-1"));
-    auto *neighbor = session.item("photoWallTile-1-0-1");
-    QTRY_VERIFY(neighbor->property("settled").toBool());
-    QCOMPARE(neighbor->property("songTitle").toString(), tracks.at(delayedIndex).title);
+    session.root->setProperty("surfaceScale", 1.);
+    session.window->resize(1200, 800);
     QTest::qWait(150);
-    if (!capture.isEmpty())
-        QVERIFY(session.window->grabWindow().save(capture + "/pan.png"));
-    for (int step = 0; step < 12; ++step) {
-        pan({-240, 198});
-        QCoreApplication::processEvents();
-        QVERIFY(model->neighbors().size() <= 9);
+    auto *canvas = session.item("photoWallCanvas");
+    auto *lyrics = session.item("photoWallLyrics");
+    auto *layout = wall->findChild<QObject *>("photoWallLayout");
+    QVERIFY(canvas && layout && lyrics);
+    const auto home = [&] {
+        return QMetaObject::invokeMethod(session.item("photoWallHome"), "clicked");
+    };
+    const auto center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    auto *side = session.item("photoWallTile-1-0");
+    QVERIFY(side);
+    QTest::mouseMove(session.window, center(side));
+    QTRY_VERIFY(side->property("hovered").toBool());
+    if (!capture.isEmpty()) {
+        QTest::qWait(180);
+        QVERIFY(session.window->grabWindow().save(capture + "/wall-hover.png"));
     }
+    QTest::mouseClick(session.window, Qt::LeftButton, {}, center(side));
+    QTRY_VERIFY(side->property("enlarged").toBool());
+    QCOMPARE(session.playback.queue()->currentIndex(), 0);
     QVERIFY(!lyrics->isVisible());
-    QVERIFY(first && originalImage);
-    QVERIFY(!model->neighbors().isEmpty());
-    const auto farX = px();
-    const auto farY = py();
     QVERIFY(home());
-    QVERIFY(canvas->property("returning").toBool());
-    QTRY_VERIFY(canvas->property("remaining").toReal() < 1 &&
-                canvas->property("remaining").toReal() > 0);
-    QCOMPARE(px(), farX);
-    QCOMPARE(py(), farY);
-    QVERIFY(first && originalImage && findVisual(first, "coverMaskEffect") == originalImage);
-    QTRY_VERIFY(!canvas->property("returning").toBool());
+    QTRY_VERIFY(lyrics->isVisible());
+    const auto middle = center(canvas);
+    QTest::keyClick(session.window, Qt::Key_Right);
+    QTRY_COMPARE(canvas->property("panX").toReal(), 180.);
+    QTest::keyClick(session.window, Qt::Key_Home);
+    QTRY_COMPARE(canvas->property("panX").toReal(), 0.);
+    QTest::mousePress(session.window, Qt::LeftButton, {}, middle);
+    for (int i = 1; i <= 12; ++i)
+        QTest::mouseMove(session.window, middle + QPoint(i * 9, i * 4), 3);
+    QTest::mouseRelease(session.window, Qt::LeftButton, {}, middle + QPoint(108, 48));
+    QTRY_VERIFY(canvas->property("panX").toReal() < -80 && canvas->property("panY").toReal() < -35);
+    QVERIFY(home());
+    QTest::mouseClick(session.window, Qt::RightButton, {}, middle);
+    QTRY_VERIFY(!layout->property("compact").toBool());
+    QTRY_VERIFY(!lyrics->isVisible());
+    QTest::qWait(500);
+    if (!capture.isEmpty())
+        QVERIFY(session.window->grabWindow().save(capture + "/wall-roam.png"));
+    QTest::mouseClick(session.window, Qt::RightButton, {}, middle);
+    QTRY_VERIFY(lyrics->isVisible());
+    QVERIFY(home());
+    const auto wheel = [&](QPoint pixels, QPoint angles, Qt::ScrollPhase phase) {
+        QWheelEvent event(middle, session.window->mapToGlobal(middle), pixels, angles, Qt::NoButton,
+                          Qt::NoModifier, phase, false);
+        QCoreApplication::sendEvent(session.window, &event);
+    };
+    wheel({}, {0, 120}, Qt::NoScrollPhase);
+    QTRY_VERIFY(canvas->property("zoom").toReal() > 1.);
+    for (int i = 0; i < 10; ++i)
+        wheel({}, {0, -120}, Qt::NoScrollPhase);
+    QCOMPARE(canvas->property("zoom").toReal(), .55);
+    QVERIFY(home());
+    wheel({-73, 151}, {-146, 302}, Qt::ScrollUpdate);
+    QTRY_COMPARE(canvas->property("panX").toReal(), 73.);
+    QCOMPARE(canvas->property("panY").toReal(), -151.);
+    QCOMPARE(canvas->property("zoom").toReal(), 1.);
+    wheel({}, {}, Qt::ScrollEnd);
+    QTRY_VERIFY(session.item("photoWallCurrent")->property("hovered").toBool());
+    QVERIFY(home());
+    QTRY_COMPARE(canvas->property("panY").toReal(), 0.);
+    session.theme.setMotionEnabled(true);
+    QTRY_VERIFY(canvas->property("motion").toBool());
+    QTest::mouseMove(session.window, middle);
+    const auto y = side->mapToScene(QPointF()).y();
+    QTRY_VERIFY(qAbs(side->mapToScene(QPointF()).y() - y) > 1.);
+    QTest::mouseClick(session.window, Qt::RightButton, {}, middle);
+    QTRY_VERIFY(!layout->property("compact").toBool());
+    QTRY_VERIFY(!layout->property("busy").toBool());
+    QTRY_VERIFY(session.item("photoWallTile-0-0"));
+    auto *roaming = session.item("photoWallTile-0-0");
+    QCOMPARE(roaming->width(), roaming->height());
+    QVERIFY(home());
+    QTRY_VERIFY(lyrics->isVisible() && !layout->property("busy").toBool());
     session.theme.setMotionEnabled(false);
-    QCOMPARE(px(), 0.);
-    QCOMPARE(py(), 0.);
-    QTRY_VERIFY(session.item("photoWallTile-1-0-1"));
-    QVERIFY(model->neighbors().size() <= 8);
-    // Crossing the moving lyric viewport cannot split one gesture into
-    // unrelated wall and lyric scrolls. Motion-off also suppresses recoil.
-    const int across = qRound(canvas->width() * .39);
-    pan({-across, 0});
-    QVERIFY(lyrics->mapRectToItem(canvas, lyrics->boundingRect())
-                .contains({canvas->width() * .12, canvas->height() * .4}));
-    pan({-20, -12});
-    QCOMPARE(px(), across + 20.);
-    QCOMPARE(py(), 12.);
-    QVERIFY(!canvas->property("recoiling").toBool());
-    QVERIFY(home());
-    QTRY_VERIFY((first = session.item("photoWallTile-0")));
-    QCOMPARE(first->property("songTitle").toString(), tracks.at(1).title);
-    pan({-qRound(canvas->width()), 0});
-    QTRY_VERIFY(session.item("photoWallTile-1-0-0"));
-    auto *outside = session.item("photoWallTile-1-0-0");
-    if (QGuiApplication::platformName() == "offscreen") {
-        // The slot was created during motion. Leave the pointer stationary
-        // across settlement and across changes to the motion preference.
-        auto *feedback = findVisual(outside, "photoWallCoverInteraction");
-        QVERIFY(feedback);
-        const auto point = outside->mapToScene(outside->boundingRect().center()).toPoint();
-        // The offscreen platform uses its virtual cursor for window enter
-        // events. A synthetic QMouseEvent alone does not move that cursor.
-        const auto global = session.window->mapToGlobal(point);
-        const auto saved = QCursor::pos();
-        const auto restore = qScopeGuard([saved] { QCursor::setPos(saved); });
-        QCursor::setPos(global);
-        QTest::mouseMove(session.window, point);
-        session.theme.setMotionEnabled(true);
-        QTRY_VERIFY(feedback->property("tracking").toBool());
-        for (int dx : {-16, 16, -20, 20}) {
-            QWheelEvent wheel(point, global, {dx, 0}, {dx * 2, 0}, Qt::NoButton, Qt::NoModifier,
-                              Qt::ScrollUpdate, false);
-            QCoreApplication::sendEvent(session.window, &wheel);
-            QVERIFY(canvas->property("navigating").toBool());
-            QVERIFY(feedback->property("tracking").toBool());
-            QTest::qWait(16);
-            QVERIFY(feedback->property("tracking").toBool());
-            QTRY_VERIFY(!canvas->property("navigating").toBool());
-        }
-        QTRY_VERIFY(outside->property("elevation").toReal() > .95);
-        QWindow other;
-        other.setGeometry(QRect(global - QPoint(25, 25), QSize(50, 50)));
-        other.show();
-        other.requestActivate();
-        QTRY_VERIFY(!session.window->isActive());
-        QCOMPARE(outside->property("elevation").toReal(), 0.);
-        other.hide();
-        session.window->requestActivate();
-        QTRY_VERIFY(session.window->isActive());
-        QCOMPARE(QCursor::pos(), global);
-        QTRY_VERIFY(feedback->property("live").toBool());
-        QTRY_VERIFY_WITH_TIMEOUT(feedback->property("tracking").toBool(), 1000);
-        QTRY_VERIFY(outside->property("elevation").toReal() > .95);
-        session.theme.setMotionEnabled(false);
-        QCOMPARE(outside->property("elevation").toReal(), 0.);
-    }
-    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
-                      outside->mapToScene(outside->boundingRect().center()).toPoint());
-    QVERIFY(outside->property("enlarged").toBool());
-    QCOMPARE(session.playback.queue()->currentIndex(), 0);
-    QVERIFY(home());
-    QTRY_VERIFY((first = session.item("photoWallTile-0")));
-    if (QGuiApplication::platformName() == "offscreen") {
-        QSignalSpy drag(session.page(), SIGNAL(titleDragRequested()));
-        QSignalSpy maximize(session.page(), SIGNAL(titleDoubleClickRequested()));
-        auto *caption = session.item("playbackTitleDragArea");
-        QVERIFY(caption && drag.isValid() && maximize.isValid());
-        const auto top = caption->mapToScene(caption->boundingRect().center()).toPoint();
-        QTest::mousePress(session.window, Qt::LeftButton, {}, top);
-        QTest::mouseMove(session.window, top + QPoint(1, 0), 16);
-        QCOMPARE(drag.count(), 0);
-        QTest::mouseMove(session.window, top + QPoint(100, 0), 16);
-        QTest::mouseRelease(session.window, Qt::LeftButton, {}, top + QPoint(100, 0));
-        QCOMPARE(drag.count(), 1);
-        QTest::mouseDClick(session.window, Qt::LeftButton, {}, top);
-        QCOMPARE(maximize.count(), 1);
-        QCOMPARE(px(), 0.);
-        QCOMPARE(py(), 0.);
-        QCOMPARE(model->page(), 0);
-        QCOMPARE(wall->property("selection").toInt(), -1);
-        const auto text = lyrics->mapToScene(lyrics->boundingRect().center()).toPoint();
-        const auto shift = QPoint(96, 48);
-        const auto delta = canvas->mapFromScene(text) - canvas->mapFromScene(text + shift);
-        QTest::mousePress(session.window, Qt::LeftButton, {}, text);
-        for (int i = 1; i <= 6; ++i)
-            QTest::mouseMove(session.window, text + QPoint(i * 16, i * 8), 16);
-        QTest::mouseRelease(session.window, Qt::LeftButton, {}, text + shift);
-        QCOMPARE(px(), delta.x());
-        QCOMPARE(py(), delta.y());
-        QVERIFY(home());
-        QWheelEvent gesture(text, session.window->mapToGlobal(text), {-13, -17}, {-26, -34},
-                            Qt::NoButton, Qt::NoModifier, Qt::ScrollBegin, false);
-        QCoreApplication::sendEvent(session.window, &gesture);
-        QCOMPARE(px(), 13.);
-        QCOMPARE(py(), 17.);
-        QVERIFY(home());
-        const auto point = first->mapToScene(first->boundingRect().center()).toPoint();
-        session.theme.setMotionEnabled(true);
-        QTest::mouseMove(session.window, point);
-        QTRY_VERIFY(first->property("elevation").toReal() > .95);
-        auto *pressedFeedback = findVisual(first, "photoWallCoverInteraction");
-        QVERIFY(pressedFeedback);
-        QTest::mousePress(session.window, Qt::LeftButton, {}, point);
-        for (int i = 1; i <= 6; ++i) {
-            QTest::mouseMove(session.window, point + QPoint(i * 16, i * 8), 16);
-            QVERIFY(pressedFeedback->property("tracking").toBool());
-            QVERIFY(pressedFeedback->property("pressed").toBool());
-        }
-        QTest::qWait(110);
-        QTest::mouseRelease(session.window, Qt::LeftButton, {}, point + QPoint(96, 48));
-        const auto offset =
-            canvas->mapFromScene(point) - canvas->mapFromScene(point + QPoint(96, 48));
-        QCOMPARE(px(), offset.x());
-        QCOMPARE(py(), offset.y());
-        QCOMPARE(wall->property("selection").toInt(), -1);
-        session.theme.setMotionEnabled(true);
-        QTRY_VERIFY(first && first->property("elevation").toReal() > .95);
-        session.theme.setMotionEnabled(false);
-        QVERIFY(home());
-    }
-    QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
-                      first->mapToScene(first->boundingRect().center()).toPoint());
-    QCOMPARE(wall->property("selection").toInt(), 0);
-    QVERIFY(!session.item("photoWallLyrics")->isVisible());
-    QVERIFY(session.item("photoWallPlay"));
-    QVERIFY(first->width() > session.item("photoWallCurrent")->width());
-    QCOMPARE(session.playback.queue()->currentIndex(), 0);
-    QVERIFY(home());
-    QCOMPARE(wall->property("selection").toInt(), -1);
     const auto last = model->capacity();
-    QCOMPARE(model->tiles().last().toMap()["title"].toString(), tracks.at(last).title);
     session.playback.queue()->setCurrent(last);
     PlaybackServiceTestAccess::showTrack(session.playback, tracks.at(last));
-    QTRY_COMPARE(model->tiles().last().toMap()["title"].toString(), tracks.first().title);
-    QCOMPARE(model->page(), 0);
+    QTRY_COMPARE(model->page(), 1);
+    QTRY_COMPARE(model->tiles().first().toMap()["title"].toString(), tracks.at(last + 1).title);
     session.playback.queue()->setCurrent(0);
     PlaybackServiceTestAccess::showTrack(session.playback, tracks.first());
-    QTRY_COMPARE(model->tiles().first().toMap()["title"].toString(), tracks.at(1).title);
-    QCOMPARE(model->page(), 0);
-    QVERIFY(QMetaObject::invokeMethod(session.item("photoWallExpandLyrics"), "clicked"));
-    QTRY_VERIFY(!wall->property("expanded").toBool());
-    QVERIFY(session.item("photoWallGrid")->isVisible());
-    QVERIFY(!session.item("photoWallLyrics")->isVisible());
-    QVERIFY(QMetaObject::invokeMethod(session.item("photoWallExpandLyrics"), "clicked"));
+    QTRY_COMPARE(model->page(), 0);
     PlaybackServiceTestAccess::albumScene(session.playback, "empty");
     PlaybackServiceTestAccess::showTrack(session.playback, tracks.first());
     QVERIFY(!lyrics->isVisible());
-    QVERIFY(session.item("photoWallHeading")->isVisible());
+    QVERIFY(session.item("photoWallCurrent")->isVisible());
     PlaybackServiceTestAccess::albumScene(session.playback, "ready");
     PlaybackServiceTestAccess::showTrack(session.playback, tracks.first());
     QTRY_VERIFY(lyrics->isVisible());
@@ -8188,50 +7690,14 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     for (int count = 1; count <= 5; ++count) {
         session.playback.queue()->replace(tracks.mid(0, count), 0);
         QTRY_COMPARE(model->tiles().size(), count - 1);
-        QTRY_VERIFY(hero->width() > canvas->width() * .54);
-        QTRY_VERIFY(lyrics->isVisible());
-        QList<QRectF> cells{hero->property("cell").toRectF()};
-        for (int i = 0; i < count - 1; ++i) {
-            auto name = QString("photoWallTile-%1").arg(i);
-            QTRY_VERIFY(session.item(name));
-            auto *poster = session.item(name);
-            QCOMPARE(poster->property("songTitle").toString(), tracks.at(i + 1).title);
-            const auto cell = poster->property("cell").toRectF();
-            QVERIFY(cell.width() > 0 && cell.height() > 0);
-            for (const auto &other : cells)
-                QVERIFY(!cell.intersects(other));
-            cells.append(cell);
-        }
-        qreal area = 0;
-        for (const auto &cell : cells)
-            area += cell.width() * cell.height();
-        QCOMPARE(area, canvas->width() * hero->property("contentHeight").toReal());
-        if (count == 3) {
-            QCOMPARE(cells.at(1).left(), cells.at(2).left());
-            QCOMPARE(cells.at(1).bottom(), cells.at(2).top());
-            QCOMPARE(cells.at(1).left(), cells.first().right());
-            session.theme.setMotionEnabled(true);
-            pan({-360, -120});
-            QVERIFY(canvas->property("recoiling").toBool());
-            QTRY_VERIFY(!canvas->property("moving").toBool());
-            QCOMPARE(px(), 0.);
-            QCOMPARE(py(), 0.);
-            QVERIFY(!session.item("photoWallTile-1-0-1"));
-            QCOMPARE(session.playback.queue()->rowCount(), 3);
-            session.theme.setMotionEnabled(false);
-            auto *side = session.item("photoWallTile-0");
-            wheelAt(side, 120);
-            QCOMPARE(zoom(), 1.1);
-            pan({-600, -450});
-            QVERIFY(px() > 0 && px() < canvas->width() * .05);
-            QVERIFY(py() > 0 && py() < canvas->height() * .05);
-            QVERIFY(!session.item("photoWallTile-1-0-1"));
-            QVERIFY(home());
-            QCOMPARE(zoom(), 1.);
-            QVERIFY(QMetaObject::invokeMethod(side, "preview"));
-            QTRY_VERIFY(side->width() > hero->width());
-            QVERIFY(home());
-            QTRY_VERIFY(lyrics->isVisible());
+        QTRY_COMPARE(layout->property("songs").toInt(), count);
+        for (int x = -2; x <= 2; ++x) {
+            if (!x)
+                continue;
+            auto *copy = session.item(QString("photoWallTile-%1-0").arg(x));
+            QVERIFY(copy);
+            QTRY_COMPARE(copy->property("songTitle").toString(),
+                         tracks.at((x + count * 2) % count).title);
         }
         if (!capture.isEmpty()) {
             QTest::qWait(250);
@@ -8239,18 +7705,6 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
                 session.window->grabWindow().save(capture + QString("/queue-%1.png").arg(count)));
         }
     }
-    session.playback.queue()->replace(tracks.mid(0, 3), 0);
-    session.window->resize(680, 910);
-    QTRY_COMPARE(model->tiles().size(), 2);
-    QTRY_VERIFY(hero->width() > canvas->width() * .95);
-    QTRY_VERIFY(session.item("photoWallTile-0")->y() > hero->height());
-    QCOMPARE(session.item("photoWallTile-0")->y(), session.item("photoWallTile-1")->y());
-    if (!capture.isEmpty()) {
-        QTest::qWait(250);
-        QVERIFY(session.window->grabWindow().save(capture + "/queue-tall.png"));
-    }
-    session.window->resize(1094, 738);
-    QTRY_VERIFY(hero->width() < canvas->width() * .7);
     const int tail = model->capacity() + 2;
     session.playback.queue()->replace(tracks.mid(0, tail + 1), tail);
     PlaybackServiceTestAccess::showTrack(session.playback, tracks.at(tail));
@@ -8269,18 +7723,15 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     QVERIFY(QMetaObject::invokeMethod(session.item("photoWallLyricSkinCard"), "settingsRequested"));
     QTRY_VERIFY(session.item("photoWallImages"));
     QVERIFY(session.item("photoWallSource"));
-    auto *horizontalKey = session.item("photoWallHorizontalKey");
-    QVERIFY(horizontalKey && session.item("photoWallVerticalKey"));
+    auto *quality = session.item("photoWallQuality");
+    QVERIFY(quality && session.item("photoWallLift") && session.item("photoWallSpeed") &&
+            session.item("photoWallCardScale"));
     QVERIFY(
-        QMetaObject::invokeMethod(horizontalKey, "valueEdited", Q_ARG(QVariant, QVariant("ctrl"))));
-    QCOMPARE(settings->wallVerticalKey(), "shift");
-    QVERIFY(QMetaObject::invokeMethod(session.item("photoWallClickPlay"), "toggled",
-                                      Q_ARG(bool, true)));
-    QVERIFY(settings->wallClickPlay());
+        QMetaObject::invokeMethod(quality, "valueEdited", Q_ARG(QVariant, QVariant("minimal"))));
+    QCOMPARE(settings->wallQuality(), "minimal");
     QVERIFY(QMetaObject::invokeMethod(session.item("photoWallReset"), "click"));
-    QCOMPARE(settings->wallHorizontalKey(), "shift");
-    QCOMPARE(settings->wallVerticalKey(), "ctrl");
-    QVERIFY(!settings->wallClickPlay());
+    QCOMPARE(settings->wallQuality(), "auto");
+    QCOMPARE(settings->wallImages(), "covers");
     if (!capture.isEmpty()) {
         QTest::qWait(320);
         QVERIFY(session.window->grabWindow().save(capture + "/wall-settings.png"));

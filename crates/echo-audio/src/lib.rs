@@ -961,7 +961,7 @@ fn prepare_source_with_output(
     shared.paused.store(!autostart, Ordering::Release);
     let interrupt = decoder.interrupt_handle();
     shared.bind_pending_output_interrupt(interrupt.clone());
-    shared.bind_interrupt(interrupt);
+    shared.bind_interrupt(decoder.decoder_interrupt());
 
     let (control_signal_tx, control_signal_rx) = sync_channel::<()>(CONTROL_SIGNAL_WAKE_CAPACITY);
     let (telemetry_signal_tx, telemetry_signal_rx) = sync_channel::<PlaybackSignal>(32);
@@ -2243,7 +2243,7 @@ impl Command for LoadFileTask {
                             session
                                 .shared
                                 .set_preferred_output_sample_format(preferred_output_sample_format);
-                            session.shared.bind_interrupt(decoder.interrupt_handle());
+                            session.shared.bind_interrupt(decoder.decoder_interrupt());
                             session.shared.set_track_seq(seq);
                             let (decode_thread, decode_commands) = decoder::spawn_decode_worker(
                                 decoder,

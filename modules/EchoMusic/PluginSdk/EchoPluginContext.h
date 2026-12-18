@@ -14,6 +14,7 @@
 #include "EchoPluginLyricEffects.h"
 #include "EchoPluginKugou.h"
 #include "EchoPluginUi.h"
+#include "EchoPluginInput.h"
 #include "EchoPluginClipboard.h"
 #include "EchoPluginSharing.h"
 #include "EchoPluginHost.h"
@@ -60,6 +61,7 @@ class BackupHost;
 class AppIconService;
 class NetworkPreferences;
 class FloatingPlayerController;
+class PrecisionTouchpad;
 class SharingCommands;
 struct PluginHost
 {
@@ -83,6 +85,7 @@ struct PluginHost
     NetworkPreferences *network = nullptr;
     SharingCommands *sharing = nullptr;
     PluginManagementHost *management = nullptr;
+    PrecisionTouchpad *touchpad = nullptr;
 };
 /// One activation's GUI-thread scope. No raw host object is exposed to JS/QML.
 /// beginRetire invalidates delivery before cleanup, then waits for SQL drain.
@@ -114,6 +117,7 @@ class EchoPluginContext final : public QObject
     Q_PROPERTY(EchoMusic::EchoPluginPlaylist *playlist READ playlist CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginPlayer *player READ player CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginUi *ui READ ui CONSTANT)
+    Q_PROPERTY(EchoMusic::EchoPluginInput *input READ input CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginClipboard *clipboard READ clipboard CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginSharing *sharing READ sharing CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginShortcuts *shortcuts READ shortcuts CONSTANT)
@@ -225,6 +229,14 @@ public:
     EchoPluginPlayer *player()
     {
         return m_player;
+    }
+    EchoPluginInput *input() const
+    {
+        return m_input;
+    }
+    QObject *presentationOwner() const
+    {
+        return m_presentationOwner;
     }
     EchoPluginClipboard *clipboard() const
     {
@@ -400,6 +412,7 @@ private:
     EchoPluginCover *m_cover;
     EchoPluginSettings *m_settings;
     EchoPluginUi *m_ui;
+    EchoPluginInput *m_input;
     EchoPluginClipboard *m_clipboard;
     EchoPluginSharing *m_sharing;
     EchoPluginTasks *m_tasks;

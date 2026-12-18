@@ -1014,6 +1014,95 @@ Window {
         service.shutdown();
         router.shutdown();
     }
+    void replayAfterRemovalUsesEditedPlaylist()
+    {
+        QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "offline-domain-fixture"));
+        SongMetadataService metadata(api);
+        metadata.enableSqlIndex(database);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        playback.attachMetadata(metadata);
+        UserPlaylistModel library(api);
+        UserPlaylistModelTestAccess::seed(library, api);
+        UserPlaylistModelTestAccess::setKind(library, "owned");
+        PlaylistMutationService mutations(api);
+        LibraryController controller(api, library, mutations);
+        RouteController router;
+        router.registerPage({"home", "/home", QUrl("qrc:/unused-home.qml")});
+        PlaylistDetailService service(api, playback, library, mutations, *controller.order(),
+                                      metadata, router, true);
+        service.registerRoutes(router);
+        service.attachLibraryController(controller);
+        QVERIFY(router.navigate("playlist-detail", {}, "cover-playlist"));
+        QPointer<PlaylistDetailContext> detail = service.contextFor(router.current());
+        using A = PlaylistDetailContextTestAccess;
+        A::preparePages(*detail, true);
+        QJsonArray entries;
+        for (int id : {1, 2, 3}) {
+            auto row = playlistSong(id);
+            row["file_id"] = id * 111;
+            row["sort_index"] = id;
+            entries.append(row);
+        }
+        const QJsonObject snapshot{{"cloud_list_id", 7},
+                                   {"revision", 10},
+                                   {"page", QJsonObject{{"items", entries}, {"total", 3}}}};
+        const auto queued = [&] {
+            QStringList ids;
+            for (const auto &track : playback.queue()->tracks())
+                ids.append(track.id);
+            return ids;
+        };
+        A::pending(*detail, 19101, 1);
+        A::accept(*detail, 19101, snapshot);
+        QTRY_VERIFY(detail->complete());
+        detail->actions()->play();
+        const QStringList original{"1", "2", "3"}, edited{"1", "3"};
+        QTRY_COMPARE(queued(), original);
+        mutations.trackFilesRemoved(7, {222}, api.sessionRevision());
+        mutations.tracksReconciled(7, 10, 2, api.sessionRevision());
+        QCOMPARE(detail->songs()->totalCount(), 2);
+        QCOMPARE(queued(), original);
+        detail->actions()->play();
+        QTRY_COMPARE(queued(), edited);
+        // A readback at the acknowledged version may still list the removed file.
+        mutations.trackPageReconciled(snapshot, api.sessionRevision());
+        QTRY_VERIFY(detail->complete());
+        QCOMPARE(detail->songs()->totalCount(), 2);
+        QCOMPARE(queued(), edited);
+
+        // Off-page replay loads a fresh source without mounting the detail page.
+        QVERIFY(router.navigate("home"));
+        QVERIFY(detail);
+        const auto replay = [&](quint64 request, const QJsonObject &page) {
+            const auto sequence = playback.clock().value("trackSeq");
+            QVERIFY(controller.playPlaylist(7));
+            auto *pending = PlaylistDetailServiceTestAccess::pending(service);
+            QVERIFY(pending);
+            A::preparePages(*pending, true);
+            A::pending(*pending, request, 1);
+            A::accept(*pending, request, page);
+            QTRY_COMPARE(controller.pendingPlayListId(), quint64(0));
+            QVERIFY(playback.clock().value("trackSeq") != sequence);
+            QCOMPARE(playback.sourceKey(), "queue:playlist:cover-playlist");
+        };
+        replay(19102, snapshot);
+        QCOMPARE(queued(), edited);
+        auto newer = snapshot;
+        newer["revision"] = 11;
+        replay(19103, newer);
+        QCOMPARE(queued(), original);
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void acknowledgedRemovalSurvivesRefreshFailureAndLatePages()
     {
         QTemporaryDir dir;

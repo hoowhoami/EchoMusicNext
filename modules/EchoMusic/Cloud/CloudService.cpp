@@ -7,8 +7,22 @@
 #include <QQmlEngine>
 #include <QSet>
 #include <algorithm>
+#include <optional>
+#include <utility>
 namespace EchoMusic
 {
+namespace
+{
+std::optional<quint64> cloudRevision(const QJsonObject &counters)
+{
+    const auto version = counters.value("list_ver").toInteger();
+    return version > 0 ? std::optional<quint64>(version) : std::nullopt;
+}
+QString cloudFileKey(const QJsonObject &row)
+{
+    return QString::number(row.value("file_id").toInteger());
+}
+} // namespace
 CloudService::CloudService(ApiClient &api, PlaybackService &playback, SongMetadataService &metadata,
                            RouteController &router, bool network, QObject *parent)
     : QObject(parent), m_api(api), m_playback(playback), m_metadata(metadata), m_router(router),
@@ -202,6 +216,17 @@ void CloudService::updateCounters(const QJsonObject &counters)
     if (count.isDouble())
         m_total = quint64(qMax<qint64>(0, count.toInteger()));
 }
+bool CloudService::filterFiles(QList<QJsonObject> &rows, const QJsonObject &counters, bool complete)
+{
+    if (!m_publication.active())
+        m_publishToken = m_publication.begin(m_api.sessionRevision(), "cloud", false).token;
+    // The current page can be displayed, but only EOF can confirm that a
+    // removed file is absent. Other uploads may share the same song ID.
+    const auto result = m_publication.publish(
+        m_publishToken, rows, true, cloudRevision(counters), cloudFileKey,
+        [&rows](auto visible) { rows = std::move(visible); }, complete);
+    return result == SnapshotRefresh::Result::Published;
+}
 void CloudService::syncShared()
 {
     auto *source = m_playback.cloudSources();
@@ -210,30 +235,36 @@ void CloudService::syncShared()
         emit changed();
         return;
     }
-    const bool replacing = m_refreshingShared;
     m_refreshingShared = false;
+    // A complete readback can still include a deleted upload. Filter by file
+    // before publishing both the playable records and their deletion targets.
+    auto visible = source->rows();
+    if (!filterFiles(visible, source->counters(), source->complete())) {
+        emit changed();
+        return;
+    }
     m_total = source->total();
     m_received = source->received();
     m_exhausted = source->complete();
     m_error = source->errorMessage();
     updateCounters(source->counters());
     m_targets.clear();
-    for (const auto &row : source->rows()) {
+    for (const auto &row : std::as_const(visible)) {
         const auto id = row.value("song").toObject().value("id").toString();
         m_targets.insert(id, {quint64(row.value("file_id").toInteger()),
                               row.value("catalog_id").toVariant().toULongLong()});
     }
-    if (replacing)
-        m_publication.publish(
-            m_publishToken, source->cachedRows(), source->complete(), {},
-            [](const auto &row) { return row.reference.id; },
-            [this](auto rows) { m_songs.replaceCachedRows(rows, true); });
-    else
-        m_songs.replaceCachedRows(source->cachedRows(), true);
+    auto records = source->cachedRows();
+    if (visible.size() != source->rows().size()) {
+        records.removeIf([this](const auto &row) { return !m_targets.contains(row.reference.id); });
+        if (m_exhausted)
+            m_total = visible.size();
+    }
+    m_songs.replaceCachedRows(records, true);
     if (m_exhausted || !m_error.isEmpty())
         m_songs.finishCacheRecovery();
     QSet<QString> replayed;
-    for (const auto &row : source->rows()) {
+    for (const auto &row : std::as_const(visible)) {
         const auto hash = row.value("song").toObject().value("hash").toString();
         if (replayed.contains(hash))
             continue;
@@ -335,19 +366,26 @@ void CloudService::accept(quint64 id, const QByteArray &bytes)
         item.insert("_arrival", qint64(++m_arrival));
         accepted.append(item);
     }
-    if (number <= 1) {
-        m_items = accepted;
-        m_received = quint64(accepted.size());
-        m_arrival = quint32(accepted.size());
-    } else {
-        m_items += accepted;
-        m_received += quint64(accepted.size());
+    // Count the provider's rows, even when every file in a page was removed.
+    const auto counters = object.value("counters").toObject();
+    const auto received = (number <= 1 ? 0 : m_received) + quint64(items.size());
+    const auto total = quint64(qMax<qint64>(
+        0, counters.value("list_count").toInteger(page.value("total").toInteger(m_total))));
+    const bool exhausted = items.isEmpty() || (total > 0 && received >= total);
+    if (number <= 1)
+        m_publication.cancel();
+    if (!filterFiles(accepted, counters, exhausted)) {
+        emit changed();
+        return;
     }
+    if (number <= 1)
+        m_items.clear();
+    m_items += accepted;
+    m_received = received;
     m_page = number;
-    if (page.value("total").isDouble())
-        m_total = quint64(qMax<qint64>(0, page.value("total").toInteger()));
-    updateCounters(object.value("counters").toObject());
-    m_exhausted = items.isEmpty() || (m_total > 0 && m_received >= m_total);
+    updateCounters(counters);
+    m_total = exhausted && received > quint64(m_items.size()) ? quint64(m_items.size()) : total;
+    m_exhausted = exhausted;
     m_error.clear();
     project();
     completeSongs(accepted);
@@ -527,32 +565,36 @@ void CloudService::applyPlaybackFacts(const QJsonObject &facts)
 }
 void CloudService::finishDelete(const QByteArray &bytes)
 {
+    const auto counters = QJsonDocument::fromJson(bytes).object().value("counters").toObject();
+    QSet<quint64> removedIds;
+    QStringList keys;
+    for (const auto &target : m_deleteTargets) {
+        removedIds.insert(target.kvId);
+        keys.append(QString::number(target.kvId));
+    }
+    m_publication.remove(keys, cloudRevision(counters));
     if (m_shared) {
-        QSet<QString> removed;
+        // During a refresh the index can contain only a prefix. Apply the ACK
+        // to the accepted catalog, not to the in-flight replacement.
+        QStringList removed;
         for (auto it = m_targets.cbegin(); it != m_targets.cend(); ++it)
-            for (const auto &target : m_deleteTargets)
-                if (it->kvId == target.kvId)
-                    removed.insert(it.key());
-        auto rows = m_playback.cloudSources()->cachedRows();
-        rows.removeIf([&](const auto &row) { return removed.contains(row.reference.id); });
-        m_songs.replaceCachedRows(rows, true);
-        m_targets.removeIf([&](auto it) { return removed.contains(it.key()); });
+            if (removedIds.contains(it->kvId))
+                removed.append(it.key());
+        for (const auto &id : removed)
+            m_targets.remove(id);
+        m_songs.removeSongs(removed);
         m_publishToken =
             m_publication.begin(m_api.sessionRevision(), "cloud", m_songs.totalCount() > 0).token;
         m_refreshingShared = true;
     }
     m_playback.cloudSources()->invalidate();
     m_deleteRequest = 0;
-    const auto object = QJsonDocument::fromJson(bytes).object();
-    updateCounters(object.value("counters").toObject());
-    QSet<quint64> removedIds;
-    for (const auto &target : m_deleteTargets)
-        removedIds.insert(target.kvId);
     const int removed = m_deleteTargets.size();
     m_items.removeIf([&removedIds](const QJsonObject &item) {
         return removedIds.contains(quint64(item.value("file_id").toInteger()));
     });
     m_total = m_total > quint64(removed) ? m_total - quint64(removed) : 0;
+    updateCounters(counters);
     m_received = m_items.isEmpty() ? 0 : qMin(m_received, quint64(m_items.size()));
     const int requested = m_deleteRequested;
     const int skipped = requested - removed;

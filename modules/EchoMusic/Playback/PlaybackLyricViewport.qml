@@ -669,10 +669,11 @@ EchoUiPartHost {
             }
             HoverHandler {
                 id: hover
+                enabled: viewport.enabled
             }
             TapHandler {
                 id: tap
-                enabled: viewport.playback.lyrics.scrollable && line.lineOpacity > 0
+                enabled: viewport.enabled && viewport.playback.lyrics.scrollable && line.lineOpacity > 0
                 acceptedButtons: Qt.LeftButton
                 gesturePolicy: TapHandler.DragThreshold
                 onDoubleTapped: line.jumpToLine()

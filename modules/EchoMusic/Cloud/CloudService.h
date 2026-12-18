@@ -93,8 +93,8 @@ public:
     /// The wire uses a numeric string that Rust parses to u64.
     Q_INVOKABLE bool canRemoveSong(const QString &resourceId) const;
     /// Deletion by projected row id (resourceId). Rows without a cloud file ID
-    /// are skipped; a successful ack is followed by a re-read, never trusted
-    /// alone (the provider also answers success for non-existent IDs).
+    /// are skipped. Acknowledged files leave the catalog immediately. A stale
+    /// readback cannot restore them or change the already playing queue.
     Q_INVOKABLE bool removeSongs(const QStringList &ids);
     void shutdown();
 
@@ -109,6 +109,7 @@ private:
     void requestPage(quint32 page);
     void project();
     void syncShared();
+    bool filterFiles(QList<QJsonObject> &rows, const QJsonObject &counters, bool complete);
     void updateCounters(const QJsonObject &counters);
     void accept(quint64 id, const QByteArray &bytes);
     void fail(quint64 id, const QByteArray &bytes);

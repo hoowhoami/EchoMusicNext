@@ -15,9 +15,10 @@ static bool isBackgroundStyle(const QString &style)
            style == "sand" || style == "aurora" || style == "water" || style == "galaxy" ||
            style == "dunes";
 }
-static bool validWallKey(const QString &key)
+static bool validQuality(const QString &value)
 {
-    return key == "shift" || key == "ctrl" || key == "alt";
+    return value == "auto" || value == "ultra" || value == "high" || value == "medium" ||
+           value == "low" || value == "minimal";
 }
 LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *parent)
     : QObject(parent), m_settings(settings), m_portrait(settings, this), m_simple(settings, this)
@@ -78,48 +79,53 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
         m_backgroundFps = int(fps);
     m_freezeOnPause = settings.value(SettingsKeys::Lyrics::AppearanceFreezeOnPause, false).toBool();
     m_bassPulse = settings.value(SettingsKeys::Lyrics::AppearanceBassPulse, false).toBool();
-    const auto horizontal = settings.value(SettingsKeys::Lyrics::WallHorizontalKey).toString();
-    const auto vertical = settings.value(SettingsKeys::Lyrics::WallVerticalKey).toString();
-    if (validWallKey(horizontal) && validWallKey(vertical) && horizontal != vertical) {
-        m_wallHorizontalKey = horizontal;
-        m_wallVerticalKey = vertical;
-    }
-    m_wallClickPlay = settings.value(SettingsKeys::Lyrics::WallClickPlay, false).toBool();
+    const auto quality = settings.value(SettingsKeys::Lyrics::WallQuality).toString();
+    if (validQuality(quality))
+        m_wallQuality = quality;
+    m_wallSpeed = qBound(0.0, settings.value(SettingsKeys::Lyrics::WallSpeed, 1).toDouble(), 3.0);
+    m_wallCardScale =
+        qBound(0.7, settings.value(SettingsKeys::Lyrics::WallCardScale, 1).toDouble(), 1.4);
+    m_wallLift = qBound(0.0, settings.value(SettingsKeys::Lyrics::WallLift, 12).toDouble(), 24.0);
     const auto source = settings.value(SettingsKeys::Lyrics::WallSource).toString();
     if (source == "favorites" || source == "history")
         m_wallSource = source;
     const auto images = settings.value(SettingsKeys::Lyrics::WallImages).toString();
-    if (images == "covers" || images == "portraits")
+    if (images == "mixed" || images == "portraits")
         m_wallImages = images;
     m_fullCoverDynamic = settings.value(SettingsKeys::Lyrics::FullCoverDynamic, true).toBool();
     m_fullCoverOpaque = settings.value(SettingsKeys::Lyrics::FullCoverOpaque, true).toBool();
     m_fullCoverAutoTrim = settings.value(SettingsKeys::Lyrics::FullCoverAutoTrim, true).toBool();
 }
-void LyricAppearance::setWallHorizontalKey(const QString &key)
+void LyricAppearance::setWallQuality(QString value)
 {
-    setWallKey(key, m_wallHorizontalKey, m_wallVerticalKey);
-}
-void LyricAppearance::setWallVerticalKey(const QString &key)
-{
-    setWallKey(key, m_wallVerticalKey, m_wallHorizontalKey);
-}
-void LyricAppearance::setWallKey(const QString &key, QString &axis, QString &other)
-{
-    if (!validWallKey(key) || axis == key)
+    if (m_wallQuality == value || !(validQuality(value)))
         return;
-    if (key == other)
-        other = axis;
-    axis = key;
-    m_settings.setValue(SettingsKeys::Lyrics::WallHorizontalKey, m_wallHorizontalKey);
-    m_settings.setValue(SettingsKeys::Lyrics::WallVerticalKey, m_wallVerticalKey);
+    m_wallQuality = value;
+    m_settings.setValue(SettingsKeys::Lyrics::WallQuality, value);
     emit wallInputChanged();
 }
-void LyricAppearance::setWallClickPlay(bool enabled)
+void LyricAppearance::setWallSpeed(qreal value)
 {
-    if (m_wallClickPlay == enabled)
+    if (m_wallSpeed == value || !(value >= 0 && value <= 3))
         return;
-    m_wallClickPlay = enabled;
-    m_settings.setValue(SettingsKeys::Lyrics::WallClickPlay, enabled);
+    m_wallSpeed = value;
+    m_settings.setValue(SettingsKeys::Lyrics::WallSpeed, value);
+    emit wallInputChanged();
+}
+void LyricAppearance::setWallCardScale(qreal value)
+{
+    if (m_wallCardScale == value || !(value >= 0.7 && value <= 1.4))
+        return;
+    m_wallCardScale = value;
+    m_settings.setValue(SettingsKeys::Lyrics::WallCardScale, value);
+    emit wallInputChanged();
+}
+void LyricAppearance::setWallLift(qreal value)
+{
+    if (m_wallLift == value || !(value >= 0 && value <= 24))
+        return;
+    m_wallLift = value;
+    m_settings.setValue(SettingsKeys::Lyrics::WallLift, value);
     emit wallInputChanged();
 }
 void LyricAppearance::setWallSource(const QString &source)

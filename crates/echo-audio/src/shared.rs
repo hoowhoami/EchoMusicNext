@@ -136,10 +136,10 @@ pub struct SharedAudio {
     source_sample_format: AtomicU32,
     preferred_output_sample_format: AtomicU32,
     spectrum_sample_rate: AtomicU32,
-    interrupt: Mutex<Option<Arc<AtomicBool>>>,
+    interrupt: Mutex<Option<ffmpeg_audio::DecoderInterrupt>>,
     /// Interrupt flag of a second decoder that is active at the same time as the primary
     /// one (the incoming deck while a song transition renders).
-    secondary_interrupt: Mutex<Option<Arc<AtomicBool>>>,
+    secondary_interrupt: Mutex<Option<ffmpeg_audio::DecoderInterrupt>>,
     control_signal_tx: OnceLock<SyncSender<()>>,
     telemetry_signal_tx: OnceLock<SyncSender<PlaybackSignal>>,
 }
@@ -282,7 +282,7 @@ impl SharedAudio {
         self.decode_stop.store(true, Ordering::Release);
         if let Ok(guard) = self.interrupt.lock() {
             if let Some(interrupt) = guard.as_ref() {
-                interrupt.store(true, Ordering::Release);
+                interrupt.cancel();
             }
             self.interrupt_secondary();
         }
@@ -389,7 +389,7 @@ impl SharedAudio {
         self.decode_stop.store(true, Ordering::Release);
         if let Ok(guard) = self.interrupt.lock() {
             if let Some(interrupt) = guard.as_ref() {
-                interrupt.store(true, Ordering::Release);
+                interrupt.cancel();
             }
             self.interrupt_secondary();
         }
@@ -399,11 +399,12 @@ impl SharedAudio {
     }
 
     pub fn request_decode_interrupt(&self) {
-        if let Ok(guard) = self.interrupt.lock() {
-            if let Some(interrupt) = guard.as_ref() {
-                interrupt.store(true, Ordering::Release);
+        for binding in [&self.interrupt, &self.secondary_interrupt] {
+            if let Ok(guard) = binding.lock() {
+                if let Some(interrupt) = guard.as_ref() {
+                    interrupt.request_seek();
+                }
             }
-            self.interrupt_secondary();
         }
         self.wake_output_producer();
         self.decoded_queue_changed.notify_all();
@@ -620,18 +621,17 @@ impl SharedAudio {
         self.filter_generation.load(Ordering::Acquire) == generation
     }
 
-    pub fn bind_interrupt(&self, interrupt: Arc<AtomicBool>) {
-        interrupt.store(false, Ordering::Release);
+    pub fn bind_interrupt(&self, interrupt: ffmpeg_audio::DecoderInterrupt) {
+        interrupt.reset();
         if let Ok(mut guard) = self.interrupt.lock() {
             *guard = Some(interrupt);
         }
     }
 
-    /// Register (or clear) the interrupt flag of a concurrently active second decoder so
-    /// stop / seek cancel both readers.
-    pub fn bind_secondary_interrupt(&self, interrupt: Option<Arc<AtomicBool>>) {
+    /// The incoming deck must also wake for seek and cancel for stop.
+    pub fn bind_secondary_interrupt(&self, interrupt: Option<ffmpeg_audio::DecoderInterrupt>) {
         if let Some(flag) = interrupt.as_ref() {
-            flag.store(false, Ordering::Release);
+            flag.reset();
         }
         if let Ok(mut guard) = self.secondary_interrupt.lock() {
             *guard = interrupt;
@@ -641,7 +641,7 @@ impl SharedAudio {
     fn interrupt_secondary(&self) {
         if let Ok(guard) = self.secondary_interrupt.lock() {
             if let Some(interrupt) = guard.as_ref() {
-                interrupt.store(true, Ordering::Release);
+                interrupt.cancel();
             }
         }
     }

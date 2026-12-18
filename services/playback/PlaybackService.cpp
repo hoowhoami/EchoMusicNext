@@ -1500,16 +1500,19 @@ void PlaybackService::toggleMute()
 {
     setVolume(m_volume == 0 ? m_unmutedVolume : 0);
 }
+static const QStringList &playbackQualityKeys()
+{
+    static const QStringList keys{"standard",   "higher",      "flac",       "hi_res",
+                                  "viper_tape", "viper_clear", "viper_atmos"};
+    return keys;
+}
 ApiClient::PlaybackQuality PlaybackService::apiQuality() const
 {
-    return ApiClient::PlaybackQuality(QStringList{"standard", "higher", "flac", "hi_res",
-                                                  "viper_tape", "viper_clear", "viper_atmos"}
-                                          .indexOf(m_quality));
+    return ApiClient::PlaybackQuality(playbackQualityKeys().indexOf(m_quality));
 }
 QVariantList PlaybackService::qualities() const
 {
-    const QStringList keys{"standard",   "higher",      "flac",       "hi_res",
-                           "viper_tape", "viper_clear", "viper_atmos"};
+    const auto &keys = playbackQualityKeys();
     const QStringList labels{tr("标准"),     tr("高品质"),   tr("无损"),      "Hi-Res",
                              tr("蝰蛇母带"), tr("蝰蛇超清"), tr("蝰蛇全景声")};
     const QStringList tags{"SD", "HQ", "SQ", "HR", "VPT", "VPC", "VPA"};
@@ -1996,15 +1999,28 @@ void EchoMusic::PlaybackService::beginStartupTiming(const char *stage)
 }
 void EchoMusic::PlaybackService::logStartup(const char *stage) const
 {
-    if (!m_startupTimer.isValid() || !playbackStartupLog().isInfoEnabled())
+    if (!playbackStartupLog().isInfoEnabled() ||
+        (!m_startupTimer.isValid() && QLatin1StringView(stage) != "playback_failed"))
         return;
     QJsonObject facts{{"stage", QString::fromLatin1(stage)},
                       {"generation", qint64(m_sequence)},
                       {"source_generation", qint64(m_source.timingGeneration())},
                       {"sequence", qint64(m_audioSequence)},
-                      {"elapsed_ms", m_startupTimer.elapsed()},
                       {"url_index", m_urlIndex},
                       {"url_count", m_urls.size()}};
+    if (m_startupTimer.isValid())
+        facts.insert("elapsed_ms", m_startupTimer.elapsed());
+    if (m_urlIndex > 0) {
+        const auto kind = loadingSourceKind();
+        const auto quality =
+            m_pendingSourceIdentity ? m_pendingSourceIdentity->quality : m_resolvedQuality;
+        static const QStringList kinds{"catalog", "cloud", "mv", "local", "plugin", "radio"};
+        facts.insert("source_kind", kinds.contains(kind) ? kind : QStringLiteral("other"));
+        facts.insert("quality",
+                     playbackQualityKeys().contains(quality) ? quality : QStringLiteral("unknown"));
+        facts.insert("position_ms", m_position);
+        facts.insert("resume_ms", m_resumePosition);
+    }
     if (m_urlTimer.isValid())
         facts.insert("url_elapsed_ms", m_urlTimer.elapsed());
     qCInfo(playbackStartupLog).noquote() << QJsonDocument(facts).toJson(QJsonDocument::Compact);

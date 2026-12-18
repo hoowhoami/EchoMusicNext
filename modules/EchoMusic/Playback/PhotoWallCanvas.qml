@@ -2,318 +2,265 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import EchoMusic.Controls
 import EchoMusic.Playback
-import EchoMusic.Theme
 
-// All posters share this camera. Precise scrolling already includes the
-// platform's momentum, only wheel notches and mouse releases need easing.
-Item {
+FocusScope {
     id: canvas
-    required property LyricAppearance appearance
-    function modifier(key: string): int {
-        if (key === "ctrl")
-            return Qt.platform.os === "osx" ? Qt.MetaModifier : Qt.ControlModifier;
-        return key === "alt" ? Qt.AltModifier : Qt.ShiftModifier;
-    }
-    readonly property int horizontalKey: modifier(appearance.wallHorizontalKey)
-    readonly property int verticalKey: modifier(appearance.wallVerticalKey)
-    required property bool interactive
-    required property bool singlePage
+    required property PhotoWallLayout scene
     required property real topInset
     required property real controlsInset
-    required property Item lyricViewport
+    required property bool interactive
     property real panX: 0
     property real panY: 0
-    // Keep the camera in the original layout coordinates. Interpolating
-    // inverse scale alongside pan keeps the anchor fixed throughout a glide.
-    property real inverseZoom: 1
-    readonly property real zoom: 1 / inverseZoom
-    readonly property real targetZoom: glide.running ? 1 / magnification.to : zoom
-    readonly property real minimumZoom: .6
-    readonly property real maximumZoom: 1.6
-    readonly property bool shifted: panX !== 0 || panY !== 0 || inverseZoom !== 1
-    readonly property point scenePointer: logical(pointer.x, pointer.y)
-    function logical(x: real, y: real): point {
-        return Qt.point(width / 2 + (x - width / 2) * inverseZoom, height / 2 + (y - height / 2) * inverseZoom);
+    property real zoom: 1
+    readonly property bool motion: gate.allowed && scene.quality > 0
+    readonly property point pointer: interactive && accepts(cursor.location.y) && !drag.active && !pinch.active && !pad.active && !glide.running && !scrolling.running ? cursor.location : Qt.point(-1, -1)
+    signal playRequested(int song)
+    focus: interactive
+    function accepts(y: real): bool {
+        return y >= topInset && y < height - controlsInset;
     }
-    readonly property bool navigating: drag.active || pinch.active || glide.running || scrolling.inGesture || returning
-    // Sample in the unmoving viewport, including while DragHandler owns the grab.
-    readonly property bool held: cursor.held || drag.active
-    readonly property point pointer: drag.active ? drag.centroid.position : cursor.location
-    readonly property bool hasPointer: pointer.x >= 0 && pointer.x < width && accepts(pointer.y) && !returning
+    function moveTo(x: real, y: real, scale: real, duration: int): void {
+        glide.stop();
+        const level = Math.max(.55, Math.min(1.8, scale));
+        if (!motion || duration <= 0) {
+            panX = x;
+            panY = y;
+            zoom = level;
+            return;
+        }
+        horizontal.to = x;
+        vertical.to = y;
+        magnification.to = level;
+        horizontal.duration = vertical.duration = magnification.duration = duration;
+        glide.start();
+    }
+    function home(): void {
+        pending.stop();
+        scene.home();
+        moveTo(0, 0, 1, 360);
+    }
+    function selectCard(hit: var): void {
+        if (hit.song === undefined)
+            return;
+        scene.focusCard(hit.address);
+        moveTo(0, 0, zoom, 360);
+    }
+    function toggle(): void {
+        pending.stop();
+        glide.stop();
+        scene.toggleMode();
+    }
+    function zoomBy(amount: real): void {
+        moveTo(panX, panY, (glide.running ? magnification.to : zoom) + amount, 220);
+    }
+    Keys.onPressed: event => {
+        if (!interactive || event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.AltModifier))
+            return;
+        switch (event.key) {
+        case Qt.Key_Escape:
+            if (!scene.compact)
+                return;
+            toggle();
+            break;
+        case Qt.Key_Home:
+            home();
+            break;
+        case Qt.Key_Plus:
+        case Qt.Key_Equal:
+            zoomBy(.15);
+            break;
+        case Qt.Key_Minus:
+        case Qt.Key_Underscore:
+            zoomBy(-.15);
+            break;
+        case Qt.Key_Left:
+        case Qt.Key_Right:
+        case Qt.Key_Up:
+        case Qt.Key_Down:
+            const dx = event.key === Qt.Key_Left ? -180 : event.key === Qt.Key_Right ? 180 : 0;
+            const dy = event.key === Qt.Key_Up ? -200 : event.key === Qt.Key_Down ? 200 : 0;
+            moveTo(panX + dx / zoom, panY + dy / zoom, zoom, 280);
+            break;
+        default:
+            return;
+        }
+        event.accepted = true;
+    }
     PhotoWallPointer {
         id: cursor
         anchors.fill: parent
         enabled: canvas.interactive
     }
-    readonly property bool moving: navigating || recoiling
-    readonly property bool recoiling: pull.x !== 0 || pull.y !== 0
-    property point anchor
-    property point pull: Qt.point(0, 0)
-    property double lastTug: 0
-    // One finite spring response for the visible wall, not an animation per
-    // poster. The grabbed area follows the hand and distant posters trail it.
-    function offsetAt(x: real, y: real): point {
-        const distance = Math.hypot((x - anchor.x) / Math.max(1, width), (y - anchor.y) / Math.max(1, height));
-        const weight = Math.min(1, Math.max(0, (distance - .12) * 1.45));
-        return Qt.point(pull.x * weight, pull.y * weight);
-    }
-    function tug(x: real, y: real, dx: real, dy: real): void {
-        if (!gate.allowed || (!dx && !dy))
-            return;
-        if (recoil.running)
-            recoil.stop();
-        anchor = logical(x, y);
-        // Decay the previous vector as a whole. Clearing one axis at a
-        // direction change snaps the trailing posters four times per circle.
-        const now = Date.now();
-        const elapsed = Math.max(0, Math.min(32, now - lastTug));
-        lastTug = now;
-        const carry = Math.exp(-elapsed / 120);
-        const nextX = pull.x * carry + dx * .22;
-        const nextY = pull.y * carry + dy * .22;
-        const limit = Math.min(1, 32 / Math.max(1, Math.hypot(nextX, nextY)));
-        pull = Qt.point(nextX * limit, nextY * limit);
-        release.restart();
-    }
-    // During a gesture consume only the new delta. Start one return curve
-    // when input settles instead of restarting it for every pointer sample.
-    Timer {
-        id: release
-        interval: 36
-        onTriggered: {
-            if (gate.allowed)
-                recoil.start();
-            else
-                canvas.pull = Qt.point(0, 0);
+    PhotoWallTouchpad {
+        id: pad
+        objectName: "photoWallTouchpad"
+        enabled: canvas.interactive && canvas.Window.active && !drag.active && !cursor.held && cursor.location.x >= 0 && cursor.location.x < canvas.width && canvas.accepts(cursor.location.y)
+        onActiveChanged: {
+            if (active) {
+                pending.stop();
+                glide.stop();
+            }
+        }
+        onTransformed: (delta, scale) => {
+            canvas.panBy(cursor.location, delta);
+            if (scale !== 1)
+                canvas.pinchBy(cursor.location, scale);
         }
     }
-    PropertyAnimation {
-        id: recoil
-        target: canvas
-        property: "pull"
-        to: Qt.point(0, 0)
-        duration: Theme.coverReleaseDuration
-        easing.type: Easing.OutBack
-        easing.overshoot: 1.2
-    }
-    // A distant home is one slide over the current viewport. Keep the
-    // camera still until the end so no intermediate pages are requested.
-    property bool returning: false
-    property real remaining: 0
-    readonly property bool across: Math.abs(panX) * height >= Math.abs(panY) * width
-    // For a single screen the frame is already at both edges. Use the
-    // existing spring for bounded feedback without tiling a second copy.
-    readonly property real homeX: singlePage ? -panX - pull.x * .5 : returning ? (across ? -Math.sign(panX) * width * remaining : 0) : -panX
-    readonly property real homeY: singlePage ? -panY - pull.y * .5 : returning ? (across ? 0 : -Math.sign(panY) * height * remaining) : -panY
-    NumberAnimation {
-        id: slide
-        target: canvas
-        property: "remaining"
-        from: 1
-        to: 0
-        duration: Theme.panelDuration
-        easing.type: Easing.BezierSpline
-        easing.bezierCurve: Theme.easeStandard
-        onStopped: {
-            canvas.panX = 0;
-            canvas.panY = 0;
-            canvas.returning = false;
-        }
-    }
-    function bound(value: real, extent: real, inverse: real): real {
-        const limit = Math.max(0, extent * (1 - inverse) / 2);
-        return singlePage ? Math.max(-limit, Math.min(limit, value)) : value;
-    }
-    function resetPull(): void {
-        release.stop();
-        recoil.stop();
-        pull = Qt.point(0, 0);
-    }
-    function zoomAt(value: real, x: real, y: real, smooth: bool): void {
-        if (recoiling)
-            resetPull();
-        const next = 1 / Math.min(maximumZoom, Math.max(minimumZoom, value));
-        const change = inverseZoom - next;
-        moveTo(panX + (x - width / 2) * change, panY + (y - height / 2) * change, smooth, next);
-    }
-    function zoomCenter(value: real): void {
-        zoomAt(value, width / 2, height / 2, true);
-    }
-    function moveTo(x: real, y: real, smooth: bool, inverse: real): void {
-        slide.complete();
+    function panBy(origin: point, delta: point): void {
         glide.stop();
-        x = bound(x, width, inverse);
-        y = bound(y, height, inverse);
-        // Coasting after release shares the drag's existing return curve.
-        if (!smooth || !gate.allowed) {
-            inverseZoom = inverse;
-            panX = x;
-            panY = y;
-        } else if (inverse === 1 && x === 0 && y === 0 && (Math.abs(panX) >= width || Math.abs(panY) >= height)) {
-            inverseZoom = 1;
-            remaining = 1;
-            returning = true;
-            slide.start();
-        } else if (x !== panX || y !== panY || inverse !== inverseZoom) {
-            magnification.to = inverse;
-            horizontal.to = x;
-            vertical.to = y;
-            glide.start();
-        }
+        scrolling.restart();
+        const from = scene.unproject(origin);
+        const to = scene.unproject(Qt.point(origin.x + delta.x, origin.y + delta.y));
+        panX += from.x - to.x;
+        panY += from.y - to.y;
     }
-    function accepts(y: real): bool {
-        return y >= topInset && y < height - controlsInset;
+    function pinchBy(origin: point, delta: real): void {
+        glide.stop();
+        pending.stop();
+        const z = Math.max(.55, Math.min(1.8, zoom * delta));
+        const p = scene.unproject(origin);
+        panX += (p.x - width / 2) * (1 - zoom / z);
+        panY += (p.y - height / 2) * (1 - zoom / z);
+        zoom = z;
     }
-    onInteractiveChanged: if (!interactive)
-        moveTo(0, 0, false, 1)
-    onWidthChanged: if (singlePage)
-        panX = bound(panX, width, inverseZoom)
-    onHeightChanged: if (singlePage)
-        panY = bound(panY, height, inverseZoom)
-    onSinglePageChanged: if (singlePage)
-        moveTo(0, 0, false, 1)
     EchoMotionScope {
         id: gate
         target: canvas
-        animations: [glide, recoil, slide]
-        onAllowedChanged: if (!allowed)
-            canvas.resetPull()
+        animations: [glide]
     }
     ParallelAnimation {
         id: glide
         NumberAnimation {
-            id: magnification
-            target: canvas
-            property: "inverseZoom"
-            duration: Theme.panelDuration
-            easing.type: Easing.OutCubic
-        }
-        NumberAnimation {
             id: horizontal
             target: canvas
             property: "panX"
-            duration: Theme.panelDuration
             easing.type: Easing.OutCubic
         }
         NumberAnimation {
             id: vertical
             target: canvas
             property: "panY"
-            duration: Theme.panelDuration
             easing.type: Easing.OutCubic
+        }
+        NumberAnimation {
+            id: magnification
+            target: canvas
+            property: "zoom"
+            easing.type: Easing.OutCubic
+        }
+    }
+    Timer {
+        id: pending
+        property var hit: ({})
+        property double timestamp: 0
+        interval: 100
+        onTriggered: canvas.selectCard(hit)
+    }
+    Timer {
+        id: scrolling
+        interval: 90
+    }
+    MouseArea {
+        anchors.fill: parent
+        enabled: canvas.interactive
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
+        cursorShape: canvas.scene.selection >= 0 ? Qt.PointingHandCursor : Qt.OpenHandCursor
+        onPressed: mouse => {
+            mouse.accepted = canvas.accepts(mouse.y);
+            if (mouse.accepted) {
+                canvas.forceActiveFocus();
+                glide.stop();
+            }
+        }
+        onClicked: mouse => {
+            if (mouse.button === Qt.RightButton) {
+                canvas.toggle();
+                return;
+            }
+            pending.timestamp = Date.now();
+            pending.hit = canvas.scene.hit(Qt.point(mouse.x, mouse.y));
+            pending.restart();
+        }
+        onDoubleClicked: mouse => {
+            pending.stop();
+            if (mouse.button !== Qt.LeftButton)
+                return;
+            const hit = Date.now() - pending.timestamp < 500 && pending.hit.song !== undefined ? pending.hit : canvas.scene.hit(Qt.point(mouse.x, mouse.y));
+            if (hit.song === undefined)
+                canvas.home();
+            else {
+                canvas.selectCard(hit);
+                canvas.playRequested(hit.song);
+            }
+            pending.hit = ({});
+        }
+        onWheel: event => {
+            if (!canvas.accepts(event.y))
+                return;
+            pending.stop();
+            const pixel = event.pixelDelta;
+            const angle = event.angleDelta;
+            const ctrl = event.modifiers & (Qt.platform.os === "osx" ? Qt.MetaModifier : Qt.ControlModifier);
+            const precise = event.device?.type === PointerDevice.TouchPad || event.phase !== Qt.NoScrollPhase || (!angle.x && !angle.y) || (Math.abs(angle.y) < 120 && (!!pixel.y || !!pixel.x));
+            // Windows can deliver a second wheel stream for the same two fingers.
+            if (pad.active) {
+                event.accepted = true;
+                return;
+            }
+            if (ctrl || !precise) {
+                const step = Math.max(-180, Math.min(180, ctrl && pixel.y ? pixel.y : angle.y));
+                const level = glide.running ? magnification.to : canvas.zoom;
+                if (step)
+                    canvas.moveTo(canvas.panX, canvas.panY, level * Math.exp(step * (ctrl ? .01 : .0015)), ctrl ? 0 : 180);
+                return;
+            }
+            // Native pixel streams already include the platform's momentum.
+            canvas.panBy(Qt.point(event.x, event.y), pixel.x || pixel.y ? pixel : angle);
         }
     }
     PinchHandler {
         id: pinch
-        parent: canvas.parent
         target: null
-        enabled: canvas.interactive
+        enabled: canvas.interactive && !pad.active
         onScaleChanged: delta => {
-            const at = centroid.position;
-            if (active && delta > 0 && canvas.accepts(at.y))
-                canvas.zoomAt(canvas.zoom * delta, at.x, at.y, false);
-        }
-    }
-    // WheelHandler filters by orientation. Take both axes from the same
-    // event so a diagonal gesture moves exactly once.
-    Timer {
-        id: scrolling
-        // Timer.restart can briefly clear running between consecutive events.
-        property bool inGesture: false
-        interval: Theme.fastDuration
-        onTriggered: inGesture = false
-    }
-    MouseArea {
-        // The lyric sheet is a sibling above the canvas. Once a scroll
-        // started on a photo, keep it even if lyrics slide under the cursor.
-        parent: canvas.parent
-        anchors.fill: parent
-        z: 5
-        enabled: canvas.interactive
-        acceptedButtons: Qt.NoButton
-        onWheel: event => {
-            const pixel = event.pixelDelta;
-            // A mouse notch may also carry pixels. Conversely, some pads
-            // provide only angles. Prefer the device and scroll phase.
-            const hasPixels = pixel.x !== 0 || pixel.y !== 0;
-            const precise = event.device?.type === PointerDevice.TouchPad || event.phase !== Qt.NoScrollPhase || (!event.angleDelta.x && !event.angleDelta.y);
-            const key = event.modifiers & (Qt.ControlModifier | Qt.MetaModifier | Qt.ShiftModifier | Qt.AltModifier);
-            const sideways = key === canvas.horizontalKey;
-            const upright = key === canvas.verticalKey;
-            const continuing = scrolling.inGesture && event.phase !== Qt.ScrollBegin;
-            // Direct two-axis gestures pan through the lyrics. A vertical
-            // wheel notch over text (or Alt+scroll) browses individual lines.
-            const browse = !upright && !sideways && (key === Qt.AltModifier || (!key && !precise && !event.angleDelta.x && !continuing));
-            if (!canvas.accepts(event.y) || (browse && canvas.lyricViewport.visible && canvas.lyricViewport.contains(canvas.lyricViewport.mapFromItem(canvas, event.x, event.y)))) {
-                event.accepted = false;
-                return;
-            }
-            if (key && !sideways && !upright) {
-                event.accepted = false;
-                return;
-            }
-            const delta = precise && hasPixels ? pixel : event.angleDelta;
-            if (!delta.x && !delta.y)
-                return;
-            slide.complete();
-            scrolling.inGesture = true;
-            scrolling.restart();
-            if (!precise && !delta.x && !key) {
-                const step = (event.inverted ? -delta.y : delta.y) / 1200;
-                canvas.zoomAt(canvas.targetZoom + step, event.x, event.y, true);
-                return;
-            }
-            // Some backends already transpose Shift+wheel onto the x axis.
-            const step = delta.y || delta.x;
-            const x = (sideways ? step : upright ? 0 : delta.x) * canvas.inverseZoom;
-            const y = (upright ? step : sideways ? 0 : delta.y) * canvas.inverseZoom;
-            canvas.tug(event.x, event.y, -x, -y);
-            const accumulate = !precise && glide.running && magnification.to === canvas.inverseZoom;
-            canvas.moveTo((accumulate ? horizontal.to : canvas.panX) - x, (accumulate ? vertical.to : canvas.panY) - y, !precise, canvas.inverseZoom);
+            if (active && delta > 0 && canvas.accepts(centroid.position.y))
+                canvas.pinchBy(centroid.position, delta);
         }
     }
     DragHandler {
         id: drag
-        parent: canvas.parent
         target: null
-        enabled: canvas.interactive && (canvas.Window.window?.active ?? false)
+        enabled: canvas.interactive && !pinch.active && (canvas.Window.window?.active ?? false)
         cursorShape: Qt.ClosedHandCursor
         property point start
-        property point lastPosition
-        property vector2d speed
-        property double lastMove: 0
+        property point anchor
         property bool started: false
+        property double lastMove: 0
+        property vector2d speed
         function follow(): void {
-            const x = start.x + (centroid.pressPosition.x - centroid.position.x) * canvas.inverseZoom;
-            const y = start.y + (centroid.pressPosition.y - centroid.position.y) * canvas.inverseZoom;
-            const point = centroid.position;
-            if (point === lastPosition)
-                return;
-            // Use the actual pointer step even at a clamped single-page edge.
-            canvas.tug(point.x, point.y, (lastPosition.x - point.x) * canvas.inverseZoom, (lastPosition.y - point.y) * canvas.inverseZoom);
-            lastPosition = point;
-            canvas.panX = canvas.bound(x, canvas.width, canvas.inverseZoom);
-            canvas.panY = canvas.bound(y, canvas.height, canvas.inverseZoom);
-            lastMove = Date.now();
+            const point = canvas.scene.unproject(centroid.position);
+            canvas.panX = start.x + anchor.x - point.x;
+            canvas.panY = start.y + anchor.y - point.y;
             speed = centroid.velocity;
+            lastMove = Date.now();
         }
         onCentroidChanged: if (active && started)
             follow()
         onActiveChanged: {
             if (active) {
+                pending.stop();
+                glide.stop();
+                start = Qt.point(canvas.panX, canvas.panY);
+                anchor = canvas.scene.unproject(centroid.pressPosition);
                 started = canvas.accepts(centroid.pressPosition.y);
-                if (started) {
-                    slide.complete();
-                    glide.stop();
-                    start = Qt.point(canvas.panX, canvas.panY);
-                    lastPosition = centroid.pressPosition;
+                if (started)
                     follow();
-                }
             } else if (started) {
                 started = false;
-                if ((!canvas.singlePage || canvas.zoom > 1) && enabled && gate.allowed && Date.now() - lastMove < 90 && speed.length() > 100) {
-                    const duration = Math.min(.11, Math.min(canvas.width, canvas.height) * .7 / speed.length()) * canvas.inverseZoom;
-                    canvas.moveTo(canvas.panX - speed.x * duration, canvas.panY - speed.y * duration, true, canvas.inverseZoom);
+                if (enabled && canvas.motion && Date.now() - lastMove < 90 && speed.length() > 100) {
+                    const factor = Math.min(.28, 560 / speed.length()) / canvas.zoom;
+                    canvas.moveTo(canvas.panX - speed.x * factor, canvas.panY - speed.y * factor, canvas.zoom, 840);
                 }
             }
         }

@@ -358,7 +358,10 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         m_playback.m_error = event.value("message").toString();
         if (!m_playback.m_seamless)
             m_playback.m_playing = false;
-        m_playback.logStartup("input_or_output_failed");
+        if (m_playback.m_startupTimer.isValid())
+            m_playback.logStartup("input_or_output_failed");
+        else if (m_playback.m_loaded)
+            m_playback.logStartup("playback_failed");
         if (event.value("error_code").toString().startsWith("output-")) {
             m_playback.m_startupTimer.invalidate();
             m_playback.m_urlTimer.invalidate();
@@ -379,9 +382,15 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_loaded = false;
             m_playback.m_seamless = false;
             m_playback.m_loading = true;
+            // A fresh decoder already starts at zero. Only restore real progress.
             m_playback.m_resumePosition =
-                m_playback.loadingSourceKind() == "mv" ? -1 : m_playback.m_position;
-            m_playback.logStartup("backup_url_selected");
+                m_playback.loadingSourceKind() != "mv" && m_playback.m_position > 0
+                    ? m_playback.m_position
+                    : -1;
+            if (m_playback.m_startupTimer.isValid())
+                m_playback.logStartup("backup_url_selected");
+            else
+                m_playback.beginStartupTiming("backup_url_selected");
             m_playback.loadNextUrl();
         } else if (mediaFailure && m_playback.recoverSource(m_playback.m_error)) {
             emit m_playback.changed();

@@ -292,6 +292,14 @@ Qt组件纹理可通过EchoGpuSurface.importTextureSource借用到RHI采样：�
 
 插件设置与 `ui.showDialog` 的正文显式使用 `Theme.floating`：文字、卡片和共享控件的 `colors` 保持同一浮层配色，不能混用随壁纸变化的 `Theme.text`。宿主不会自动重写插件正文的颜色绑定，内部控件也不会自动继承外层 `colors`。页面与弹窗共用正文时以 `ThemeColors` 参数传入 `Theme.colors` 或 `Theme.floating`。外框跟随“弹出层毛玻璃”，自绘浮层复用 `EchoPopupSurface` 默认材质绑定，不写死 `frostedEnabled: true`；正文不重复绘制整窗背景。完整示例见[作者配色指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md#页面与弹出层配色)。
 
+### Windows 精确式触控板
+
+在 `capabilities` 声明 `nativeTouchpad`，在 `requires.features` 声明 `input.touchpad`。`ctx.input.touchpad.getStatus()` 提供 `declared / supported / devicePresent / available / reading / reason`，无可用设备时保留 Qt 滚轮和捏合。
+
+- `subscribeGesture(callback, { onError })` 提供双指 `{ phase, dx, dy, scale }`。阶段为 `begin / update / end / cancel`。位移是相邻两帧中心点的变化，以触控板宽、高为单位，向右、向下为正。缩放是两指距离的增量比值。两个方向独立保留，无合成惯性。
+- `subscribe(callback, { onError })` 提供 Windows Raw Input 的完整触点帧 `{ contacts: [{ id, x, y, tip, confident }], widthMm?, heightMm? }`。坐标归一化到 0..1。按 ID 识别触点，无按下触点时结束。
+- 两种订阅仅向所属焦点窗口交付，失焦、隐藏、设备中断或停用时结束活动输入，分别发送 `cancel` 或空触点帧。不可用时返回 `null` 并经 `onError` 说明。手动 `dispose()` 后不再回调，账号切换或停用回收租约。照片墙和插件共用一个读取服务，最后一个使用者退出后释放。插件需自行避免重复处理同次 Qt 事件，见[作者 SDK 示例](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sdk.md)。
+
 ### 页面切换动画
 
 普通页面默认在恢复就绪后立即接管并启用交互，同时播放220ms新页淡入；旧页立即卸载，不等待动画结束才响应导航。主题的light/dark配置及`ctx.theme.setOverride`都可通过已有`pageTransition`配方覆盖时长、四点Bezier曲线、进入/退出透明度、X/Y位移、缩放及`parallel`/`out-in`/`in-out`顺序；无需CSS或DOM。`enabled:false`明确关闭，`appear:false`仅跳过首次呈现，后续导航仍播放。先出后进/先进后出等待实际动画完成，不以固定延迟猜测页面加载；快速导航取消旧等待。隐藏/最小化、减少动效及贡献替换/撤销结束当前动画，撤销最后一个贡献恢复仅新页淡入，不修改用户持久主题配置。

@@ -1054,6 +1054,96 @@ Window {
         database.shutdown();
         QTRY_COMPARE(closed.size(), 1);
     }
+    void cloudReplayAfterDeleteRejectsStaleFiles_data()
+    {
+        QTest::addColumn<bool>("stored");
+        QTest::newRow("memory") << false;
+        QTest::newRow("session-sqlite") << true;
+    }
+    void cloudReplayAfterDeleteRejectsStaleFiles()
+    {
+        QFETCH(bool, stored);
+        QTemporaryDir dir;
+        SessionDatabase database(dir.filePath("session"));
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "offline-domain-fixture"));
+        SongMetadataService metadata(api);
+        if (stored)
+            metadata.enableSqlIndex(database);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        playback.attachMetadata(metadata);
+        RouteController router;
+        CloudService cloud(api, playback, metadata, router, false);
+        cloud.registerRoutes(router);
+        QVERIFY(router.navigate("cloud"));
+        QJsonArray files;
+        for (int id : {1, 2, 3})
+            files.append(
+                QJsonObject{{"file_id", id * 100},
+                            {"sort_index", id},
+                            {"song", QJsonObject{{"id", QString::number(id)},
+                                                 {"title", QString::number(id)},
+                                                 {"hash", QString(32, QChar('a' + id))}}}});
+        const auto load = [&](int revision) {
+            const QJsonObject page{{"items", files}, {"page", 1}, {"total", files.size()}};
+            QJsonObject counters{{"list_count", files.size()}};
+            if (revision)
+                counters.insert("list_ver", revision);
+            if (stored) {
+                CloudServiceTestAccess::beginSharedRefresh(cloud);
+                auto *source = playback.cloudSources();
+                CloudAudioIndexTestAccess::page(*source, {{"page", page}, {"counters", counters}});
+                QTRY_VERIFY(source->complete());
+            } else {
+                CloudServiceTestAccess::acceptPage(cloud, page, counters);
+            }
+        };
+        const auto replay = [&] {
+            const auto sequence = playback.clock().value("trackSeq");
+            cloud.actions()->play();
+            QTRY_VERIFY(playback.clock().value("trackSeq") != sequence);
+            QCOMPARE(playback.sourceKey(), "queue:cloud");
+        };
+        load(9);
+        replay();
+        QCOMPARE(playback.queue()->rowCount(), 3);
+        QVERIFY(cloud.removeSongs({"2"}));
+        if (stored)
+            CloudServiceTestAccess::beginSharedRefresh(cloud);
+        CloudServiceTestAccess::acceptDelete(cloud, {{"list_count", 2}, {"list_ver", 10}});
+        QCOMPARE(cloud.songs()->totalCount(), 2);
+        QCOMPARE(cloud.totalCount(), quint64(2));
+        QCOMPARE(playback.queue()->rowCount(), 3);
+        for (int revision : {9, 10, 0, 10}) {
+            load(revision);
+            replay();
+            QCOMPARE(playback.queue()->rowCount(), 2);
+            QCOMPARE(playback.queue()->at(0)->id, "1");
+            QCOMPARE(playback.queue()->at(1)->id, "3");
+            QVERIFY(!cloud.canRemoveSong("2"));
+            QCOMPARE(cloud.totalCount(), quint64(2));
+        }
+        auto otherUpload = files[1].toObject();
+        otherUpload["file_id"] = 201;
+        files.append(otherUpload);
+        load(10);
+        const auto tracks = readCatalogTracks(cloud.songs());
+        QCOMPARE(tracks.size(), 3);
+        QCOMPARE(tracks[1].catalogMetadata["cloud_source"].toObject()["file_id"].toInt(), 201);
+        files.removeLast();
+        load(11);
+        replay();
+        QCOMPARE(playback.queue()->rowCount(), 3);
+        QVERIFY(cloud.canRemoveSong("2"));
+        cloud.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void loadErrorWrapsAndSharesRetryAction()
     {
         QTemporaryDir dir;

@@ -84,6 +84,10 @@ private slots:
     void pluginClipboardWritesAndScopeCancellation();
     void pluginClipboardCaptureLifetimeAndAdmission();
     void pluginClipboardReadsSubscriptionsAndRevocation();
+    void nativeTouchpadAccessAndPlatformStatus();
+    void touchpadHybridFramesAndGestures();
+    void touchpadSubscriptionsAndRetirement();
+    void photoWallNativeTouchpad();
     void pluginSharingResolversHandlersAndCancellation();
     void pluginMainWindowDialogsLifecycle();
     void pluginSharedPopupTriggersUseHostControls();

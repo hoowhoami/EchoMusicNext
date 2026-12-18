@@ -1219,6 +1219,7 @@ target_sources(
             plugins/PluginRuntimeManagement.cpp
             plugins/PluginRuntimeSessionUi.cpp
             plugins/PluginRuntimeSharing.cpp
+            plugins/PluginRuntimeInput.cpp
             plugins/PluginRuntimeProcessIntercept.cpp
             plugins/PluginRuntimeWindowNetwork.cpp
             plugins/PluginRuntimeWebSocketClient.cpp
@@ -1259,6 +1260,16 @@ set(ECHO_PLUGINS_TEST_GROUPS
     plugin-runtime-backups
     plugin-runtime-window-network
     plugin-runtime-ecosystem
+)
+add_test(
+    NAME plugin-native-touchpad
+    COMMAND
+        echo-plugin-runtime-test nativeTouchpadAccessAndPlatformStatus
+        touchpadHybridFramesAndGestures touchpadSubscriptionsAndRetirement photoWallNativeTouchpad
+)
+set_tests_properties(
+    plugin-native-touchpad
+    PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=software" TIMEOUT 45
 )
 add_test(NAME plugin-shared-popup-trigger COMMAND echo-plugin-runtime-test
                                                   pluginSharedPopupTriggersUseHostControls

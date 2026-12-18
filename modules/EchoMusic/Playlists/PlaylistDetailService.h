@@ -51,6 +51,7 @@ signals:
 
 private:
     friend class PlaylistDetailServiceTestAccess;
+    const SnapshotRefresh *previousPublication(const QString &resourceId) const;
     void playPlaylist(const QString &resourceId, quint64 cloudId);
     void settlePlayback();
     void cancelPlayback(bool replacing = false);

@@ -140,7 +140,7 @@ pub(crate) fn attach_restarted_decoder(
         session.shared.set_preferred_output_sample_format(
             config.resolve_output_sample_format(source_sample_format),
         );
-        session.shared.bind_interrupt(decoder.interrupt_handle());
+        session.shared.bind_interrupt(decoder.decoder_interrupt());
         let (decode_thread, decode_commands) =
             decoder::spawn_decode_worker(decoder, session.shared.clone(), generation)
                 .map_err(crate::EngineError::from_reason)?;

@@ -138,20 +138,38 @@ struct Host
     QPointer<QQuickWindow> mainWindow;
     std::function<void(QQuickWindow *)> attachPluginWindow;
     std::unique_ptr<NetworkPreferences> network;
+    PrecisionTouchpad *touchpad = nullptr;
     PluginRuntime runtime{engine,
                           settings,
-                          {playback, theme, shell, router, account, api, &floating, nullptr,
-                           &sidebar, &shortcuts, &verification, nullptr, nullptr,
+                          {playback,
+                           theme,
+                           shell,
+                           router,
+                           account,
+                           api,
+                           &floating,
+                           nullptr,
+                           &sidebar,
+                           &shortcuts,
+                           &verification,
+                           nullptr,
+                           nullptr,
                            [this](QQuickWindow *window) {
                                if (attachPluginWindow)
                                    attachPluginWindow(window);
                            },
-                           &shellSettings, nullptr, [this] { return mainWindow.data(); },
-                           network.get(), &sharing},
+                           &shellSettings,
+                           nullptr,
+                           [this] { return mainWindow.data(); },
+                           network.get(),
+                           &sharing,
+                           nullptr,
+                           touchpad},
                           temporary.path() + "/plugins"};
     explicit Host(const std::function<void(const QString &)> &prepareRoot = {},
-                  bool withNetwork = false)
-        : network(withNetwork ? std::make_unique<NetworkPreferences>(settings, api) : nullptr)
+                  bool withNetwork = false, PrecisionTouchpad *input = nullptr)
+        : network(withNetwork ? std::make_unique<NetworkPreferences>(settings, api) : nullptr),
+          touchpad(input)
     {
         theme.attachToEngine(engine);
         router.registerPage(

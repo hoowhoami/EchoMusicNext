@@ -28,7 +28,7 @@ EchoMusicNext 采用 GPL-3.0-only。第三方代码、库和资源保留各自�
 
 EchoMusic 派生资源包括 `Profile.vue` 等级星球插画、平台应用图标、`build/icons` 托盘资产、验证加载环，以及 `components/ui/RefreshIcon.vue` 刷新图形。`crates/echo-log` 的日志桥来源为 `native/echo-native-log/src/lib.rs`；其它原生模块的文件与哈希记录保存在各自 `SOURCE.json`。这些资源与代码保留 GPL-3.0-only 来源，不能按通用图标许可重新标注。
 
-播放页照片墙的封面拼贴、展开让位和画布平移参考了 [Folia 的 Lattice](https://github.com/chthollyphile/folia-major/tree/72aba91dc2cb727eead2769a7adc7b8bb4021517/src/components/app/lattice)。照片墙使用 Qt Quick 实现，无需安装 Folia。
+播放页照片墙的聚焦、漫游、循环排布和交互参考了 [folia-style 的 Wall 模式](https://github.com/EchoMusic-org/folia-style/tree/95f99ce544a296769af7fa2f5ce57b3c09368a67/folia/modes/wall)，早期拼贴布局参考了 [Folia](https://github.com/chthollyphile/folia-major)。使用 Qt Quick 独立实现，无需安装插件。
 
 [applemusic-like-lyrics](https://github.com/amll-dev/applemusic-like-lyrics)（参考 revision `86200dead453bb067e554e989110cbadca8d4756`）用于歌词行为与视觉研究。未复制其源码、样式或资产，未安装或链接其 AGPL-3.0 运行时。离线对照数据不包含该项目实现；原生歌词实现使用 Qt 文本、布局与场景图能力。
 

@@ -336,6 +336,7 @@ QStringList PluginPackage::supportedFeatures()
                          "ui.dialogs",
                          "ui.dialogs.height",
                          "ui.dialogs.loading",
+                         "input.touchpad",
                          "clipboard.write",
                          "clipboard.writeImageCapture",
                          "clipboard.read",
@@ -357,7 +358,8 @@ QStringList PluginPackage::supportedCapabilities()
             "tcp",           "webServer",       "webSocket",   "windows",
             "process",       "serverIntercept", "navigation",  "hostSettings",
             "cover",         "appearance",      "appIcons",    "clipboardRead",
-            "backdropRead",  "sharing",         "pluginsRead", "pluginsControl"};
+            "backdropRead",  "sharing",         "pluginsRead", "pluginsControl",
+            "nativeTouchpad"};
 }
 namespace
 {

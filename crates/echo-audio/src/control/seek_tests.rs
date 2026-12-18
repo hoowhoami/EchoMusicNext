@@ -64,7 +64,7 @@ fn seek_acknowledged_before_sender_returns_keeps_decoder_reading() {
     )
     .unwrap();
     let interrupt = decoder.interrupt_handle();
-    shared.bind_interrupt(interrupt.clone());
+    shared.bind_interrupt(decoder.decoder_interrupt());
     let (worker, sender) = decoder::spawn_decode_worker(decoder, shared.clone(), 0).unwrap();
     let generation = shared.reset_for_decode_resume(0.0, &DspSettings::default());
     let (reply, replied) = sync_channel(1);

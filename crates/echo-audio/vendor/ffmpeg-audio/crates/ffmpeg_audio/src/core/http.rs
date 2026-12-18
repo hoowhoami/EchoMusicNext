@@ -287,6 +287,9 @@ impl HttpAudioSource {
         handle: HttpCancelHandle,
         owns_cancel_handle: bool,
     ) -> Result<Self> {
+        if let Some(budget) = &options.startup_budget {
+            budget.begin_request("probe", url, 0, Some(options.proxy_url.is_some()));
+        }
         let rt = Builder::new_multi_thread()
             .worker_threads(1)
             .enable_all()
@@ -314,7 +317,7 @@ impl HttpAudioSource {
         let active_token = handle.token();
         let probe = rt.block_on(async {
                 tokio::select! {
-                    res = network_wait(options.startup_budget.as_deref(), options.recv_timeout, Self::probe_stream(&client, url, options.recv_timeout)) => res?,
+                    res = network_wait(options.startup_budget.as_deref(), options.recv_timeout, Self::probe_stream(&client, url, options.startup_budget.as_deref())) => res?,
 
                     () = active_token.cancelled() => {
                         Err(HttpError::Cancelled.into())
@@ -357,6 +360,14 @@ impl HttpAudioSource {
             recv_timeout: options.recv_timeout,
             rt: Some(rt),
         })
+    }
+
+    pub fn input_options(&self) -> crate::InputOptions {
+        crate::InputOptions {
+            live: self.live,
+            byte_length: self.content_length,
+            sequential: !self.range_supported,
+        }
     }
 
     /// Broadcast declaration from the adopted response (after redirects).
@@ -419,15 +430,23 @@ impl HttpAudioSource {
     async fn probe_stream(
         client: &Client,
         url: &str,
-        recv_timeout: Duration,
+        budget: Option<&HttpStartupBudget>,
     ) -> Result<(Option<u64>, bool, Option<u64>, AsyncReader, bool)> {
-        let response = tokio::time::timeout(
-            recv_timeout,
-            client.get(url).header(header::RANGE, "bytes=0-").send(),
-        )
-        .await
-        .map_err(|_| HttpError::Timeout)?
-        .map_err(|e| HttpError::Transport(e.to_string()))?;
+        // The outer network_wait owns both startup and normal header deadlines.
+        let response = client
+            .get(url)
+            .header(header::RANGE, "bytes=0-")
+            .send()
+            .await
+            .map_err(|e| {
+                if let Some(budget) = budget {
+                    budget.transport_error(&e);
+                }
+                HttpError::Transport(e.without_url().to_string())
+            })?;
+        if let Some(budget) = budget {
+            budget.response(&response);
+        }
 
         let (content_length, range_supported, stream_end) = match response.status() {
             StatusCode::PARTIAL_CONTENT => {
@@ -539,12 +558,26 @@ impl HttpAudioSource {
             .map_err(|_| HttpError::InvalidContentRange("invalid header encoding".into()))?;
         let range = Self::parse_content_range(value)
             .ok_or_else(|| HttpError::InvalidContentRange("missing or malformed header".into()))?;
+        if response.content_length().is_some_and(|len| {
+            range
+                .end
+                .checked_sub(range.start)
+                .and_then(|n| n.checked_add(1))
+                != Some(len)
+        }) {
+            return Err(HttpError::InvalidContentRange(
+                "response length disagrees with byte range".into(),
+            ));
+        }
         Self::validate_content_range(range, expected_start, expected_total)
     }
 
     async fn execute_seek_request(&self, target_pos: u64) -> FetchAction {
         if target_pos != 0 && !self.range_supported {
             return FetchAction::Fatal(HttpError::UnsupportedRange);
+        }
+        if let Some(budget) = &self.startup_budget {
+            budget.begin_request("range", &self.url, target_pos, None);
         }
         let range_header = format!("bytes={target_pos}-");
         let result = match tokio::time::timeout(
@@ -557,11 +590,19 @@ impl HttpAudioSource {
         .await
         {
             Ok(result) => result,
-            Err(_) => return FetchAction::Retry(None),
+            Err(_) => {
+                if let Some(budget) = &self.startup_budget {
+                    budget.record_error("range_timeout");
+                }
+                return FetchAction::Retry(None);
+            }
         };
 
         match result {
             Ok(resp) => {
+                if let Some(budget) = &self.startup_budget {
+                    budget.response(&resp);
+                }
                 let status = resp.status();
 
                 match status {
@@ -627,8 +668,14 @@ impl HttpAudioSource {
 
             #[allow(unused_variables)]
             Err(e) => {
+                if let Some(budget) = &self.startup_budget {
+                    budget.transport_error(&e);
+                }
                 #[cfg(feature = "tracing")]
-                tracing::warn!("Transport error during seek request: {e}. Tagged for retry.");
+                tracing::warn!(
+                    "Transport error during seek request: {}. Tagged for retry.",
+                    e.without_url()
+                );
 
                 FetchAction::Retry(None)
             }
@@ -639,14 +686,22 @@ impl HttpAudioSource {
         &self,
         target_pos: u64,
     ) -> Result<(AsyncReader, Option<u64>)> {
+        if let Some(budget) = &self.startup_budget {
+            budget.begin_request("reconnect", &self.url, target_pos, None);
+        }
         let mut request = self.client.get(&self.url);
         if self.range_supported {
             request = request.header(header::RANGE, format!("bytes={target_pos}-"));
         }
-        let response = request
-            .send()
-            .await
-            .map_err(|e| HttpError::Transport(e.to_string()))?;
+        let response = request.send().await.map_err(|e| {
+            if let Some(budget) = &self.startup_budget {
+                budget.transport_error(&e);
+            }
+            HttpError::Transport(e.without_url().to_string())
+        })?;
+        if let Some(budget) = &self.startup_budget {
+            budget.response(&response);
+        }
 
         if !self.range_supported {
             if self.content_length.is_none() && response.status() == StatusCode::OK {
@@ -898,6 +953,20 @@ impl Read for HttpAudioSource {
                 }
             });
 
+            if let Some(budget) = &self.startup_budget {
+                match &read_result {
+                    Ok(0) if self.stream_end.is_some_and(|end| self.current_pos < end) => {
+                        budget.record_error("early_eof")
+                    }
+                    Err(e) if e.kind() == ErrorKind::TimedOut => {
+                        budget.record_error("body_timeout")
+                    }
+                    Err(e) if e.kind() != ErrorKind::Interrupted => {
+                        budget.record_error("body_read")
+                    }
+                    _ => {}
+                }
+            }
             match read_result {
                 Ok(0) => {
                     if !self.range_supported {
@@ -927,7 +996,7 @@ impl Read for HttpAudioSource {
                 }
                 Ok(n) => {
                     if let Some(budget) = &self.startup_budget {
-                        budget.notify("first_byte");
+                        budget.record_read(n);
                     }
                     self.current_pos += n as u64;
                     self.reconnect_delay = Duration::ZERO;
@@ -1157,8 +1226,12 @@ mod tests {
         });
         let mut options = local_options(Duration::from_secs(1));
         options.startup_budget = Some(HttpStartupBudget::new(Duration::from_millis(60), None));
+        let budget = options.startup_budget.clone().unwrap();
         let started = Instant::now();
         assert!(HttpAudioSource::new_with_options(&url, options).is_err());
+        let facts = budget.diagnostic();
+        assert!(facts.contains("request=probe") && facts.contains("http_status=none"));
+        assert!(facts.contains("last_io_error=startup_timeout") && facts.contains("read_bytes=0"));
         assert!(started.elapsed() < Duration::from_secs(1));
         let _ = stop.send(());
         server.join().unwrap();
@@ -1177,6 +1250,7 @@ mod tests {
         });
         let mut options = local_options(Duration::from_secs(1));
         options.startup_budget = Some(HttpStartupBudget::new(Duration::from_millis(60), None));
+        let budget = options.startup_budget.clone().unwrap();
         let handle = HttpCancelHandle::new();
         let mut source =
             HttpAudioSource::new_with_options_and_cancel_handle(&url, options, handle.clone())
@@ -1191,6 +1265,9 @@ mod tests {
         let _ = stop.send(());
         reader.join().unwrap();
         server.join().unwrap();
+        let facts = budget.diagnostic();
+        assert!(facts.contains("http_status=206") && facts.contains("response_bytes=1024"));
+        assert!(facts.contains("last_io_error=body_timeout"));
         assert!(
             outcome
                 .expect("startup read must return before reconnect backoff")
@@ -1257,6 +1334,43 @@ mod tests {
                 stream.write_all(response).unwrap();
             }
         })
+    }
+
+    #[test]
+    fn rejected_response_keeps_status_and_drops_signed_target() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let addr = listener.local_addr().unwrap();
+        let server = serve_responses(
+            listener,
+            vec![b"HTTP/1.1 403 Forbidden\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"],
+        );
+        let budget = HttpStartupBudget::new(Duration::from_secs(1), None);
+        let mut options = local_options(Duration::from_secs(1));
+        options.startup_budget = Some(budget.clone());
+        let url = format!("http://{addr}/private?sign=secret");
+        assert!(matches!(
+            HttpAudioSource::new_with_options(&url, options),
+            Err(AudioError::Http(HttpError::Status(403)))
+        ));
+        server.join().unwrap();
+        let line = budget.diagnostic();
+        assert!(line.contains(&format!("origin=http://{addr} ")));
+        assert!(line.contains("http_status=403"));
+        assert!(!line.contains("private") && !line.contains("secret"));
+    }
+
+    #[test]
+    fn contradictory_partial_body_length_is_rejected_before_decode() {
+        let listener = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/source", listener.local_addr().unwrap());
+        let server = serve_responses(listener, vec![
+            b"HTTP/1.1 206 Partial Content\r\nContent-Length: 3\r\nContent-Range: bytes 0-4/50\r\nConnection: close\r\n\r\nabc",
+        ]);
+        assert!(matches!(
+            HttpAudioSource::new_with_options(&url, local_options(Duration::from_secs(1))),
+            Err(AudioError::Http(HttpError::InvalidContentRange(_)))
+        ));
+        server.join().unwrap();
     }
 
     fn check_user_agent_requests(value: Option<&str>, expected: Option<&str>) {

@@ -71,7 +71,8 @@ public:
                           const SnapshotRefresh *previousPublication = nullptr);
     PlaylistDetailContext(ApiClient &, PlaybackService &, UserPlaylistModel &,
                           PlaylistMutationService &, SongMetadataService &,
-                          const QString &resourceId, bool networkEnabled, QObject *parent);
+                          const QString &resourceId, bool networkEnabled, QObject *parent,
+                          const SnapshotRefresh *previousPublication = nullptr);
     ~PlaylistDetailContext() override;
     SongCatalogModel *songs()
     {

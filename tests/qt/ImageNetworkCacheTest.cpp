@@ -15,6 +15,7 @@
 #include <QTimer>
 #include <QtConcurrent>
 #include <QtTest>
+#include <utility>
 
 using namespace EchoMusic;
 namespace
@@ -46,6 +47,11 @@ QFuture<Result> fetch(QmlImageNetworkFactory &factory, QUrl url)
 class Server : public QTcpServer
 {
 public:
+    static QByteArray tail(bool chunked)
+    {
+        // Small known-length responses use Qt's one-shot download buffer.
+        return chunked ? QByteArray("image") : QByteArray(160 * 1024, 'x');
+    }
     Server()
     {
         connect(this, &QTcpServer::newConnection, this, [this] {
@@ -86,7 +92,17 @@ public:
                         : path == "/revalidate" && count == 1
                             ? "Cache-Control: public\r\nExpires: Wed, 01 Jan 2020 00:00:00 GMT\r\n"
                             : "Cache-Control: public, max-age=3600\r\n";
-                    if (path == "/revalidate" && count > 1) {
+                    if (path.startsWith("/split")) {
+                        socket->write("HTTP/1.1 200 OK\r\n" + headers + "Connection: close\r\n");
+                        if (path == "/split-length")
+                            socket->write(
+                                "Content-Length: " + QByteArray::number(8 + tail(false).size()) +
+                                "\r\n\r\nencoded-");
+                        else
+                            socket->write("Transfer-Encoding: chunked\r\n\r\n8\r\nencoded-\r\n");
+                        split.append(socket);
+                        return;
+                    } else if (path == "/revalidate" && count > 1) {
                         conditional = request.toLower().contains("if-none-match: \"image-v1\"");
                         socket->write("HTTP/1.1 304 Not Modified\r\n" + headers +
                                       "Connection: close\r\n\r\n");
@@ -106,6 +122,7 @@ public:
         return QUrl(QString("http://127.0.0.1:%1%2").arg(serverPort()).arg(path));
     }
     QHash<QByteArray, int> requests;
+    QList<QPointer<QTcpSocket>> split;
     bool conditional = false;
 };
 } // namespace
@@ -277,6 +294,79 @@ private slots:
         }
         QVERIFY(server.conditional);
         QCOMPARE(server.requests["/revalidate"], 2);
+    }
+    void cancelOneOfTwoPixmapDownloads_data()
+    {
+        QTest::addColumn<int>("cancel");
+        QTest::addColumn<bool>("chunked");
+        QTest::newRow("chunked-first") << 0 << true;
+        QTest::newRow("chunked-second") << 1 << true;
+        QTest::newRow("length-first") << 0 << false;
+        QTest::newRow("length-second") << 1 << false;
+    }
+    void cancelOneOfTwoPixmapDownloads()
+    {
+        QFETCH(int, cancel);
+        QFETCH(bool, chunked);
+        QTemporaryDir dir;
+        Server server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        const QByteArray path = chunked ? "/split" : "/split-length";
+        const auto url = server.url(QString::fromLatin1(path));
+        QmlImageNetworkFactory factory(dir.path());
+        auto future = QtConcurrent::run([&]() -> QByteArray {
+            // Two decode sizes can share a URL on the same pixmap reader.
+            std::unique_ptr<QNetworkAccessManager> manager(factory.create(nullptr));
+            QNetworkReply *replies[] = {manager->get(QNetworkRequest(url)),
+                                        manager->get(QNetworkRequest(url))};
+            auto *survivor = replies[1 - cancel];
+            int closed = 0;
+            QEventLoop loop;
+            QTimer timeout;
+            timeout.setSingleShot(true);
+            connect(&timeout, &QTimer::timeout, &loop, &QEventLoop::quit);
+            timeout.start(5000);
+            for (auto *reply : replies)
+                connect(reply, &QIODevice::readyRead, &loop, &QEventLoop::quit);
+            while (timeout.isActive() &&
+                   (replies[0]->bytesAvailable() < 8 || replies[1]->bytesAvailable() < 8))
+                loop.exec();
+            if (!timeout.isActive())
+                return "missing first chunk";
+            auto *cache = manager->cache();
+            const auto writers = cache->findChildren<QBuffer *>();
+            if (writers.isEmpty())
+                return "no staging buffer";
+            for (auto *device : writers)
+                connect(device, &QIODevice::aboutToClose, &loop, [&] { ++closed; });
+            // QQuickPixmapReader calls close() when a poster leaves the viewport.
+            replies[cancel]->close();
+            delete replies[cancel];
+            if (closed + cache->findChildren<QBuffer *>().size() != writers.size())
+                return "staging buffer destroyed without aboutToClose";
+            QMetaObject::invokeMethod(&server, [&server, chunked] {
+                for (const auto &socket : std::as_const(server.split)) {
+                    if (socket && socket->state() == QAbstractSocket::ConnectedState) {
+                        socket->write(chunked ? "5\r\nimage\r\n0\r\n\r\n" : Server::tail(false));
+                        socket->disconnectFromHost();
+                    }
+                }
+            });
+            connect(survivor, &QNetworkReply::finished, &loop, &QEventLoop::quit);
+            while (timeout.isActive() && !survivor->isFinished())
+                loop.exec();
+            if (!survivor->isFinished() || survivor->error() != QNetworkReply::NoError)
+                return "unfinished reply";
+            std::unique_ptr<QIODevice> cached(cache->data(url));
+            if (cancel == 1 && !cached)
+                return "cancelled reader discarded the writer";
+            if (cached && cached->readAll() != "encoded-" + Server::tail(chunked))
+                return "incomplete cache entry";
+            return survivor->readAll();
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(future.isFinished(), 8000);
+        QCOMPARE(future.result(), "encoded-" + Server::tail(chunked));
+        QCOMPARE(server.requests[path], 2);
     }
     void cancelledAndOversizedStagingIsReleased()
     {

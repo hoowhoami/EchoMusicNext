@@ -53,7 +53,7 @@ pub fn is_network_url(url: &str) -> bool {
 pub struct DecoderInput {
     pub source: Box<dyn ReadSeek>,
     pub options: StreamOptions,
-    pub live: bool,
+    pub input_options: ffmpeg_audio::InputOptions,
 }
 
 pub fn open_decoder_input(
@@ -65,17 +65,17 @@ pub fn open_decoder_input(
         let (source, proxy) = http::open_with_route(url, interrupt, options)?;
         let mut selected = options.clone();
         selected.http_proxies = vec![proxy];
-        let live = source.is_live();
+        let input_options = source.input_options();
         Ok(DecoderInput {
             source: Box::new(source),
             options: selected,
-            live,
+            input_options,
         })
     } else {
         Ok(DecoderInput {
             source: file::open(url)?,
             options: options.clone(),
-            live: false,
+            input_options: Default::default(),
         })
     }
 }

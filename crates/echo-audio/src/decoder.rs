@@ -118,18 +118,39 @@ impl DecoderData {
             )
         });
         options.startup_budget = timing.as_ref().map(|timing| timing.budget.clone());
-        let result = Self::open_input(url, audio_stream_ordinal, interrupt, packet_cache, &options);
+        let result = Self::open_input(
+            url,
+            audio_stream_ordinal,
+            interrupt.clone(),
+            packet_cache,
+            &options,
+        );
         match result {
             Ok(mut decoder) => {
                 if let Some(timing) = &timing {
-                    timing.stage("decoder_ready");
+                    let info = decoder.reader.source_info();
+                    timing.transport_stage(
+                        2,
+                        "decoder_ready",
+                        &format!(
+                            " codec={} rate={} channels={} duration_ms={}",
+                            info.codec_name.as_deref().unwrap_or("-"),
+                            info.sample_rate,
+                            info.channels,
+                            decoder.duration.unwrap_or_default().as_millis()
+                        ),
+                    );
                 }
                 decoder.input_timing = timing;
                 Ok(decoder)
             }
             Err(error) => {
                 if let Some(timing) = &timing {
-                    timing.stage("decoder_failed");
+                    if interrupt.load(Ordering::Acquire) {
+                        timing.stage("decoder_cancelled");
+                    } else {
+                        timing.transport_stage(1, "decoder_failed", "");
+                    }
                 }
                 Err(error)
             }
@@ -146,7 +167,7 @@ impl DecoderData {
         let input = crate::stream::open_decoder_input(&url, interrupt.clone(), stream_options)?;
         let source = input.source;
         let stream_options = input.options;
-        let input_options = ffmpeg_audio::InputOptions { live: input.live };
+        let input_options = input.input_options;
         if !crate::stream::is_network_url(&url) {
             return Self::from_source(
                 url,
@@ -235,6 +256,11 @@ impl DecoderData {
     }
 
     #[cfg(test)]
+    pub(crate) fn input_bytes_for_test(&self) -> u64 {
+        self.input_timing.as_ref().unwrap().budget.bytes_read()
+    }
+
+    #[cfg(test)]
     pub(crate) fn startup_budget_active_for_test(&self) -> bool {
         self.input_timing
             .as_ref()
@@ -266,6 +292,10 @@ impl DecoderData {
         self.duration
             .map(|duration| duration.as_secs_f64())
             .unwrap_or_default()
+    }
+
+    pub fn decoder_interrupt(&self) -> ffmpeg_audio::DecoderInterrupt {
+        self.reader.interrupt_handle()
     }
 
     pub fn interrupt_handle(&self) -> Arc<AtomicBool> {
@@ -455,6 +485,24 @@ impl DecoderData {
 
     fn publish_packet_cache_stats(&self, shared: &SharedAudio) {
         shared.update_packet_cache_stats(packet_cache_stats_from_reader(&self.reader));
+    }
+
+    fn log_decode_failure(&self, error: &AudioError, produced_frames: u64) {
+        let Some(timing) = &self.input_timing else {
+            return;
+        };
+        let stats = self.reader.packet_cache_stats();
+        let code = match error {
+            AudioError::FFmpeg(code, _) => code.to_string(),
+            _ => "none".to_owned(),
+        };
+        timing.transport_stage(0, "decode_failed", &format!(
+            " {} ffmpeg_code={code} codec={} decoded_ms={} duration_ms={} frames={produced_frames} cache_forward_bytes={} cache_eof={} cache_error={} disk_error={}",
+            self.reader.failure_context(), self.reader.source_info().codec_name.as_deref().unwrap_or("-"),
+            self.reader.stream_position().unwrap_or_default().as_millis(),
+            self.duration.unwrap_or_default().as_millis(), stats.forward_bytes,
+            stats.eof, stats.has_error, stats.disk_cache_error.is_some()
+        ));
     }
 
     fn is_recoverable_tail_error(&self, err: &AudioError, produced_frames: u64) -> bool {
@@ -942,10 +990,10 @@ fn abort_runner(
             );
             state.decoded_position_secs = position;
             state.live_seq = incoming_seq;
-            shared.bind_interrupt(data.interrupt.clone());
+            shared.bind_interrupt(data.decoder_interrupt());
         }
         None => {
-            shared.bind_interrupt(data.interrupt.clone());
+            shared.bind_interrupt(data.decoder_interrupt());
         }
     }
 }
@@ -975,17 +1023,17 @@ fn disarm_matching_runner(
             );
             state.decoded_position_secs = position;
             state.live_seq = incoming_seq;
-            shared.bind_interrupt(data.interrupt.clone());
+            shared.bind_interrupt(data.decoder_interrupt());
         }
         Some(AbortedTransition::Rearm(armed)) => {
             crate::retire_value_background(
                 Some(armed),
                 "player-transition-disarm-incoming-reaper".to_string(),
             );
-            shared.bind_interrupt(data.interrupt.clone());
+            shared.bind_interrupt(data.decoder_interrupt());
         }
         None => {
-            shared.bind_interrupt(data.interrupt.clone());
+            shared.bind_interrupt(data.decoder_interrupt());
         }
     }
 }
@@ -996,7 +1044,7 @@ fn decode_worker_loop(
     mut generation: u64,
     commands: Receiver<DecodeCommand>,
 ) -> Option<DecoderData> {
-    shared.bind_interrupt(data.interrupt.clone());
+    shared.bind_interrupt(data.decoder_interrupt());
     let mut produced_frames = 0u64;
     let mut state = WorkerState::new(shared.position_secs(), shared.current_track_seq());
 
@@ -1058,7 +1106,7 @@ fn decode_worker_loop(
                     state.decoded_position_secs = handoff.decoded_position_secs;
                     state.live_seq = finished_seq;
                     produced_frames = handoff.produced_frames;
-                    shared.bind_interrupt(data.interrupt.clone());
+                    shared.bind_interrupt(data.decoder_interrupt());
                     shared.bind_secondary_interrupt(None);
                     data.publish_packet_cache_stats(&shared);
                     // A transition prepared for the track that just became live can now
@@ -1356,6 +1404,7 @@ fn decode_worker_loop(
                     shared.mark_decoded_eof();
                     return Some(data);
                 }
+                data.log_decode_failure(&err, produced_frames);
                 shared.mark_decode_failed();
                 emit_decode_error(&shared, format!("failed to decode audio source: {err}"));
                 return None;
@@ -1396,10 +1445,8 @@ fn begin_transition(
     }
     shared.set_source_sample_format(armed.decoder.source_sample_format());
     shared.set_preferred_output_sample_format(armed.preferred_output_sample_format);
-    // Both decoders must be cancellable while the blend runs (seek/stop set the flag
-    // bound here); route the incoming deck's flag through the outgoing one.
-    let incoming_interrupt = armed.decoder.interrupt_handle();
-    incoming_interrupt.store(false, Ordering::Release);
+    let incoming_interrupt = armed.decoder.decoder_interrupt();
+    incoming_interrupt.reset();
     let runner = TransitionRunner::start(
         shared,
         *armed,
@@ -1408,7 +1455,7 @@ fn begin_transition(
         state.decoded_position_secs,
         generation,
     )?;
-    shared.bind_interrupt(data.interrupt.clone());
+    shared.bind_interrupt(data.decoder_interrupt());
     shared.bind_secondary_interrupt(Some(incoming_interrupt));
     state.runner = Some(runner);
     emit_decode_info(
@@ -1449,7 +1496,7 @@ fn hand_off_armed_directly(
         Some(previous),
         "player-transition-outgoing-reaper".to_string(),
     );
-    shared.bind_interrupt(data.interrupt.clone());
+    shared.bind_interrupt(data.decoder_interrupt());
     shared.bind_secondary_interrupt(None);
     state.live_seq = live_seq;
     state.decoded_position_secs = armed.plan.b_start_secs;
@@ -1802,7 +1849,7 @@ fn handle_decode_command(
             shared.set_normalization_gain_db(normalization_gain_db);
             let switched_seq = info.seq;
             shared.mark_track_boundary(info, transition_fade_frames);
-            shared.bind_interrupt(decoder.interrupt.clone());
+            shared.bind_interrupt(decoder.decoder_interrupt());
             let previous = std::mem::replace(data, *decoder);
             crate::retire_value_background(
                 Some(previous),
@@ -2103,7 +2150,7 @@ fn activate_pending_source_switch(
     decoder.interrupt.store(false, Ordering::Release);
     decoder.discard_before_secs = Some(handoff_position);
     shared.set_source_sample_format(decoder.source_sample_format());
-    shared.bind_interrupt(decoder.interrupt.clone());
+    shared.bind_interrupt(decoder.decoder_interrupt());
     let previous = std::mem::replace(data, *decoder);
     crate::retire_value_background(Some(previous), "player-source-switch-reaper".to_string());
     state.pts_warnings = DecodedPtsWarnings::default();

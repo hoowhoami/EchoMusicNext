@@ -25,7 +25,7 @@ pub enum HttpError {
     #[error("Operation cancelled by user")]
     Cancelled,
 
-    #[error("Max network retries reached or required retry delay exceeds safety limit")]
+    #[error("HTTP network timeout or retry limit reached")]
     Timeout,
 
     #[error("Transport error: {0}")]
