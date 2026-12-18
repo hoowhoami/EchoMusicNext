@@ -10,12 +10,14 @@
 #include <QNetworkAccessManager>
 #include <QPainter>
 #include <QtConcurrentRun>
+#include <initializer_list>
 
 namespace EchoMusic
 {
 namespace
 {
 constexpr int MiB = 1024 * 1024;
+constexpr int maxUploadBytes = 10 * MiB;
 QByteArray encode(const QImage &image, const char *format, int quality = -1)
 {
     QByteArray data;
@@ -25,7 +27,7 @@ QByteArray encode(const QImage &image, const char *format, int quality = -1)
         return {};
     return data;
 }
-QImage decode(QByteArray &bytes)
+QImage decode(QByteArray &bytes, QByteArray *sourceFormat = nullptr)
 {
     QBuffer buffer(&bytes);
     buffer.open(QIODevice::ReadOnly);
@@ -39,6 +41,8 @@ QImage decode(QByteArray &bytes)
         return {};
     if (size.width() > 2048 || size.height() > 2048)
         reader.setScaledSize(size.scaled(2048, 2048, Qt::KeepAspectRatio));
+    if (sourceFormat)
+        *sourceFormat = format;
     return reader.read();
 }
 } // namespace
@@ -54,7 +58,8 @@ CommentsController::Picture CommentsController::prepare(const QUrl &url, QString
         error = tr("图片不能超过 15MB");
         return {};
     }
-    auto image = decode(input);
+    QByteArray format;
+    auto image = decode(input, &format);
     if (image.isNull()) {
         error = tr("无法解析图片，仅支持 JPG、PNG、WebP");
         return {};
@@ -75,10 +80,27 @@ CommentsController::Picture CommentsController::prepare(const QUrl &url, QString
         painter.drawImage(0, 0, image);
     }
 
-    constexpr int maxUploadBytes = 10 * MiB;
+    // Prefer the format found in the bytes, not the file name. If WebP is not
+    // writable, or cannot fit, fall back without losing transparency.
+    const auto encodeWithQualities = [&pixels](const char *format,
+                                              std::initializer_list<int> qualities) {
+        for (int quality : qualities) {
+            const auto result = encode(pixels, format, quality);
+            if (result.isEmpty())
+                break;
+            if (result.size() <= maxUploadBytes)
+                return result;
+        }
+        return QByteArray{};
+    };
     QByteArray bytes;
-    if (hasAlpha) {
-        // PNG preserves alpha. If needed, reduce dimensions rather than flattening it.
+    if (format == "webp")
+        bytes = encodeWithQualities("WEBP", {100, 90, 75, 60, 45});
+    if (bytes.isEmpty() && format != "png" && !hasAlpha)
+        bytes = encodeWithQualities("JPEG", {90, 75, 60, 45});
+    if (bytes.isEmpty()) {
+        // Keep PNG lossless at the decoded size whenever it fits. If it is too
+        // large, reduce dimensions rather than switching to lossy JPEG.
         while (!pixels.isNull()) {
             bytes = encode(pixels, "PNG");
             if (bytes.size() <= maxUploadBytes)
@@ -88,12 +110,6 @@ CommentsController::Picture CommentsController::prepare(const QUrl &url, QString
             if (size == pixels.size())
                 break;
             pixels = pixels.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
-        }
-    } else {
-        for (int quality : {90, 75, 60, 45}) {
-            bytes = encode(pixels, "JPEG", quality);
-            if (bytes.size() <= maxUploadBytes)
-                break;
         }
     }
     if (bytes.isEmpty() || bytes.size() > maxUploadBytes) {
