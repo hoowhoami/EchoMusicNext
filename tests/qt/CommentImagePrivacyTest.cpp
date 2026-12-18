@@ -2,6 +2,8 @@
 #include <QBuffer>
 #include <QFile>
 #include <QImage>
+#include <QImageReader>
+#include <QImageWriter>
 #include <QTemporaryDir>
 #include <QtTest>
 
@@ -83,6 +85,63 @@ private slots:
             QByteArray::fromBase64(previewBytes.mid(previewBytes.indexOf(',') + 1)), "PNG");
         QVERIFY(!preview.isNull());
         QCOMPARE(preview.pixelColor(0, 0).alpha(), 0);
+    }
+
+    void opaquePngStaysPng()
+    {
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        QImage input(4, 4, QImage::Format_RGB32);
+        input.fill(QColor(19, 42, 217));
+        input.setPixelColor(1, 1, QColor(201, 63, 7));
+        input.setText("Comment", "synthetic-opaque-png-marker");
+        const auto filePath = dir.filePath("actually-png.jpg");
+        QVERIFY(input.save(filePath, "PNG"));
+        QVERIFY(!QImage(filePath).hasAlphaChannel());
+
+        QString error;
+        const auto result = DetailsTestAccess::prepareCommentImage(filePath, error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        QVERIFY(result.bytes.startsWith("\x89PNG\r\n\x1a\n"));
+        const auto output = QImage::fromData(result.bytes, "PNG");
+        QCOMPARE(output.size(), input.size());
+        QCOMPARE(output.pixelColor(1, 1), input.pixelColor(1, 1));
+        QVERIFY(output.textKeys().isEmpty());
+        QVERIFY(!result.bytes.contains("synthetic-opaque-png-marker"));
+    }
+
+    void transparentWebpKeepsAlphaAndPrefersWebp()
+    {
+        if (!QImageReader::supportedImageFormats().contains("webp"))
+            QSKIP("This Qt build cannot read WebP");
+        QTemporaryDir dir;
+        QVERIFY(dir.isValid());
+        // Small lossless WebP with half-opaque red, fully transparent pixels, and dummy XMP.
+        const auto input = QByteArray::fromHex(
+            "524946466600000057454250565038580a000000140000000f00000700005650"
+            "384c170000002f0fc001100f10f31f03180cb160327fe9ce1422fa1f3900584d"
+            "5020280000003c786d703e73796e7468657469632d707269766174652d776562"
+            "702d6d61726b65723c2f786d703e");
+        QVERIFY(input.contains("synthetic-private-webp-marker"));
+        QFile file(dir.filePath("actually-webp.png"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(input), input.size());
+        file.close();
+
+        QString error;
+        const auto result = DetailsTestAccess::prepareCommentImage(file.fileName(), error);
+        QVERIFY2(error.isEmpty(), qPrintable(error));
+        if (QImageWriter::supportedImageFormats().contains("webp")) {
+            QVERIFY(result.bytes.startsWith("RIFF"));
+            QCOMPARE(result.bytes.mid(8, 4), QByteArray("WEBP"));
+        } else {
+            QVERIFY(result.bytes.startsWith("\x89PNG\r\n\x1a\n"));
+        }
+        QVERIFY(!result.bytes.contains("synthetic-private-webp-marker"));
+        const auto output = QImage::fromData(result.bytes);
+        QCOMPARE(output.size(), QSize(16, 8));
+        QCOMPARE(output.pixelColor(2, 2).alpha(), 128);
+        QCOMPARE(output.pixelColor(12, 2).alpha(), 0);
     }
 
     void largeTransparentImageStaysTransparent()
