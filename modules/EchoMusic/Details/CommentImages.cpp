@@ -2,6 +2,7 @@
 #include "QmlImageNetworkFactory.h"
 #include <QBuffer>
 #include <QClipboard>
+#include <QColorSpace>
 #include <QFile>
 #include <QGuiApplication>
 #include <QImageReader>
@@ -48,39 +49,72 @@ CommentsController::Picture CommentsController::prepare(const QUrl &url, QString
         error = tr("图片读取失败");
         return {};
     }
-    auto bytes = file.read(15 * MiB + 1);
-    if (bytes.size() > 15 * MiB) {
+    auto input = file.read(15 * MiB + 1);
+    if (input.size() > 15 * MiB) {
         error = tr("图片不能超过 15MB");
         return {};
     }
-    auto image = decode(bytes);
+    auto image = decode(input);
     if (image.isNull()) {
         error = tr("无法解析图片，仅支持 JPG、PNG、WebP");
         return {};
     }
-    QBuffer input(&bytes);
-    input.open(QIODevice::ReadOnly);
-    const auto original = QImageReader(&input).size();
-    if (bytes.size() > 3 * MiB || original.width() > 2048 || original.height() > 2048) {
-        QImage flattened(image.size(), QImage::Format_RGB32);
-        flattened.fill(Qt::white);
-        QPainter(&flattened).drawImage(0, 0, image);
+    // Work only from the decoded pixels. Never upload the original file or copy the
+    // decoded image's metadata (for example EXIF GPS or PNG text) into the new image.
+    if (image.colorSpace().isValid())
+        image.convertToColorSpace(QColorSpace::SRgb);
+    const bool hasAlpha = image.hasAlphaChannel();
+    QImage pixels(image.size(), hasAlpha ? QImage::Format_ARGB32 : QImage::Format_RGB32);
+    if (pixels.isNull()) {
+        error = tr("图片处理失败，请更换较小的图片");
+        return {};
+    }
+    {
+        QPainter painter(&pixels);
+        painter.setCompositionMode(QPainter::CompositionMode_Source);
+        painter.drawImage(0, 0, image);
+    }
+
+    constexpr int maxUploadBytes = 10 * MiB;
+    QByteArray bytes;
+    if (hasAlpha) {
+        // PNG preserves alpha. If needed, reduce dimensions rather than flattening it.
+        while (!pixels.isNull()) {
+            bytes = encode(pixels, "PNG");
+            if (bytes.size() <= maxUploadBytes)
+                break;
+            const auto size = QSize(qMax(1, pixels.width() * 3 / 4),
+                                    qMax(1, pixels.height() * 3 / 4));
+            if (size == pixels.size())
+                break;
+            pixels = pixels.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);
+        }
+    } else {
         for (int quality : {90, 75, 60, 45}) {
-            bytes = encode(flattened, "JPEG", quality);
-            if (bytes.size() <= 10 * MiB)
+            bytes = encode(pixels, "JPEG", quality);
+            if (bytes.size() <= maxUploadBytes)
                 break;
         }
     }
-    if (bytes.isEmpty() || bytes.size() > 10 * MiB) {
+    if (bytes.isEmpty() || bytes.size() > maxUploadBytes) {
+        error = tr("图片处理失败，请更换较小的图片");
+        return {};
+    }
+    const auto uploaded = QImage::fromData(bytes);
+    if (uploaded.isNull()) {
         error = tr("图片处理失败，请更换较小的图片");
         return {};
     }
     const auto preview =
-        encode(image.scaled(112, 112, Qt::KeepAspectRatio, Qt::SmoothTransformation), "PNG");
+        encode(uploaded.scaled(112, 112, Qt::KeepAspectRatio, Qt::SmoothTransformation), "PNG");
+    if (preview.isEmpty()) {
+        error = tr("图片处理失败，请更换较小的图片");
+        return {};
+    }
     return {bytes,
             "data:image/png;base64," + QString::fromLatin1(preview.toBase64()),
             {},
-            image.size()};
+            uploaded.size()};
 }
 QStringList CommentsController::imagePreviews() const
 {
