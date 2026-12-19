@@ -123,18 +123,27 @@ void LyricCopyModel::selectRange(int first, int last, bool selected)
 }
 bool LyricCopyModel::copy()
 {
-    if (!m_playback || m_pending || !m_count)
+    return copyLines(false);
+}
+bool LyricCopyModel::copyAll()
+{
+    return copyLines(true);
+}
+bool LyricCopyModel::copyLines(bool all)
+{
+    const int count = all ? rowCount() : m_count;
+    if (!m_playback || m_pending || !count)
         return false;
     QStringList lines;
     for (int i = 0; i < rowCount(); ++i)
-        if (m_selected.testBit(i))
+        if (all || m_selected.testBit(i))
             lines.append(parts(i));
     const auto text = lines.join('\n');
     auto *clipboard = QGuiApplication::clipboard();
     if (clipboard && !text.isEmpty()) {
         clipboard->setText(text);
         if (clipboard->text() == text) {
-            emit m_playback->notice(tr("已复制 %1 行歌词").arg(m_count), 1);
+            emit m_playback->notice(tr("已复制 %1 行歌词").arg(count), 1);
             return true;
         }
     }

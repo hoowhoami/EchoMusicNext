@@ -881,11 +881,16 @@ void PlaybackPageTest::lyricCopySelection()
     QTRY_VERIFY(session.item("lyricCopyLine-3"));
     auto *list = session.item("lyricCopyLines");
     auto *all = session.item("lyricCopyAll");
+    auto *copyAll = session.item("lyricCopyAllButton");
     auto *confirm = session.item("lyricCopyConfirm");
     auto *locate = session.item("lyricCopyLocate");
-    QVERIFY(all && list && confirm && locate);
+    QVERIFY(all && list && copyAll && confirm && locate);
+    QCOMPARE(copyAll->property("glyph").toString(), QStringLiteral("copy"));
+    QCOMPARE(copyAll->property("glyph"), confirm->property("glyph"));
+    QCOMPARE(copyAll->property("glyphSpacing"), confirm->property("glyphSpacing"));
     QCOMPARE(list->property("count").toInt(), 4);
     QVERIFY(!confirm->isEnabled());
+    QVERIFY(copyAll->isEnabled());
     QVERIFY(!locate->isVisible());
     const auto row = [&](int i) { return session.item(QString("lyricCopyLine-%1").arg(i)); };
     const auto click = [&](QQuickItem *item, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
@@ -949,6 +954,29 @@ void PlaybackPageTest::lyricCopySelection()
     QCOMPARE(session.controller.toasts()->message(), QString("已复制 3 行歌词"));
     QVERIFY(lyrics->wantTranslation());
     QVERIFY(!lyrics->wantRomanization());
+    session.controller.toasts()->dismiss(session.controller.toasts()->noticeId());
+    PlaybackServiceTestAccess::position(session.playback, 0);
+    QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+    dialog = session.page()->findChild<QObject *>("lyricCopyDialog");
+    QTRY_VERIFY(dialog && dialog->property("opened").toBool() &&
+                dialog->property("contentReady").toBool());
+    copyAll = session.item("lyricCopyAllButton");
+    QVERIFY(copyAll && Test::settleNativeItem(copyAll));
+    QVERIFY(!session.item("lyricCopyConfirm")->isEnabled());
+    click(session.item("lyricCopyRomanization"));
+    connect(
+        clipboard, &QClipboard::dataChanged, clipboard,
+        [clipboard] { clipboard->setText("other owner"); }, Qt::SingleShotConnection);
+    click(copyAll);
+    QVERIFY(dialog && dialog->property("opened").toBool());
+    QCOMPARE(session.controller.toasts()->message(), QString("复制歌词失败"));
+    QVERIFY(!session.item("lyricCopyConfirm")->isEnabled());
+    session.controller.toasts()->dismiss(session.controller.toasts()->noticeId());
+    click(copyAll);
+    QTRY_VERIFY(dialog.isNull());
+    QCOMPARE(clipboard->text(), QString("月光\nMoonlight\nyue guang\n风\nfeng\n雨\nRain\n月光"));
+    QCOMPARE(session.controller.toasts()->message(), QString("已复制 4 行歌词"));
+    QVERIFY(!lyrics->wantRomanization());
     lyrics->copyLyrics();
     QCOMPARE(QGuiApplication::clipboard()->text(),
              QString("月光\nMoonlight\n风\nfeng\n雨\nRain\n月光"));
@@ -996,6 +1024,15 @@ void PlaybackPageTest::lyricCopyLifecycle()
     QCOMPARE(list->property("count").toInt(), 500);
     auto *content = list->property("contentItem").value<QQuickItem *>();
     QVERIFY(content && content->childItems().size() < 32);
+    auto *all = session.item("lyricCopyAll");
+    auto *copyAll = session.item("lyricCopyAllButton");
+    QVERIFY(all && copyAll && copyAll->isVisible() && copyAll->isEnabled());
+    QVERIFY(copyAll->mapToItem(list, QPointF()).y() >= list->height());
+    QTest::mouseMove(session.window, all->mapToScene(all->boundingRect().center()).toPoint());
+    QTRY_VERIFY(all->property("hovered").toBool());
+    auto *background = all->property("background").value<QQuickItem *>();
+    QVERIFY(background);
+    QCOMPARE(background->property("color").value<QColor>().alpha(), 0);
     if (const auto capture = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
         !capture.isEmpty()) {
         QVERIFY(QDir().mkpath(capture));
@@ -1013,6 +1050,25 @@ void PlaybackPageTest::lyricCopyLifecycle()
     QTRY_VERIFY(centered(400));
     QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyRomanization"), "clicked"));
     QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyAll"), "clicked"));
+    const auto originalSize = session.window->size();
+    session.window->resize(500, 500);
+    auto *confirm = session.item("lyricCopyConfirm");
+    QVERIFY(confirm && Test::settleNativeItem(confirm));
+    QTest::mouseMove(session.window, all->mapToScene(all->boundingRect().center()).toPoint());
+    QTRY_VERIFY(all->property("hovered").toBool());
+    QCOMPARE(background->property("color").value<QColor>().alpha(), 0);
+    if (const auto capture = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+        !capture.isEmpty()) {
+        QTest::qWait(160);
+        QVERIFY(session.window->grabWindow().save(capture + "/copy-narrow-" +
+                                                  QTest::currentDataTag() + ".png"));
+    }
+    for (auto *button : {copyAll, session.item("lyricCopyCancel"), confirm}) {
+        QVERIFY(button);
+        QVERIFY(button->width() + 1 >= button->implicitWidth());
+        QVERIFY(button->mapToItem(list, QPointF(button->width(), 0)).x() <= list->width() + 1);
+    }
+    session.window->resize(originalSize);
     PlaybackServiceTestAccess::albumScene(session.playback, "ready");
     QTRY_COMPARE(list->property("count").toInt(), 12);
     QTRY_VERIFY(centered(6));
@@ -1027,9 +1083,11 @@ void PlaybackPageTest::lyricCopyLifecycle()
     QTRY_COMPARE(list->property("count").toInt(), 1);
     QVERIFY(!session.item("lyricCopyLocate")->isVisible());
     QVERIFY(!session.item("lyricCopyConfirm")->isEnabled());
+    QVERIFY(copyAll->isEnabled());
     lyrics->clear();
     QTRY_COMPARE(list->property("count").toInt(), 0);
     QVERIFY(!session.item("lyricCopyAll")->isEnabled());
+    QVERIFY(!copyAll->isEnabled());
     QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyCancel"), "clicked"));
     QTRY_VERIFY(dialog.isNull());
     PlaybackServiceTestAccess::seed(session.playback);

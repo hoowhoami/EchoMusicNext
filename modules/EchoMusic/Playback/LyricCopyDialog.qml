@@ -10,6 +10,7 @@ EchoDialog {
     id: dialog
     objectName: "lyricCopyDialog"
     required property PlaybackService playback
+    readonly property bool compactFooter: width < 400
     heading: qsTr("复制歌词")
     preferredWidth: 560
     width: Math.min(preferredWidth, placementItem ? placementItem.width / uiScale * .92 : preferredWidth)
@@ -56,7 +57,7 @@ EchoDialog {
                     EchoActionButton {
                         id: all
                         objectName: "lyricCopyAll"
-                        enabled: lines.count > 0
+                        enabled: selection.hasLines
                         readonly property int stateValue: !selection.selectedCount ? Qt.Unchecked : selection.selectedCount === lines.count ? Qt.Checked : Qt.PartiallyChecked
                         leftPadding: 8
                         rightPadding: 8
@@ -70,7 +71,7 @@ EchoDialog {
                         onClicked: selection.toggleAll()
                         background: Rectangle {
                             radius: Theme.controlRadius
-                            color: all.hovered ? Theme.floating.hover : "transparent"
+                            color: "transparent"
                             border.width: all.visualFocus ? 1 : 0
                             border.color: Theme.floating.accent
                         }
@@ -254,24 +255,39 @@ EchoDialog {
             }
         }
     }
+    component FooterButton: EchoButton {
+        colors: Theme.floating
+        glyphSpacing: 6
+        leftPadding: EchoControlSize.buttonPaddingFor(dialog.compactFooter ? EchoControlSize.Small : size)
+    }
     footerContent: Component {
         RowLayout {
-            spacing: 12
+            spacing: 0
+            FooterButton {
+                objectName: "lyricCopyAllButton"
+                accent: false
+                glyph: "copy"
+                text: qsTr("复制全部")
+                enabled: selection.hasLines
+                onClicked: {
+                    if (selection.copyAll())
+                        dialog.close();
+                }
+            }
             Item {
                 Layout.fillWidth: true
+                Layout.minimumWidth: 6
             }
-            EchoButton {
+            FooterButton {
                 objectName: "lyricCopyCancel"
-                colors: Theme.floating
                 accent: false
                 text: qsTr("取消")
                 onClicked: dialog.close()
             }
-            EchoButton {
+            FooterButton {
                 objectName: "lyricCopyConfirm"
-                colors: Theme.floating
+                Layout.leftMargin: dialog.compactFooter ? 6 : 12
                 glyph: "copy"
-                glyphSpacing: 6
                 text: qsTr("复制已选（%1）").arg(selection.selectedCount)
                 enabled: selection.selectedCount > 0
                 onClicked: {
