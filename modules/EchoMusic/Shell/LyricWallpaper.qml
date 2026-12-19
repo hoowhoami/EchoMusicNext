@@ -75,8 +75,9 @@ Window {
         enabled: false
         Loader {
             id: wallBackground
+            objectName: "wallpaperBackgroundOwner"
             anchors.fill: parent
-            active: wall.follow && !skin.loaded
+            active: wall.follow && (!skin.loaded || skin.entry.keepsHostBackground)
             sourceComponent: PlaybackBackground {
                 externalClock: wallClock
                 pauseWithPlayer: true

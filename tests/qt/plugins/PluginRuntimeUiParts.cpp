@@ -672,8 +672,11 @@ ApplicationWindow {
     QTRY_VERIFY(fullMini->loaded());
     QTRY_VERIFY(!page->property("resourceActive").toBool());
     auto *body = visual(window->contentItem(), "nativePlaybackContents");
-    QVERIFY(body);
+    auto *background = page->property("backgroundSurface").value<QQuickItem *>();
+    QVERIFY(body && background);
     QVERIFY(!body->isVisible());
+    QVERIFY(!background->isVisible());
+    QVERIFY(!background->property("resourceActive").toBool());
     QPointer<QQuickItem> pageItem = visual(window->contentItem(), "publicPartMountedVisual");
     QPointer<QQuickItem> miniItem = visual(mini->contentItem(), "publicPartMountedVisual");
     QVERIFY(pageItem && miniItem);
@@ -697,6 +700,7 @@ ApplicationWindow {
     QTRY_VERIFY(pageItem.isNull());
     QTRY_VERIFY(body->isVisible());
     QTRY_VERIFY(page->property("resourceActive").toBool());
+    QVERIFY(background->isVisible() && background->property("resourceActive").toBool());
     QVERIFY(host.runtime.setEnabled(installation, false));
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Disabled);
 }

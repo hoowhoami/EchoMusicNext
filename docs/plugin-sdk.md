@@ -104,6 +104,10 @@
 
 `ctx.theme.registerTheme`与`ctx.ui.lyricsPage.registerSkin`将候选加入正式主题中心和换肤抽屉，注册不会自动选中。主题支持分类、默认显示模式、深浅配色、独立浮层/Mini配色、包内背景媒体和QML装饰、区域透明度、强调色渐变及页面过渡；整页皮肤可分别关闭宿主标题栏和歌词工具，完整接管正文与播放控制布局。Mini跟随同一主题，可使用专属背景或完整组件。
 
+皮肤可在 `ctx.ui.lyricsPage.registerSkin({ id: 'wide', title: '宽屏', component: 'Page.qml', keepsHostBackground: true })` 中选择保留宿主背景。使用透明根项，让宿主在正文下方绘制用户选择的背景，保留材质透明度、换曲淡化、律动和开合动画。原生正文和底部控制仍由皮肤替换，标题栏和歌词工具独立配置。跟随播放页的动态歌词壁纸也遵循此选项。省略或传 `false` 时，加载成功后仍由皮肤自绘背景。
+
+依赖该行为的皮肤应在清单的 `requires.features` 中加入 `ui.lyricsPage.hostBackground`，以便旧宿主提示不兼容。布尔选项属于单个皮肤的注册参数，无需额外授权。宿主不向插件传递播放器服务、背景对象或可读纹理。
+
 注入组件的`plugin/page/configuration`均有明确作用域。可见实例独立撤销注册、样式、订阅、任务和异步命令；共享`ui.state`与宿主唯一的播放器、歌词、ThemeStore。隐藏、最小化、替换或账号变化释放呈现树。配置代理共用安装私有数据中的单一持久化队列，验证整个JSON后原子写入，更新/停用先排空已接受写入。
 
 `ui.presentationClosing` 提供无载荷的 `page.aboutToClose` 同步通知：普通外观关闭、隐藏、替换时，先允许当前有效呈现提交拖动草稿，再沿用原撤销和排空。回调不能等待异步任务；停用、账号变化或 scope 已失效时不触发，组件销毁之后不恢复权限。通知仅公开 typed view 信号，不向插件交付宿主 QObject 或窗口句柄。

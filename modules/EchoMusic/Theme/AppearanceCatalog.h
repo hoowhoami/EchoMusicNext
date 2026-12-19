@@ -23,6 +23,7 @@ class AppearanceEntry final : public QObject
     Q_PROPERTY(QUrl preview READ publicPreview CONSTANT)
     Q_PROPERTY(QString titlebar READ publicTitlebar CONSTANT)
     Q_PROPERTY(QString tools READ publicTools CONSTANT)
+    Q_PROPERTY(bool keepsHostBackground MEMBER keepsHostBackground CONSTANT)
     Q_PROPERTY(EchoMusic::AppearanceConfiguration *configuration READ configuration CONSTANT)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
 public:
@@ -56,6 +57,7 @@ public:
     }
     explicit AppearanceEntry(QObject *parent) : QObject(parent) {}
     QString key, title, description, kind, token, installation, titlebar = "host", tools = "host";
+    bool keepsHostBackground = false;
     QString type = "default", defaultMode = "system";
     QString publicType() const
     {

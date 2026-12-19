@@ -314,6 +314,7 @@ QStringList PluginPackage::supportedFeatures()
                          "appearance.snapshot",
                          "appearance.fonts",
                          "ui.lyricsPage",
+                         "ui.lyricsPage.hostBackground",
                          "windows.floating",
                          "playback.context",
                          "playback.lyrics.metadata",

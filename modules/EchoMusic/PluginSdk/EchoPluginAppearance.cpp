@@ -264,6 +264,12 @@ EchoPluginAppearanceHandle *EchoPluginAppearance::add(const QJSValue &d, const Q
         delete e;
         return reject(reason);
     };
+    const auto keepsHostBackground = d.property("keepsHostBackground");
+    if (!keepsHostBackground.isUndefined()) {
+        if (kind != "skin" || !keepsHostBackground.isBool())
+            return discard("keepsHostBackground must be a boolean on a playback skin");
+        e->keepsHostBackground = keepsHostBackground.toBool();
+    }
     const auto icons = d.property("lyricsIcons");
     QStringList iconNames;
     if (!icons.isUndefined()) {

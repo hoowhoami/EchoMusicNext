@@ -339,6 +339,19 @@ Popup {
             id: playbackComposition
             anchors.fill: parent
             visible: !playbackPart.replaced
+            // Keep the same scene and clock through skin handoff. Only the
+            // background can outlive the native body under a transparent skin.
+            PlaybackBackground {
+                id: pageBackground
+                opaqueFullCover: page.playback.lyricAppearance.fullCoverOpaque
+                anchors.fill: parent
+                z: -1
+                playback: page.playback
+                resourceActive: page.presentationActive && visible
+                visible: !playbackPart.contentReplaced && (!skinHost.loaded || skinHost.entry.keepsHostBackground) && (!page.portraitSelected || !portraitBody.item || !(portraitBody.item as PortraitPlayback).backgroundReady)
+                baseColor: page.backgroundColor
+                opacity: motion.hostOpacity
+            }
             AppearanceHost {
                 id: skinHost
                 objectName: "pluginPlaybackSkinHost"
@@ -355,17 +368,6 @@ Popup {
                 anchors.fill: parent
                 visible: !playbackPart.replaced && !skinHost.loaded
 
-                PlaybackBackground {
-                    id: pageBackground
-                    opaqueFullCover: page.playback.lyricAppearance.fullCoverOpaque
-                    anchors.fill: parent
-                    z: -1
-                    playback: page.playback
-                    resourceActive: page.resourceActive && (!page.portraitSelected || !portraitBody.item || !(portraitBody.item as PortraitPlayback).backgroundReady)
-                    visible: !page.portraitSelected || !portraitBody.item || !(portraitBody.item as PortraitPlayback).backgroundReady
-                    baseColor: page.backgroundColor
-                    opacity: motion.hostOpacity
-                }
                 PlaybackPageMotion {
                     id: motion
                     objectName: "playbackPageMotion"

@@ -1,5 +1,7 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
+#include "PluginRuntimePlaybackFixture.h"
+#include "WallpaperController.h"
 #include "EchoPluginAppearance.h"
 #include "EchoPluginViewContext.h"
 #include "AppearanceHost.h"
@@ -8,6 +10,7 @@
 #include "EchoPluginUiParts.h"
 #include "EchoUiContribution.h"
 #include <QWheelEvent>
+#include <QPainter>
 #include <QQmlIncubationController>
 namespace
 {
@@ -98,6 +101,36 @@ QString installAppearance(Host &host, const QString &path, const QString &id = "
         QTest::qWait(1);
     }
     return installation;
+}
+QString installBackgroundSkins(Host &host)
+{
+    const auto source = package(host.temporary.path(), R"(
+        export function activate(c) {
+            const api = c.ui.lyricsPage;
+            const register = (id, keepsHostBackground) => api.registerSkin({
+                id, title: id, component:'Skin.qml', tools:'none', keepsHostBackground
+            });
+            if (register('invalid', 'false'))
+                throw new Error('Accepted a non-boolean background flag');
+            if (!register('shared', true) ||
+                !register('own', false) ||
+                !api.registerSkin({id:'legacy', title:'Legacy', component:'Skin.qml'}))
+                throw new Error(api.errorMessage);
+        }
+    )",
+                                {"ui.lyricsPage", "ui.lyricsPage.hostBackground"}, {"lyricsPage"});
+    write(source + "/Skin.qml", R"(
+        import QtQuick
+        import EchoMusic.PluginSdk
+        import EchoMusic.Theme
+        Item {
+            required property EchoPluginContext plugin
+            required property EchoPluginViewContext page
+            required property AppearanceConfiguration configuration
+            Rectangle { anchors.centerIn: parent; width: 50; height: 50; color: "#22cc44" }
+        }
+    )");
+    return installAppearance(host, source, "test.runtime");
 }
 QByteArray definitions = R"(
  const theme=c.theme.registerTheme({id:'ocean',title:'海洋',description:'Actual theme',lyricsIcons:['Flower','unknown-icon','Star'],
@@ -912,6 +945,165 @@ void PluginRuntimeTest::appearanceProductionThemeSkinAndMini()
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Disabled);
     QTRY_VERIFY(!miniHost->property("loaded").toBool());
     QTRY_VERIFY(themeDialog.isNull());
+}
+void PluginRuntimeTest::appearanceSkinHostBackground()
+{
+    Host host;
+    host.theme.setMotionEnabled(false);
+    const auto installation = installBackgroundSkins(host);
+    auto *scope = host.runtime.context(installation);
+    QVERIFY(scope);
+    auto *api = scope->appearance();
+    auto *prefs = host.playback.lyricAppearance();
+    prefs->setDynamicAlbumCover(false);
+    prefs->setBackgroundStyle("soft");
+    QImage art(256, 256, QImage::Format_RGB32);
+    art.fill(QColor("#ff5522"));
+    QPainter(&art).fillRect(0, 128, 256, 128, QColor("#2255ff"));
+    const auto path = host.temporary.filePath("cover.png");
+    QVERIFY(art.save(path));
+    PlaybackTrack track;
+    track.id = "skin-background";
+    track.cover = QUrl::fromLocalFile(path).toString();
+    PlaybackServiceTestAccess::favoriteTrack(host.playback, track);
+    auto root = productionWindow(host, host.shellSettings);
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window);
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "openPlayback"));
+    auto *page = root->findChild<QObject *>("playbackPage");
+    QVERIFY(page);
+    auto *background = page->property("backgroundSurface").value<QQuickItem *>();
+    auto *skin = page->findChild<AppearanceHost *>("pluginPlaybackSkinHost");
+    auto *body = page->findChild<QQuickItem *>("nativePlaybackContents");
+    auto *chrome = page->findChild<QQuickItem *>("playbackCollapseAction");
+    QVERIFY(background && skin && body && chrome);
+    QTRY_VERIFY(background->property("blurReady").toBool());
+    QPointer<QQuickItem> surface = visual(background, "playbackBackgroundSurface");
+    QVERIFY(surface);
+    // blurReady precedes the queued filter passes. Take the reference only
+    // after the prepared cover has replaced the material fallback.
+    QTRY_VERIFY(surface && surface->property("currentArtwork").value<QObject *>());
+    const bool gpu = window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software;
+    QImage frame;
+    const auto captureReady = [&] {
+        frame = window->grabWindow();
+        if (frame.isNull())
+            return false;
+        const QColor pixel = frame.pixelColor(frame.width() / 5, frame.height() / 12);
+        return !gpu || pixel.red() > pixel.blue();
+    };
+    QTRY_VERIFY(captureReady());
+    const QPoint top(frame.width() / 5, frame.height() / 12);
+    const QPoint bottom(top.x(), frame.height() * 3 / 4);
+    QVERIFY(api->useSkin("shared"));
+    QTRY_VERIFY(skin->loaded());
+    QVERIFY(!body->isVisible());
+    QVERIFY(!page->property("resourceActive").toBool());
+    QVERIFY(chrome->isVisible());
+    QVERIFY(background->isVisible() && background->property("resourceActive").toBool());
+    QVERIFY(surface && surface->isVisible());
+    QCOMPARE(visual(background, "playbackBackgroundSurface"), surface.data());
+    const auto shared = window->grabWindow();
+    QVERIFY(!shared.isNull());
+    const auto captures = qEnvironmentVariable("ECHO_APPEARANCE_CAPTURE_DIR");
+    if (!captures.isEmpty()) {
+        QVERIFY(QDir().mkpath(captures));
+        QVERIFY(frame.save(captures + "/native-background.png"));
+        QVERIFY(shared.save(captures + "/skin-background.png"));
+    }
+    QCOMPARE(shared.pixelColor(shared.rect().center()), QColor("#22cc44"));
+    if (gpu) {
+        QCOMPARE(shared.pixelColor(top), frame.pixelColor(top));
+        QVERIFY(shared.pixelColor(top).red() > shared.pixelColor(top).blue());
+        QVERIFY(shared.pixelColor(bottom).blue() > shared.pixelColor(bottom).red());
+    }
+    host.theme.setMotionEnabled(true);
+    const auto next = host.temporary.filePath("next.png");
+    QVERIFY(art.flipped(Qt::Vertical).save(next));
+    track.cover = QUrl::fromLocalFile(next).toString();
+    PlaybackServiceTestAccess::favoriteTrack(host.playback, track);
+    QTRY_VERIFY(surface && surface->property("transition").toReal() > 0);
+    QTRY_VERIFY(surface && !surface->property("incomingArtwork").value<QObject *>());
+    if (gpu)
+        QTRY_VERIFY(window->grabWindow().pixelColor(top).blue() > shared.pixelColor(top).blue());
+    prefs->setBackgroundStyle("flow");
+    prefs->setFreezeOnPause(false);
+    QTRY_VERIFY(background->property("phase").toReal() > 0);
+    prefs->setFreezeOnPause(true);
+    QVERIFY(!background->property("animating").toBool());
+    host.theme.setWindowFrosted(true);
+    QTRY_VERIFY(!surface);
+    QCOMPARE(background->property("materialOpacity").toReal(), .55);
+    host.theme.setWindowFrosted(false);
+    host.theme.setTransparency(40);
+    QCOMPARE(background->property("materialOpacity").toReal(), .6);
+    for (const auto &id : {"own", "legacy"}) {
+        QTRY_VERIFY(background->property("blurReady").toBool());
+        QVERIFY(api->useSkin(id));
+        QTRY_VERIFY(skin->loaded());
+        QVERIFY(!body->isVisible());
+        QVERIFY(!background->isVisible());
+        QVERIFY(!background->property("blurActive").toBool());
+        QVERIFY(api->useSkin("shared"));
+        QTRY_VERIFY(skin->loaded());
+        QVERIFY(background->isVisible());
+    }
+    QVERIFY(QMetaObject::invokeMethod(page, "close"));
+    QTRY_VERIFY(background->opacity() > 0 && background->opacity() < 1);
+    QCOMPARE(background->opacity(), skin->opacity());
+    QCOMPARE(background->opacity(), chrome->opacity());
+    QTRY_VERIFY(!skin->loaded());
+    QTRY_VERIFY(!background->property("blurActive").toBool());
+    host.theme.setMotionEnabled(false);
+    QVERIFY(QMetaObject::invokeMethod(root.get(), "openPlayback"));
+    QTRY_VERIFY(skin->loaded() && background->property("blurReady").toBool());
+    surface = visual(background, "playbackBackgroundSurface");
+    QVERIFY(surface);
+    window->hide();
+    QTRY_VERIFY(!skin->loaded() && !surface);
+    window->show();
+    QTRY_VERIFY(skin->loaded() && background->property("blurReady").toBool());
+    QVERIFY(host.runtime.setEnabled(installation, false));
+    QTRY_VERIFY(!skin->loaded() && body->isVisible());
+    QVERIFY(background->isVisible());
+}
+void PluginRuntimeTest::appearanceWallpaperHostBackground()
+{
+    Host host;
+    const auto installation = installBackgroundSkins(host);
+    auto *scope = host.runtime.context(installation);
+    QVERIFY(scope);
+    QVERIFY(scope->appearance()->useSkin("shared"));
+    // Leave desktop mounting disabled. Exercise the real follow-mode window
+    // with a local exposure signal and no change to the system wallpaper.
+    WallpaperController controller(host.settings, false);
+    QQmlComponent component(&host.engine, QUrl("qrc:/qt/qml/EchoMusic/Shell/LyricWallpaper.qml"));
+    QScopedPointer<QObject> root(
+        component.createWithInitialProperties({{"controller", QVariant::fromValue(&controller)},
+                                               {"playback", QVariant::fromValue(&host.playback)},
+                                               {"surfaceKey", "test"},
+                                               {"fps", 30},
+                                               {"width", 480},
+                                               {"height", 320}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.data());
+    QVERIFY(window);
+    window->show();
+    window->setProperty("exposed", true);
+    auto *skin = window->findChild<AppearanceHost *>();
+    QVERIFY(skin);
+    QTRY_VERIFY(skin->loaded());
+    auto *owner = window->findChild<QObject *>("wallpaperBackgroundOwner");
+    QVERIFY(owner);
+    QPointer<QObject> background = owner->property("item").value<QObject *>();
+    QVERIFY(background && background->property("resourceActive").toBool());
+    QVERIFY(background->property("externalClock").value<QObject *>());
+    QVERIFY(scope->appearance()->useSkin("legacy"));
+    QTRY_VERIFY(skin->loaded() && !background);
+    QVERIFY(scope->appearance()->useSkin("shared"));
+    QTRY_VERIFY(skin->loaded() && owner->property("item").value<QObject *>());
+    controller.setOption("follow", 0);
+    QTRY_VERIFY(!skin->loaded() && !owner->property("item").value<QObject *>());
 }
 void PluginRuntimeTest::appearanceNativeFallbackRetirement_data()
 {

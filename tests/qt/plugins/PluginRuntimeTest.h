@@ -225,6 +225,8 @@ private slots:
     void pluginQueueValidationReportsFieldAndKeepsState();
     void appearanceCatalogConfigurationAndRetirement();
     void appearanceProductionThemeSkinAndMini();
+    void appearanceSkinHostBackground();
+    void appearanceWallpaperHostBackground();
     void appearanceNativeFallbackRetirement_data();
     void appearanceNativeFallbackRetirement();
     void builtLiquidGlassThemePackage();
