@@ -83,7 +83,7 @@ CommentsController::Picture CommentsController::prepare(const QUrl &url, QString
     // Prefer the format found in the bytes, not the file name. If WebP is not
     // writable, or cannot fit, fall back without losing transparency.
     const auto encodeWithQualities = [&pixels](const char *format,
-                                              std::initializer_list<int> qualities) {
+                                               std::initializer_list<int> qualities) {
         for (int quality : qualities) {
             const auto result = encode(pixels, format, quality);
             if (result.isEmpty())
@@ -105,8 +105,8 @@ CommentsController::Picture CommentsController::prepare(const QUrl &url, QString
             bytes = encode(pixels, "PNG");
             if (bytes.size() <= maxUploadBytes)
                 break;
-            const auto size = QSize(qMax(1, pixels.width() * 3 / 4),
-                                    qMax(1, pixels.height() * 3 / 4));
+            const auto size =
+                QSize(qMax(1, pixels.width() * 3 / 4), qMax(1, pixels.height() * 3 / 4));
             if (size == pixels.size())
                 break;
             pixels = pixels.scaled(size, Qt::IgnoreAspectRatio, Qt::SmoothTransformation);

@@ -43,10 +43,10 @@ private slots:
         buffer.close();
         // JPEG APP1 fixture: TIFF orientation 6 (90 degrees clockwise) and fake GPS latitude.
         jpeg.insert(2, QByteArray::fromHex(
-            "ffe1006445786966000049492a00080000000200120103000100000006000000"
-            "25880400010000002600000000000000020001000200020000004e0000000200"
-            "050003000000440000000000000025000000010000000d000000010000001100"
-            "000001000000"));
+                           "ffe1006445786966000049492a00080000000200120103000100000006000000"
+                           "25880400010000002600000000000000020001000200020000004e0000000200"
+                           "050003000000440000000000000025000000010000000d000000010000001100"
+                           "000001000000"));
         QFile jpegFile(dir.filePath("oriented.jpg"));
         QVERIFY(jpegFile.open(QIODevice::WriteOnly));
         QCOMPARE(jpegFile.write(jpeg), jpeg.size());
@@ -117,11 +117,11 @@ private slots:
         QTemporaryDir dir;
         QVERIFY(dir.isValid());
         // Small lossless WebP with half-opaque red, fully transparent pixels, and dummy XMP.
-        const auto input = QByteArray::fromHex(
-            "524946466600000057454250565038580a000000140000000f00000700005650"
-            "384c170000002f0fc001100f10f31f03180cb160327fe9ce1422fa1f3900584d"
-            "5020280000003c786d703e73796e7468657469632d707269766174652d776562"
-            "702d6d61726b65723c2f786d703e");
+        const auto input =
+            QByteArray::fromHex("524946466600000057454250565038580a000000140000000f00000700005650"
+                                "384c170000002f0fc001100f10f31f03180cb160327fe9ce1422fa1f3900584d"
+                                "5020280000003c786d703e73796e7468657469632d707269766174652d776562"
+                                "702d6d61726b65723c2f786d703e");
         QVERIFY(input.contains("synthetic-private-webp-marker"));
         QFile file(dir.filePath("actually-webp.png"));
         QVERIFY(file.open(QIODevice::WriteOnly));
