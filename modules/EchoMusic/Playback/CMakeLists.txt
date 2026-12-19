@@ -18,6 +18,8 @@ qt_add_qml_module(
     PhotoWallTouchpad.cpp
     LyricLine.h
     LyricLine.cpp
+    LyricCopyModel.h
+    LyricCopyModel.cpp
     LyricClock.h
     LyricClock.cpp
     LyricInterlude.h
@@ -70,6 +72,7 @@ qt_add_qml_module(
     LyricSkinCard.qml
     LyricSkinDrawer.qml
     PlaybackLyricTools.qml
+    LyricCopyDialog.qml
     LyricSourceDialog.qml
     LyricSourceSearchForm.qml
     AddToPlaylistDialog.qml

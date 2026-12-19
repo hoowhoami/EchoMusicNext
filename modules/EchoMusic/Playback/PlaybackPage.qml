@@ -155,6 +155,7 @@ Popup {
         coverBodyAllowed = coverBody.status === Loader.Ready;
         skinsOwner.close();
         sourceDialogOwner.close();
+        copyDialogOwner.close();
     }
     Connections {
         target: Theme.store.extensions
@@ -485,7 +486,7 @@ Popup {
                         controlsAboveReserve: page.controlsTopReserve
                         lyricToolsTop: lyricTools.y
                         lyricToolsLeft: lyricTools.x
-                        popupOpen: skinsOwner.visible || sourceDialogOwner.visible
+                        popupOpen: skinsOwner.visible || sourceDialogOwner.visible || copyDialogOwner.visible
                     }
                 }
                 Loader {
@@ -531,6 +532,7 @@ Popup {
                     playback: page.playback
                     colors: page.colors
                     onSourceRequested: sourceDialogOwner.open()
+                    onCopyRequested: copyDialogOwner.open()
                     Behavior on opacity {
                         NumberAnimation {
                             duration: 200
@@ -548,6 +550,17 @@ Popup {
                             playback: page.playback
                             uiScale: page.uiScale
                             onGlobalSettingsRequested: page.globalSettingsRequested()
+                        }
+                    }
+                }
+                EchoPopupLoader {
+                    id: copyDialogOwner
+                    objectName: "lyricCopyDialogOwner"
+                    hostItem: page.contentItem
+                    sourceComponent: Component {
+                        LyricCopyDialog {
+                            playback: page.playback
+                            uiScale: page.uiScale
                         }
                     }
                 }

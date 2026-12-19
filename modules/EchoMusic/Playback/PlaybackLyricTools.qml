@@ -14,6 +14,7 @@ Flickable {
     required property PlaybackService playback
     required property ThemeColors colors
     signal sourceRequested
+    signal copyRequested
     width: 36
     contentWidth: width
     contentHeight: groups.implicitHeight
@@ -101,7 +102,7 @@ Flickable {
                         else if (modelData === "romanization")
                             tools.playback.lyricText.wantRomanization = !tools.playback.lyricText.wantRomanization;
                         else
-                            tools.playback.lyricText.copyLyrics();
+                            tools.copyRequested();
                     }
                 }
             }

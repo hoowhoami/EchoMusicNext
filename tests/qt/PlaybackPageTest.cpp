@@ -33,6 +33,7 @@
 #include "NativeWindow.h"
 #include "NetworkPreferences.h"
 #include <QApplication>
+#include <QClipboard>
 #include <QElapsedTimer>
 #include <QEventLoop>
 #include <algorithm>
@@ -841,6 +842,207 @@ Window {
         QCOMPARE(session.item("miniPlayerProgress")->x(), 91.);
 }
 
+void PlaybackPageTest::lyricCopySelection()
+{
+    if (QGuiApplication::platformName() != "offscreen")
+        QSKIP("Use an isolated clipboard");
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create());
+    auto *lyrics = session.playback.lyricText();
+    lyrics->setWantTranslation(true);
+    lyrics->setWantRomanization(false);
+    QJsonArray lines;
+    const auto append = [&](const QString &text, const QString &translation,
+                            const QString &romanization) {
+        lines.append(QJsonObject{{"start_ms", (lines.size() + 1) * 1000},
+                                 {"duration_ms", 1000},
+                                 {"text", text},
+                                 {"translation", translation},
+                                 {"romanization", romanization},
+                                 {"words", QJsonArray{}}});
+    };
+    append("  月光 ", " Moonlight ", " yue guang ");
+    append("   ", "skip", "skip");
+    append("风", "", "feng");
+    append("雨", "Rain", "");
+    append("月光", "", "");
+    PlaybackServiceTestAccess::position(session.playback, 0);
+    QVERIFY(lyrics->replace({{"lines", lines}}, "copy"));
+    QTRY_VERIFY(session.page()->property("acceptingInput").toBool());
+    QGuiApplication::clipboard()->setText("unchanged");
+    auto *action = session.item("lyricTextAction-copy");
+    QVERIFY(action);
+    QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+    QPointer<QObject> dialog = session.page()->findChild<QObject *>("lyricCopyDialog");
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QTRY_VERIFY(session.item("lyricCopyLine-3"));
+    auto *list = session.item("lyricCopyLines");
+    auto *all = session.item("lyricCopyAll");
+    auto *confirm = session.item("lyricCopyConfirm");
+    auto *locate = session.item("lyricCopyLocate");
+    QVERIFY(all && list && confirm && locate);
+    QCOMPARE(list->property("count").toInt(), 4);
+    QVERIFY(!confirm->isEnabled());
+    QVERIFY(!locate->isVisible());
+    const auto row = [&](int i) { return session.item(QString("lyricCopyLine-%1").arg(i)); };
+    const auto click = [&](QQuickItem *item, Qt::KeyboardModifiers modifiers = Qt::NoModifier) {
+        QVERIFY(item && item->isVisible() && item->isEnabled());
+        QTest::mouseClick(session.window, Qt::LeftButton, modifiers,
+                          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    QCOMPARE(row(0)->property("parts").toStringList(), QStringList({"月光", "Moonlight"}));
+    QCOMPARE(row(1)->property("parts").toStringList(), QStringList({"风", "feng"}));
+    QTRY_VERIFY(dialog->property("contentReady").toBool());
+    QVERIFY(Test::settleNativeItem(row(3)));
+    click(row(3));
+    QCOMPARE(all->property("stateValue").toInt(), int(Qt::PartiallyChecked));
+    click(row(1), Qt::ShiftModifier);
+    QCOMPARE(confirm->property("text").toString(), QString("复制已选（3）"));
+    click(row(2), Qt::ShiftModifier);
+    QVERIFY(row(1)->property("selected").toBool());
+    QVERIFY(!row(2)->property("selected").toBool());
+    QVERIFY(!row(3)->property("selected").toBool());
+    click(all);
+    QCOMPARE(all->property("stateValue").toInt(), int(Qt::Checked));
+    all->forceActiveFocus(Qt::TabFocusReason);
+    QTest::keyClick(session.window, Qt::Key_Space);
+    QVERIFY(!confirm->isEnabled());
+    click(row(0), Qt::ShiftModifier);
+    QCOMPARE(confirm->property("text").toString(), QString("复制已选（1）"));
+    PlaybackServiceTestAccess::position(session.playback, 2100);
+    QVERIFY(!locate->isVisible());
+    PlaybackServiceTestAccess::position(session.playback, 4100);
+    QVERIFY(locate->isVisible());
+    QVERIFY(row(2)->property("current").toBool());
+    QVERIFY(row(0)->property("selected").toBool());
+    click(locate);
+    QVERIFY(!row(0)->property("selected").toBool());
+    QVERIFY(row(2)->property("selected").toBool());
+    click(session.item("lyricCopyTranslation"));
+    QCOMPARE(row(0)->property("parts").toStringList(), QStringList({"月光"}));
+    click(session.item("lyricCopyRomanization"));
+    QCOMPARE(row(0)->property("parts").toStringList(), QStringList({"月光", "yue guang"}));
+    QCOMPARE(row(2)->property("parts").toStringList(), QStringList({"雨", "Rain"}));
+    click(session.item("lyricCopyTranslation"));
+    QCOMPARE(row(0)->property("parts").toStringList(),
+             QStringList({"月光", "Moonlight", "yue guang"}));
+    click(row(3));
+    click(row(0));
+    QCOMPARE(QGuiApplication::clipboard()->text(), QString("unchanged"));
+    // Simulate losing the clipboard before Qt can confirm the write.
+    auto *clipboard = QGuiApplication::clipboard();
+    connect(
+        clipboard, &QClipboard::dataChanged, clipboard,
+        [clipboard] { clipboard->setText("other owner"); }, Qt::SingleShotConnection);
+    click(confirm);
+    QVERIFY(dialog && dialog->property("opened").toBool());
+    QCOMPARE(session.controller.toasts()->message(), QString("复制歌词失败"));
+    session.controller.toasts()->dismiss(session.controller.toasts()->noticeId());
+    QCOMPARE(confirm->property("text").toString(), QString("复制已选（3）"));
+    click(confirm);
+    QTRY_VERIFY(dialog.isNull());
+    QCOMPARE(QGuiApplication::clipboard()->text(),
+             QString("月光\nMoonlight\nyue guang\n雨\nRain\n月光"));
+    QCOMPARE(session.controller.toasts()->message(), QString("已复制 3 行歌词"));
+    QVERIFY(lyrics->wantTranslation());
+    QVERIFY(!lyrics->wantRomanization());
+    lyrics->copyLyrics();
+    QCOMPARE(QGuiApplication::clipboard()->text(),
+             QString("月光\nMoonlight\n风\nfeng\n雨\nRain\n月光"));
+    QVERIFY(warnings.isEmpty());
+}
+void PlaybackPageTest::lyricCopyLifecycle_data()
+{
+    QTest::addColumn<bool>("dark");
+    QTest::newRow("light") << false;
+    QTest::newRow("dark-zoom") << true;
+}
+void PlaybackPageTest::lyricCopyLifecycle()
+{
+    QFETCH(bool, dark);
+    Session session;
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+    session.theme.setGlobalFontSizeScale(dark ? 125 : 100);
+    session.theme.setMotionEnabled(!dark);
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml", {{"surfaceScale", dark ? 1.25 : 1.}}));
+    auto *lyrics = session.playback.lyricText();
+    lyrics->setWantTranslation(true);
+    lyrics->setWantRomanization(true);
+    PlaybackServiceTestAccess::position(session.playback, 250 * 4000 + 6000);
+    QTRY_VERIFY(session.page()->property("acceptingInput").toBool());
+    const auto popup = [&] { return session.page()->findChild<QObject *>("lyricCopyDialog"); };
+    QVERIFY(!popup());
+    auto *action = session.item("lyricTextAction-copy");
+    QVERIFY(action);
+    QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+    QPointer<QObject> dialog = popup();
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QTRY_VERIFY(session.item("lyricCopyLine-250"));
+    auto *list = session.item("lyricCopyLines");
+    QVERIFY(list);
+    const auto centered = [&](int row) {
+        auto *item = session.item(QString("lyricCopyLine-%1").arg(row));
+        return item && item->property("selected").toBool() &&
+               qAbs(item->mapToItem(list, item->boundingRect().center()).y() - list->height() / 2) <
+                   2;
+    };
+    QVERIFY(Test::settleNativeItem(session.item("lyricCopyLine-250")));
+    QTRY_VERIFY(centered(250));
+    QCOMPARE(list->property("count").toInt(), 500);
+    auto *content = list->property("contentItem").value<QQuickItem *>();
+    QVERIFY(content && content->childItems().size() < 32);
+    if (const auto capture = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+        !capture.isEmpty()) {
+        QVERIFY(QDir().mkpath(capture));
+        QTest::qWait(160);
+        QVERIFY(session.window->grabWindow().save(capture + "/copy-" + QTest::currentDataTag() +
+                                                  ".png"));
+    }
+    PlaybackServiceTestAccess::position(session.playback, 251 * 4000 + 6000);
+    QVERIFY(centered(250));
+    QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyLocate"), "clicked"));
+    QTRY_VERIFY(centered(251));
+    PlaybackServiceTestAccess::position(session.playback, 400 * 4000 + 6000);
+    QVERIFY(centered(251));
+    QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyLocate"), "clicked"));
+    QTRY_VERIFY(centered(400));
+    QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyRomanization"), "clicked"));
+    QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyAll"), "clicked"));
+    PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+    QTRY_COMPARE(list->property("count").toInt(), 12);
+    QTRY_VERIFY(centered(6));
+    QCOMPARE(session.item("lyricCopyConfirm")->property("text").toString(),
+             QString("复制已选（1）"));
+    QVERIFY(!session.item("lyricCopyTranslation")->isVisible());
+    QVERIFY(!session.item("lyricCopyRomanization")->isVisible());
+    QVERIFY(lyrics->wantRomanization());
+    const QJsonObject line{
+        {"text", "静态歌词"}, {"start_ms", 0}, {"duration_ms", 0}, {"words", QJsonArray{}}};
+    QVERIFY(lyrics->replace({{"lines", QJsonArray{line}}, {"scrollable", false}}, "plain"));
+    QTRY_COMPARE(list->property("count").toInt(), 1);
+    QVERIFY(!session.item("lyricCopyLocate")->isVisible());
+    QVERIFY(!session.item("lyricCopyConfirm")->isEnabled());
+    lyrics->clear();
+    QTRY_COMPARE(list->property("count").toInt(), 0);
+    QVERIFY(!session.item("lyricCopyAll")->isEnabled());
+    QVERIFY(QMetaObject::invokeMethod(session.item("lyricCopyCancel"), "clicked"));
+    QTRY_VERIFY(dialog.isNull());
+    PlaybackServiceTestAccess::seed(session.playback);
+    QVERIFY(QMetaObject::invokeMethod(action, "clicked"));
+    dialog = popup();
+    QVERIFY(dialog);
+    QTRY_VERIFY(dialog->property("opened").toBool());
+    QTRY_VERIFY(session.item("lyricCopyRomanization") &&
+                session.item("lyricCopyRomanization")->property("accent").toBool());
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "close"));
+    QTRY_VERIFY(dialog.isNull());
+    QVERIFY(warnings.isEmpty());
+}
 void PlaybackPageTest::lyricPreviewUsesTimedPresentation()
 {
     LyricModel model(nullptr);
@@ -5552,12 +5754,15 @@ void PlaybackPageTest::lyricRowBoxClearsRightSideTools()
     QVERIFY(session.create());
     session.theme.setMotionEnabled(false);
     PlaybackServiceTestAccess::seed(session.playback, 500, 7000);
-    PlaybackServiceTestAccess::position(session.playback, 500);
-    session.page()->setProperty("renderTime", 500.);
-    auto *tools = session.item("playbackLyricTools");
-    QTRY_VERIFY(tools);
+    // The virtual list need not materialize row 11 while playing the first line.
+    const auto position = session.playback.lyrics()->startAt(11) + 500;
+    PlaybackServiceTestAccess::position(session.playback, position);
+    session.page()->setProperty("renderTime", double(position));
+    QQuickItem *tools = nullptr;
+    QTRY_VERIFY((tools = session.item("playbackLyricTools")));
     QQuickItem *row = nullptr;
     QTRY_VERIFY((row = session.item("lyricTextRow11")));
+    QVERIFY(Test::settleNativeItem(row));
     auto *box = row->findChild<QQuickItem *>("lyricRowBackground");
     QTRY_VERIFY(box && box->width() > 0);
     auto *content = session.page()->property("contentItem").value<QQuickItem *>();

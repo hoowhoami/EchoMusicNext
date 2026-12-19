@@ -193,6 +193,26 @@ void LyricModel::copyPresentationFrom(const LyricModel &source)
     emit changed();
     emit currentChanged();
 }
+QStringList LyricModel::copyPartsAt(int row, bool translation, bool romanization) const
+{
+    if (row < 0 || row >= m_lines.size())
+        return {};
+    const auto &line = m_lines.at(row);
+    const auto primary = line.text.trimmed();
+    if (primary.isEmpty())
+        return {};
+    QStringList parts{primary};
+    if (!translation && !romanization)
+        return parts;
+    const auto translated = line.translation.trimmed();
+    const auto romanized = line.romanization.trimmed();
+    // With only one subtitle requested, fall back to the other for gaps.
+    if (!translated.isEmpty() && (translation || romanized.isEmpty()))
+        parts.append(translated);
+    if (!romanized.isEmpty() && (romanization || translated.isEmpty()))
+        parts.append(romanized);
+    return parts;
+}
 QVariant LyricModel::data(const QModelIndex &i, int role) const
 {
     if (!i.isValid() || i.row() < 0 || i.row() >= m_lines.size())

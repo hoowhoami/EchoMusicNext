@@ -22,6 +22,9 @@ private slots:
     void simpleSkinPreferencesLayoutAndLifecycle();
     void progressHoverPreview_data();
     void progressHoverPreview();
+    void lyricCopySelection();
+    void lyricCopyLifecycle_data();
+    void lyricCopyLifecycle();
     void lyricPreviewUsesTimedPresentation();
     void progressReleaseWaitsForSeekConfirmation_data();
     void progressReleaseWaitsForSeekConfirmation();

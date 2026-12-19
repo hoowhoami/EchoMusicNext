@@ -268,18 +268,10 @@ void LyricTextController::resetTrackOffset()
 void LyricTextController::copyLyrics()
 {
     QStringList lines;
-    for (const auto &entry : m_presented.value("lines").toArray()) {
-        const auto line = entry.toObject();
-        QStringList parts{line.value("text").toString().trimmed()};
-        if (m_wantTranslation)
-            parts.append(line.value("translation").toString().trimmed());
-        if (m_wantRomanization)
-            parts.append(line.value("romanization").toString().trimmed());
-        parts.removeAll(QString());
-        if (!parts.isEmpty())
-            lines.append(parts.join('\n'));
-    }
-    const auto text = lines.join('\n').trimmed();
+    for (int row = 0; row < m_model.rowCount(); ++row)
+        lines.append(m_model.copyPartsAt(row, m_wantTranslation && m_model.hasTranslation(),
+                                         m_wantRomanization && m_model.hasRomanization()));
+    const auto text = lines.join('\n');
     if (!text.isEmpty() && QGuiApplication::clipboard()) {
         QGuiApplication::clipboard()->setText(text);
         emit copied();

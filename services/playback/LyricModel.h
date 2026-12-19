@@ -42,6 +42,7 @@ public:
                 {Qt::UserRole + 14, "backgroundVocals"},
                 {Qt::UserRole + 15, "alternateTexts"}};
     }
+    QStringList copyPartsAt(int row, bool translation, bool romanization) const;
     Q_INVOKABLE QVariantMap lineAt(int index) const;
     Q_INVOKABLE QVariantList verticalAt(int index) const;
     Q_INVOKABLE QVariantList verticalText(const QString &text) const;
