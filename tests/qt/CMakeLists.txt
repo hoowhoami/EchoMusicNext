@@ -977,6 +977,7 @@ add_test(
     COMMAND
         echo-desktop-pages-test playbackQueueLocationSkipsVisibleCurrentSong
         playbackFallbackControlsUseProductionUi floatingLyricsFollowRealAudioAndStopMotionOnPause
+        desktopLyricToggleDiscardsDepartingSubtitles
         desktopLyricsKeepRenderingUnderTranslucentOcclusion
         miniProgressVolumeBackdropFavoriteAndDesktopBadge miniQueueRendersAndScrolls
         miniScaleAndMenuUseProductionSurfaces miniVolumeDismissesAcrossHost
