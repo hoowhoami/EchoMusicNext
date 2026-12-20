@@ -8888,7 +8888,7 @@ void PlaybackPageTest::ktvBalanceUsesOneClock()
     QVERIFY(actions->moveInPlayerZone("host/accompaniment", ShellActionModel::Right, "host/effect",
                                       true));
     QTRY_VERIFY(mic() && mic()->isVisible());
-    QCOMPARE(mic()->property("glyph").toString(), "microphone");
+    QCOMPARE(mic()->property("glyph").toString(), "microphone-2");
     const auto click = [&](QQuickItem *target) {
         QVERIFY(target && target->isVisible() && target->isEnabled());
         QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,

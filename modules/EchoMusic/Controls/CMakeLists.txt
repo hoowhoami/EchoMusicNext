@@ -319,6 +319,7 @@ qt_add_resources(
     icons/barrage.svg
     icons/message-circle.svg
     icons/microphone.svg
+    icons/microphone-2.svg
     icons/minus.svg
     icons/moon.svg
     icons/movie.svg

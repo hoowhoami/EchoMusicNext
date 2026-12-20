@@ -86,7 +86,7 @@ ShellController::ShellController(EchoMusic::SettingsStore &settings, RouteContro
     playerbar(Share, "share", tr("分享"), "share", M::More, 40, false);
     playerbar(Quality, "quality", tr("音质"), "wave-sine", M::Right, 42);
     playerbar(Effect, "effect", tr("音效"), "adjustments-horizontal", M::Right, 44);
-    playerbar(Accompaniment, "accompaniment", tr("伴唱"), "microphone", M::More, 46);
+    playerbar(Accompaniment, "accompaniment", tr("伴唱"), "microphone-2", M::More, 46);
     playerbar(DesktopLyric, "desktop-lyric", tr("桌面歌词"), "typography", M::Right, 50);
     playerbar(Wallpaper, "wallpaper", tr("动态歌词壁纸"), "photo", M::More, 51);
 #ifdef Q_OS_WIN
