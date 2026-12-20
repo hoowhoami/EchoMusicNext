@@ -55,15 +55,14 @@ void DesktopPagesTest::desktopLyricToggleDiscardsDepartingSubtitles()
     playback.lyricText()->setRomanizationAsRuby(false);
     playback.lyricText()->setWantRomanization(true);
     playback.lyricText()->setWantTranslation(true);
-    const QJsonArray rows{
-        QJsonObject{{"text", QStringLiteral("无助与冰冻的眼睛")},
-                    {"start_ms", 0},
-                    {"duration_ms", 10000},
-                    {"romanization", "mou zo yu bing dong dik an zing"}},
-        QJsonObject{{"text", QStringLiteral("下一句")},
-                    {"start_ms", 10000},
-                    {"duration_ms", 6000},
-                    {"translation", "Next line"}}};
+    const QJsonArray rows{QJsonObject{{"text", QStringLiteral("无助与冰冻的眼睛")},
+                                      {"start_ms", 0},
+                                      {"duration_ms", 10000},
+                                      {"romanization", "mou zo yu bing dong dik an zing"}},
+                          QJsonObject{{"text", QStringLiteral("下一句")},
+                                      {"start_ms", 10000},
+                                      {"duration_ms", 6000},
+                                      {"translation", "Next line"}}};
     QVERIFY(playback.lyricText()->replace({{"lines", rows}}, track.id));
     QPointer<QQuickWindow> desktop;
     session.windows.floating()->setDesktopEnabled(true);
@@ -76,7 +75,8 @@ void DesktopPagesTest::desktopLyricToggleDiscardsDepartingSubtitles()
     auto *viewport = visual(desktop->contentItem(), "desktopLyricViewport");
     QVERIFY(viewport);
     QCOMPARE(viewport->property("currentIndex").toInt(), 0);
-    QCOMPARE(viewport->property("secondary").toString(), QString("mou zo yu bing dong dik an zing"));
+    QCOMPARE(viewport->property("secondary").toString(),
+             QString("mou zo yu bing dong dik an zing"));
 
     // Step the production viewport over the next line synchronously so the
     // departing frame is still present when the preference changes.
