@@ -144,6 +144,14 @@ Item {
         nextVerticalUnits = playback.lyrics.verticalAt(nextIndex);
     }
     onRenderTimeChanged: syncLines(false)
+    // The departing row is a snapshot and its subtitles do not rebind when the
+    // current row's settings change. Drop the old frame before it can keep
+    // showing text the user just turned off.
+    readonly property int subtitleVisibility: (playback.lyricText.wantRomanization ? 1 : 0) | (playback.lyricText.wantTranslation ? 2 : 0)
+    onSubtitleVisibilityChanged: {
+        previous = ({});
+        arrivalMotion.snap(0);
+    }
     readonly property string secondary: currentIndex < 0 ? playback.artist : [playback.lyricText.wantRomanization && !ruby ? line.romanization || "" : "", playback.lyricText.wantTranslation ? line.translation || "" : ""].filter(value => value.length).join("\n")
     readonly property bool ruby: line.wordTimed === true && !vertical && playback.lyricText.wantRomanization && playback.lyricText.romanizationAsRuby && rubyUnits.length > 0
     readonly property bool preview: secondary.length === 0 && !ruby && nextLinePreview && nextIndex >= 0
