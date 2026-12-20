@@ -517,7 +517,7 @@ fn build_output_stream(
                 shared.mix_format.channels,
                 output_channels,
             )?;
-            resampler.reserve_realtime_capacity(realtime_frames)?;
+            resampler.reserve_for_session(realtime_frames, &shared)?;
             device
                 .build_output_stream(
                     config,
@@ -548,7 +548,7 @@ fn build_output_stream(
                 shared.mix_format.channels,
                 output_channels,
             )?;
-            resampler.reserve_realtime_capacity(realtime_frames)?;
+            resampler.reserve_for_session(realtime_frames, &shared)?;
             device
                 .build_output_stream(
                     config,
@@ -586,7 +586,7 @@ fn build_output_stream(
                 shared.mix_format.channels,
                 output_channels,
             )?;
-            resampler.reserve_realtime_capacity(realtime_frames)?;
+            resampler.reserve_for_session(realtime_frames, &shared)?;
             device
                 .build_output_stream(
                     config,
@@ -625,12 +625,20 @@ fn forward_or_silence(
     volume: f32,
     shared: &SharedAudio,
 ) {
-    if super::airplay_tap::is_enabled() {
+    if shared.lanes.get().is_none() && super::airplay_tap::is_enabled() {
         super::airplay_tap::push_f32(output, channels, sample_rate);
         output.fill(0.0);
         return;
     }
     process_output_signal(output, channels, sample_rate, volume, shared);
+}
+
+fn pull_output(shared: &SharedAudio, output: &mut [f32]) {
+    if let Some(bus) = shared.lanes.get() {
+        shared.mix_lanes(output, bus);
+    } else {
+        shared.pop_into(output);
+    }
 }
 
 pub(crate) fn fill_output_reusing(
@@ -639,6 +647,16 @@ pub(crate) fn fill_output_reusing(
     shared: &SharedAudio,
     graph_scratch: &mut Vec<f32>,
 ) {
+    let _render = match shared.lanes.get() {
+        Some(bus) => match bus.begin_render() {
+            Some(guard) => Some(guard),
+            None => {
+                output.fill(0.);
+                return;
+            }
+        },
+        None => None,
+    };
     if shared.paused.load(Ordering::Acquire) || shared.should_stop_output() {
         output.fill(0.0);
         return;
@@ -647,7 +665,7 @@ pub(crate) fn fill_output_reusing(
     let output_channels = output_channels.max(1);
     let graph_channels = shared.mix_format.channels.max(1);
     if output_channels == graph_channels {
-        shared.pop_into(output);
+        pull_output(shared, output);
         forward_or_silence(
             output,
             output_channels,
@@ -658,7 +676,7 @@ pub(crate) fn fill_output_reusing(
     } else {
         let frames = output.len() / output_channels;
         graph_scratch.resize(frames * graph_channels, 0.0);
-        shared.pop_into(graph_scratch);
+        pull_output(shared, graph_scratch);
         map_channels_to_output(graph_scratch, graph_channels, output, output_channels);
         forward_or_silence(
             output,
@@ -696,6 +714,7 @@ fn fill_output_converted<T>(
 }
 
 pub(crate) struct OutputResampler {
+    auxiliaries: Vec<OutputResampler>,
     context: SwrContext,
     input_sample_rate: u32,
     output_sample_rate: u32,
@@ -721,6 +740,7 @@ impl OutputResampler {
         let input_channels = input_channels.max(1);
         let output_channels = output_channels.max(1);
         Ok(Self {
+            auxiliaries: Vec::new(),
             context: build_swr_context(
                 input_sample_rate,
                 output_sample_rate,
@@ -740,6 +760,25 @@ impl OutputResampler {
             generation_fade_frames: 0,
             generation_fade_elapsed: 0,
         })
+    }
+
+    pub(crate) fn reserve_for_session(
+        &mut self,
+        frames: usize,
+        shared: &SharedAudio,
+    ) -> Result<(), String> {
+        self.reserve_realtime_capacity(frames)?;
+        for _ in shared.auxiliaries() {
+            let mut converter = Self::new(
+                self.input_sample_rate,
+                self.output_sample_rate,
+                self.input_channels,
+                self.output_channels,
+            )?;
+            converter.reserve_realtime_capacity(frames)?;
+            self.auxiliaries.push(converter);
+        }
+        Ok(())
     }
 
     pub(crate) fn reserve_realtime_capacity(&mut self, output_frames: usize) -> Result<(), String> {
@@ -809,11 +848,21 @@ impl OutputResampler {
         shared: &SharedAudio,
     ) {
         output.fill(0.0);
-        self.sync_decode_generation(shared);
+        let _render = match shared.lanes.get() {
+            Some(bus) => match bus.begin_render() {
+                Some(guard) => Some(guard),
+                None => {
+                    output.fill(0.);
+                    return;
+                }
+            },
+            None => None,
+        };
         if shared.paused.load(Ordering::Acquire) || shared.should_stop_output() {
             return;
         }
 
+        self.sync_decode_generation(shared);
         let output_channels = output_channels.max(1);
         let frames = output.len() / output_channels;
         if frames == 0 {
@@ -838,7 +887,11 @@ impl OutputResampler {
     }
 
     fn fill_device(&mut self, frames: usize, shared: &SharedAudio) {
-        self.ensure_converted_frames(frames, shared);
+        if shared.lanes.get().is_some() {
+            self.fill_lanes(frames, shared);
+        } else {
+            self.ensure_converted_frames(frames, shared);
+        }
         if self.converted_pending.len() < self.device_output.len()
             && !shared.is_drained_for_output()
         {
@@ -847,6 +900,20 @@ impl OutputResampler {
         let take_samples = self.device_output.len().min(self.converted_pending.len());
         for sample in self.device_output.iter_mut().take(take_samples) {
             *sample = self.converted_pending.pop_front().unwrap_or(0.0);
+        }
+        if shared.lanes.get().is_some() && take_samples > 0 {
+            let channels = self.output_channels;
+            let count = take_samples / channels;
+            let output = &mut self.device_output[..take_samples];
+            let ramps = shared.lane_ramps(count);
+            ramps[0].scale(output, channels);
+            for (slot, converter) in self.auxiliaries.iter_mut().enumerate() {
+                converter.device_output.resize(take_samples, 0.);
+                for sample in &mut converter.device_output {
+                    *sample = converter.converted_pending.pop_front().unwrap_or(0.);
+                }
+                ramps[slot + 1].add(output, &converter.device_output, channels, 0);
+            }
         }
         self.apply_generation_fade();
         forward_or_silence(
@@ -890,6 +957,60 @@ impl OutputResampler {
         }
     }
 
+    // Feed every SWR instance exactly the primary input frame count, including
+    // silence. Converted queues remain separate until this device callback.
+    fn fill_lanes(&mut self, frames: usize, shared: &SharedAudio) {
+        for converter in &mut self.auxiliaries {
+            converter.sync_decode_generation(shared);
+        }
+        while self.converted_pending.len() / self.output_channels < frames {
+            let missing = frames - self.converted_pending.len() / self.output_channels;
+            let needed = self
+                .input_frames_for_output(missing)
+                .saturating_add(256)
+                .max(2048);
+            self.input_scratch.resize(needed * self.input_channels, 0.);
+            let count = shared.pull_lane(&mut self.input_scratch, true);
+            if count == 0 {
+                if shared.is_drained_for_output() {
+                    self.flush_converter();
+                    for converter in &mut self.auxiliaries {
+                        converter.flush_converter();
+                    }
+                }
+                break;
+            }
+            if !self.convert_input(count) {
+                break;
+            }
+            for (converter, lane) in self.auxiliaries.iter_mut().zip(shared.auxiliaries()) {
+                converter
+                    .input_scratch
+                    .resize(count * self.input_channels, 0.);
+                lane.shared.pull_lane(&mut converter.input_scratch, false);
+                converter.convert_input(count);
+            }
+        }
+    }
+
+    fn convert_input(&mut self, count: usize) -> bool {
+        self.converted_scratch.clear();
+        if convert_with_swr(
+            &mut self.context,
+            &self.input_scratch[..count * self.input_channels],
+            count,
+            self.output_channels,
+            &mut self.converted_scratch,
+        )
+        .is_err()
+        {
+            return false;
+        }
+        self.converted_pending
+            .extend(self.converted_scratch.iter().copied());
+        true
+    }
+
     fn ensure_converted_frames(&mut self, needed_frames: usize, shared: &SharedAudio) {
         while self.converted_pending.len() / self.output_channels < needed_frames {
             let missing_output_frames =
@@ -907,21 +1028,9 @@ impl OutputResampler {
                 }
                 break;
             }
-            let consumed_samples = consumed_frames * self.input_channels;
-            self.converted_scratch.clear();
-            if convert_with_swr(
-                &mut self.context,
-                &self.input_scratch[..consumed_samples],
-                consumed_frames,
-                self.output_channels,
-                &mut self.converted_scratch,
-            )
-            .is_err()
-            {
+            if !self.convert_input(consumed_frames) {
                 break;
             }
-            self.converted_pending
-                .extend(self.converted_scratch.iter().copied());
         }
     }
 
@@ -1046,8 +1155,9 @@ fn process_output_signal(
     // is boosting: baked normalization is already inside the samples, so requiring
     // normalization_gain() <= 1.0 here would knee compression on 0.95..1.0 content for
     // no protection gain.
-    let preserve_effect_limiter =
-        shared.effect_limiter_active() && start_gain.max(target_gain) <= 1.0;
+    let preserve_effect_limiter = shared.lanes.get().is_none()
+        && shared.effect_limiter_active()
+        && start_gain.max(target_gain) <= 1.0;
     let frames = output.len() / channels;
     if frames == 0 || (start_gain - target_gain).abs() <= f32::EPSILON {
         for sample in output.iter_mut() {
@@ -1086,9 +1196,7 @@ fn process_output_signal(
     shared.store_applied_output_gain(target_gain);
     shared.set_spectrum_sample_rate(sample_rate);
     if crate::spectrum::CAPTURE_ENABLED.load(std::sync::atomic::Ordering::Relaxed) {
-        if let Ok(mut ring) = shared.spectrum_ring.try_lock() {
-            ring.push_interleaved(output, channels);
-        }
+        shared.spectrum_ring.push_interleaved(output, channels);
     }
 }
 

@@ -440,6 +440,78 @@ class PlaybackTest : public QObject
         return -1;
     }
 private slots:
+    void multiSourceTransportAndClock()
+    {
+        QTemporaryDir dir;
+        QStringList sources;
+        for (int seconds : {3, 1, 5}) {
+            QFile file(dir.filePath(QString("lane%1.wav").arg(seconds)));
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            QDataStream stream(&file);
+            stream.setByteOrder(QDataStream::LittleEndian);
+            const quint32 bytes = 48000 * seconds * 4;
+            stream.writeRawData("RIFF", 4);
+            stream << quint32(36 + bytes);
+            stream.writeRawData("WAVEfmt ", 8);
+            stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000)
+                   << quint16(4) << quint16(16);
+            stream.writeRawData("data", 4);
+            stream << bytes;
+            file.write(QByteArray(bytes, '\0'));
+            sources.append(file.fileName());
+        }
+        EchoMusic::SettingsStore settings(dir.filePath("preferences.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService player(api, settings, nullptr, dir.filePath("playback.sqlite"));
+        QSignalSpy closed(&player, &PlaybackService::closed), apiClosed(&api, &ApiClient::closed);
+        QTRY_VERIFY_WITH_TIMEOUT(PlaybackServiceTestAccess::ready(player), 15000);
+        auto primary = track(42);
+        primary.localPath = sources.first();
+        QVERIFY(!player.loadLanes(primary, {sources.first()}));
+        QVERIFY(!player.setStemBalance(0.));
+        QVERIFY(player.loadStems(primary, sources[0], sources[1], sources[2], 0., false));
+        QCOMPARE(player.laneVolume(0), 100.);
+        QCOMPARE(player.laneVolume(1), 0.);
+        QCOMPARE(player.laneVolume(2), 0.);
+        QVERIFY(player.setStemBalance(-0.375));
+        QCOMPARE(player.laneVolume(0), 62.5);
+        QCOMPARE(player.laneVolume(1), 37.5);
+        QVERIFY(player.setStemBalance(0.));
+        QTRY_VERIFY_WITH_TIMEOUT(!player.loading() && player.laneState(2).has_value(), 10000);
+        QCOMPARE(player.durationMs(), 3000);
+        QCOMPARE(player.clock().value("durationMs").toInt(), 3000);
+        QVERIFY(player.laneState(1)->paused);
+        QVERIFY(player.setLaneVolume(2, 150));
+        QCOMPARE(player.laneVolume(2), 150.);
+        QCOMPARE(player.laneVolume(0), 100.);
+        QVERIFY(!player.setLaneVolume(3, 50));
+        QVERIFY(player.replaceLane(1, sources.last()));
+        QTRY_COMPARE(player.laneState(1)->durationSeconds, 5.);
+        QCOMPARE(player.positionMs(), 0);
+        player.seek(1500);
+        QTRY_VERIFY_WITH_TIMEOUT(player.positionMs() >= 1490, 5000);
+        player.play();
+        QTRY_VERIFY_WITH_TIMEOUT(player.playing() && player.positionMs() > 1550, 8000);
+        QVERIFY(player.setStemBalance(1.));
+        QCOMPARE(player.laneVolume(2), 100.);
+        QCOMPARE(player.laneVolume(0), 0.);
+        QVERIFY(!player.setStemBalance(1.1));
+        QVERIFY(player.setLaneVolume(2, 150));
+        QVERIFY(player.setLaneVolume(1, 0));
+        QCOMPARE(player.laneVolume(1), 0.);
+        player.pause();
+        QTRY_VERIFY(player.laneState(0)->paused);
+        QVERIFY(player.replaceLane(0, sources.last()));
+        QTRY_COMPARE(player.durationMs(), 5000);
+        QCOMPARE(player.laneVolume(2), 150.);
+        player.stop();
+        QVERIFY(!player.multiSource());
+        QVERIFY(!player.laneState(0));
+        player.shutdown();
+        api.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(apiClosed.size(), 1, 15000);
+    }
     void durationIncludesHours()
     {
         QCOMPARE(playbackDuration(59), QString("0:59"));

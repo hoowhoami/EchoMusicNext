@@ -1766,3 +1766,140 @@ fn probe_http_flac_seek_behaviour() {
     let r = local_decoder.prepare_seamless_seek(110.0);
     eprintln!("LOCAL seek 110: {:?}", r.as_ref().map(|_| ()));
 }
+
+#[test]
+fn multi_source_transport_restarts_every_lane_and_retires_transitions() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    initialize(None).unwrap();
+    let a = TestWav::new(3., 440., 120., 0., 0.);
+    let b = TestWav::new(1., 220., 120., 0., 0.);
+    let c = TestWav::new(5., 330., 120., 0., 0.);
+    assert!(load_lanes(vec![a.url()], 1).is_err());
+    load_file(a.url(), Some(1.)).execute().unwrap();
+    stop_output_for_test();
+    let epoch = begin_next_source_preparation().unwrap();
+    assert!(epoch > 0.);
+    load_lanes(vec![a.url(), b.url(), c.url()], 2)
+        .unwrap()
+        .execute()
+        .unwrap();
+    stop_output_for_test();
+    let main = current_shared().unwrap();
+    assert_eq!(get_state().unwrap().duration, 3.);
+    assert_eq!(begin_next_source_preparation().unwrap(), 0.);
+    assert!(
+        !prepare_next_source(c.url(), None, Some(3.), epoch, None)
+            .execute()
+            .unwrap()
+    );
+    assert!(set_airplay_tap(1, true).is_err());
+    assert!(lane_state(1).unwrap().paused);
+    set_lane_volume(1, 125.).unwrap();
+    let prior = main.auxiliaries()[0].shared.current_decode_generation();
+    set_speed(1.25).execute().unwrap();
+    for lane in main.auxiliaries() {
+        assert!(lane.shared.current_decode_generation() > prior);
+        assert_eq!(lane.shared.dsp_settings().speed, 1.25);
+    }
+    seek(1.5).execute().unwrap();
+    assert!(lane_state(0).unwrap().paused);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while !lane_state(1).unwrap().ended && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(lane_state(1).unwrap().ended);
+    assert!(!lane_state(2).unwrap().ended);
+    replace_lane(1, c.url(), 2).execute().unwrap();
+    assert_eq!(lane_state(1).unwrap().duration, 5.);
+    assert_eq!(lane_volume(1), Some(125.));
+    assert!(Arc::ptr_eq(&main, &current_shared().unwrap()));
+    set_loop_file(true).unwrap();
+    let generation = main.current_decode_generation();
+    assert!(restart_loop_if_enabled(main.clone()));
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while main.paused.load(Ordering::Acquire) && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(!main.paused.load(Ordering::Acquire));
+    assert!(main.current_decode_generation() > generation);
+    assert!(main.position_secs() < 0.01);
+    for slot in 0..3 {
+        assert!(!lane_state(slot).unwrap().ended);
+    }
+    set_loop_file(false).unwrap();
+    load_file(c.url(), Some(4.)).execute().unwrap();
+    stop_output_for_test();
+    assert!(lane_state(0).is_none());
+    assert!(begin_next_source_preparation().unwrap() > 0.);
+    destroy().unwrap();
+}
+
+#[test]
+#[ignore = "set ECHO_LANE_TEST_DSP to the ABI2 DspTestProvider library"]
+fn multi_source_provider_instances_are_transactional_and_process_independently() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    let path = std::env::var("ECHO_LANE_TEST_DSP").unwrap();
+    let library = unsafe { libloading::Library::new(&path) }.unwrap();
+    let metric =
+        unsafe { library.get::<extern "C" fn(i32) -> i32>(b"echo_test_instance_count\0") }.unwrap();
+    let effect = |gain: f64, limit: bool| {
+        let preset = serde_json::json!({"presetId":"gain","limitToTwo":limit,"controls":{"gain":{"value":gain}}});
+        set_audio_effect(
+            serde_json::json!({"providerPath":path,"providerPresetJson":preset.to_string()}),
+        )
+        .execute()
+    };
+    let wav = TestWav::new(10., 440., 120., 0., 0.);
+    initialize(None).unwrap();
+    effect(1., true).unwrap();
+    let error = load_lanes(vec![wav.url(); 3], 1)
+        .unwrap()
+        .execute()
+        .unwrap_err();
+    assert!(error.reason.contains("lane 2 DSP"), "{error}");
+    assert!(current_shared().is_none());
+    assert_eq!(metric(0), 0);
+    effect(1., false).unwrap();
+    let initial = metric(1);
+    load_lanes(vec![wav.url(); 3], 2)
+        .unwrap()
+        .execute()
+        .unwrap();
+    stop_output_for_test();
+    let main = current_shared().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while metric(1) < initial + 3 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(metric(0), 3);
+    assert_eq!(metric(1), initial + 3);
+    assert!(effect(2., true).is_err());
+    let configured = metric(2);
+    effect(1.5, false).unwrap();
+    set_audio_graph_parameter(audio_graph::AudioGraphParameterPatch {
+        kind: "normalization".into(),
+        name: "gain".into(),
+        value: -6.,
+    })
+    .execute()
+    .unwrap();
+    for slot in 0..3 {
+        let lane = main.lanes.get().unwrap().lane(&main, slot).unwrap();
+        assert!((lane.normalization_gain() - 0.5011872).abs() < 1e-5);
+    }
+    let deadline = Instant::now() + Duration::from_secs(3);
+    let mut out = [0.; 4096];
+    while metric(2) < configured + 3 && Instant::now() < deadline {
+        main.mix_lanes(&mut out, main.lanes.get().unwrap());
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert!(metric(2) >= configured + 3);
+    assert_eq!(metric(0), 3);
+    drop(main);
+    destroy().unwrap();
+    let deadline = Instant::now() + Duration::from_secs(3);
+    while metric(0) > 0 && Instant::now() < deadline {
+        thread::sleep(Duration::from_millis(2));
+    }
+    assert_eq!(metric(0), 0);
+}

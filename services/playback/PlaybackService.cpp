@@ -174,7 +174,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                           "/catalog.sqlite"),
       m_artwork(nullptr, network ? network->imageNetworkFactory() : nullptr), m_catalog(this),
       m_lyrics(this), m_climax(api, this), m_listening(api, this),
-      m_lyricAppearance(settings, this), m_dynamicCover(api, this),
+      m_lyricAppearance(settings, this), m_dynamicCover(api, this), m_ktvMixer(*this),
       m_portraits(api, *m_lyricAppearance.portrait(), this),
       m_lyricText(m_lyrics, m_native, settings, this), m_lyricSource(api, settings, this)
 {
@@ -890,6 +890,11 @@ void PlaybackService::publishProgressStatus()
 }
 void PlaybackService::invalidate(bool preserveLyrics, bool preserveMetadata)
 {
+    m_ktvMixer.reset();
+    if (multiSource()) {
+        m_engine.command(AudioEngine::LoopFile, 0);
+        m_laneCount = 0;
+    }
     logStartup("retired");
     m_startupTimer.invalidate();
     m_urlTimer.invalidate();
@@ -1042,8 +1047,43 @@ PlaybackTrack PlaybackService::mergeResolvedTrack(const PlaybackTrack &track) co
         merged.catalogMetadata["cloud_source"] = cloud;
     return merged;
 }
+bool PlaybackService::loadLanes(const PlaybackTrack &primary, const QStringList &sources,
+                                bool autoplay)
+{
+    if (m_cast->remote() || m_cast->busy()) {
+        emit notice(tr("多路播放仅支持本地输出，请先断开投放"), false);
+        return false;
+    }
+    if (m_closing || !m_ready || !primary.playable() || !primary.payloadLoaded ||
+        sources.size() < 2 || sources.size() > 3 ||
+        std::any_of(sources.cbegin(), sources.cend(), [](const QString &s) {
+            return s.trimmed().isEmpty() || s.toUtf8().size() > 16384;
+        }))
+        return false;
+    startTrack(primary, -1, false, sources, autoplay);
+    return true;
+}
+bool PlaybackService::loadStems(const PlaybackTrack &primary, const QString &original,
+                                const QString &vocals, const QString &accompaniment,
+                                double position, bool autoplay)
+{
+    if (!std::isfinite(position) || std::abs(position) > 1. ||
+        !loadLanes(primary, {original, vocals, accompaniment}, autoplay))
+        return false;
+    // The load is paused until its queued file-loaded event is handled.
+    return setStemBalance(position);
+}
+
+bool PlaybackService::replaceLane(int slot, const QString &source)
+{
+    if (m_closing || !m_loaded || !multiSource() || slot < 0 || slot >= m_laneCount ||
+        source.trimmed().isEmpty() || source.toUtf8().size() > 16384)
+        return false;
+    m_engine.replaceLane(slot, source);
+    return true;
+}
 void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
-                                 bool preserveFailureChain)
+                                 bool preserveFailureChain, const QStringList &lanes, bool autoplay)
 {
     if (!snapshot.payloadLoaded) {
         hydrateForPlayback(snapshot, [this, index, preserveFailureChain](auto full) {
@@ -1071,6 +1111,7 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     const bool reuseMetadata = !m_loaded && m_sessionController->canReuseRestoredMetadata(resolved);
     m_startupAutoPlayPending = false;
     invalidate(false, reuseMetadata);
+    m_laneCount = int(lanes.size());
     // A manual skip retires the decoder, not the audio device. A full Stop here
     // closes the output before resolving the next URL and can yield multipoint audio.
     if (m_ready && !m_cast->remoteMedia())
@@ -1085,7 +1126,7 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     m_sourcePreference.clear();
     m_sourceFailure.clear();
     m_mvFailure.clear();
-    m_sourceKind = "catalog";
+    m_sourceKind = multiSource() ? "lanes" : "catalog";
     m_sourceNoticeCode.clear();
     m_sourceEffect = "none";
     m_timelineKind = "unknown";
@@ -1115,7 +1156,7 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     m_error.clear();
     m_playing = false;
     m_loading = true;
-    m_autoplay = true;
+    m_autoplay = autoplay;
     publishMedia();
     if (!reuseMetadata) {
         m_lyricText.clear();
@@ -1125,7 +1166,12 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     emit changed();
     emit timelineReset();
     emit positionChanged();
-    if (m_ready)
+    if (multiSource()) {
+        beginStartupTiming();
+        requestLyrics();
+        m_engine.command(AudioEngine::LoopFile, m_mode == SingleLoop);
+        m_engine.loadLanes(lanes, m_audioSequence);
+    } else if (m_ready)
         resolve();
 }
 void PlaybackService::resolve()
@@ -1624,6 +1670,8 @@ void PlaybackService::setPlayMode(PlayMode mode)
         return;
     m_transition->clear();
     m_mode = mode;
+    if (multiSource())
+        m_engine.command(AudioEngine::LoopFile, mode == SingleLoop);
     m_settings.setValue(EchoMusic::SettingsKeys::Playback::Mode, int(mode));
     emit changed();
 }
@@ -1638,7 +1686,12 @@ void PlaybackService::cancelTrackProbe()
 }
 void PlaybackService::refreshCurrentSource()
 {
-    if (!hasTrack() || m_closing)
+    if (m_ktvMixer.active()) {
+        m_ktvMixer.setEnabled(false);
+        return;
+    }
+    m_ktvMixer.reset();
+    if (!hasTrack() || m_closing || multiSource())
         return;
     // Keep catalog/lyrics identity stable; retire replacement work immediately,
     // before awaiting a new URL. A separate revision rejects old switch acks.

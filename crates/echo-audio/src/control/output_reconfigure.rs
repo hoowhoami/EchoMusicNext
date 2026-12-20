@@ -255,6 +255,10 @@ fn prepare_and_commit(plan: &mut RateSwitchPlan, interrupt: Arc<AtomicBool>) -> 
         plan.previous_output_released
     ));
     let prepared = prepare_source_with_output(
+        plan.shared
+            .lanes
+            .get()
+            .map_or_else(Vec::new, |bus| bus.sources()),
         plan.url.clone(),
         plan.ordinal,
         plan.track_seq,
@@ -644,6 +648,7 @@ mod tests {
         old.paused.store(true, Ordering::Release);
         runtime.core_state = PlaybackCoreState::OutputReconfig;
         let prepared = prepare_source_with_output(
+            Vec::new(),
             url,
             None,
             7,
@@ -906,6 +911,7 @@ mod tests {
         candidate.0.take().unwrap().session.stop_background();
         candidate.0 = Some(
             prepare_source_with_output(
+                Vec::new(),
                 plan.url.clone(),
                 None,
                 plan.track_seq,

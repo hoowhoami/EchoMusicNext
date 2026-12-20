@@ -296,6 +296,11 @@ void CastService::refresh()
 }
 void CastService::connectTarget(const QString &id, const QString &pin)
 {
+    if (m_playback.multiSource()) {
+        m_error = tr("多路播放不支持 AirPlay 或 DLNA 投放");
+        emit changed();
+        return;
+    }
     const auto row = find(id);
     if (!m_enabled || busy() || row < 0 || !m_devices[row].available)
         return;

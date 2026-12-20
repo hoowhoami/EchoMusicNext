@@ -44,6 +44,8 @@ add_library(
     AudioEngine.h
     PlaybackQueueModel.cpp
     PlaybackQueueModel.h
+    KtvMixer.h
+    KtvMixer.cpp
     DynamicCoverController.h
     DynamicCoverController.cpp
     LyricAppearance.h

@@ -5,9 +5,18 @@
 #include <QTimer>
 #include <QJsonObject>
 #include <memory>
+#include <optional>
+#include <QStringList>
 namespace EchoMusic
 {
 struct AudioSink;
+struct AudioLaneState
+{
+    double volume, durationSeconds;
+    quint64 underruns;
+    qsizetype bufferedFrames;
+    bool ended, failed, paused;
+};
 /// GUI-facing engine bridge. The worker alone owns the Rust handle. Callback
 /// context survives drain; high-rate observations coalesce in a bounded mailbox.
 class AudioEngine final : public QObject
@@ -30,6 +39,14 @@ public:
     void userAgent(const QString &value);
     ~AudioEngine() override;
     void load(const QString &source, quint64 sequence, qint64 audioTrack = 0);
+    /// Two or three already resolved sources. Slot zero owns all transport events.
+    void loadLanes(const QStringList &sources, quint64 sequence, const QList<int> &tracks = {});
+    void replaceLane(int slot, const QString &source);
+    /// Gain targets are process-wide atomics, independent of the worker-owned handle.
+    bool setStemBalance(double position);
+    bool setLaneVolume(int slot, double volume);
+    double laneVolume(int slot) const;
+    std::optional<AudioLaneState> laneState(int slot) const;
     void switchSource(const QString &source, quint64 sequence, qint64 audioTrack = 0,
                       quint64 sourceRevision = 0);
     void cancelSourceReplacement();

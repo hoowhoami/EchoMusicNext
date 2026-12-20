@@ -157,6 +157,58 @@ void AudioEngine::load(const QString &source, quint64 sequence, qint64 audioTrac
                             {"message", "音频加载请求未被接受"}});
         });
 }
+void AudioEngine::loadLanes(const QStringList &sources, quint64 sequence, const QList<int> &tracks)
+{
+    if (m_closing)
+        return;
+    QJsonArray lanes;
+    for (qsizetype i = 0; i < sources.size(); ++i)
+        lanes.append(QJsonObject{{"url", sources[i]}, {"audio_track_id", tracks.value(i)}});
+    const auto bytes = QJsonDocument(lanes).toJson(QJsonDocument::Compact);
+    QMetaObject::invokeMethod(m_worker, [sink = m_sink, bytes, sequence] {
+        sink->sequence = sequence;
+        if (!echo_audio_load_lanes(sink->handle,
+                                   reinterpret_cast<const uint8_t *>(bytes.constData()),
+                                   size_t(bytes.size()), sequence))
+            sink->push({{"event", "error"},
+                        {"track_seq", qint64(sequence)},
+                        {"message", "多路音频加载请求未被接受，请检查音源及本地输出"}});
+    });
+}
+void AudioEngine::replaceLane(int slot, const QString &source)
+{
+    if (m_closing)
+        return;
+    QMetaObject::invokeMethod(m_worker, [sink = m_sink, bytes = source.toUtf8(), slot] {
+        if (!echo_audio_replace_lane(sink->handle, uint32_t(slot),
+                                     reinterpret_cast<const uint8_t *>(bytes.constData()),
+                                     size_t(bytes.size())))
+            sink->push({{"event", "control-error"},
+                        {"track_seq", qint64(sink->sequence)},
+                        {"message", "替换音频分轨请求未被接受"}});
+    });
+}
+bool AudioEngine::setStemBalance(double position)
+{
+    return !m_closing && echo_audio_set_stem_balance(position);
+}
+bool AudioEngine::setLaneVolume(int slot, double volume)
+{
+    return !m_closing && echo_audio_set_lane_volume(uint32_t(slot), volume);
+}
+double AudioEngine::laneVolume(int slot) const
+{
+    return echo_audio_lane_volume(uint32_t(slot));
+}
+std::optional<AudioLaneState> AudioEngine::laneState(int slot) const
+{
+    EchoAudioLaneState state{};
+    if (m_closing || !echo_audio_lane_state(uint32_t(slot), &state))
+        return std::nullopt;
+    return AudioLaneState{
+        state.volume, state.duration_seconds, state.underruns, qsizetype(state.buffered_frames),
+        state.ended,  state.failed,           state.paused};
+}
 void AudioEngine::switchSource(const QString &source, quint64 sequence, qint64 audioTrack,
                                quint64 sourceRevision)
 {

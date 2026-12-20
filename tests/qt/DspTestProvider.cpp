@@ -3,13 +3,16 @@
 #include <QJsonDocument>
 #include <QJsonObject>
 #include <cmath>
+#include <atomic>
 
 namespace
 {
 constexpr const char *manifest =
     R"({"schemaVersion":1,"displayName":"Test DSP","presets":[{"id":"gain","label":"Gain","controls":[{"id":"gain","type":"number","label":"Gain","defaultValue":2,"ownership":"provider","range":{"min":0.5,"max":2,"step":0.5}}]}]})";
+std::atomic<int> active{0}, processed{0}, configured{0};
 struct Instance
 {
+    bool rendered = false;
     float gain = 1;
 };
 int configure(void *instance, const char *json)
@@ -26,11 +29,17 @@ int configure(void *instance, const char *json)
                                        .toObject()
                                        .value("value")
                                        .toDouble(2));
+    if (p->rendered)
+        ++configured;
     return std::isfinite(p->gain) ? 0 : -1;
 }
 void *create(const EchoDspConfig *config, EchoDspInfo *info)
 {
     if (!config || config->abi_version != 2 || config->channels != 2)
+        return nullptr;
+    if (config->preset_json &&
+        QJsonDocument::fromJson(config->preset_json).object().value("limitToTwo").toBool() &&
+        active.load() >= 2)
         return nullptr;
     auto *p = new Instance;
     if (configure(p, config->preset_json)) {
@@ -42,10 +51,16 @@ void *create(const EchoDspConfig *config, EchoDspInfo *info)
 #else
     *info = {2, 0, 512, 2, "test-dsp", "1.0", manifest, "{}"};
 #endif
+    ++active;
     return p;
 }
 int process(void *instance, float *pcm, uint32_t frames, uint32_t channels)
 {
+    auto *p = static_cast<Instance *>(instance);
+    if (!p->rendered && frames) {
+        p->rendered = true;
+        ++processed;
+    }
     for (uint32_t i = 0; i < frames * channels; ++i)
         pcm[i] *= static_cast<Instance *>(instance)->gain;
     return 0;
@@ -65,6 +80,7 @@ const char *state(void *)
 }
 void destroy(void *instance)
 {
+    --active;
     delete static_cast<Instance *>(instance);
 }
 const EchoDspApi api = {2, create, process, drain, reset, configure, state, destroy};
@@ -72,4 +88,9 @@ const EchoDspApi api = {2, create, process, drain, reset, configure, state, dest
 extern "C" ECHO_DSP_EXPORT const EchoDspApi *echo_dsp_get_api(void)
 {
     return &api;
+}
+
+extern "C" ECHO_DSP_EXPORT int echo_test_instance_count(int metric)
+{
+    return metric == 0 ? active.load() : metric == 1 ? processed.load() : configured.load();
 }

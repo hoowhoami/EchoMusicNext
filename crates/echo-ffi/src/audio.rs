@@ -216,6 +216,149 @@ pub unsafe extern "C" fn echo_audio_load_track(
     .unwrap_or(false)
 }
 
+/// UTF-8 JSON array of two or three URLs, or an array of {url, audio_track_id}
+/// objects. Track IDs are one-based (zero selects the default stream).
+/// Slot zero owns the clock.
+/// Like load_track, this submits a paused load and reports failures by event.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_audio_load_lanes(
+    audio: *mut EchoAudio,
+    sources: *const u8,
+    length: usize,
+    sequence: u64,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if audio.is_null()
+            || sources.is_null()
+            || length == 0
+            || length > 3 * (16384 * 6 + 64)
+            || sequence > (1u64 << 53)
+        {
+            return false;
+        }
+        let audio = unsafe { &*audio };
+        // Older hosts send plain URLs. Track-aware hosts can select different
+        // audio streams in the same file without putting flags in the URL.
+        #[derive(serde::Deserialize)]
+        #[serde(untagged)]
+        enum Sources {
+            Urls(Vec<String>),
+            Tracks(Vec<echo_audio::LaneSource>),
+        }
+        let sources =
+            match serde_json::from_slice(unsafe { slice::from_raw_parts(sources, length) }) {
+                Ok(Sources::Urls(urls)) => urls.into_iter().map(Into::into).collect(),
+                Ok(Sources::Tracks(tracks)) => tracks,
+                Err(_) => return false,
+            };
+        if audio.closing.load(Ordering::Acquire) || sources.iter().any(|s| s.url.len() > 16384) {
+            return false;
+        }
+        let Ok(work) = echo_audio::load_lane_sources(sources, sequence) else {
+            return false;
+        };
+        if !enqueue(
+            audio,
+            Job {
+                sequence: Some(sequence),
+                kind: JobKind::Transport,
+                action: Box::new(move || work.execute()),
+            },
+        ) {
+            return false;
+        }
+        audio.sequence.store(sequence, Ordering::Release);
+        true
+    }))
+    .unwrap_or(false)
+}
+
+/// Replace a single slot within the current sequence. UTF-8 source is copied.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_audio_replace_lane(
+    audio: *mut EchoAudio,
+    slot: u32,
+    source: *const u8,
+    length: usize,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if audio.is_null() || slot >= 3 || source.is_null() || !(1..=16384).contains(&length) {
+            return false;
+        }
+        let Ok(url) = std::str::from_utf8(unsafe { slice::from_raw_parts(source, length) }) else {
+            return false;
+        };
+        if url.trim().is_empty() {
+            return false;
+        }
+        let audio = unsafe { &*audio };
+        let sequence = audio.sequence.load(Ordering::Acquire);
+        let work = echo_audio::replace_lane(slot as usize, url.to_owned(), sequence);
+        enqueue(
+            audio,
+            Job {
+                sequence: Some(sequence),
+                kind: JobKind::Control,
+                action: Box::new(move || work.execute()),
+            },
+        )
+    }))
+    .unwrap_or(false)
+}
+
+/// Per-process engine target. Safe during load/teardown, no worker or handle access.
+#[unsafe(no_mangle)]
+pub extern "C" fn echo_audio_set_lane_volume(slot: u32, volume: f64) -> bool {
+    slot < 3 && volume.is_finite() && echo_audio::set_lane_volume(slot as usize, volume).is_ok()
+}
+
+/// Atomically fade vocals (-1) through original (0) to accompaniment (+1).
+/// Provide sources in the order original, vocals, accompaniment.
+#[unsafe(no_mangle)]
+pub extern "C" fn echo_audio_set_stem_balance(position: f64) -> bool {
+    echo_audio::set_stem_balance(position).is_ok()
+}
+
+/// Returns -1 for an invalid slot.
+#[unsafe(no_mangle)]
+pub extern "C" fn echo_audio_lane_volume(slot: u32) -> f64 {
+    echo_audio::lane_volume(slot as usize).unwrap_or(-1.)
+}
+
+#[repr(C)]
+pub struct EchoAudioLaneState {
+    pub volume: f64,
+    pub duration_seconds: f64,
+    pub underruns: u64,
+    pub buffered_frames: usize,
+    pub ended: bool,
+    pub failed: bool,
+    pub paused: bool,
+}
+
+/// Caller supplies writable storage. False if no active lane matches.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_audio_lane_state(slot: u32, state: *mut EchoAudioLaneState) -> bool {
+    if state.is_null() {
+        return false;
+    }
+    let Some(lane) = echo_audio::lane_state(slot as usize) else {
+        return false;
+    };
+    unsafe {
+        state.write(EchoAudioLaneState {
+            volume: lane.volume,
+            duration_seconds: lane.duration,
+            underruns: lane.underruns,
+            buffered_frames: lane.buffered_frames,
+            ended: lane.ended,
+            failed: lane.failed,
+            paused: lane.paused,
+        })
+    };
+    true
+}
+
 /// Called on the host worker before URL resolution, outside the serial transport
 /// queue. Cancels old opens/decoding and clears PCM while retaining the output;
 /// explicit stop and shutdown still tear down the session.
@@ -270,6 +413,7 @@ pub unsafe extern "C" fn echo_audio_prepare_next(
             || !(0..=256).contains(&track_id)
             || sequence > (1u64 << 53)
             || request_id == 0
+            || echo_audio::lane_state(0).is_some()
             || !normalization_gain_db.is_finite()
             || !(-40.0..=24.0).contains(&normalization_gain_db)
         {

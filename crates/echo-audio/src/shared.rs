@@ -6,9 +6,10 @@ mod ao_state;
 mod clock;
 mod decoded_queue;
 mod gapless;
+pub(crate) mod lanes;
 mod normalization;
 mod realtime_ring;
-mod session;
+pub(crate) mod session;
 mod stats;
 mod types;
 
@@ -56,6 +57,8 @@ pub(crate) struct FilterGraphUpdate {
 }
 
 pub struct SharedAudio {
+    pub(crate) lanes: OnceLock<lanes::MultiBus>,
+    lane: lanes::LaneClock,
     output_queue_wait: Mutex<()>,
     realtime_output: RealtimeAudioRing,
     decoded_queue: Mutex<DecodedAudioQueue>,
@@ -75,7 +78,7 @@ pub struct SharedAudio {
     decode_control_wakeup: AtomicBool,
     requested_output_buffer_secs: f64,
     ao_state: AoBufferingState,
-    pub spectrum_ring: Mutex<SampleRing>,
+    pub spectrum_ring: SampleRing,
     dsp_settings: Mutex<DspSettings>,
     staged_filter_graph: Mutex<Option<(u64, AudioFilterGraph, bool)>>,
     provider_descriptor: Mutex<Option<ProviderDescriptor>>,
@@ -177,6 +180,8 @@ impl SharedAudio {
             .saturating_mul(mix_channels)
             .max(configured_output_buffer_samples);
         Self {
+            lanes: OnceLock::new(),
+            lane: lanes::LaneClock::default(),
             output_queue_wait: Mutex::new(()),
             realtime_output: RealtimeAudioRing::new(output_ring_capacity),
             decoded_queue: Mutex::new(DecodedAudioQueue::default()),
@@ -194,7 +199,7 @@ impl SharedAudio {
             decode_control_wakeup: AtomicBool::new(false),
             requested_output_buffer_secs: buffer_secs.clamp(0.0, 10.0),
             ao_state: AoBufferingState::new(),
-            spectrum_ring: Mutex::new(SampleRing::new(mix_sample_rate as usize)),
+            spectrum_ring: SampleRing::new(mix_sample_rate as usize),
             dsp_settings: Mutex::new(dsp_settings.clone()),
             staged_filter_graph: Mutex::new(None),
             provider_descriptor: Mutex::new(None),
@@ -277,6 +282,9 @@ impl SharedAudio {
     }
 
     pub fn request_stop(&self) {
+        for aux in self.auxiliaries() {
+            aux.shared.request_stop();
+        }
         self.stop.store(true, Ordering::Release);
         self.output_recovering.store(false, Ordering::Release);
         self.decode_stop.store(true, Ordering::Release);
@@ -1182,9 +1190,7 @@ impl SharedAudio {
                         output_position_secs: info.start_position_secs,
                     });
                 }
-                if let Ok(mut ring) = self.spectrum_ring.try_lock() {
-                    ring.clear();
-                }
+                self.spectrum_ring.clear();
                 self.reset_output_buffering_state();
                 if let Some(pending) = pending_track_switch.as_mut() {
                     **pending = Some(info);
@@ -1285,6 +1291,10 @@ impl SharedAudio {
         self.output_device_buffer_samples
             .store(device_samples, Ordering::Release);
         self.raise_output_buffer_target(device_samples);
+        for lane in self.auxiliaries() {
+            lane.shared
+                .register_output_device_buffer(device_frames, device_sample_rate);
+        }
     }
 
     pub(super) fn reset_adaptive_output_buffer_target(&self) {
@@ -1425,6 +1435,10 @@ impl SharedAudio {
     }
 
     fn reset_decode_pipeline(&self, position_secs: f64, dsp_settings: &DspSettings) -> u64 {
+        if let Some(bus) = self.lanes.get() {
+            bus.wait_for_callback();
+        }
+        self.reset_lane_clock(position_secs);
         let _queue = self.output_queue_wait.lock();
         self.realtime_output.clear();
         if let Ok(mut queue) = self.decoded_queue.lock() {
@@ -1456,9 +1470,7 @@ impl SharedAudio {
         }
         self.set_position_secs(position_secs);
         self.set_speed(dsp_settings.speed);
-        if let Ok(mut ring) = self.spectrum_ring.lock() {
-            *ring = SampleRing::new(self.mix_format.sample_rate as usize);
-        }
+        self.spectrum_ring.clear();
         self.update_dsp_settings(dsp_settings);
         self.wake_output_producer();
         self.decoded_queue_changed.notify_all();
@@ -1467,6 +1479,9 @@ impl SharedAudio {
     }
 
     pub fn reset_filter_for_dsp_change(&self, dsp_settings: &DspSettings) {
+        for lane in self.auxiliaries() {
+            lane.shared.reset_filter_for_dsp_change(dsp_settings);
+        }
         let _queue = self.output_queue_wait.lock();
         // Keep both ready output and the chunk currently being published. They form a
         // lossless hand-off tail while the filter worker adopts the new speed/tempo graph.

@@ -1,6 +1,6 @@
-mod airplay_tap;
+pub(crate) mod airplay_tap;
 pub use airplay_tap::{get_airplay_tap_stats, set_airplay_epoch, set_airplay_tap};
-mod cpal_shared;
+pub(crate) mod cpal_shared;
 #[cfg(any(target_os = "macos", test))]
 pub(crate) mod diagnostics;
 

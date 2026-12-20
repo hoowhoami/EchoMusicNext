@@ -197,6 +197,7 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         if (quint64(event.value("seq").toDouble()) != m_playback.m_audioSequence)
             return;
         m_playback.logStartup("file_loaded");
+        m_playback.m_ktvMixer.loaded();
         m_playback.m_failure->sourceAdopted();
         m_playback.m_audioControls.setTrackLoudness(m_playback.m_pendingLoudness);
         m_playback.m_loading = false;
@@ -376,7 +377,10 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             emit m_playback.changed();
             return;
         }
-        const bool mediaFailure = PlaybackSourceRequest::mediaError(event);
+        if (m_playback.m_ktvMixer.recover())
+            return;
+        const bool mediaFailure =
+            !m_playback.multiSource() && PlaybackSourceRequest::mediaError(event);
         if (mediaFailure && !m_playback.m_urls.isEmpty() &&
             m_playback.m_urlIndex < m_playback.m_urls.size()) {
             m_playback.m_loaded = false;

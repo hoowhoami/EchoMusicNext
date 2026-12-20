@@ -1149,7 +1149,7 @@ set_tests_properties(player-engine-settings PROPERTIES TIMEOUT 45)
 echo_copy_rust_runtime(echo-player-engine-settings-test)
 target_link_libraries(echo-playback-test PRIVATE echo_playback_service Qt6::Test)
 add_test(NAME playback COMMAND echo-playback-test)
-set_tests_properties(playback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+set_tests_properties(playback PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 120)
 echo_copy_rust_runtime(echo-playback-test)
 
 qt_add_executable(echo-toast-service-test ToastServiceTest.cpp)

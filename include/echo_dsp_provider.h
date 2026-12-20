@@ -56,6 +56,9 @@ typedef struct EchoDspInfo {
 
 typedef struct EchoDspApi {
     uint32_t abi_version;
+    // Each successful create owns independent state until its matching destroy.
+    // Different instances can process concurrently on separate filter workers.
+    // Return null if another instance cannot be created.
     void *(*create)(const EchoDspConfig *, EchoDspInfo *);
     int (*process)(void *, float *, uint32_t frames, uint32_t channels);
     int (*drain)(void *, float *, uint32_t capacity_frames, uint32_t *written_frames);

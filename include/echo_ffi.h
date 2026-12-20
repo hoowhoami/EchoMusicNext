@@ -50,6 +50,16 @@ typedef struct EchoResult {
 
 typedef void (*EchoCallback)(void*, const struct EchoResult*);
 
+typedef struct EchoAudioLaneState {
+  double volume;
+  double duration_seconds;
+  uint64_t underruns;
+  size_t buffered_frames;
+  bool ended;
+  bool failed;
+  bool paused;
+} EchoAudioLaneState;
+
 typedef struct EchoSpectrumView {
   size_t struct_size;
   const double *bins;
@@ -189,6 +199,46 @@ bool echo_audio_load_track(struct EchoAudio *audio,
                            size_t length,
                            uint64_t sequence,
                            int64_t track_id);
+
+/**
+ * UTF-8 JSON array of two or three URLs, or an array of {url, audio_track_id}
+ * objects. Track IDs are one-based (zero selects the default stream).
+ * Slot zero owns the clock.
+ * Like load_track, this submits a paused load and reports failures by event.
+ */
+bool echo_audio_load_lanes(struct EchoAudio *audio,
+                           const uint8_t *sources,
+                           size_t length,
+                           uint64_t sequence);
+
+/**
+ * Replace a single slot within the current sequence. UTF-8 source is copied.
+ */
+bool echo_audio_replace_lane(struct EchoAudio *audio,
+                             uint32_t slot,
+                             const uint8_t *source,
+                             size_t length);
+
+/**
+ * Per-process engine target. Safe during load/teardown, no worker or handle access.
+ */
+bool echo_audio_set_lane_volume(uint32_t slot, double volume);
+
+/**
+ * Atomically fade vocals (-1) through original (0) to accompaniment (+1).
+ * Provide sources in the order original, vocals, accompaniment.
+ */
+bool echo_audio_set_stem_balance(double position);
+
+/**
+ * Returns -1 for an invalid slot.
+ */
+double echo_audio_lane_volume(uint32_t slot);
+
+/**
+ * Caller supplies writable storage. False if no active lane matches.
+ */
+bool echo_audio_lane_state(uint32_t slot, struct EchoAudioLaneState *state);
 
 /**
  * Called on the host worker before URL resolution, outside the serial transport

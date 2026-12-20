@@ -25,6 +25,7 @@
 #include "LyricModel.h"
 #include "LyricAppearance.h"
 #include "DynamicCoverController.h"
+#include "KtvMixer.h"
 #include "PortraitController.h"
 #include "LyricTextController.h"
 #include "LyricSourceController.h"
@@ -66,6 +67,7 @@ class PlaybackService final : public QObject
     Q_PROPERTY(EchoMusic::PlaybackClimaxModel *climax READ climax CONSTANT)
     Q_PROPERTY(EchoMusic::LyricAppearance *lyricAppearance READ lyricAppearance CONSTANT)
     Q_PROPERTY(EchoMusic::DynamicCoverController *dynamicCover READ dynamicCover CONSTANT)
+    Q_PROPERTY(EchoMusic::KtvMixer *ktvMixer READ ktvMixer CONSTANT)
     Q_PROPERTY(EchoMusic::PortraitController *portraits READ portraits CONSTANT)
     Q_PROPERTY(EchoMusic::PlaybackLibraryActions *libraryActions READ libraryActions NOTIFY changed)
     Q_PROPERTY(EchoMusic::SongCommands *songCommands READ songCommands CONSTANT)
@@ -223,6 +225,10 @@ public:
     PlaybackQueueCatalog *queueCatalog()
     {
         return &m_catalog;
+    }
+    KtvMixer *ktvMixer()
+    {
+        return &m_ktvMixer;
     }
     DynamicCoverController *dynamicCover()
     {
@@ -453,6 +459,34 @@ public:
         m_sleepTimer.executionFinished(error);
     }
     Q_INVOKABLE void toggleMute();
+    /// Host-only entry for already authorized stems of one track. No secondary
+    /// URLs are persisted in the queue, history or now-playing metadata.
+    bool loadLanes(const PlaybackTrack &primary, const QStringList &sources, bool autoplay = true);
+    /// Original (clock), isolated vocal, instrumental. The signed slider runs
+    /// from vocals (-1) through the original (0) to accompaniment (+1).
+    bool loadStems(const PlaybackTrack &primary, const QString &original, const QString &vocals,
+                   const QString &accompaniment, double position = 0., bool autoplay = true);
+    bool setStemBalance(double position)
+    {
+        return m_laneCount == 3 && m_engine.setStemBalance(position);
+    }
+    bool replaceLane(int slot, const QString &source);
+    bool multiSource() const
+    {
+        return m_laneCount > 1;
+    }
+    bool setLaneVolume(int slot, double volume)
+    {
+        return m_engine.setLaneVolume(slot, volume);
+    }
+    double laneVolume(int slot) const
+    {
+        return m_engine.laneVolume(slot);
+    }
+    std::optional<AudioLaneState> laneState(int slot) const
+    {
+        return multiSource() && m_loaded ? m_engine.laneState(slot) : std::nullopt;
+    }
     void playTracks(const PlaybackTracks &tracks, int index, const QString &title,
                     const QString &sourceKey);
     void playFromSelection(const PlaybackTracks &tracks, int index, const QString &title,
@@ -562,6 +596,7 @@ signals:
     void listeningReportsDrained();
 
 private:
+    friend class KtvMixer;
     friend class PhotoWallModel;
     friend class PersonalFmController;
     friend class ListenTogetherController;
@@ -586,7 +621,8 @@ private:
     quint64 m_queueReadIntent = 0;
     void startIndex(int index, bool preserveFailureChain);
     void appendTracksImpl(const PlaybackTracks &tracks, bool next, bool sequential);
-    void startTrack(const PlaybackTrack &track, int index, bool preserveFailureChain);
+    void startTrack(const PlaybackTrack &track, int index, bool preserveFailureChain,
+                    const QStringList &lanes = {}, bool autoplay = true);
     /// Legacy "0" snapshots of unmatched cloud uploads adopt the file identity
     /// ("cloud:<hash>" + cloud file record + duration) once the index knows the
     /// audio hash. No-op for local files and catalog songs.
@@ -682,12 +718,14 @@ private:
     bool m_historyRecorded = false;
     quint64 m_account = 0, m_restoreSequence = 0;
     int m_closedWorkers = 0;
+    int m_laneCount = 0;
     bool m_restoring = false, m_loaded = false, m_queueRestorePending = false;
     LyricModel m_lyrics;
     PlaybackClimaxModel m_climax;
     ListeningReporter m_listening;
     LyricAppearance m_lyricAppearance;
     DynamicCoverController m_dynamicCover;
+    KtvMixer m_ktvMixer;
     PortraitController m_portraits;
     LyricTextController m_lyricText;
     LyricSourceController m_lyricSource;

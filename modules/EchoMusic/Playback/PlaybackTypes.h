@@ -109,6 +109,13 @@ struct PlaybackQueueRegistration
     QML_NAMED_ELEMENT(PlaybackQueueModel)
     QML_UNCREATABLE("Playback-owned queue")
 };
+struct KtvMixerRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(KtvMixer)
+    QML_NAMED_ELEMENT(KtvMixer)
+    QML_UNCREATABLE("Playback-owned KTV mix")
+};
 struct DynamicCoverControllerRegistration
 {
     Q_GADGET
