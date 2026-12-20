@@ -22,6 +22,41 @@ namespace EchoMusic
 class ArtistDetailContextTestAccess
 {
 public:
+    static void seedWords(ArtistSection &section)
+    {
+        int frequency = 100;
+        for (const auto *word :
+             {"回忆", "微笑", "离开", "雨", "世界", "爱情", "笑", "时间", "过去", "故事"})
+            section.m_words.append(QVariantMap{{"word", word}, {"frequency", frequency--}});
+        section.m_word = 0;
+        section.m_facts.insert("total", 30);
+        emit section.wordsChanged();
+        emit section.changed();
+    }
+    static void seedProgress(ArtistSection &section, const QVariant &percent)
+    {
+        section.m_facts = {{"percent", percent}, {"plays", 42}, {"total", 100}, {"follow_days", 5}};
+        emit section.changed();
+    }
+    static void seedProfile(ArtistSection &section)
+    {
+        const QVariantMap partner{{"id", 95819}, {"name", "李伟菘"}, {"songs", 20}};
+        const QVariantMap disabled{{"name", "匿名"}};
+        const QVariantMap author{{"summary", "歌手。"},
+                                 {"constellation", "狮子座"},
+                                 {"collaborators", QVariantList{partner, disabled}}};
+        section.m_facts = {{"author", author},
+                           {"info", QVariantMap{{"monthly", 13854791}, {"yearly", 252213310}}}};
+        emit section.changed();
+    }
+    static quint64 pendingId(const ArtistSection &section)
+    {
+        return section.m_pending.size() == 1 ? section.m_pending.constBegin().key() : 0;
+    }
+    static void respond(ArtistSection &section, quint64 id, const QJsonObject &value)
+    {
+        section.finish(id, QJsonDocument(value).toJson(), false);
+    }
     static void pending(ArtistDetailContext &c, quint64 id, quint32 page)
     {
         c.m_requests.insert(id, {page, c.m_api.sessionRevision(), c.m_generation});
@@ -155,6 +190,87 @@ class ArtistDetailTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void memoryAndWordsStayScopedToAccountAndSelection()
+    {
+        using Access = ArtistDetailContextTestAccess;
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        const auto interceptor =
+            api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+                return std::function<void()>([] {});
+            });
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        RouteController router;
+        ShellSettings shell(prefs);
+        ArtistDetailService service(api, playback, router, shell, true);
+        service.registerRoutes(router);
+        QVERIFY(router.navigate("artist-detail", {}, "3520"));
+        auto *context = service.contextFor(router.current());
+        auto &memory = *context->memorySection();
+        auto &words = *context->wordSection();
+        QVERIFY(!memory.signedIn() && !memory.loading() && !words.loading());
+        QVERIFY(api.setAccount(42, "fixture-only-never-sent"));
+        QVERIFY(!Access::pendingId(memory));
+        memory.setDialogVisible(true);
+        QTRY_VERIFY(Access::pendingId(memory));
+        QJsonArray first;
+        for (int i = 1; i <= 50; ++i) {
+            auto song = artistSong(i);
+            song.remove("duration_ms");
+            if (i < 3)
+                song["metadata"] = QJsonObject{{"artist_listened", i == 2}};
+            first.append(song);
+        }
+        Access::respond(memory, Access::pendingId(memory),
+                        {{"items", first}, {"stats", QJsonObject{{"plays", 27}}}});
+        QVERIFY(!Access::pendingId(memory));
+        auto *model = memory.songs();
+        QCOMPARE(model->count(), 50);
+        QCOMPARE(memory.facts()["plays"].toInt(), 27);
+        QVERIFY(memory.hasMore());
+        QVERIFY(model->data(model->index(3), SongCatalogModel::DurationText).toString().isEmpty());
+        for (int i = 0; i < 3; ++i) {
+            QCOMPARE(model->data(model->index(i), SongCatalogModel::ArtistListened).toBool(),
+                     i == 1);
+            QVERIFY(
+                model->data(model->index(i), SongCatalogModel::DurationText).toString().isEmpty());
+        }
+        memory.more();
+        QVERIFY(Access::pendingId(memory));
+        Access::respond(memory, Access::pendingId(memory), {{"items", QJsonArray{artistSong(51)}}});
+        QCOMPARE(model->count(), 51);
+        QVERIFY(!memory.hasMore());
+        memory.setDialogVisible(false);
+        router.replaceQuery({{"tab", "words"}});
+        QVERIFY(Access::pendingId(words));
+        Access::respond(
+            words, Access::pendingId(words),
+            {{"words", QJsonArray{QJsonObject{{"word", "风"}}, QJsonObject{{"word", "雨"}}}}});
+        QCOMPARE(words.wordIndex(), 0);
+        const auto stale = Access::pendingId(words);
+        QVERIFY(stale);
+        words.selectWord(1);
+        QVERIFY(Access::pendingId(words) && stale != Access::pendingId(words));
+        Access::respond(words, stale, domainPage(1, {70}));
+        QCOMPARE(words.songs()->count(), 0);
+        Access::respond(words, Access::pendingId(words), domainPage(1, {71, 72}));
+        QCOMPARE(words.songs()->count(), 2);
+        memory.setDialogVisible(true);
+        QVERIFY(!memory.loading());
+        QCOMPARE(model->count(), 51);
+        QVERIFY(api.setAccount(0, {}));
+        QVERIFY(memory.facts().isEmpty() && !memory.signedIn());
+        QCOMPARE(model->count(), 0);
+        QCOMPARE(words.songs()->count(), 0);
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy drain(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
+        api.removeInterceptor(interceptor);
+        api.shutdown();
+    }
     void sortPreferencesAreSharedAcrossArtistsAndCachedRoutes()
     {
         QTemporaryDir dir;
@@ -542,6 +658,7 @@ private slots:
         EchoMusic::SettingsStore prefs(dir.filePath("prefs.ini"));
         prefs.setValue("playback/volume", 0.);
         ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setAccount(42, "fixture-only-never-sent"));
         NetworkPreferences network(prefs, api);
         network.installApplicationTransport();
         PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"), &network);
@@ -915,6 +1032,164 @@ Window {
         QCOMPARE(introduction->parentItem()->mapRectToItem(
                      header, introduction->parentItem()->boundingRect()),
                  intro);
+        using Access = ArtistDetailContextTestAccess;
+        router.replaceQuery({{"tab", "words"}});
+        QJsonArray matches;
+        for (int i = 0; i < 30; ++i) {
+            auto match = artistSong(i + 1);
+            match["cover_url"] = avatarUrl;
+            matches.append(match);
+        }
+        auto *wordBadge = artistVisual(pageItem, "detailTabBadge-2");
+        QVERIFY(wordBadge && !wordBadge->isVisible());
+        QVERIFY(!artistVisual(pageItem, "artistTabMemory"));
+        QVERIFY(!artistVisual(pageItem, "artistTabProfile"));
+        auto *words = context->wordSection();
+        words->songs()->replaceSongs(matches);
+        Access::seedWords(*words);
+        auto *cloud = artistVisual(pageItem, "artistWordCloud");
+        auto *table = artistVisual(pageItem, "songListHeader");
+        QVERIFY(cloud && table);
+        QTRY_VERIFY(cloud->isVisible());
+        for (int width : {1060, 920, 640, 480, 320}) {
+            window->resize(qRound(width * shell.uiScale()), 800);
+            QTRY_COMPARE(header->width(), qreal(width));
+            QVERIFY(Test::settleNativeItem(cloud));
+            QCOMPARE(wordBadge->isVisible(), width >= 740);
+            if (wordBadge->isVisible())
+                QCOMPARE(wordBadge->property("displayText").toString(), QString("30"));
+            QTRY_COMPARE(detailViewport->property("scrollTop").toReal(), 0.);
+            QCOMPARE(cloud->mapToItem(table, {0., cloud->height()}).y(), 0.);
+            auto *caption = artistVisual(cloud, "artistWordMatches");
+            QVERIFY(caption && caption->isVisible());
+            QCOMPARE(caption->property("text").toString(), QString("“回忆” 匹配 30 首"));
+            const auto captionBounds = caption->mapRectToItem(cloud, caption->boundingRect());
+            auto *card = artistVisual(cloud, "artistWordCard");
+            QVERIFY(card);
+            const auto cardBounds = card->mapRectToItem(cloud, card->boundingRect());
+            QCOMPARE(cardBounds.right() - captionBounds.right(), 18.);
+            QCOMPARE(captionBounds.top() - cardBounds.top(), 14.);
+            QVERIFY(cardBounds.contains(captionBounds));
+            QRectF wordBounds;
+            QList<QRectF> regions;
+            for (int i = 0; i < 10; ++i) {
+                auto *word = artistVisual(cloud, "artistWord-" + QString::number(i));
+                QVERIFY(word && word->isVisible() && word->width() > 0.);
+                const auto bounds = word->mapRectToItem(cloud, word->boundingRect());
+                QVERIFY(cardBounds.contains(bounds));
+                wordBounds |= bounds;
+                QVERIFY(!bounds.intersects(captionBounds));
+                for (const auto &other : regions)
+                    QVERIFY(!bounds.intersects(other));
+                regions.append(bounds);
+            }
+            QCOMPARE(wordBounds.top() - cardBounds.top(),
+                     cardBounds.bottom() - wordBounds.bottom());
+            if (width == 1060)
+                QCOMPARE(wordBounds.top() - cardBounds.top(), 14.);
+        }
+        QSignalSpy picked(cloud, SIGNAL(picked(int)));
+        auto *second = artistVisual(cloud, "artistWord-1");
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          second->mapToScene(second->boundingRect().center()).toPoint());
+        QCOMPARE(picked.size(), 1);
+        QCOMPARE(picked.first().first().toInt(), 1);
+        QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 400.)));
+        QTRY_COMPARE(table->mapToItem(pageItem, QPointF()).y(), 112.);
+        QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 0.)));
+        auto *filter = artistVisual(pageItem, "artistSongFilter");
+        QVERIFY(filter && Test::settleNativeItem(filter));
+        filter->forceActiveFocus();
+        QTest::keyClick(window, Qt::Key_2);
+        QTest::keyClick(window, Qt::Key_7);
+        QTRY_COMPARE(words->songs()->query(), QString("27"));
+        QTRY_COMPARE(words->songs()->count(), 1);
+        QVERIFY(context->songs()->query().isEmpty());
+        window->resize(originalSize);
+        auto *memoryOwner = artistObject(pageItem, "artistMemoryDialogOwner");
+        QVERIFY(memoryOwner && !memoryOwner->property("item").value<QObject *>());
+        auto *memoryButton = artistVisual(header, "artistMemoryButton");
+        QVERIFY(memoryButton && Test::settleNativeItem(memoryButton));
+        auto *memory = context->memorySection();
+        auto heard = matches.at(0).toObject();
+        heard["metadata"] = QJsonObject{{"artist_listened", true}};
+        matches[0] = heard;
+        memory->songs()->replaceSongs(matches);
+        QVERIFY(QMetaObject::invokeMethod(memoryButton, "click"));
+        QTRY_VERIFY(memoryOwner->property("opened").toBool());
+        QTRY_VERIFY(artistVisual(window->contentItem(), "artistMemoryList"));
+        QVERIFY(!artistVisual(window->contentItem(), "artistMemoryFilter"));
+        QVERIFY(!artistVisual(window->contentItem(), "artistMemoryMore"));
+        QTRY_VERIFY(artistVisual(window->contentItem(), "artistMemorySong-0"));
+        QVERIFY(artistVisual(window->contentItem(), "artistMemorySong-0")
+                    ->property("artistListened")
+                    .toBool());
+        QVERIFY(!artistVisual(window->contentItem(), "artistMemorySong-1")
+                     ->property("artistListened")
+                     .toBool());
+        QCOMPARE(memory->songs()->count(), 30);
+        QVERIFY(QMetaObject::invokeMethod(memoryOwner, "close"));
+        QTRY_VERIFY(!memoryOwner->property("item").value<QObject *>());
+        QTRY_COMPARE(filter->property("text").toString(), QString("27"));
+        auto *clear = artistVisual(filter, "clearTextAction");
+        QVERIFY(clear && Test::settleNativeItem(clear));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          clear->mapToScene(clear->boundingRect().center()).toPoint());
+        QTRY_COMPARE(words->songs()->count(), 30);
+        Access::seedProgress(*memory, "37.5%");
+        router.replaceQuery({{"tab", "words"}, {"dialog", "memory"}});
+        QTRY_VERIFY(memoryOwner->property("opened").toBool());
+        QTRY_VERIFY(!router.current()->query().contains("dialog"));
+        QTRY_VERIFY(artistVisual(window->contentItem(), "artistMemoryList"));
+        auto *progress = artistVisual(window->contentItem(), "artistListenPercent");
+        auto *fill = artistVisual(window->contentItem(), "artistListenFill");
+        QVERIFY(progress && fill);
+        QVERIFY(Test::settleNativeItem(fill));
+        QCOMPARE(progress->property("text").toString(), QString("37.5%"));
+        QCOMPARE(fill->width(), fill->parentItem()->width() * 0.375);
+        Access::seedProgress(*memory, 100);
+        QCOMPARE(fill->width(), fill->parentItem()->width());
+        Access::seedProgress(*memory, 0);
+        QCOMPARE(progress->property("text").toString(), QString("0%"));
+        QCOMPARE(fill->width(), 0.);
+        Access::seedProgress(*memory, 101);
+        QVERIFY(!fill->isVisible());
+        Access::seedProgress(*memory, {});
+        QCOMPARE(progress->property("text").toString(), QString("—"));
+        QVERIFY(!fill->isVisible());
+        window->resize(originalSize);
+        QVERIFY(QMetaObject::invokeMethod(memoryOwner, "close"));
+        QTRY_VERIFY(!memoryOwner->property("item").value<QObject *>());
+        QTRY_VERIFY(wordBadge->isVisible());
+        QCOMPARE(wordBadge->property("displayText").toString(), QString("30"));
+        QCOMPARE(memory->songs()->count(), 30);
+        router.replaceQuery({{"tab", "songs"}});
+        window->resize(qRound(740 * shell.uiScale()), 800);
+        QTRY_COMPARE(header->width(), 740.);
+        auto *lastTab = artistVisual(pageItem, "artistTabWords");
+        QVERIFY(lastTab && Test::settleNativeItem(lastTab));
+        QVERIFY(lastTab->mapToItem(sort, QPointF(lastTab->width(), 0)).x() <= 0.);
+        QVERIFY(filter->width() >= 80.);
+        window->resize(originalSize);
+        ArtistDetailContextTestAccess::seedProfile(*context->profileSection());
+        QVERIFY(QMetaObject::invokeMethod(introOwner, "open", Q_ARG(QVariant, QVariant())));
+        QTRY_VERIFY(introOwner->property("opened").toBool());
+        QTRY_VERIFY(artistVisual(window->contentItem(), "artistListenerCount"));
+        auto *summary = artistVisual(window->contentItem(), "artistSummary");
+        QVERIFY(summary);
+        const auto text = summary->property("text").toString();
+        QVERIFY(text.contains("狮子座") && !text.contains("·"));
+        auto *partner = artistVisual(window->contentItem(), "artistCollaborator-95819");
+        auto *unknown = artistVisual(window->contentItem(), "artistCollaborator-");
+        QVERIFY(partner && partner->isEnabled());
+        QVERIFY(unknown && !unknown->isEnabled());
+        QVERIFY(Test::settleNativeItem(partner));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          partner->mapToScene(partner->boundingRect().center()).toPoint());
+        QTRY_COMPARE(router.current()->resourceId(), QString("95819"));
+        router.back();
+        QTRY_COMPARE(router.current()->resourceId(), QString("3520"));
+        QCOMPARE(router.current()->query()["tab"].toString(), QString("songs"));
         QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
         service.shutdown();
         router.shutdown();

@@ -46,7 +46,8 @@ public:
         Queue,
         SongDetails,
         Wallpaper,
-        TaskbarLyrics
+        TaskbarLyrics,
+        Accompaniment
     };
     Q_ENUM(PlayerCommand)
     explicit ShellController(EchoMusic::SettingsStore &settings, RouteController &router,

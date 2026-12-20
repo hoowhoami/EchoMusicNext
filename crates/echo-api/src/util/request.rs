@@ -125,6 +125,8 @@ pub enum Origin {
     Lyrics,
     EffectsCatalog,
     Gateway,
+    WebGateway,
+    MiniYueku,
     Tracker,
     Verification,
     UserService,
@@ -563,7 +565,7 @@ impl ApiClient {
         if !cloud {
             let signed = if matches!(
                 origin,
-                Origin::QrLogin | Origin::DeviceLogout | Origin::SumComment
+                Origin::QrLogin | Origin::DeviceLogout | Origin::SumComment | Origin::WebGateway
             ) {
                 signature::web(&defaults, &body)
             } else {
@@ -614,8 +616,11 @@ impl ApiClient {
                             Origin::EffectsCatalog => "http://mobilecdngz.kugou.com",
                             Origin::McloudService => "https://mcloudservice.kugou.com",
                             Origin::VideoCollect => "https://collectservice.kugou.com",
-                            Origin::Gateway | Origin::DeviceLogout | Origin::SumComment =>
-                                self.base_url.as_str(),
+                            Origin::MiniYueku => "https://miniyueku.kugou.com",
+                            Origin::Gateway
+                            | Origin::WebGateway
+                            | Origin::DeviceLogout
+                            | Origin::SumComment => self.base_url.as_str(),
                             Origin::Tracker => "https://trackercdngz.kugou.com",
                             Origin::Verification => "https://verifyservice.kugou.com",
                             Origin::UserService | Origin::Registration =>

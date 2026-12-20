@@ -77,7 +77,10 @@ pub fn convert(bytes: &[u8]) -> Result<Option<AlbumDetail>, ApiError> {
     let Some(value) = wire.data.into_iter().next() else {
         return Ok(None);
     };
-    if value.as_object().is_some_and(|object| object.is_empty()) {
+    from_album(value)
+}
+pub(super) fn from_album(value: serde_json::Value) -> Result<Option<AlbumDetail>, ApiError> {
+    if value.is_null() || value.as_object().is_some_and(|object| object.is_empty()) {
         return Ok(None);
     }
     // A partial album keeps its available facts; unknown optional data is not absence of the album.

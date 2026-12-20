@@ -72,81 +72,12 @@ ColumnLayout {
             onToggled: value => form.settings.hideControls = value
         }
     }
-    LyricSkinSection {
-        heading: qsTr("歌词样式")
-        LyricSkinRangeRow {
-            heading: qsTr("字号")
-            valueLabel: Math.round(value * 100) + "%"
-            value: form.settings.fontScale
-            from: .7
-            to: 1.4
-            stepSize: .1
-            onMoved: value => form.settings.fontScale = value
-        }
-        LyricSkinRangeRow {
-            heading: qsTr("字重")
-            valueLabel: "W" + value
-            value: form.settings.fontWeight
-            from: 100
-            to: 900
-            stepSize: 100
-            onMoved: value => form.settings.fontWeight = value
-        }
-        LyricSkinSettingRow {
-            heading: qsTr("副行颜色")
-            hint: qsTr("译文、音译等副行；默认沿用全局设置")
-            action: Component {
-                LyricSecondaryColorControl {
-                    preferences: form.settings
-                    resetColor: Qt.rgba(1, 1, 1, .3).toString()
-                    colorProperty: "secondaryTextColor"
-                    followProperty: "secondaryUseCoverColor"
-                    resolvedColor: LyricColors.pageSecondary(form.appearance, form.settings, form.coverColor, Theme.withAlpha(LyricColors.portraitPlayed(form.appearance, form.coverColor), .3))
-                    coverColor: form.coverColor
-                    uiScale: form.uiScale
-                }
-            }
-        }
-        LyricSkinColorRow {
-            heading: qsTr("已播字色")
-            swatchColor: LyricColors.portraitPlayed(form.appearance, form.coverColor)
-            actionObjectName: "portraitPlayedColorAction"
-            resetObjectName: "resetPortraitPlayedColor"
-            onResetColor: {
-                form.settings.useCoverColor = false;
-                form.settings.textColor = LyricColors.defaultCoverPlayedColor.toString();
-            }
-            onOpenPicker: playedPicker.open()
-        }
-        LyricSkinColorRow {
-            heading: qsTr("未播字色")
-            swatchColor: LyricColors.portraitUnplayed(form.appearance, form.coverColor)
-            actionObjectName: "portraitUnplayedColorAction"
-            resetObjectName: "resetPortraitUnplayedColor"
-            onResetColor: {
-                form.settings.unplayedUseCoverColor = false;
-                form.settings.unplayedTextColor = LyricColors.defaultPortraitUnplayedColor.toString();
-            }
-            onOpenPicker: unplayedPicker.open()
-        }
-    }
-    LyricSkinSection {
-        heading: qsTr("歌词动画")
-        LyricSkinToggleRow {
-            heading: qsTr("弹簧动画")
-            checked: form.settings.enableSpring
-            onToggled: value => form.settings.enableSpring = value
-        }
-        LyricSkinToggleRow {
-            heading: qsTr("模糊律动")
-            checked: form.settings.enableBlur
-            onToggled: value => form.settings.enableBlur = value
-        }
-        LyricSkinToggleRow {
-            heading: qsTr("缩放律动")
-            checked: form.settings.enableScale
-            onToggled: value => form.settings.enableScale = value
-        }
+    LyricStyleSections {
+        id: styleSections
+        appearance: form.appearance
+        textStyle: form.settings
+        coverColor: form.coverColor
+        uiScale: form.uiScale
     }
     EchoSoftButton {
         objectName: "resetPortraitSkin"
@@ -156,54 +87,7 @@ ColumnLayout {
         enabled: form.settings.customized
         onClicked: form.settings.reset()
     }
-    EchoPopupLoader {
-        id: playedPicker
-        hostItem: form
-        sourceComponent: EchoColorPickerDialog {
-            objectName: "portraitPlayedColorPicker"
-            title: qsTr("选择已播字色")
-            uiScale: form.uiScale
-            value: LyricColors.opaqueHex(LyricColors.portraitPlayed(form.appearance, form.coverColor))
-            dynamicLabel: qsTr("封面主题色")
-            dynamicColor: form.coverColor
-            dynamicSelected: form.settings.useCoverColor
-            onDynamicConfirmed: {
-                form.settings.textColor = "";
-                form.settings.useCoverColor = true;
-                close();
-            }
-            onConfirmed: color => {
-                form.settings.useCoverColor = false;
-                form.settings.textColor = color;
-                close();
-            }
-        }
-    }
-    EchoPopupLoader {
-        id: unplayedPicker
-        hostItem: form
-        sourceComponent: EchoColorPickerDialog {
-            objectName: "portraitUnplayedColorPicker"
-            title: qsTr("选择未播字色")
-            uiScale: form.uiScale
-            value: LyricColors.opaqueHex(LyricColors.portraitUnplayed(form.appearance, form.coverColor))
-            dynamicLabel: qsTr("封面主题色")
-            dynamicColor: form.coverColor
-            dynamicSelected: form.settings.unplayedUseCoverColor
-            onDynamicConfirmed: {
-                form.settings.unplayedTextColor = "";
-                form.settings.unplayedUseCoverColor = true;
-                close();
-            }
-            onConfirmed: color => {
-                form.settings.unplayedUseCoverColor = false;
-                form.settings.unplayedTextColor = color;
-                close();
-            }
-        }
-    }
     function closePopups(): void {
-        playedPicker.close();
-        unplayedPicker.close();
+        styleSections.closePopups();
     }
 }

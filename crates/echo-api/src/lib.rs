@@ -533,6 +533,55 @@ pub enum Request {
         query: module::album_songs::Query,
         identity: Identity,
     },
+    AlbumAudios {
+        query: util::detail_protocol::PageQuery,
+        identity: Identity,
+    },
+    ArtistInfo {
+        id: u64,
+        identity: Identity,
+    },
+    ArtistAuthor {
+        id: u64,
+        identity: Identity,
+    },
+    ArtistMemory {
+        id: u64,
+        identity: Identity,
+    },
+    ArtistMemoryListened {
+        query: util::detail_protocol::PageQuery,
+        identity: Identity,
+    },
+    ArtistSongHotword {
+        id: u64,
+        identity: Identity,
+    },
+    ArtistSongHotwordSongs {
+        query: module::artist_song_hotword_songs::Query,
+        identity: Identity,
+    },
+    KtvBgVideo {
+        query: module::ktv_bg_video::Query,
+        identity: Identity,
+    },
+    PlayPageRelated {
+        song: u64,
+        artist: u64,
+        identity: Identity,
+    },
+    SongExponent {
+        id: u64,
+        identity: Identity,
+    },
+    SongExponentRank {
+        id: u64,
+        identity: Identity,
+    },
+    SongExponentTrend {
+        id: u64,
+        identity: Identity,
+    },
     ArtistDetail {
         id: u64,
         identity: Identity,
@@ -1033,6 +1082,44 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         }
         Request::AlbumSongs { query, identity } => {
             module::album_songs::execute(client, &identity, query).await
+        }
+        Request::AlbumAudios { query, identity } => {
+            module::album_audios::execute(client, &identity, query).await
+        }
+        Request::ArtistInfo { id, identity } => {
+            module::artist_info::execute(client, &identity, id).await
+        }
+        Request::ArtistAuthor { id, identity } => {
+            module::artist_author::execute(client, &identity, id).await
+        }
+        Request::ArtistMemory { id, identity } => {
+            module::artist_memory::execute(client, &identity, id).await
+        }
+        Request::ArtistMemoryListened { query, identity } => {
+            module::artist_memory_listened::execute(client, &identity, query).await
+        }
+        Request::ArtistSongHotword { id, identity } => {
+            module::artist_song_hotword::execute(client, &identity, id).await
+        }
+        Request::ArtistSongHotwordSongs { query, identity } => {
+            module::artist_song_hotword_songs::execute(client, &identity, query).await
+        }
+        Request::KtvBgVideo { query, identity } => {
+            module::ktv_bg_video::execute(client, &identity, query).await
+        }
+        Request::PlayPageRelated {
+            song,
+            artist,
+            identity,
+        } => module::play_page_related::execute(client, &identity, song, artist).await,
+        Request::SongExponent { id, identity } => {
+            module::song_exponent::execute(client, &identity, id).await
+        }
+        Request::SongExponentRank { id, identity } => {
+            module::song_exponent_rank::execute(client, &identity, id).await
+        }
+        Request::SongExponentTrend { id, identity } => {
+            module::song_exponent_trend::execute(client, &identity, id).await
         }
         Request::ArtistDetail { id, identity } => {
             module::artist_detail::execute(client, &identity, id).await

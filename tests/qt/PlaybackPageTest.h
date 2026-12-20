@@ -19,6 +19,9 @@ private slots:
     void liveProgressCapabilities();
     void liveStatusProductionSurfaces_data();
     void liveStatusProductionSurfaces();
+    void ktvBalanceUsesOneClock();
+    void ktvSkinSyncAndSurfaceLifetime();
+    void ktvVideoFit();
     void simpleSkinPreferencesLayoutAndLifecycle();
     void progressHoverPreview_data();
     void progressHoverPreview();
@@ -72,6 +75,7 @@ private slots:
     void nativeEngineTimelineHasNoPeriodicHold_data();
     void themeEventBurstKeepsTrayStableDuringNativePlayback();
     void presentationClockHandlesJitterPauseSpeedAndSeek();
+    void lyricResizeBatchesMasksAndKeepsMetricsLive();
     void shapedWordPixelsProgressSeekAndWrap();
     void rubySharesWordEffectsAndCachedMasks();
     void shapedClustersKeepCompleteInk();
@@ -82,6 +86,7 @@ private slots:
     void lateRubyLayoutKeepsRowsSeparated_data();
     void lateRubyLayoutKeepsRowsSeparated();
     void lyricRowBoxClearsRightSideTools();
+    void classicCoverLayout();
     void lyricViewportClearsAboveControlsSurfaces();
     void presentationScheduleMatchesUnmodifiedAmll();
     void scaleSpringMatchesUnmodifiedAmll();
@@ -89,6 +94,8 @@ private slots:
     void lyricLineBeginningsUseFullInkImmediately();
     void liveWickedWonderlandLineBeginnings();
     void skinSelectionBadgeIsAbovePreviewPixels();
+    void skinStyleDefaults();
+    void skinSpacingLayoutAndSettings();
     void skinSettingsEditWithoutSwitching();
     void pageSkinLifecycleAndBoundedDelegates();
     void lyricLineDoubleClickSeeksSourceTime_data();

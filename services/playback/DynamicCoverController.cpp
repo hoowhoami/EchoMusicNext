@@ -5,23 +5,25 @@
 #include <utility>
 namespace EchoMusic
 {
-DynamicCoverController::DynamicCoverController(ApiClient &api, QObject *parent)
-    : QObject(parent), m_api(api)
+DynamicCoverController::DynamicCoverController(ApiClient &api, QObject *parent, Kind kind)
+    : QObject(parent), m_api(api), m_kind(kind)
 {
     connect(&api, &ApiClient::succeeded, this, &DynamicCoverController::succeeded);
     connect(&api, &ApiClient::failed, this, &DynamicCoverController::failed);
     connect(&api, &ApiClient::sessionChanged, this, [this] {
         cancel();
-        m_urls.clear();
+        m_clip = {};
 
         m_cache.clear();
+        if (m_kind == AlbumDetail)
+            m_track = {};
         publish();
         if (!m_surfaces.isEmpty())
             request();
     });
     connect(&api, &ApiClient::closed, this, [this] {
         cancel();
-        m_urls.clear();
+        m_clip = {};
         for (const auto &connection : std::as_const(m_surfaces))
             disconnect(connection);
         m_surfaces.clear();
@@ -38,7 +40,7 @@ QUrl DynamicCoverController::source() const
 {
     if (m_network)
         return m_resource;
-    return m_index >= 0 && m_index < m_urls.size() ? QUrl(m_urls[m_index]) : QUrl();
+    return m_index >= 0 && m_index < m_clip.urls.size() ? QUrl(m_clip.urls[m_index]) : QUrl();
 }
 void DynamicCoverController::setNetworkPreferences(NetworkPreferences *network)
 {
@@ -52,8 +54,8 @@ void DynamicCoverController::setNetworkPreferences(NetworkPreferences *network)
 void DynamicCoverController::publish()
 {
     if (m_network) {
-        const QUrl target = !m_surfaces.isEmpty() && m_index >= 0 && m_index < m_urls.size()
-                                ? QUrl(m_urls[m_index])
+        const QUrl target = !m_surfaces.isEmpty() && m_index >= 0 && m_index < m_clip.urls.size()
+                                ? QUrl(m_clip.urls[m_index])
                                 : QUrl();
         if (target != m_resourceOrigin) {
             if (!m_resource.isEmpty())
@@ -64,8 +66,20 @@ void DynamicCoverController::publish()
     }
     emit changed();
 }
+void DynamicCoverController::setVideoQuality(int quality)
+{
+    if (m_kind != Ktv || quality < 1 || quality > 4 || m_quality == quality)
+        return;
+    cancel();
+    m_quality = quality;
+    m_clip = {};
+    publish();
+    request();
+}
 QString DynamicCoverController::cacheKey() const
 {
+    if (m_kind == Ktv)
+        return QString::number(m_track.songId) + "/" + QString::number(m_quality);
     return QString::number(m_track.songId) + "/" + QString::number(m_track.albumId);
 }
 void DynamicCoverController::cancel()
@@ -75,6 +89,25 @@ void DynamicCoverController::cancel()
     if (pending)
         m_api.cancel(pending);
 }
+void DynamicCoverController::setAlbum(const DynamicCoverController &playerCover, quint64 albumId,
+                                      quint64 audioId, const std::optional<QStringList> &urls)
+{
+    Q_ASSERT(m_kind == AlbumDetail);
+    cancel();
+    setNetworkPreferences(playerCover.m_network);
+    m_track = {};
+    m_track.albumId = albumId;
+    m_track.songId = audioId;
+    m_index = 0;
+    m_clip = {};
+    m_cache.clear();
+    if (urls) {
+        m_clip.urls = *urls;
+        m_cache.insert(cacheKey(), m_clip, 300000);
+    } else if (albumId)
+        request();
+    publish();
+}
 void DynamicCoverController::setTrack(const PlaybackTrack &track)
 {
     if (track.key() == m_track.key() && track.songId == m_track.songId &&
@@ -82,7 +115,7 @@ void DynamicCoverController::setTrack(const PlaybackTrack &track)
         return;
     cancel();
     m_track = track;
-    m_urls.clear();
+    m_clip = {};
     m_index = 0;
 
     publish();
@@ -111,24 +144,26 @@ void DynamicCoverController::setSurfaceActive(QObject *surface, bool active)
 }
 void DynamicCoverController::request()
 {
-    if (m_surfaces.isEmpty() || m_request || !m_track.localPath.isEmpty() || !m_track.songId)
+    if (m_surfaces.isEmpty() || m_request || !m_track.localPath.isEmpty() ||
+        (!m_track.songId && !(m_kind == AlbumDetail && m_track.albumId)))
         return;
     // Cache up to 64 artwork resources for five minutes, including misses.
     // Credentials and signed artwork URLs stay out of preferences and queue SQL.
     const auto key = cacheKey();
     if (const auto found = m_cache.lookup(key)) {
-        m_urls = *found;
+        m_clip = *found;
         m_index = 0;
 
         publish();
         return;
     }
     m_cache.remove(key);
-    m_urls.clear();
+    m_clip = {};
     m_index = 0;
 
     m_revision = m_api.sessionRevision();
-    m_request = m_api.albumDynamicCover(m_track.songId, m_track.albumId);
+    m_request = m_kind == Ktv ? m_api.ktvBgVideo({m_track.songId}, m_quality)
+                              : m_api.albumDynamicCover(m_track.songId, m_track.albumId);
     publish();
 }
 void DynamicCoverController::succeeded(quint64 id, const QByteArray &bytes)
@@ -137,20 +172,36 @@ void DynamicCoverController::succeeded(quint64 id, const QByteArray &bytes)
         return;
     m_request = 0;
     const auto document = QJsonDocument::fromJson(bytes);
-    // Qt consumes only the Rust domain result, never upstream dycover fields.
-    if (document.isNull() && bytes.trimmed() != "null")
+    auto domain = m_kind == Ktv ? QJsonObject{} : document.object();
+    if (m_kind == Ktv) {
+        // The batch order need not match the request. Ignore unrelated video sources.
+        for (const auto &value : document.array()) {
+            const auto row = value.toObject();
+            if (row.value("song_id").toVariant().toULongLong() == m_track.songId) {
+                domain = row;
+                break;
+            }
+        }
+        if (domain.isEmpty())
+            return;
+        m_clip.backdrop = domain.value("backup").toBool();
+        m_clip.audioStart = domain.value("audio_start_ms").toInteger();
+        m_clip.audioEnd = domain.value("audio_end_ms").toInteger();
+        m_clip.videoStart = domain.value("video_start_ms").toInteger();
+        m_clip.videoEnd = domain.value("video_end_ms").toInteger();
+    }
+    if (m_kind == AlbumDetail && domain["album_id"].toVariant().toULongLong() != m_track.albumId)
         return;
-    if (document.isObject()) {
-        const auto domain = document.object();
+    if (!domain.isEmpty()) {
         for (const auto &entry : domain.value("urls").toArray()) {
             if (!entry.toString().isEmpty())
-                m_urls.append(entry.toString());
+                m_clip.urls.append(entry.toString());
         }
     } else if (!bytes.trimmed().startsWith("null"))
         return;
 
     const auto key = cacheKey();
-    m_cache.insert(key, m_urls, 300000);
+    m_cache.insert(key, m_clip, 300000);
     m_index = 0;
     publish();
 }
@@ -160,16 +211,31 @@ void DynamicCoverController::failed(quint64 id, int, const QByteArray &)
         return;
     m_request = 0;
     // Optional artwork failure falls back to the static cover, no playback error.
-    m_urls.clear();
+    m_clip = {};
 
     publish();
+}
+// Keep the audio engine authoritative. Only generic background clips loop.
+// Zero end times mean the provider supplied no segment boundary.
+qint64 DynamicCoverController::videoPosition(qint64 audioMs, qint64 durationMs) const
+{
+    if (m_clip.backdrop)
+        return durationMs > 0 ? audioMs % durationMs : 0;
+    if (audioMs < m_clip.audioStart ||
+        (m_clip.audioEnd > m_clip.audioStart && audioMs >= m_clip.audioEnd))
+        return -1;
+    const auto position = audioMs - m_clip.audioStart + m_clip.videoStart;
+    if ((m_clip.videoEnd > m_clip.videoStart && position >= m_clip.videoEnd) ||
+        (durationMs > 0 && position >= durationMs))
+        return -1;
+    return position;
 }
 void DynamicCoverController::nextSource(const QUrl &failedSource)
 {
     // A retiring decoder may report an error after a track/backup change.
     // Only the surface which owns the current URL may advance its fallback.
     if (!m_surfaces.isEmpty() && !failedSource.isEmpty() && failedSource == source() &&
-        m_index < m_urls.size()) {
+        m_index < m_clip.urls.size()) {
         ++m_index;
         publish();
     }

@@ -10,12 +10,17 @@ Loader {
     id: video
     required property PlaybackService playback
     required property bool requested
-    readonly property bool wanted: requested && playback.playing && Theme.store.motionEnabled
+    property DynamicCoverController albumController: null
+    property bool synchronizedVideo: false
+    property bool fit: false
+    readonly property rect contentRect: decoder?.contentRect ?? Qt.rect(0, 0, 0, 0)
+    readonly property DynamicCoverController controller: albumController || (synchronizedVideo ? playback.ktvVideo : playback.dynamicCover)
+    readonly property bool wanted: requested && (albumController !== null || playback.playing) && Theme.store.motionEnabled
     readonly property Decoder decoder: item as Decoder
-    readonly property bool ready: decoder !== null && decoder.hasFrame && decoder.sourceRect.width > 0 && !decoder.retiring
+    readonly property bool ready: decoder !== null && decoder.inSegment && decoder.hasFrame && decoder.sourceRect.width > 0 && !decoder.retiring
     property bool registered: false
     function updateDecoder(): void {
-        const url = registered && wanted ? playback.dynamicCover.source : "";
+        const url = registered && wanted ? controller.source : "";
         if (decoder && decoder.artworkSource.toString() === url.toString())
             return;
         decoder?.release();
@@ -29,21 +34,26 @@ Loader {
         registered = active;
         if (!active)
             updateDecoder();
-        playback.dynamicCover.setSurfaceActive(video, active);
+        controller.setSurfaceActive(video, active);
         if (active)
             updateDecoder();
     }
-    onWantedChanged: subscribe(wanted)
-    Component.onCompleted: subscribe(wanted)
+    property bool mounted: false
+    onWantedChanged: if (mounted)
+        subscribe(wanted)
+    Component.onCompleted: {
+        mounted = true;
+        subscribe(wanted);
+    }
     Component.onDestruction: {
         decoder?.release();
-        if (registered && playback) {
+        if (registered && controller) {
             registered = false;
-            playback.dynamicCover.setSurfaceActive(video, false);
+            controller.setSurfaceActive(video, false);
         }
     }
     Connections {
-        target: video.playback.dynamicCover
+        target: video.controller
         enabled: video.registered
         function onChanged(): void {
             video.updateDecoder();
@@ -58,14 +68,43 @@ Loader {
         objectName: "playbackArtworkVideoOutput"
         property url artworkSource
         property bool retiring: false
+        property bool inSegment: !video.synchronizedVideo
         property bool hasFrame: false
-        fillMode: VideoOutput.PreserveAspectCrop
+        fillMode: video.fit ? VideoOutput.PreserveAspectFit : VideoOutput.PreserveAspectCrop
         endOfStreamPolicy: VideoOutput.ClearOutput
-        visible: hasFrame && !retiring
+        visible: inSegment && hasFrame && !retiring
         Component.onCompleted: {
-            artworkSource = video.playback.dynamicCover.source;
+            artworkSource = video.controller.source;
             player.source = artworkSource;
-            player.play();
+            if (!video.synchronizedVideo)
+                player.play();
+        }
+        // Use the audio clock, never the lyric clock (which includes user
+        // offsets). Do not constantly seek through a pending network buffer.
+        function synchronize(force: bool): void {
+            if (retiring || !video.synchronizedVideo || !video.wanted || !player || player.duration <= 0)
+                return;
+            const target = video.controller.videoPosition(video.playback.positionMs, player.duration);
+            if (target < 0) {
+                inSegment = false;
+                if (player.playing)
+                    player.pause();
+                return;
+            }
+            if (!inSegment || force || (player.mediaStatus === MediaPlayer.BufferedMedia && Math.abs(player.position - target) > 450))
+                player.position = target;
+            inSegment = true;
+            if (!player.playing)
+                player.play();
+        }
+        Connections {
+            target: video.synchronizedVideo ? video.playback : null
+            function onPositionChanged(): void {
+                output.synchronize(false);
+            }
+            function onSeekCompleted(): void {
+                output.synchronize(true);
+            }
         }
         function release(): void {
             if (retiring || !player)
@@ -85,10 +124,13 @@ Loader {
             id: player
             objectName: "playbackArtworkVideoPlayer"
             videoOutput: output
-            loops: MediaPlayer.Infinite
+            loops: video.synchronizedVideo ? 1 : MediaPlayer.Infinite
+            playbackRate: video.synchronizedVideo ? video.playback.speed : 1
+            onMediaStatusChanged: if (mediaStatus === MediaPlayer.LoadedMedia)
+                output.synchronize(true)
             // Artwork has no audioOutput. A late error must not skip a new URL.
             onErrorOccurred: if (!output.retiring)
-                video.playback.dynamicCover.nextSource(output.artworkSource)
+                video.controller.nextSource(output.artworkSource)
         }
     }
 }

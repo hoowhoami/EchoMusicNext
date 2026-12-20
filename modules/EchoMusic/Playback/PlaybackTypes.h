@@ -123,6 +123,13 @@ struct DynamicCoverControllerRegistration
     QML_NAMED_ELEMENT(DynamicCoverController)
     QML_UNCREATABLE("Playback-owned optional artwork")
 };
+struct LyricTypographyRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(LyricTypography)
+    QML_NAMED_ELEMENT(LyricTypography)
+    QML_UNCREATABLE("Playback-owned lyric typography")
+};
 struct LyricAppearanceRegistration
 {
     Q_GADGET
@@ -137,12 +144,12 @@ struct LyricPortraitAppearanceRegistration
     QML_NAMED_ELEMENT(LyricPortraitAppearance)
     QML_UNCREATABLE("Playback-owned portrait preferences")
 };
-struct LyricSimpleAppearanceRegistration
+struct LyricSkinStyleRegistration
 {
     Q_GADGET
-    QML_FOREIGN(LyricSimpleAppearance)
-    QML_NAMED_ELEMENT(LyricSimpleAppearance)
-    QML_UNCREATABLE("Playback-owned lyrics-only preferences")
+    QML_FOREIGN(LyricSkinStyle)
+    QML_NAMED_ELEMENT(LyricSkinStyle)
+    QML_UNCREATABLE("Playback-owned lyric style")
 };
 struct PortraitControllerRegistration
 {

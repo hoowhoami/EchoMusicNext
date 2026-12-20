@@ -14,7 +14,8 @@ const QList<QPair<QString, QString>> builtinSkins{
     {QStringLiteral("portrait"), QString::fromUtf8("写真")},
     {QStringLiteral("lyric"), QString::fromUtf8("简洁歌词")},
     {QStringLiteral("fullCover"), QString::fromUtf8("全屏封面")},
-    {QStringLiteral("photoWall"), QString::fromUtf8("照片墙")}};
+    {QStringLiteral("photoWall"), QString::fromUtf8("照片墙")},
+    {QStringLiteral("ktv"), QStringLiteral("KTV")}};
 }
 AppearanceCatalog::AppearanceCatalog(EchoMusic::SettingsStore &s, QObject *p)
     : QObject(p), m_settings(s),

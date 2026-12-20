@@ -1448,7 +1448,8 @@ add_test(
     NAME plugin-runtime-host-settings
     COMMAND
         echo-plugin-runtime-test hostSettingsPersistenceSubscriptionsAndRevocation
-        lyricControlsAndProgressSnapping hostNetworkSettingsPersistencePermissionsAndRetirement
+        lyricControlsAndProgressSnapping lyricSpacingPerSkin
+        hostNetworkSettingsPersistencePermissionsAndRetirement
         builtGithubAccelerateStartupAndTakeover
 )
 set_tests_properties(

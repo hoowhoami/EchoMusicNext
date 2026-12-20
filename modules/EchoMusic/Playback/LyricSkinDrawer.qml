@@ -88,13 +88,15 @@ EchoDrawer {
                     if (builtinSettings.item) {
                         if (drawer.settingsKey === "portrait")
                             (builtinSettings.item as PortraitSkinSettings).closePopups();
-                        else if (drawer.settingsKey !== "photoWall")
+                        else if (drawer.settingsKey === "photoWall")
+                            (builtinSettings.item as PhotoWallSettings).closePopups();
+                        else
                             (builtinSettings.item as LyricSkinSettings).closePopups();
                     }
                 }
             }
             LyricSkinSettingRow {
-                visible: !drawer.showSettings && Theme.store.extensions.selectedSkin !== "portrait" && !Theme.store.extensions.skin
+                visible: !drawer.showSettings && Theme.store.extensions.selectedSkin !== "portrait" && Theme.store.extensions.selectedSkin !== "ktv" && !Theme.store.extensions.skin
                 Layout.leftMargin: 4
                 Layout.rightMargin: 4
                 hint: (actionItem as PlaybackBackgroundSelect)?.conflictHint ?? ""
@@ -168,11 +170,13 @@ EchoDrawer {
                         Layout.preferredHeight: item ? (item as Item).implicitHeight : 0
                         Layout.margins: active ? 16 : 0
                         Layout.bottomMargin: active ? 24 : 0
-                        sourceComponent: drawer.settingsKey === "photoWall" ? wallRecipe : drawer.settingsKey === "portrait" ? portraitRecipe : drawer.settingsKey === "lyric" ? simpleRecipe : coverRecipe
+                        sourceComponent: drawer.settingsKey === "photoWall" ? wallRecipe : drawer.settingsKey === "portrait" ? portraitRecipe : (drawer.settingsKey === "lyric" || drawer.settingsKey === "ktv") ? simpleRecipe : coverRecipe
                     }
                     Component {
                         id: wallRecipe
                         PhotoWallSettings {
+                            coverColor: Theme.store.lyricAccent(drawer.playback.coverColor)
+                            uiScale: drawer.uiScale
                             appearance: drawer.playback.lyricAppearance
                         }
                     }
@@ -189,6 +193,7 @@ EchoDrawer {
                         id: simpleRecipe
                         LyricSkinSettings {
                             simpleMode: true
+                            ktvMode: drawer.settingsKey === "ktv"
                             appearance: drawer.playback.lyricAppearance
                             coverColor: Theme.store.lyricAccent(drawer.playback.coverColor)
                             uiScale: drawer.uiScale

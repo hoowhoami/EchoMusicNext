@@ -18,7 +18,7 @@ QJsonObject projection(const QJsonObject &song)
     // Recommendation context belongs to this source row, not the shared
     // metadata observation cache for the audio identity.
     for (const auto *key : {"history_key", "recommendation", "listen_count", "played_at",
-                            "play_count", "cloud_operation"})
+                            "play_count", "cloud_operation", "artist_listened"})
         if (original.contains(key))
             metadata.insert(key, original.value(key));
     result.insert("metadata", metadata);

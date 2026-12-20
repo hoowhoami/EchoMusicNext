@@ -12,8 +12,9 @@ class SongDetailContext final : public QObject
     QML_UNCREATABLE("Owned by DetailsService or a detail route")
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
     Q_PROPERTY(QVariantMap information READ information NOTIFY changed)
-    Q_PROPERTY(QVariantList rankings READ rankings NOTIFY changed)
-    Q_PROPERTY(QVariantList rankingDetails READ rankingDetails NOTIFY changed)
+    Q_PROPERTY(QVariantMap listening READ listening NOTIFY listeningChanged)
+    Q_PROPERTY(QVariantMap musicIndex READ musicIndex NOTIFY indexChanged)
+    Q_PROPERTY(QVariantList rankings READ rankings NOTIFY rankingsChanged)
     Q_PROPERTY(QStringList qualities READ qualities NOTIFY changed)
     Q_PROPERTY(QStringList effects READ effects NOTIFY changed)
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
@@ -35,14 +36,17 @@ public:
         return m_detail.toVariantMap();
     }
     QVariantMap information() const;
-    QVariantList rankings() const
+    QVariantMap musicIndex() const
     {
-        return m_ranking.value("info").toArray().toVariantList();
+        return m_index;
     }
-    QVariantList rankingDetails() const
+    QVariantMap listening() const
     {
-        return m_rankingDetails.value("list").toArray().toVariantList();
+        return m_listening;
     }
+    Q_INVOKABLE void retryListening();
+    Q_INVOKABLE void retryIndex();
+    QVariantList rankings() const;
     QStringList qualities() const
     {
         return m_qualities;
@@ -80,6 +84,9 @@ public:
     void shutdown();
 signals:
     void changed();
+    void indexChanged();
+    void listeningChanged();
+    void rankingsChanged();
     void notice(const QString &, bool);
 
 private:
@@ -99,7 +106,11 @@ private:
         RankingDetails,
         AlbumPublisher,
         FavoriteCount,
-        CommentCount
+        CommentCount,
+        IndexSummary,
+        IndexTrend,
+        IndexCharts,
+        Related
     };
     struct Pending
     {
@@ -129,6 +140,7 @@ private:
     SongCatalogActions m_actions;
     CommentsController m_comments;
     QJsonObject m_detail, m_track, m_ranking, m_rankingDetails;
+    QVariantMap m_index, m_listening;
     QHash<quint64, Pending> m_pending;
     quint64 m_metadataTicket = 0;
     quint64 m_mix = 0, m_album = 0, m_epoch = 0;

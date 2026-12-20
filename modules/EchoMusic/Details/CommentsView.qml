@@ -78,7 +78,7 @@ Item {
         columnWidthProvider: column => width
         rowHeightProvider: row => extent.heightAt(row)
         contentWidth: width
-        contentHeight: root.showComments ? root.bodyHeight : 0
+        contentHeight: root.showComments ? root.bodyHeight : details.height
         function rowItemAt(index: int): Item {
             return itemAtCell(Qt.point(0, index));
         }
@@ -99,6 +99,15 @@ Item {
             container: root.pageContainer
             viewActive: root.resourceActive
         }
+        // The song page is the scrollable body. Putting it in topMargin
+        // moves the origin whenever a ranking expands or metadata arrives.
+        Loader {
+            id: details
+            parent: list.contentItem
+            width: list.width
+            active: !root.showComments && root.detailContent !== null
+            sourceComponent: root.detailContent
+        }
         Column {
             id: flowHeader
             parent: list.contentItem
@@ -111,12 +120,6 @@ Item {
                 visible: root.showComments && root.showSections
                 width: parent.width
                 height: root.sectionTopMargin
-            }
-            Loader {
-                width: parent.width
-                active: !root.showComments && root.detailContent !== null
-                visible: active
-                sourceComponent: root.detailContent
             }
             EchoTabBar {
                 objectName: "commentSections"

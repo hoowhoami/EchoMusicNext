@@ -632,6 +632,55 @@ quint64 ApiClient::albumSongs(quint64 albumId, quint32 page, quint32 pageSize,
 {
     return m_catalog->albumSongs(albumId, page, pageSize, options);
 }
+quint64 ApiClient::albumAudios(quint64 id, quint32 page, quint32 pageSize)
+{
+    return m_catalog->albumAudios(id, page, pageSize);
+}
+quint64 ApiClient::artistInfo(quint64 id)
+{
+    return m_catalog->artistInfo(id);
+}
+quint64 ApiClient::artistAuthor(quint64 id)
+{
+    return m_catalog->artistAuthor(id);
+}
+quint64 ApiClient::artistMemory(quint64 id)
+{
+    return m_catalog->artistMemory(id);
+}
+quint64 ApiClient::artistMemoryListened(quint64 id, quint32 page, quint32 pageSize)
+{
+    return m_catalog->artistMemoryListened(id, page, pageSize);
+}
+quint64 ApiClient::artistSongHotword(quint64 id)
+{
+    return m_catalog->artistSongHotword(id);
+}
+quint64 ApiClient::artistSongHotwordSongs(quint64 id, quint32 page, quint32 pageSize,
+                                          const QString &word)
+{
+    return m_catalog->artistSongHotwordSongs(id, page, pageSize, word);
+}
+quint64 ApiClient::ktvBgVideo(const QList<quint64> &ids, int quality)
+{
+    return m_catalog->ktvBgVideo(ids, quality);
+}
+quint64 ApiClient::playPageRelated(quint64 song, quint64 artist)
+{
+    return m_catalog->playPageRelated(song, artist);
+}
+quint64 ApiClient::songExponent(quint64 id)
+{
+    return m_catalog->songExponent(id);
+}
+quint64 ApiClient::songExponentRank(quint64 id)
+{
+    return m_catalog->songExponentRank(id);
+}
+quint64 ApiClient::songExponentTrend(quint64 id)
+{
+    return m_catalog->songExponentTrend(id);
+}
 quint64 ApiClient::artistDetail(quint64 artistId, RequestOptions options)
 {
     return m_catalog->artistDetail(artistId, options);

@@ -9,7 +9,11 @@ ArtistDetailContext::ArtistDetailContext(ApiClient &api, PlaybackService &playba
                                          RouteContext &route, ShellSettings &settings,
                                          bool networkEnabled)
     : QObject(&route), m_api(api), m_route(route), m_settings(settings),
-      m_actions(m_songs, playback, this), m_network(networkEnabled)
+      m_actions(m_songs, playback, this),
+      m_bio(ArtistSection::Tab::Profile, api, playback, route, networkEnabled, this),
+      m_words(ArtistSection::Tab::Words, api, playback, route, networkEnabled, this),
+      m_memory(ArtistSection::Tab::Memory, api, playback, route, networkEnabled, this),
+      m_network(networkEnabled)
 {
     m_songs.enableSessionStorage();
     if (auto *metadata = playback.metadata())
@@ -67,6 +71,7 @@ ArtistDetailContext::ArtistDetailContext(ApiClient &api, PlaybackService &playba
 void ArtistDetailContext::attachProfile(ProfileService &profile)
 {
     m_profile = &profile;
+    connect(profile.account(), &AccountService::changed, this, &ArtistDetailContext::changed);
     connect(&profile, &ProfileService::changed, this, &ArtistDetailContext::changed);
     connect(profile.account(), &AccountService::sessionAdopted, this, [this] {
         if (m_route.active()) {
@@ -143,6 +148,9 @@ void ArtistDetailContext::shutdown()
     if (m_closed)
         return;
     m_closed = true;
+    m_bio.shutdown();
+    m_words.shutdown();
+    m_memory.shutdown();
     cancel();
     cancelAlbumRequests();
     disconnect(&m_api, nullptr, this, nullptr);

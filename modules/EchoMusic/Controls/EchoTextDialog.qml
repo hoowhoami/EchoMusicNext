@@ -9,6 +9,7 @@ import EchoMusic.Theme
 EchoDialog {
     id: dialog
     property string text: ""
+    property Component leadingContent
     preferredWidth: 520
     flushBody: true
     body: Flickable {
@@ -16,7 +17,7 @@ EchoDialog {
         objectName: "textDialogScroll"
         implicitHeight: contentHeight
         contentWidth: width
-        contentHeight: label.implicitHeight
+        contentHeight: document.implicitHeight
         clip: true
         boundsBehavior: Flickable.StopAtBounds
         flickableDirection: Flickable.VerticalFlick
@@ -46,15 +47,27 @@ EchoDialog {
             }
             event.accepted = true;
         }
-        Label {
-            id: label
-            objectName: "textDialogContent"
+        Column {
+            id: document
             width: Math.max(0, scroll.width - 24)
-            text: dialog.text
-            textFormat: Text.PlainText
-            wrapMode: Text.Wrap
-            color: Theme.floatingSecondaryText
-            font: Theme.font(dialog.descriptionPixelSize, Theme.regularWeight)
+            spacing: 10
+            Loader {
+                width: document.width
+                visible: active
+                active: dialog.leadingContent !== null
+                sourceComponent: dialog.leadingContent
+            }
+            Label {
+                id: label
+                visible: text.length > 0
+                objectName: "textDialogContent"
+                width: document.width
+                text: dialog.text
+                textFormat: Text.PlainText
+                wrapMode: Text.Wrap
+                color: Theme.floatingSecondaryText
+                font: Theme.font(dialog.descriptionPixelSize, Theme.regularWeight)
+            }
         }
         ScrollBar.vertical: EchoPopupScrollBar {
             surface: dialog

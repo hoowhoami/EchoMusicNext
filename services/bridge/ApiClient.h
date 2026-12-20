@@ -240,6 +240,19 @@ public:
                         RequestOptions options = {AuthenticationMode::CurrentAccount, false});
     quint64 albumSongs(quint64 albumId, quint32 page = 1, quint32 pageSize = 30,
                        RequestOptions options = {});
+    /// Detail page reads use the active session and never trigger automatic verification.
+    quint64 albumAudios(quint64 id, quint32 page, quint32 pageSize);
+    quint64 artistInfo(quint64 id);
+    quint64 artistAuthor(quint64 id);
+    quint64 artistMemory(quint64 id);
+    quint64 artistMemoryListened(quint64 id, quint32 page, quint32 pageSize);
+    quint64 artistSongHotword(quint64 id);
+    quint64 artistSongHotwordSongs(quint64 id, quint32 page, quint32 pageSize, const QString &word);
+    quint64 ktvBgVideo(const QList<quint64> &ids, int quality = 2);
+    quint64 playPageRelated(quint64 song, quint64 artist);
+    quint64 songExponent(quint64 id);
+    quint64 songExponentRank(quint64 id);
+    quint64 songExponentTrend(quint64 id);
     quint64 artistDetail(quint64 artistId,
                          RequestOptions options = {AuthenticationMode::CurrentAccount, false});
     quint64 artistSongs(quint64 artistId, quint32 page = 1, quint32 pageSize = 100,

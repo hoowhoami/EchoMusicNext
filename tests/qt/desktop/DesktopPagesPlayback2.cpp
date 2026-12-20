@@ -621,6 +621,7 @@ void DesktopPagesTest::playbackToolbarsMatchSourceAcrossWidths()
             // The four default right actions and More occupy 202px.
             // Spare room must not hide Queue, and shown actions must fit.
             if (rightArea->width() >= 202) {
+                QTRY_VERIFY(!visual(rightStrip, "playerbar-action-accompaniment"));
                 QQuickItem *queueButton = nullptr;
                 QTRY_VERIFY((queueButton = visual(rightStrip, "playerbar-action-queue")) &&
                             queueButton->isVisible());
@@ -743,8 +744,9 @@ void DesktopPagesTest::playbackToolbarsMatchSourceAcrossWidths()
             auto *coverSide = visual(session.window->contentItem(), "playbackPageCoverSide");
             QVERIFY(cover && coverSide);
             if (width > 768) {
-                QTRY_VERIFY(coverSide->width() <= 420.1);
-                QTRY_VERIFY(cover->width() <= 380.1);
+                QTRY_VERIFY(qAbs(coverSide->width() - width * .45) <= .5);
+                // At 1150 the column limits the artwork. At 1600 the height does.
+                QTRY_COMPARE(cover->width(), width == 1150 ? 358.275 : 375.);
             } else {
                 QTRY_COMPARE(cover->width(), 160.);
             }
@@ -793,22 +795,24 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
     const auto capture = qEnvironmentVariable("ECHO_PLAYBACK_POPOVER_CAPTURE_DIR");
     if (!capture.isEmpty())
         QVERIFY(QDir().mkpath(capture));
-    const QStringList cases{"volume", "speed", "quality", "play-mode", "effect", "sleep", "more"};
+    const QStringList cases{"volume", "speed",         "quality", "play-mode",
+                            "effect", "accompaniment", "sleep",   "more"};
     for (const auto theme : {ThemeStore::Light, ThemeStore::Dark}) {
         session.theme.setMode(theme);
         for (const auto scale : {1.0, 1.25}) {
             for (const bool above : {true, false}) {
                 anchor.setY(above ? session.window->height() - 50 : 30);
                 for (const auto &kind : cases) {
-                    const auto owner = kind == "effect"  ? "playbackEffectPopupOwner"
-                                       : kind == "sleep" ? "sleepTimerPopupOwner"
-                                       : kind == "more"  ? "playerbarMorePopupOwner"
-                                                         : "playbackOptionsPopupOwner";
+                    const auto owner = kind == "accompaniment" ? "playbackAccompanimentPopupOwner"
+                                       : kind == "effect"      ? "playbackEffectPopupOwner"
+                                       : kind == "sleep"       ? "sleepTimerPopupOwner"
+                                       : kind == "more"        ? "playerbarMorePopupOwner"
+                                                               : "playbackOptionsPopupOwner";
                     QVariantMap properties{{"anchorItem", QVariant::fromValue(&anchor)},
                                            {"uiScale", scale}};
                     if (kind == "effect")
                         properties.insert("tab", 2);
-                    if (kind != "effect" && kind != "sleep" && kind != "more")
+                    if (qstrcmp(owner, "playbackOptionsPopupOwner") == 0)
                         properties.insert("kind", kind);
                     auto popup = session.openOwnedPopup(owner, properties);
                     QVERIFY(popup);

@@ -61,25 +61,30 @@ EchoUiPartHost {
     // Right overlay (lyric tools) reserve so a row's hover/press box clears it.
     property real overlayRightReserve: 0
     property font baseFont: Theme.store.lyricBaseFont
-    property int textWeight: appearance.fontWeight
+    property int textWeight: effectiveStyle.fontWeight
     readonly property LyricAppearance appearance: playback.lyricAppearance
     property real fontSize: defaultFontSize
-    readonly property real defaultFontSize: (pageWidth <= 768 ? Math.max(12, pageWidth * .08) : Math.max(12, pageHeight * .05, pageWidth * .025)) * appearance.fontScale
+    readonly property real defaultFontSize: (pageWidth <= 768 ? Math.max(12, pageWidth * .08) : Math.max(12, pageHeight * .05, pageWidth * .025)) * effectiveStyle.fontScale
     readonly property color coverAccent: Theme.store.lyricAccent(playback.coverColor)
-    property color textColor: LyricColors.played(appearance, coverAccent)
-    property color secondaryColor: LyricColors.pageSecondary(appearance, appearance, coverAccent, Theme.withAlpha(textColor, .3))
-    property color unplayedColor: LyricColors.unplayed(appearance, coverAccent)
+    property color textColor: LyricColors.skinPlayed(appearance, effectiveStyle, coverAccent)
+    property color secondaryColor: LyricColors.pageSecondary(appearance, effectiveStyle, coverAccent, Theme.withAlpha(textColor, .3))
+    property color unplayedColor: LyricColors.skinUnplayed(appearance, effectiveStyle, coverAccent)
     property int horizontalAlignment: Qt.AlignLeft
     property real secondaryFontSize: Math.max(10, fontSize * .5)
-    property real secondaryGap: fontSize * .3
+    // Mini and the standalone wallpaper keep their own spacing defaults.
+    property LyricSkinStyle skinStyle: null
+    readonly property LyricSkinStyle effectiveStyle: skinStyle ?? appearance
+    readonly property real linePadding: fontSize * .4 * (skinStyle ? skinStyle.lineSpacingScale : 1)
+    property real baseSecondaryGap: fontSize * .3
+    property real secondaryGap: baseSecondaryGap * (skinStyle ? skinStyle.secondarySpacingScale : 1)
     property bool softFocus: true
-    property bool blurEnabled: appearance.enableBlur
+    property bool blurEnabled: effectiveStyle.enableBlur
     property bool filterLyrics: true
-    property bool springEnabled: appearance.enableSpring
-    property bool scaleEnabled: appearance.enableScale
-    property bool hidePassed: appearance.hidePassedLines
-    property real focusPosition: appearance.alignPosition
-    property real wordFade: appearance.wordFadeWidth
+    property bool springEnabled: effectiveStyle.enableSpring
+    property bool scaleEnabled: effectiveStyle.enableScale
+    property bool hidePassed: effectiveStyle.hidePassedLines
+    property real focusPosition: effectiveStyle.alignPosition
+    property real wordFade: effectiveStyle.wordFadeWidth
     // Alternate built-in layouts share shaping, timeline and native virtual rows.
     property bool compact: false
     readonly property bool browsing: !lines.following
@@ -214,7 +219,7 @@ EchoUiPartHost {
         // keep the singing text centered rather than centering the subtitles
         // too and clipping the whole bright line above the visible area.
         lines.focusBlockHeight = measured.textRowHeight;
-        const textAnchor = lines.height < measured.textRowHeight ? viewport.fontSize * .4 + measured.mainHeight / 2 : measured.textRowHeight / 2;
+        const textAnchor = lines.height < measured.textRowHeight ? viewport.linePadding + measured.mainHeight / 2 : measured.textRowHeight / 2;
         const anchor = viewport.interlude ? measured.headerHeight / 2 : measured.headerHeight + textAnchor;
         const desired = measured.y + anchor - lines.focusCenter;
         if (EchoLyricEffectRegistry.hasHandlers("page") && EchoLyricEffectRegistry.requestScroll(viewport.publicPart.identity, {
@@ -253,6 +258,7 @@ EchoUiPartHost {
     onBaseFontChanged: scheduleUpdate(false, false, true)
     onTextWeightChanged: scheduleUpdate(false, false, true)
     onSecondaryFontSizeChanged: scheduleUpdate(false, false, true)
+    onLinePaddingChanged: scheduleUpdate(false, false, true)
     onSecondaryGapChanged: scheduleUpdate(false, false, true)
     Connections {
         target: viewport.playback.lyrics
@@ -261,12 +267,7 @@ EchoUiPartHost {
             viewport.scheduleUpdate(true, true, true);
         }
     }
-    Connections {
-        target: viewport.appearance
-        function onChanged() {
-            viewport.scheduleUpdate(false, false, true);
-        }
-    }
+    onFocusPositionChanged: scheduleUpdate(false, false, true)
     ListView {
         id: lines
         acceptedButtons: viewport.dragToBrowse ? Qt.LeftButton : Qt.NoButton
@@ -376,7 +377,7 @@ EchoUiPartHost {
         readonly property var rubyUnits: wordTimed && romanization.length > 0 ? viewport.playback.lyrics.rubyAt(line.index) : []
         readonly property bool ruby: viewport.playback.lyricText.wantRomanization && viewport.playback.lyricText.romanizationAsRuby && rubyUnits.length > 0
         readonly property real mainHeight: ruby && rubyLine.item ? (rubyLine.item as LyricRubyLine).implicitHeight : lyric.textHeight
-        readonly property real textRowHeight: viewport.filterLyrics && filtered ? 0 : mainHeight + (secondary.visible ? secondary.implicitHeight + viewport.secondaryGap : 0) + viewport.fontSize * .8
+        readonly property real textRowHeight: viewport.filterLyrics && filtered ? 0 : mainHeight + (secondary.visible ? secondary.implicitHeight + viewport.secondaryGap : 0) + 2 * viewport.linePadding
         // Ruby shaping and subtitle wrapping can settle after the first
         // follow, including in rows before the anchor. Reconcile the whole
         // measured block so every spring uses the same settled geometry.
@@ -476,8 +477,8 @@ EchoUiPartHost {
         readonly property real edgeOpacity: {
             if (viewport.edgeFade <= 0 || viewport.compact)
                 return 1;
-            const top = y + headerHeight + viewport.fontSize * .4 - (lines.following ? scrollY : lines.contentY);
-            const bottom = top + textRowHeight - viewport.fontSize * .8;
+            const top = y + headerHeight + viewport.linePadding - (lines.following ? scrollY : lines.contentY);
+            const bottom = top + textRowHeight - 2 * viewport.linePadding;
             return Math.max(0, Math.min(1, top / viewport.edgeFade, (viewport.height - bottom) / viewport.edgeFade));
         }
         width: lines.width
@@ -547,9 +548,9 @@ EchoUiPartHost {
             Item {
                 id: visual
                 x: viewport.fontSize + lyricPart.value("translateX", 0)
-                y: viewport.fontSize * .4 + lyricPart.value("translateY", 0)
+                y: viewport.linePadding + lyricPart.value("translateY", 0)
                 width: parent.width - viewport.fontSize * 2
-                height: parent.height - viewport.fontSize * .8
+                height: parent.height - 2 * viewport.linePadding
                 opacity: lineMotion.opacity
                 scale: lyricPart.value("scale", lineMotion.scale)
                 transformOrigin: Item.Left

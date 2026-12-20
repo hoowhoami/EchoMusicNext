@@ -241,7 +241,11 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 
 ## 宿主导航、偏好、操作与封面
 
-`ctx.ui.navigation` 接入真实 RouteController 的内置页面、当前首页、设置入口、参数、历史与观察；原 `ui.navigate` 保留本插件注册页语义。`ctx.settings` 提供 playback/shell/appearance/lyrics/mini/desktop/network 的有限目录、分域类型化读写及合并快照订阅，调用原状态所有者保存，不访问任意 QSettings 或凭证。 `playback.compatibilityMode` 固定为 `true`，目录标记为只读；更新只读项会以 `InvalidArgument` 拒绝整个补丁。`volumeFadeMs` 接受 0–3000 毫秒；`defaultMvQuality` 为 `fhd/hd/qhd/sd/ld`，分别对应1080P/720P/540P/432P/270P，默认1080P。
+`ctx.ui.navigation` 接入真实 RouteController 的内置页面、当前首页、设置入口、参数、历史与观察；原 `ui.navigate` 保留本插件注册页语义。`ctx.settings` 提供 playback/shell/appearance/lyrics/mini/desktop/network 和歌词皮肤样式的有限目录、分域类型化读写及合并快照订阅，调用原状态所有者保存，不访问任意 QSettings 或凭证。 `playback.compatibilityMode` 固定为 `true`，目录标记为只读；更新只读项会以 `InvalidArgument` 拒绝整个补丁。`volumeFadeMs` 接受 0–3000 毫秒；`defaultMvQuality` 为 `fhd/hd/qhd/sd/ld`，分别对应1080P/720P/540P/432P/270P，默认1080P。
+
+声明 `settings.host`、`settings.lyricStyle` 并取得 `hostSettings` 授权后，可用 `ctx.settings` 读写和订阅六款内置皮肤的歌词样式。设置域为 `lyrics.cover`、`lyrics.fullCover`、`lyrics.simple`、`lyrics.portrait`、`lyrics.photoWall`、`lyrics.ktv`。字号 `fontScale` 为 0.7–1.4，字重 `fontWeight` 为 100–900 的整百值，句间距 `lineSpacingScale` 为 0.5–2，主副歌词间距 `secondarySpacingScale` 为 0–2。仅使用排版字段时可继续声明 `settings.lyricTypography`。原 `lyrics` 域的排版、皮肤字色和动画控制普通封面，全局颜色仍作为各皮肤的回退。编辑任意皮肤不切换播放页。见[按皮肤调整歌词排版](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md#按皮肤调整歌词排版)。
+
+六款皮肤分别提供已播、未播和副行颜色（`textColor`、`unplayedTextColor`、`secondaryTextColor`）、对应的封面取色开关（`useCoverColor`、`unplayedUseCoverColor`、`secondaryUseCoverColor`）、高刷新率动画 `highRefreshRate` 和逐字渐变宽度 `wordFadeWidth`（0.05–1）。使用自选色时关闭对应开关，跟随封面时将颜色置空，空串且开关关闭时沿用全局设置。除 KTV 外，滚动歌词还提供 `enableSpring`、`enableBlur`、`enableScale`、`alignPosition`（0–1）和 `hidePassedLines`。
 
 使用 `settings.host`、`settings.lyricControls` 和 `hostSettings` 授权后，`ctx.settings.read("lyrics")` 和 `observe(id, "lyrics", callback)` 提供两个只读布尔值。`snapToLyric` 控制指针定位时的句首吸附，`playerBarLyrics` 控制播放栏动态歌词。含任一字段的更新整份拒绝。见[自绘进度条示例](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md#歌词开关与自绘进度条)。
 
@@ -249,7 +253,7 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 
 `ctx.cover` 生成原生 SVG 主题图标封面，`ctx.ui.cover.setFallback` 接入共享 EchoCover 的空值/错误处理。多贡献按优先级及稳定键仲裁，加载失败继续下一层，撤下恢复下一贡献或当前宿主占位；保留原解码密度、裁切、过渡及池化资源释放。SVG 自定义图形限制为静态、自包含图形。
 
-feature 为 `ui.navigation/settings.host/settings.lyricControls/settings.network/ui.actions/cover.themed/ui.cover`；涉及读取与改变宿主的操作分别需要 navigation/hostSettings/cover 声明和首次授权，管理页可撤销。账号变化及 scope 退役撤销观察、动作与封面注册并取消在途交付；已完成的用户设置持久保留。完整签名及用法见[作者指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md)。
+feature 为 `ui.navigation/settings.host/settings.lyricControls/settings.lyricSpacing/settings.lyricTypography/settings.lyricStyle/settings.network/ui.actions/cover.themed/ui.cover`；涉及读取与改变宿主的操作分别需要 navigation/hostSettings/cover 声明和首次授权，管理页可撤销。账号变化及 scope 退役撤销观察、动作与封面注册并取消在途交付；已完成的用户设置持久保留。完整签名及用法见[作者指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md)。
 
 `appearance.metadata` 为 `appearance.snapshot.themeMetadata` 增加当前实际生效主题的
 `{ key, title, description }`；预览期间返回预览主题，内置颜色返回 `null`。字段只读，

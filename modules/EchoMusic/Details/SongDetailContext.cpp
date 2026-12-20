@@ -42,6 +42,11 @@ SongDetailContext::SongDetailContext(ApiClient &a, PlaybackService &p, RouteCont
         m_effects.clear();
         m_ranking = {};
         m_rankingDetails = {};
+        m_index.clear();
+        m_listening.clear();
+        emit listeningChanged();
+        emit rankingsChanged();
+        emit indexChanged();
         m_comments.clear();
         hydrate();
         if (active())
@@ -319,6 +324,12 @@ void SongDetailContext::activate()
         reload();
     else if (commentsPage())
         m_comments.start();
+    else {
+        if (!m_index.contains("error"))
+            retryIndex();
+        if (m_listening.isEmpty())
+            retryListening();
+    }
 }
 void SongDetailContext::reload()
 {
@@ -350,6 +361,84 @@ void SongDetailContext::reload()
     }
     emit changed();
 }
+namespace
+{
+// The achievements endpoint has no chart IDs. Only compare names within
+// Kugou, accounting for the different titles used by its index endpoint.
+QString chartKey(QString name)
+{
+    name = name.trimmed();
+    if (name.startsWith(u"酷狗"))
+        name.remove(0, 2);
+    if (name == "TOP500榜")
+        return "TOP500";
+    if (name == "会员专享热歌榜")
+        return "会员热歌榜";
+    return name;
+}
+
+QVariantList withDailyRanks(QVariantList entries, const QVariantList &charts)
+{
+    QVariantList result;
+    for (const auto &value : charts) {
+        const auto chart = value.toMap();
+        const auto key = chartKey(chart.value("name").toString());
+        auto it = std::find_if(entries.begin(), entries.end(), [&](const QVariant &entry) {
+            return !key.isEmpty() && chartKey(entry.toMap().value("name").toString()) == key;
+        });
+        QVariantMap item;
+        if (it != entries.end()) {
+            item = it->toMap();
+            entries.erase(it);
+        } else {
+            item["name"] = chart.value("name");
+        }
+        // Counts can differ across feeds. Keep the achievement's own totals
+        // and use the index only for missing facts or index-only charts.
+        if (item.value("count").isNull())
+            item["count"] = chart.value("appearances");
+        if (item.value("top_ranking").isNull())
+            item["top_ranking"] = chart.value("best");
+        item["history"] = chart.value("history");
+        result.append(item);
+    }
+    result.append(entries);
+    return result;
+}
+} // namespace
+
+QVariantList SongDetailContext::rankings() const
+{
+    auto platforms = m_ranking.value("info").toArray();
+    const auto details = m_rankingDetails.value("list").toArray();
+    const auto charts = m_index.value("charts").toList();
+    const auto isKugou = [](const QJsonValue &value) {
+        const int id = value["platform"].toInt();
+        return id == 1 || (!id && value["platform_name"].toString() == "酷狗音乐");
+    };
+    // Charts can arrive before the platform summary, or without one.
+    if (!charts.isEmpty() && std::none_of(platforms.cbegin(), platforms.cend(), isKugou))
+        platforms.append(QJsonObject{{"platform", 1}, {"platform_name", tr("酷狗音乐")}});
+    QVariantList result;
+    for (const auto &value : std::as_const(platforms)) {
+        auto platform = value.toObject().toVariantMap();
+        const auto id = platform.value("platform").toInt();
+        const auto name = platform.value("platform_name").toString();
+        QVariantList entries;
+        for (const auto &detail : details) {
+            const auto row = detail.toObject();
+            const auto otherId = row.value("platform").toInt();
+            const auto otherName = row.value("platform_name").toString();
+            const bool same = id && otherId ? id == otherId : !name.isEmpty() && name == otherName;
+            if (same || (platforms.size() == 1 && !otherId && otherName.isEmpty()))
+                entries.append(row.toVariantMap());
+        }
+        platform["items"] = isKugou(value) ? withDailyRanks(entries, charts) : entries;
+        result.append(platform);
+    }
+    return result;
+}
+
 void SongDetailContext::rankingsAndComments()
 {
     if (m_rankingsStarted)
@@ -359,10 +448,52 @@ void SongDetailContext::rankingsAndComments()
     if (m_mix) {
         request(m_api.songRanking(m_mix), Ranking);
         request(m_api.songRanking(m_mix, true), RankingDetails);
+        retryListening();
+        retryIndex();
     }
     if (!loading())
         startComments();
     emit changed();
+}
+void SongDetailContext::retryListening()
+{
+    if (!m_network || !active() || !m_mix || commentsPage() || !m_api.currentAccountUserId() ||
+        query().value("type", "music").toString() != "music" ||
+        std::any_of(m_pending.cbegin(), m_pending.cend(),
+                    [](const Pending &p) { return p.kind == Related; }))
+        return;
+    const auto artist = artistNavigationId().toULongLong();
+    const auto id = m_api.playPageRelated(m_mix, artist);
+    if (id)
+        m_pending.insert(id, {Related, m_api.sessionRevision(), m_epoch});
+    m_listening.clear();
+    if (!id)
+        m_listening["error"] = tr("听歌足迹请求未能启动");
+    emit listeningChanged();
+}
+// Each index section can complete independently. A resumed page only
+// requests missing parts, never the comment list or a second metadata pass.
+void SongDetailContext::retryIndex()
+{
+    if (!m_network || !active() || !m_mix || commentsPage() ||
+        query().value("type", "music").toString() != "music")
+        return;
+    m_index.remove("error");
+    const auto read = [this](Kind kind, const QString &key, auto operation) {
+        if (m_index.contains(key) ||
+            std::any_of(m_pending.cbegin(), m_pending.cend(),
+                        [kind](const Pending &p) { return p.kind == kind; }))
+            return;
+        const auto id = (m_api.*operation)(m_mix);
+        if (id)
+            m_pending.insert(id, {kind, m_api.sessionRevision(), m_epoch});
+        else
+            m_index["error"] = tr("音乐指数请求未能启动");
+    };
+    read(IndexSummary, "summary", &ApiClient::songExponent);
+    read(IndexTrend, "points", &ApiClient::songExponentTrend);
+    read(IndexCharts, "charts", &ApiClient::songExponentRank);
+    emit indexChanged();
 }
 void SongDetailContext::requestAlbumPublisher()
 {
@@ -497,12 +628,38 @@ void SongDetailContext::accept(quint64 id, const QByteArray &bytes)
         rankingsAndComments();
         break;
     }
+    case Related: {
+        auto facts = doc.object();
+        facts.remove("provider_extension");
+        m_listening = facts.toVariantMap();
+        m_listening["loaded"] = true;
+        emit listeningChanged();
+        return;
+    }
+    case IndexSummary: {
+        auto summary = doc.object();
+        summary.remove("provider_extension");
+        m_index["summary"] = summary.toVariantMap();
+        emit indexChanged();
+        return;
+    }
+    case IndexTrend:
+        m_index["points"] = doc.object()["points"].toArray().toVariantList();
+        emit indexChanged();
+        return;
+    case IndexCharts:
+        m_index["charts"] = doc.object()["charts"].toArray().toVariantList();
+        emit indexChanged();
+        emit rankingsChanged();
+        return;
     case Ranking:
         m_ranking = doc.object();
         m_detail["ranking_summary"] = m_ranking.value("title1");
+        emit rankingsChanged();
         break;
     case RankingDetails:
         m_rankingDetails = doc.object();
+        emit rankingsChanged();
         break;
     case AlbumPublisher: {
         auto information = m_detail.value("information").toObject();
@@ -575,6 +732,16 @@ void SongDetailContext::fail(quint64 id, const QByteArray &bytes)
     auto p = m_pending.take(id);
     if (p.epoch != m_epoch || p.session != m_api.sessionRevision() || m_closed)
         return;
+    if (p.kind == Related) {
+        m_listening["error"] = ApiClient::errorMessage(bytes, tr("听歌足迹加载失败"));
+        emit listeningChanged();
+        return;
+    }
+    if (p.kind == IndexSummary || p.kind == IndexTrend || p.kind == IndexCharts) {
+        m_index["error"] = ApiClient::errorMessage(bytes, tr("音乐指数加载失败"));
+        emit indexChanged();
+        return;
+    }
     // A publisher lookup is independent of the song's own detail state.
     if (p.kind == AlbumPublisher)
         return;

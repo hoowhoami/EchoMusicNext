@@ -169,9 +169,9 @@ Item {
                         value: wall.renderTime
                         restoreMode: Binding.RestoreNone
                     }
-                    fontSize: Math.max(12, face.width * .0538) * appearance.fontScale
+                    skinStyle: appearance.wallStyle
+                    fontSize: Math.max(12, face.width * .0538) * appearance.wallStyle.fontScale
                     horizontalAlignment: Qt.AlignLeft
-                    focusPosition: .46
                     edgeFade: Math.min(34, height * .12)
                     pauseMotionWithPlayback: true
                 }

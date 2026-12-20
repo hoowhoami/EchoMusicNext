@@ -215,6 +215,33 @@ public:
         c.rebuild();
         emit c.changed();
     }
+    static void indexHistory(SongDetailContext &c)
+    {
+        const QVariantList days{QVariantMap{{"date", "2026-12-19"}, {"position", 320}},
+                                QVariantMap{{"date", "2026-12-18"}, {"position", 330}}};
+        c.m_index["charts"] = QVariantList{
+            QVariantMap{{"name", "酷狗TOP500"}, {"history", days}, {"appearances", 1330}},
+            QVariantMap{{"name", "酷狗飙升榜"}, {"history", days}},
+            QVariantMap{{"name", "百万收藏榜"}, {"appearances", 298}, {"best", 6}}};
+        c.m_index["summary"] = QVariantMap{{"index", 25454.05}, {"rank", 156}, {"listeners", 99}};
+        emit c.indexChanged();
+        emit c.rankingsChanged();
+    }
+    static void achievements(SongDetailContext &c)
+    {
+        c.m_ranking = {
+            {"info", QJsonArray{QJsonObject{{"platform", 1}, {"platform_name", "酷狗音乐"}},
+                                QJsonObject{{"platform", 2}, {"platform_name", "QQ音乐"}}}}};
+        c.m_rankingDetails = {
+            {"list", QJsonArray{QJsonObject{{"platform", 2}, {"name", "飙升榜"}},
+                                QJsonObject{{"platform", 1}, {"name", "飙升榜"}},
+                                QJsonObject{{"platform", 1},
+                                            {"name", "TOP500榜"},
+                                            {"count", 1319},
+                                            {"top_ranking", 9}},
+                                QJsonObject{{"platform", 1}, {"name", "潜力榜"}}}}};
+        emit c.rankingsChanged();
+    }
     static void seed(SongDetailContext &c)
     {
         c.m_mix = 32042818;
@@ -238,6 +265,7 @@ public:
                                                               {"platform_name", "酷狗音乐"},
                                                               {"count", 12},
                                                               {"top_ranking", 1}}}}};
+        emit c.rankingsChanged();
         c.m_track = {{"id", "32042818"},
                      {"title", "无奈的思绪"},
                      {"hash", c.m_hash},
@@ -942,6 +970,7 @@ Window {
         QTemporaryDir dir;
         SettingsStore prefs(dir.filePath("prefs.ini"));
         ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setAccount(42, "fixture-only-never-sent"));
         const QString hash(32, 'a');
         QStringList calls;
         api.addInterceptor(100, [&](const QJsonObject &request, ApiInterceptNext,
@@ -974,6 +1003,7 @@ Window {
         QCOMPARE(detail->songs()->count(), 1);
         QVERIFY(detail->songs()->trackProjection(hash));
         QVERIFY(!calls.contains("krm_audio"));
+        QVERIFY(!calls.contains("play_page_related"));
         QVERIFY(std::none_of(calls.cbegin(), calls.cend(),
                              [](const QString &call) { return call.contains("ranking"); }));
         QCOMPARE(playback.queue()->rowCount(), 0);
@@ -1773,15 +1803,161 @@ Window {
         playback.shutdown();
         api.shutdown();
     }
+    void songRankingHistory()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        RouteController router;
+        DetailsService details(api, playback, router, false);
+        details.registerRoutes(router);
+        QVERIFY(router.navigate("song-detail", {}, "32042818"));
+        auto *song = details.songFor(router.current());
+        QVERIFY(song);
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(true);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Controls
+import EchoMusic.Details
+import EchoMusic.Shell
+Window {
+    id: host
+    required property SongDetailContext detail
+    required property RouteController router
+    visible: true
+    width: 800
+    height: 800
+    flags: Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput
+    EchoPopupLoader {
+        id: owner
+        hostItem: host.contentItem
+        sourceComponent: PlaybackSongDetailDrawer {
+            detailContext: host.detail
+            router: host.router
+        }
+    }
+    Loader {
+        id: surface
+        anchors.fill: parent
+        active: false
+        sourceComponent: EchoPageScrollContainer {
+            id: viewport
+            objectName: "rankingViewport"
+            scrollView: comments.listView
+            CommentsView {
+                id: comments
+                anchors.fill: parent
+                controller: host.detail.comments
+                pageContainer: viewport
+                topMargin: 196
+                showComments: false
+                detailContent: Component {
+                    SongDetailContent {
+                        width: comments.listView.width
+                        detail: host.detail
+                        router: host.router
+                    }
+                }
+            }
+        }
+    }
+    function showPage(): void { surface.active = true; }
+    function showDetails(): void { owner.open(); }
+    function hideDetails(): void { owner.close(); }
+})",
+                          QUrl("qrc:/song-ranking-history.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"detail", QVariant::fromValue(song)}, {"router", QVariant::fromValue(&router)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *scene = window->contentItem();
+        QVERIFY(QMetaObject::invokeMethod(window, "showDetails"));
+        QTRY_VERIFY(visual(scene, "playbackSongDetailScroll"));
+        DetailsTestAccess::indexHistory(*song);
+        QCOMPARE(song->rankings().size(), 1);
+        QTRY_VERIFY(visual(scene, "songIndexMetric-2"));
+        QPointer<QQuickItem> number = visual(scene, "songIndexMetric-2");
+        QTRY_VERIFY(visual(number, "rollingDigitValue"));
+        QTRY_VERIFY(visual(number, "rollingDigitValue")->property("text").toInt() > 0);
+        QVERIFY(visual(number, "rollingDigitValue")->property("text").toInt() < 9);
+        theme.setMotionEnabled(false);
+        QTRY_VERIFY(!visual(number, "rollingDigitValue", true));
+        QCOMPARE(number->property("text").toString(), "99");
+        QVERIFY(!visual(scene, "songDailyPosition", true));
+        auto *toggle = visual(scene, "songRankingToggle");
+        QVERIFY(toggle && QMetaObject::invokeMethod(toggle, "click"));
+        QTRY_COMPARE(visualCount(scene, "songDailyPosition"), 4);
+        DetailsTestAccess::achievements(*song);
+        const auto groups = song->rankings();
+        QCOMPARE(groups.size(), 2);
+        const auto rows = groups[0].toMap()["items"].toList();
+        QCOMPARE(rows.size(), 4);
+        QCOMPARE(rows[0].toMap()["name"].toString(), "TOP500榜");
+        QCOMPARE(rows[0].toMap()["count"].toInt(), 1319);
+        QCOMPARE(rows[1].toMap()["history"].toList().size(), 2);
+        QCOMPARE(rows[2].toMap()["count"].toInt(), 298);
+        QCOMPARE(rows[3].toMap()["name"].toString(), "潜力榜");
+        const auto other = groups[1].toMap()["items"].toList();
+        QCOMPARE(other.size(), 1);
+        QVERIFY(!other[0].toMap().contains("history"));
+        QTRY_COMPARE(visualCount(scene, "songDailyPosition"), 4);
+        QCOMPARE(visual(scene, "songDailyPosition")->property("text").toString(), "第 320 名");
+        QCOMPARE(visual(scene, "songIndexMetric-2"), number.data());
+        toggle = visual(scene, "songRankingToggle");
+        QVERIFY(toggle && QMetaObject::invokeMethod(toggle, "click"));
+        QTRY_VERIFY(!visual(scene, "songDailyPosition", true));
+        QVERIFY(QMetaObject::invokeMethod(window, "hideDetails"));
+        QTRY_VERIFY(!number);
+        window->resize(800, 440);
+        QVERIFY(QMetaObject::invokeMethod(window, "showPage"));
+        QTRY_VERIFY(visual(scene, "rankingViewport") && visual(scene, "songRankingToggle"));
+        auto *viewport = visual(scene, "rankingViewport");
+        toggle = visual(scene, "songRankingToggle");
+        auto settle = [&] {
+            Test::FrameSpy frame(window);
+            window->update();
+            QTRY_VERIFY(frame.size() > 0);
+        };
+        settle();
+        QVERIFY(QMetaObject::invokeMethod(viewport, "scrollTo", Q_ARG(double, 10000.)));
+        settle();
+        const auto offset = viewport->property("scrollTop").toReal();
+        QVERIFY(offset > 0);
+        const auto before = toggle->mapToItem(viewport, QPointF{}).y();
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY(QMetaObject::invokeMethod(toggle, "click"));
+            QTRY_COMPARE(visualCount(scene, "songDailyPosition"), i == 0 ? 4 : 0);
+            settle();
+            QCOMPARE(viewport->property("scrollTop").toReal(), offset);
+            QCOMPARE(toggle->mapToItem(viewport, QPointF{}).y(), before);
+        }
+        root.reset();
+        details.shutdown();
+        router.shutdown();
+        QSignalSpy drain(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
+        api.shutdown();
+    }
     void commentReadsDoNotWaitForDetailsAndDetailsDoNotLoadComments()
     {
         QTemporaryDir dir;
         SettingsStore prefs(dir.filePath("prefs.ini"));
         ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setAccount(42, "fixture-only-never-sent"));
         QStringList calls;
+        ApiInterceptDone related;
         const auto interceptor = api.addInterceptor(
-            100, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone) {
+            100, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
                 calls.append(request.value("operation").toString());
+                if (calls.last() == "play_page_related")
+                    related = std::move(done);
                 return std::function<void()>([] {});
             });
         PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
@@ -1789,6 +1965,7 @@ Window {
         DetailsService service(api, playback, router, true);
         service.registerRoutes(router);
         const QVariantMap query{{"mixSongId", "32042818"},
+                                {"artistId", "3520"},
                                 {"hash", "105A2705BEEE36A8BED029A8E1A6311D"}};
         QVERIFY(router.navigate("song-comments", query, "32042818"));
         QVERIFY(service.songFor(router.current()));
@@ -1800,11 +1977,28 @@ Window {
         auto *detail = service.songFor(router.current());
         QVERIFY(detail);
         QTRY_VERIFY(!calls.isEmpty());
+        DetailsTestAccess::metadata(*detail, {{"id", "32042818"}});
+        QTRY_VERIFY(calls.contains("song_exponent") && calls.contains("song_exponent_rank") &&
+                    calls.contains("song_exponent_trend"));
+        QTRY_VERIFY(calls.contains("play_page_related"));
+        detail->retryListening();
+        QCOMPARE(calls.count("play_page_related"), 1);
+        QVERIFY(related);
+        related(
+            {0,
+             R"({"listeners":120,"artist":"周杰伦","artist_id":"3520","provider_extension":{"raw":true}})"});
+        QTRY_COMPARE(detail->listening().value("listeners").toInt(), 120);
+        QCOMPARE(detail->listening().value("artist_id").toString(), QString("3520"));
+        QVERIFY(!detail->listening().contains("provider_extension"));
+        detail->retryIndex();
+        QCOMPARE(calls.count("song_exponent"), 1);
         DetailsTestAccess::finishDetailReads(*detail);
         QTRY_VERIFY(calls.contains("favorite_count") && calls.contains("comment_count"));
         QVERIFY(std::none_of(calls.begin(), calls.end(), [](const QString &call) {
             return call.startsWith("comment_music_main");
         }));
+        QVERIFY(api.setAccount(43, "second-fixture-only"));
+        QVERIFY(detail->listening().isEmpty());
         service.shutdown();
         router.shutdown();
         playback.shutdown();

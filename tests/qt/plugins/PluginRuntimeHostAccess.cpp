@@ -21,9 +21,10 @@ EchoPluginContext *hostAccess(Host &host, bool approve = true, const QString &id
          {"requires",
           QJsonObject{{"hostVersion", ">=0.1.0"},
                       {"sdkVersion", ">=1.0.0 <2.0.0"},
-                      {"features", QJsonArray{"ui.navigation", "settings.host", "ui.actions",
-                                              "cover.themed", "ui.cover", "settings.lyricControls",
-                                              "playback.lyrics.snap"}}}}});
+                      {"features",
+                       QJsonArray{"ui.navigation", "settings.host", "ui.actions", "cover.themed",
+                                  "ui.cover", "settings.lyricControls", "settings.lyricSpacing",
+                                  "settings.lyricTypography", "playback.lyrics.snap"}}}}});
     host.runtime.importDirectory(source);
     if (!QTest::qWaitFor(
             [&] {
@@ -109,7 +110,7 @@ void PluginRuntimeTest::hostSettingsPersistenceSubscriptionsAndRevocation()
     auto *scope = hostAccess(host);
     QVERIFY(scope);
     auto *settings = scope->settings();
-    QCOMPARE(settings->catalog().size(), 6);
+    QCOMPARE(settings->catalog().size(), 12);
     QCOMPARE(settings->read("network")->errorCode(), "Unavailable");
     for (const auto &entry : settings->catalog()) {
         const auto domain = entry.toMap().value("domain").toString();
@@ -228,6 +229,146 @@ void PluginRuntimeTest::hostSettingsPersistenceSubscriptionsAndRevocation()
     QVERIFY(!accountWatch->active());
     QTRY_COMPARE(pending->state(), EchoPluginOperation::Canceled);
     QVERIFY(host.playback.preferences()->autoNext());
+}
+void PluginRuntimeTest::lyricSpacingPerSkin()
+{
+    Host host;
+    auto *scope = hostAccess(host);
+    QVERIFY(scope);
+    auto *settings = scope->settings();
+    auto *appearance = host.playback.lyricAppearance();
+    const QMap<QString, LyricSkinStyle *> owners{{"lyrics.cover", appearance},
+                                                 {"lyrics.fullCover", appearance->fullCoverStyle()},
+                                                 {"lyrics.simple", appearance->simple()},
+                                                 {"lyrics.portrait", appearance->portrait()},
+                                                 {"lyrics.photoWall", appearance->wallStyle()},
+                                                 {"lyrics.ktv", appearance->ktv()}};
+    QSet<QString> found;
+    for (const auto &entry : settings->catalog()) {
+        const auto domain = entry.toMap().value("domain").toString();
+        if (!owners.contains(domain))
+            continue;
+        found.insert(domain);
+        const auto properties = entry.toMap().value("properties").toList();
+        QCOMPARE(properties.size(), domain == "lyrics.ktv" ? 12 : 17);
+        for (const auto &p : properties) {
+            const auto desc = p.toMap();
+            const auto key = desc.value("key").toString();
+            QVERIFY(desc.value("writable").toBool());
+            if (desc.value("type") != "number") {
+                QCOMPARE(desc.value("type").toString(),
+                         key.endsWith("extColor") ? QString("string") : QString("boolean"));
+                continue;
+            }
+            QCOMPARE(desc.value("integer"), QVariant(key == "fontWeight"));
+            if (key == "wordFadeWidth" || key == "alignPosition") {
+                QCOMPARE(desc.value("minimum"), QVariant(key == "wordFadeWidth" ? .05 : 0.));
+                QCOMPARE(desc.value("maximum"), QVariant(1.));
+                continue;
+            }
+            if (key == "fontWeight") {
+                QCOMPARE(desc.value("choices").toList(),
+                         QVariantList({100, 200, 300, 400, 500, 600, 700, 800, 900}));
+                continue;
+            }
+            QCOMPARE(desc.value("minimum"), QVariant(key == "fontScale"          ? .7
+                                                     : key == "lineSpacingScale" ? .5
+                                                                                 : 0.));
+            QCOMPARE(desc.value("maximum"), QVariant(key == "fontScale" ? 1.4 : 2.));
+        }
+    }
+    QCOMPARE(found.size(), owners.size());
+    auto *watch = registration(
+        host, settings->observe(
+                  "spacing", "lyrics.fullCover",
+                  js(host, "(function(v){probe.spacing=v;probe.calls=(probe.calls||0)+1;})")));
+    QVERIFY(watch);
+    auto watchRoot = host.engine.newQObject(watch);
+    QTRY_COMPARE(js(host, "probe.calls").toInt(), 1);
+    int weight = 100;
+    for (const auto &[domain, owner] : owners.asKeyValueRange()) {
+        QVERIFY(!owner->typographyCustomized());
+        for (const auto &invalid :
+             {QVariantMap{{"lineSpacingScale", .5}, {"secondarySpacingScale", 2.01}},
+              QVariantMap{{"lineSpacingScale", .49}},
+              QVariantMap{{"fontScale", 1.2}, {"fontWeight", 550}},
+              QVariantMap{{"fontScale", 1.41}},
+              QVariantMap{{"highRefreshRate", true}, {"textColor", "not-a-color"}},
+              QVariantMap{{"wordFadeWidth", .04}}, QVariantMap{{"enableScale", 1}}}) {
+            QCOMPARE(settings->update(domain, invalid)->errorCode(), "InvalidArgument");
+            QVERIFY(!owner->customized());
+        }
+        QVariantMap patch{{"lineSpacingScale", .5},
+                          {"textColor", "#abcdef"},
+                          {"useCoverColor", false},
+                          {"unplayedTextColor", ""},
+                          {"unplayedUseCoverColor", true},
+                          {"secondaryTextColor", "#aa6633"},
+                          {"secondaryUseCoverColor", false},
+                          {"highRefreshRate", true},
+                          {"wordFadeWidth", .25},
+                          {"secondarySpacingScale", 0.},
+                          {"fontScale", 1.2},
+                          {"fontWeight", weight}};
+        if (domain == "lyrics.ktv") {
+            QCOMPARE(settings->update(domain, {{"enableSpring", false}})->errorCode(),
+                     "InvalidArgument");
+        } else {
+            patch.insert(QVariantMap{{"enableSpring", false},
+                                     {"enableBlur", false},
+                                     {"enableScale", false},
+                                     {"alignPosition", .4},
+                                     {"hidePassedLines", true}});
+        }
+        auto *write = settings->update(domain, patch);
+        auto writeRoot = host.engine.newQObject(write);
+        QTRY_COMPARE(write->state(), EchoPluginOperation::Succeeded);
+        QCOMPARE(write->result().toMap(), patch);
+        auto *read = settings->read(domain);
+        auto readRoot = host.engine.newQObject(read);
+        QTRY_COMPARE(read->state(), EchoPluginOperation::Succeeded);
+        QCOMPARE(read->result().toMap(), patch);
+        QCOMPARE(owner->textColor(), QString("#abcdef"));
+        QVERIFY(owner->highRefreshRate());
+        QCOMPARE(owner->wordFadeWidth(), .25);
+        QCOMPARE(owner->fontWeight(), weight);
+        QCOMPARE(owner->fontScale(), 1.2);
+        QCOMPARE(owner->lineSpacingScale(), .5);
+        QCOMPARE(owner->secondarySpacingScale(), 0.);
+        weight += 100;
+    }
+    QTRY_COMPARE(js(host, "probe.calls").toInt(), 2);
+    QVERIFY(js(host,
+               "probe.spacing.lineSpacingScale===0.5 && probe.spacing.secondarySpacingScale===0 "
+               "&& probe.spacing.fontScale===1.2 && probe.spacing.fontWeight===200 && "
+               "probe.spacing.textColor==='#abcdef' && !probe.spacing.enableBlur")
+                .toBool());
+    // The existing generic lyrics domain still addresses only the ordinary cover.
+    auto *legacy = settings->update("lyrics", {{"fontScale", .8}, {"fontWeight", 700}});
+    auto legacyRoot = host.engine.newQObject(legacy);
+    QTRY_COMPARE(legacy->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(appearance->fontScale(), .8);
+    QCOMPARE(appearance->fullCoverStyle()->fontScale(), 1.2);
+    appearance->resetFullCover();
+    QTRY_COMPARE(js(host, "probe.calls").toInt(), 3);
+    QVERIFY(js(host,
+               "probe.spacing.lineSpacingScale===1 && probe.spacing.secondarySpacingScale===1 && "
+               "probe.spacing.fontScale===1 && probe.spacing.fontWeight===900 && "
+               "probe.spacing.textColor==='' && probe.spacing.enableBlur")
+                .toBool());
+    QCOMPARE(appearance->textColor(), QString("#abcdef"));
+    QVERIFY(!appearance->enableBlur());
+    QVERIFY(appearance->highRefreshRate());
+    QCOMPARE(appearance->fontWeight(), 700);
+    QCOMPARE(appearance->lineSpacingScale(), .5);
+    QCOMPARE(appearance->portrait()->secondarySpacingScale(), 0.);
+    for (const auto &row : host.runtime.permissions()->records())
+        if (row.toMap().value("capability") == "hostSettings")
+            QVERIFY(host.runtime.permissions()->revoke(row.toMap().value("id").toString()));
+    QVERIFY(!watch->active());
+    appearance->fullCoverStyle()->setLineSpacingScale(2.);
+    QCoreApplication::processEvents();
+    QCOMPARE(js(host, "probe.calls").toInt(), 3);
 }
 void PluginRuntimeTest::lyricControlsAndProgressSnapping()
 {
@@ -359,7 +500,7 @@ void PluginRuntimeTest::hostNetworkSettingsPersistencePermissionsAndRetirement()
     auto *scope = hostAccess(host);
     QVERIFY(scope);
     auto *settings = scope->settings();
-    QCOMPARE(settings->catalog().size(), 7);
+    QCOMPARE(settings->catalog().size(), 13);
     auto *write = settings->update("network", {{"githubProxyUrl", "https://mirror.example"},
                                                {"apiTimeoutSeconds", 12.5},
                                                {"playerTimeoutSeconds", 45.0},

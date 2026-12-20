@@ -1,4 +1,5 @@
 #include "TaskbarLyricController.h"
+#include "WallpaperController.h"
 #include "PlaybackPageTest.h"
 #include <QtQuick/private/qquickimagebase_p_p.h>
 #include "FloatingPlayerController.h"
@@ -9,6 +10,7 @@
 #include "PlaybackRepository.h"
 #include "LyricLine.h"
 #include "LyricAppearance.h"
+#include "SettingsKeys.h"
 #include "BackgroundMesh.h"
 #include "CoverTrim.h"
 #include "QmlImageNetworkFactory.h"
@@ -24,6 +26,7 @@
 #include <array>
 #include <iostream>
 #include <iterator>
+#include <tuple>
 #include <limits>
 #include "ThemeStore.h"
 #include "TrayIconTheme.h"
@@ -196,7 +199,7 @@ class DynamicCoverControllerTestAccess
 public:
     static void present(DynamicCoverController &cover, const QStringList &urls)
     {
-        cover.m_urls = urls;
+        cover.m_clip.urls = urls;
         cover.m_index = 0;
         cover.publish();
     }
@@ -224,6 +227,19 @@ public:
 class PlaybackServiceTestAccess
 {
 public:
+    static void prepareKtv(PlaybackService &p, const QString &original)
+    {
+        p.m_track.id = "ktv-test";
+        p.m_track.localPath.clear();
+        p.m_track.hash = "0123456789ABCDEF0123456789ABCDEF";
+        p.m_track.durationMs = p.m_duration = 6000;
+        p.m_loaded = true;
+        p.m_playing = p.m_autoplay = false;
+        p.m_position = 1500;
+        p.m_urls = {QUrl::fromLocalFile(original).toString()};
+        p.m_urlIndex = 1;
+        emit p.changed();
+    }
     static void inputFacts(PlaybackService &playback, bool live)
     {
         playback.m_track.id = "radio-render";
@@ -375,6 +391,11 @@ public:
         playback.m_track.cover = source;
         emit playback.changed();
     }
+    static void localTrack(PlaybackService &playback, const QString &path)
+    {
+        playback.m_track.localPath = path;
+        emit playback.changed();
+    }
     static void enableBarragePresentation(PlaybackService &playback)
     {
         playback.m_track.hash = QString(32, QLatin1Char('a'));
@@ -491,6 +512,8 @@ struct Session
             return false;
         }
         window = qobject_cast<QQuickWindow *>(root.data());
+        if (window && window->flags().testFlag(Qt::WindowDoesNotAcceptFocus))
+            return QTest::qWaitForWindowExposed(window);
         const bool prepared = window && Test::prepareNativeInput(window);
         if (!prepared && window)
             qWarning() << "Native session precondition" << window->isVisible()
@@ -4623,6 +4646,58 @@ void PlaybackPageTest::rubySharesWordEffectsAndCachedMasks()
         QVERIFY(line.textHeight() < 60 * scale);
     }
 }
+void PlaybackPageTest::lyricResizeBatchesMasksAndKeepsMetricsLive()
+{
+    QQuickWindow window;
+    LyricLine line(window.contentItem());
+    line.setWidth(680);
+    line.setFont(styledUiFont(QGuiApplication::font(), 32, 600, 0, false, false));
+    line.setText(QStringLiteral("听见音乐 Hear the music"));
+    line.setDurationMs(3000);
+    line.ensurePolished();
+    const auto initial = line.maskRevision();
+    QVERIFY(initial > 0);
+    const auto glyphs = line.glyphs();
+    QVERIFY(!glyphs.isEmpty());
+    for (int i = 1; i <= 10; ++i) {
+        line.setWidth(680 + i);
+        line.ensurePolished();
+        QCOMPARE(line.maskRevision(), initial);
+        QCOMPARE(line.glyphs(), glyphs);
+    }
+    const auto height = line.textHeight();
+    line.setFont(styledUiFont(QGuiApplication::font(), 36, 600, 0, false, false));
+    line.setWidth(190);
+    line.setStartMs(400);
+    QVERIFY(line.textHeight() > height * 1.5);
+    QVERIFY(line.glyphs() != glyphs);
+    QCOMPARE(line.glyphs().first().toMap().value("startMs").toInt(), 400);
+    QCOMPARE(line.maskRevision(), initial);
+    line.ensurePolished();
+    QCOMPARE(line.maskRevision(), initial + 1);
+    line.setWidth(690);
+    line.ensurePolished();
+    QCOMPARE(line.maskRevision(), initial + 2);
+    line.setAlignment(Qt::AlignHCenter);
+    line.ensurePolished();
+    const auto centered = line.glyphs();
+    line.setWidth(700);
+    line.ensurePolished();
+    QCOMPARE(line.maskRevision(), initial + 4);
+    QVERIFY(line.glyphs() != centered);
+
+    // The base text still fits when only the reading wraps.
+    line.setText(QStringLiteral("歌"));
+    line.setAlignment(Qt::AlignLeft);
+    line.setRubyText("a long reading that wraps on its own");
+    line.ensurePolished();
+    const auto rubyHeight = line.textHeight();
+    const auto rubyRevision = line.maskRevision();
+    line.setWidth(160);
+    QVERIFY(line.textHeight() > rubyHeight);
+    line.ensurePolished();
+    QCOMPARE(line.maskRevision(), rubyRevision + 1);
+}
 void PlaybackPageTest::shapedWordPixelsProgressSeekAndWrap()
 {
     LyricLine line;
@@ -5590,6 +5665,371 @@ void PlaybackPageTest::fullCoverTrimSettings()
     QTRY_VERIFY(!appearance->dynamicAlbumCover());
     QVERIFY(!appearance->fullCoverAutoTrim());
 }
+void PlaybackPageTest::skinStyleDefaults()
+{
+    using namespace SettingsKeys::Lyrics;
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    const auto file = directory.filePath("skins.ini");
+    {
+        SettingsStore settings(file);
+        // Existing cover preferences never seed a different skin, even on first load.
+        settings.setValue(AppearanceFontScale, 1.2);
+        settings.setValue(AppearanceFontWeight, 600);
+        settings.setValue(AppearanceLineSpacingScale, .8);
+        settings.setValue(AppearanceSecondarySpacingScale, 1.5);
+        settings.setValue(AppearanceTextColor, "#ffbb33");
+        settings.setValue(AppearanceUnplayedUseCoverColor, true);
+        settings.setValue(AppearanceSecondaryTextColor, "#11ee88");
+        settings.setValue(AppearanceHighRefreshRate, true);
+        settings.setValue(AppearanceEnableSpring, false);
+        settings.setValue(AppearanceHidePassedLines, true);
+        settings.setValue(AppearanceWordFadeWidth, .7);
+        settings.setValue(AppearanceAlignPosition, .35);
+        LyricAppearance initial(settings);
+        QVERIFY(initial.customized());
+        QVERIFY(!initial.fullCoverCustomized());
+        for (auto *style : {initial.fullCoverStyle(), initial.wallStyle(), initial.simple(),
+                            initial.ktv(), static_cast<LyricSkinStyle *>(initial.portrait())}) {
+            QVERIFY(!style->customized());
+            QCOMPARE(style->fontScale(), 1.);
+            QCOMPARE(style->fontWeight(), style == initial.portrait() ? 700 : 900);
+            QVERIFY(style->textColor().isEmpty() && !style->unplayedUseCoverColor());
+            QVERIFY(style->secondaryTextColor().isEmpty() && !style->highRefreshRate());
+            QVERIFY(style->enableSpring() && !style->hidePassedLines());
+            QCOMPARE(style->wordFadeWidth(), style == initial.ktv() ? .05 : .5);
+        }
+        QCOMPARE(initial.wallStyle()->alignPosition(), .46);
+        QCOMPARE(initial.fullCoverStyle()->alignPosition(), .5);
+        QCOMPARE(initial.portrait()->alignPosition(), .55);
+        QVERIFY(!settings.contains(FullCoverFontScale) && !settings.contains(WallTextColor));
+        QVERIFY(!settings.contains(FullCoverHighRefreshRate) && !settings.contains(WallFontWeight));
+        auto *full = initial.fullCoverStyle();
+        full->setTextColor("#ffee88");
+        full->setHighRefreshRate(true);
+        full->setEnableBlur(false);
+        full->setAlignPosition(.4);
+        full->setFontWeight(500);
+        initial.wallStyle()->setSecondaryUseCoverColor(true);
+        initial.resetSkin();
+        QVERIFY(!initial.customized() && initial.fullCoverCustomized());
+    }
+    SettingsStore settings(file);
+    LyricAppearance restored(settings);
+    auto *full = restored.fullCoverStyle();
+    QCOMPARE(full->textColor(), QString("#ffee88"));
+    QVERIFY(full->highRefreshRate() && !full->enableBlur());
+    QCOMPARE(full->alignPosition(), .4);
+    QCOMPARE(full->fontWeight(), 500);
+    restored.setTextColor("#221144");
+    restored.setEnableBlur(false);
+    restored.setFontWeight(400);
+    restored.resetFullCover();
+    QCOMPARE(restored.textColor(), QString("#221144"));
+    QVERIFY(!restored.enableBlur());
+    QVERIFY(!restored.fullCoverCustomized());
+    QCOMPARE(restored.fontWeight(), 400);
+    LyricAppearance restarted(settings);
+    QVERIFY(!restarted.fullCoverCustomized());
+    QVERIFY(restarted.wallStyle()->secondaryUseCoverColor());
+}
+void PlaybackPageTest::skinSpacingLayoutAndSettings()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)}, {"opacity", .01}}));
+    auto *appearance = session.playback.lyricAppearance();
+    LyricSkinStyle *cover = appearance;
+    auto *full = appearance->fullCoverStyle();
+    LyricSkinStyle *simple = appearance->simple();
+    LyricSkinStyle *portrait = appearance->portrait();
+    LyricSkinStyle *ktv = appearance->ktv();
+    auto *wall = appearance->wallStyle();
+    QCOMPARE(cover->lineSpacingScale(), 1.);
+    QCOMPARE(cover->secondarySpacingScale(), 1.);
+    session.playback.lyricText()->setWantTranslation(true);
+    session.playback.lyricText()->setWantRomanization(false);
+    const auto centered = [&](int index) {
+        auto *list = session.item("playbackLyricList");
+        auto *row = session.item("lyricTextRow" + QString::number(index));
+        return list && row &&
+               qAbs(row->mapToItem(list, row->boundingRect().center()).y() -
+                    list->property("focusCenter").toReal()) < 1;
+    };
+    QTRY_VERIFY(centered(10));
+    auto *view = session.item("playbackLyricViewport");
+    QVERIFY(view);
+    const auto size = view->property("fontSize").toReal();
+    auto *sub = session.item("lyricSecondaryText10");
+    QVERIFY(sub && sub->isVisible());
+    const auto original = session.item("lyricTextRow10")->height();
+    const auto subtitleY = sub->y();
+    const auto captures = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    const auto capture = [&](const QString &name) {
+        if (!captures.isEmpty()) {
+            QTest::qWait(100);
+            QVERIFY(session.window->grabWindow().save(captures + "/spacing-" + name + ".png"));
+        }
+    };
+    capture("default");
+    cover->setLineSpacingScale(.5);
+    cover->setSecondarySpacingScale(0.);
+    QTRY_VERIFY(centered(10));
+    QCOMPARE(session.item("lyricTextRow10")->height(), original - size * .7);
+    QCOMPARE(session.item("lyricSecondaryText10")->y(), subtitleY - size * .3);
+    QVERIFY(appearance->customized() && !appearance->fullCoverCustomized());
+    capture("compact");
+    cover->setLineSpacingScale(2.);
+    cover->setSecondarySpacingScale(2.);
+    QTRY_VERIFY(centered(10));
+    QCOMPARE(session.item("lyricTextRow10")->height(), original + size * 1.1);
+    const auto *row = session.item("lyricTextRow10");
+    auto *next = session.item("lyricTextRow11");
+    QVERIFY(next);
+    QTRY_VERIFY(qAbs(next->mapToItem(row, QPointF()).y() - row->height()) < 1);
+    capture("wide");
+    PlaybackServiceTestAccess::position(session.playback, 45500);
+    QTRY_VERIFY(centered(11));
+    session.playback.lyricText()->setWantTranslation(false);
+    QTRY_VERIFY(session.item("lyricSecondaryText11") &&
+                !session.item("lyricSecondaryText11")->isVisible());
+    const auto single = session.item("lyricTextRow11")->height();
+    cover->setSecondarySpacingScale(.8);
+    QCOMPARE(session.item("lyricTextRow11")->height(), single);
+    cover->setFontScale(.9);
+    cover->setFontWeight(600);
+    full->setFontScale(1.2);
+    full->setFontWeight(500);
+    full->setLineSpacingScale(1.3);
+    full->setSecondarySpacingScale(1.6);
+    wall->setFontScale(1.1);
+    wall->setFontWeight(400);
+    wall->setLineSpacingScale(.9);
+    wall->setSecondarySpacingScale(.8);
+    simple->setLineSpacingScale(.7);
+    simple->setSecondarySpacingScale(1.2);
+    portrait->setLineSpacingScale(1.4);
+    portrait->setSecondarySpacingScale(.5);
+    {
+        LyricAppearance restored(session.settings);
+        QCOMPARE(restored.fullCoverStyle()->fontScale(), 1.2);
+        QCOMPARE(restored.fullCoverStyle()->fontWeight(), 500);
+        QCOMPARE(restored.fullCoverStyle()->lineSpacingScale(), 1.3);
+        QCOMPARE(restored.fullCoverStyle()->secondarySpacingScale(), 1.6);
+        QCOMPARE(restored.wallStyle()->fontWeight(), 400);
+        QCOMPARE(restored.fontScale(), .9);
+        QCOMPARE(restored.fontWeight(), 600);
+        QCOMPARE(restored.lineSpacingScale(), 2.);
+        QCOMPARE(restored.secondarySpacingScale(), .8);
+        QCOMPARE(restored.simple()->lineSpacingScale(), .7);
+        QCOMPARE(restored.simple()->secondarySpacingScale(), 1.2);
+        QCOMPARE(restored.portrait()->lineSpacingScale(), 1.4);
+        QCOMPARE(restored.portrait()->secondarySpacingScale(), .5);
+    }
+    auto *catalog = session.theme.extensions();
+    QVERIFY(catalog->chooseSkin("ktv"));
+    session.playback.lyricText()->setWantTranslation(true);
+    PlaybackServiceTestAccess::position(session.playback, 41500);
+    QTRY_VERIFY(session.item("ktvCurrentStack") && session.item("ktvNextLine"));
+    auto *stack = session.item("ktvCurrentStack");
+    auto *preview = session.item("ktvNextLine");
+    QVERIFY(Test::settleNativeItem(stack));
+    const auto distance = [&] { return preview->y() - stack->y() - stack->height(); };
+    const auto defaultDistance = distance();
+    const auto previewY = preview->y();
+    const auto secondaryDistance = stack->property("spacing").toReal();
+    QVERIFY(defaultDistance > 0 && secondaryDistance > 0);
+    ktv->setTextColor("#ffee99");
+    ktv->setWordFadeWidth(.15);
+    QCOMPARE(session.item("ktvCurrentLine")->property("played").value<QColor>(), QColor("#ffee99"));
+    QCOMPARE(preview->property("fadeWidth").toReal(), .15);
+    ktv->setLineSpacingScale(.6);
+    ktv->setSecondarySpacingScale(1.8);
+    QTRY_VERIFY(qAbs(distance() - defaultDistance * .6) < 1);
+    QCOMPARE(preview->y(), previewY);
+    QCOMPARE(stack->property("spacing").toReal(), secondaryDistance * 1.8);
+    capture("ktv");
+    session.playback.lyricText()->setWantTranslation(false);
+    PlaybackServiceTestAccess::position(session.playback, 45500);
+    cover->setTextColor("#fad8aa");
+    full->setTextColor("#55ffcc");
+    portrait->setTextColor("#ffd9ef");
+    wall->setTextColor("#ffdf88");
+    simple->setTextColor("#c5ebff");
+    full->setEnableBlur(false);
+    wall->setEnableScale(false);
+    simple->setEnableSpring(false);
+    portrait->setHidePassedLines(true);
+    cover->setWordFadeWidth(.65);
+    full->setHighRefreshRate(true);
+    full->setAlignPosition(.45);
+    full->setSecondaryTextColor("#aa44ff");
+    full->setUnplayedTextColor("#7799cc");
+    // Photo wall needs a playable current slot. Supply local metadata without starting audio.
+    PlaybackServiceTestAccess::localTrack(session.playback, session.directory.filePath("test.wav"));
+    QVERIFY(session.playback.hasTrack());
+    const auto artwork = session.directory.filePath("cover.png");
+    QImage image(480, 480, QImage::Format_RGB32);
+    image.fill(QColor("#356690"));
+    QVERIFY(image.save(artwork));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(artwork).toString());
+    for (const auto &[skin, name, owner, ratio] :
+         {std::tuple{"lyric", "simpleLyricViewport", simple, .3},
+          std::tuple{"portrait", "portraitLyricViewport", portrait, .22},
+          std::tuple{"photoWall", "photoWallLyrics", wall, .3},
+          std::tuple{"cover", "playbackLyricViewport", cover, .3},
+          std::tuple{"fullCover", "playbackLyricViewport", full, .3}}) {
+        QVERIFY(catalog->chooseSkin(skin));
+        QTRY_VERIFY(session.item(name));
+        auto *viewport = session.item(name);
+        QTRY_VERIFY(viewport->isVisible() && viewport->height() > 0);
+        QVERIFY(Test::settleNativeItem(viewport));
+        QCOMPARE(session.page()->property("activeLyricStyle").value<QObject *>(), owner);
+        QCOMPARE(viewport->property("textColor").value<QColor>(), QColor(owner->textColor()));
+        QCOMPARE(viewport->property("blurEnabled").toBool(), owner->enableBlur());
+        QCOMPARE(viewport->property("springEnabled").toBool(), owner->enableSpring());
+        QCOMPARE(viewport->property("scaleEnabled").toBool(), owner->enableScale());
+        QCOMPARE(viewport->property("hidePassed").toBool(), owner->hidePassedLines());
+        QCOMPARE(viewport->property("wordFade").toReal(), owner->wordFadeWidth());
+        QCOMPARE(viewport->property("focusPosition").toReal(), owner->alignPosition());
+        QTRY_COMPARE(viewport->property("textWeight").toInt(), owner->fontWeight());
+        QTRY_VERIFY(viewport->property("fontSize").toReal() > 0);
+        const auto font = viewport->property("fontSize").toReal();
+        QTRY_COMPARE(viewport->property("linePadding").toReal(),
+                     font * .4 * owner->lineSpacingScale());
+        QCOMPARE(viewport->property("secondaryGap").toReal(),
+                 font * ratio * owner->secondarySpacingScale());
+        QTRY_VERIFY(centered(11));
+        capture(skin);
+    }
+    // A narrow full-cover fallback uses the same body as cover, with its own font.
+    session.window->resize(720, 800);
+    QTRY_VERIFY(session.item("playbackLyricViewport"));
+    QTRY_COMPARE(session.item("playbackLyricViewport")->property("fontSize").toReal(),
+                 720 * .08 * 1.2);
+    QCOMPARE(session.item("playbackLyricViewport")->property("textWeight").toInt(), 500);
+    auto *fallback = session.item("playbackLyricViewport");
+    QCOMPARE(fallback->property("textColor").value<QColor>(), QColor("#55ffcc"));
+    QCOMPARE(fallback->property("unplayedColor").value<QColor>(), QColor("#7799cc"));
+    QCOMPARE(fallback->property("secondaryColor").value<QColor>(), QColor("#aa44ff"));
+    QVERIFY(!fallback->property("blurEnabled").toBool());
+    capture("narrow-fullCover");
+    session.window->resize(1200, 800);
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
+    QTRY_VERIFY(session.item("fullCoverLyricSkinCard"));
+    for (const auto &[card, reset, owner] :
+         {std::tuple{"fullCoverLyricSkinCard", "resetLyricSkin", full},
+          std::tuple{"coverLyricSkinCard", "resetLyricSkin", cover},
+          std::tuple{"photoWallLyricSkinCard", "photoWallReset", wall},
+          std::tuple{"ktvLyricSkinCard", "simpleResetLyricSkin", ktv},
+          std::tuple{"simpleLyricSkinCard", "simpleResetLyricSkin", simple},
+          std::tuple{"portraitLyricSkinCard", "resetPortraitSkin", portrait}}) {
+        QTRY_VERIFY(session.item(card));
+        QVERIFY(QMetaObject::invokeMethod(session.item(card), "settingsRequested"));
+        QTRY_VERIFY(session.item("lyricLineSpacingSetting"));
+        auto *scale = session.item("lyricFontScaleSetting");
+        auto *weight = session.item("lyricFontWeightSetting");
+        QVERIFY(scale && weight);
+        const double scaleBefore = owner->fontScale();
+        const int weightBefore = owner->fontWeight();
+        QCOMPARE(scale->property("value").toDouble(), scaleBefore * 100);
+        QCOMPARE(weight->property("value").toInt(), weightBefore);
+        auto *line = session.item("lyricLineSpacingSetting");
+        auto *secondary = session.item("lyricSecondarySpacingSetting");
+        QVERIFY(line && secondary && line->isVisible() && secondary->isVisible());
+        QCOMPARE(line->property("value").toDouble(), owner->lineSpacingScale() * 100);
+        QCOMPARE(secondary->property("value").toDouble(), owner->secondarySpacingScale() * 100);
+        if (owner == portrait) {
+            session.theme.setMode(ThemeStore::Dark);
+            session.root->setProperty("surfaceScale", 1.25);
+        }
+        auto *scroll = line->parentItem();
+        while (scroll && !scroll->property("contentY").isValid())
+            scroll = scroll->parentItem();
+        QVERIFY(scroll);
+        // Wait for the entire form to settle, including the drawer's deferred scroll extent.
+        QVERIFY(Test::settleNativeItem(line));
+        const auto y =
+            line->mapToItem(scroll, QPointF()).y() + scroll->property("contentY").toReal();
+        scroll->setProperty("contentY", qBound(0., y - qMin(208., scroll->height() / 3),
+                                               qMax(0., scroll->property("contentHeight").toReal() -
+                                                            scroll->height())));
+        const double lineBefore = owner->lineSpacingScale();
+        const double secondaryBefore = owner->secondarySpacingScale();
+        for (auto *entry : {scale, weight, line, secondary}) {
+            QQuickItem *slider = nullptr;
+            for (auto *item : entry->findChildren<QQuickItem *>())
+                if (item->inherits("QQuickSlider"))
+                    slider = item;
+            QVERIFY(slider);
+            slider->forceActiveFocus(Qt::TabFocusReason);
+            QTest::keyClick(session.window, Qt::Key_Left);
+        }
+        QCOMPARE(owner->fontScale(), scaleBefore - .1);
+        QCOMPARE(owner->fontWeight(), weightBefore - 100);
+        QCOMPARE(owner->lineSpacingScale(), lineBefore - .1);
+        QCOMPARE(owner->secondarySpacingScale(), secondaryBefore - .1);
+        QCOMPARE(catalog->selectedSkin(), QString("fullCover"));
+        capture(card);
+        QTRY_VERIFY(line->mapToItem(scroll, QPointF()).y() >= -1);
+        QTRY_VERIFY(secondary->mapToItem(scroll, QPointF(0, secondary->height())).y() <=
+                    scroll->height() + 1);
+        auto *refresh = session.item("lyricHighRefreshSetting");
+        auto *spring = session.item("lyricSpringSetting");
+        QVERIFY(refresh && spring);
+        QCOMPARE(spring->isVisible(), owner != ktv);
+        QCOMPARE(refresh->property("checked").toBool(), owner->highRefreshRate());
+        const bool requested = !owner->highRefreshRate();
+        QVERIFY(QMetaObject::invokeMethod(refresh, "toggled", Q_ARG(bool, requested)));
+        QCOMPARE(owner->highRefreshRate(), requested);
+        if (!captures.isEmpty()) {
+            const auto colorY =
+                session.item("lyricAlignSetting")->mapToItem(scroll, QPointF()).y() +
+                scroll->property("contentY").toReal();
+            scroll->setProperty("contentY", qMax(0., colorY - 40.));
+            capture(QString("colors-") + card);
+            scroll->setProperty(
+                "contentY",
+                qBound(0.,
+                       refresh->mapToItem(scroll, QPointF()).y() +
+                           scroll->property("contentY").toReal() - 50.,
+                       qMax(0., scroll->property("contentHeight").toReal() - scroll->height())));
+            capture(QString("motion-") + card);
+        }
+        auto *resetColor =
+            session.item(owner == portrait                 ? "resetPortraitPlayedColor"
+                         : owner == simple || owner == ktv ? "simpleResetLyricSkinPlayedColor"
+                                                           : "resetLyricSkinPlayedColor");
+        QVERIFY(resetColor && QMetaObject::invokeMethod(resetColor, "click"));
+        QCOMPARE(owner->textColor(), owner == ktv ? QString("#345bff") : QString("#ffffff"));
+        if (owner == full) {
+            QCOMPARE(cover->textColor(), QString("#fad8aa"));
+            QVERIFY(!cover->highRefreshRate());
+        }
+        QVERIFY(session.item(reset) && session.item(reset)->isEnabled());
+        QVERIFY(QMetaObject::invokeMethod(session.item(reset), "click"));
+        QTRY_VERIFY(!owner->customized());
+        QCOMPARE(scale->property("value").toDouble(), 100.);
+        QCOMPARE(weight->property("value").toInt(), owner == portrait ? 700 : 900);
+        if (owner == full) {
+            QCOMPARE(cover->fontScale(), .9);
+            QCOMPARE(cover->fontWeight(), 600);
+            QCOMPARE(cover->lineSpacingScale(), 2.);
+            QCOMPARE(cover->secondarySpacingScale(), .8);
+        } else {
+            QVERIFY(!full->customized());
+        }
+        QCOMPARE(line->property("value").toDouble(), 100.);
+        QCOMPARE(secondary->property("value").toDouble(), 100.);
+        QVERIFY(QMetaObject::invokeMethod(session.item("lyricSkinSettingsBack"), "click"));
+        QTRY_VERIFY(!session.item("lyricLineSpacingSetting"));
+    }
+    QVERIFY(warnings.isEmpty());
+}
 void PlaybackPageTest::skinSettingsEditWithoutSwitching()
 {
     Session session;
@@ -5806,6 +6246,80 @@ void PlaybackPageTest::pageSkinLifecycleAndBoundedDelegates()
     QTRY_VERIFY(!session.page()->property("visible").toBool());
     QVERIFY(warnings.isEmpty());
 }
+void PlaybackPageTest::classicCoverLayout()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    // A decorated Cocoa window is constrained to the screen's work area.
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)}, {"opacity", .01}}));
+    PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    auto *cover = session.item("playbackPageCover");
+    auto *title = session.item("playbackPageTitle");
+    auto *artist = session.item("playbackPageArtist");
+    auto *viewport = session.item("playbackLyricViewport");
+    auto *transport = session.item("playbackTransport");
+    auto *source = session.item("transitionSourceCover");
+    QVERIFY(cover && title && artist && viewport && transport && source);
+    const auto capture = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    const auto bounds = [](QQuickItem *item) { return item->mapRectToScene(item->boundingRect()); };
+    // Reference measurements of the playing classic layout, in logical pixels.
+    struct Sample
+    {
+        QSize window;
+        qreal center, side, lyricsLeft;
+    };
+    const Sample samples[] = {{{1024, 680}, 230.4, 310.1, 460.8}, {{1200, 800}, 270, 377.4, 540},
+                              {{1280, 800}, 288, 400, 576},       {{1400, 900}, 315, 450, 630},
+                              {{1440, 900}, 324, 450, 648},       {{1600, 900}, 360, 450, 720},
+                              {{1920, 1080}, 432, 540, 864},      {{2560, 1440}, 576, 720, 1152}};
+    for (auto scale : {1., 1.25}) {
+        session.root->setProperty("surfaceScale", scale);
+        session.theme.setMode(scale == 1. ? ThemeStore::Light : ThemeStore::Dark);
+        for (const auto &sample : samples) {
+            session.window->resize(sample.window * scale);
+            QTRY_COMPARE(session.window->size(), sample.window * scale);
+            QTRY_VERIFY(qAbs(bounds(cover).center().x() / scale - sample.center) <= 1);
+            QTRY_VERIFY2(
+                qAbs(cover->width() - sample.side) < 1,
+                qPrintable(QString("actual %1 expected %2").arg(cover->width()).arg(sample.side)));
+            QCOMPARE(cover->height(), cover->width());
+            QTRY_VERIFY(qAbs(bounds(viewport).left() / scale - sample.lyricsLeft) <= .5);
+            QTRY_VERIFY(qAbs(bounds(viewport).right() / scale - sample.window.width() + 80) <= .5);
+            QVERIFY(qAbs((bounds(title).left() - bounds(cover).left()) / scale - 8) <= 1);
+            QCOMPARE(bounds(artist).left(), bounds(title).left());
+            QVERIFY(bounds(artist).bottom() < bounds(transport).top());
+            QVERIFY(source->property("minimumDecodeSize").toReal() >= bounds(cover).width() - .5);
+            if (!capture.isEmpty()) {
+                QTest::qWait(100);
+                QVERIFY(session.window->grabWindow().save(
+                    capture + QString("/classic-%1-%2.png").arg(sample.window.width()).arg(scale)));
+            }
+        }
+    }
+    session.root->setProperty("surfaceScale", 1.);
+    session.window->resize(960, 440);
+    QTRY_COMPARE(cover->width(), 188.);
+    QVERIFY(bounds(artist).bottom() < bounds(transport).top());
+    session.window->resize(768, 800);
+    QTRY_COMPARE(cover->width(), 160.);
+    QTRY_VERIFY(bounds(artist).bottom() < bounds(viewport).top());
+    session.window->resize(1440, 900);
+    QTRY_COMPARE(cover->width(), 450.);
+    PlaybackServiceTestAccess::albumScene(session.playback, "empty");
+    QTRY_VERIFY(!session.item("playbackLyricViewport"));
+    QTRY_COMPARE(bounds(cover).center().x(), 720.);
+    PlaybackServiceTestAccess::albumScene(session.playback, "ready");
+    QTRY_COMPARE(bounds(cover).center().x(), 324.);
+    for (const auto &warning : warnings)
+        qWarning() << warning;
+    QCOMPARE(warnings.size(), 0);
+}
+
 void PlaybackPageTest::lyricRowBoxClearsRightSideTools()
 {
     Session session;
@@ -5883,7 +6397,9 @@ Item {
             if (width == 1200)
                 QTRY_VERIFY(cover->width() > 200);
             else
-                QTRY_COMPARE(cover->width(), 160.);
+                // At 125% the logical height is 640, using the short stacked layout.
+                QTRY_COMPARE(cover->width(), scale == 1. ? 160. : 140.);
+            QVERIFY(Test::settleNativeItem(cover));
             const auto coverTop = cover->mapToScene({0, 0}).y();
             for (const int height : {82, 140, 0}) {
                 scope.setObjectName(QString::number(height));
@@ -8354,6 +8870,507 @@ void PlaybackPageTest::portraitCollapseKeepsMotionAndAvoidsVisibleControls()
                  portrait->property("lyricOffsetTarget").toReal()) < .05);
     QCOMPARE(sameViewport.data(), session.item("portraitLyricViewport"));
     QVERIFY(warnings.isEmpty());
+}
+
+void PlaybackPageTest::ktvBalanceUsesOneClock()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QVERIFY(session.theme.extensions()->chooseSkin("ktv"));
+    QVERIFY(session.create());
+    QTRY_VERIFY_WITH_TIMEOUT(session.playback.engineReady(), 15000);
+    auto &player = session.playback;
+    QTRY_VERIFY(session.page()->property("opened").toBool());
+    QVERIFY(!session.item("ktvSettingsButton"));
+    const auto mic = [&] { return session.item("playerbar-action-accompaniment"); };
+    QTRY_VERIFY(!mic() || !mic()->isVisible());
+    auto *actions = session.controller.playerbarActions();
+    QVERIFY(actions->moveInPlayerZone("host/accompaniment", ShellActionModel::Right, "host/effect",
+                                      true));
+    QTRY_VERIFY(mic() && mic()->isVisible());
+    QCOMPARE(mic()->property("glyph").toString(), "microphone");
+    const auto click = [&](QQuickItem *target) {
+        QVERIFY(target && target->isVisible() && target->isEnabled());
+        QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
+                          target->mapToScene(target->boundingRect().center()).toPoint());
+    };
+    auto *effect = session.item("playerbar-action-effect");
+    QVERIFY(effect);
+    QVERIFY(mic()->mapToScene({0, 0}).x() > effect->mapToScene({0, 0}).x());
+    const auto capture = [&](const QString &name, QQuickItem *surface) {
+        const auto directory = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+        if (directory.isEmpty())
+            return;
+        QVERIFY(surface);
+        QTest::qWait(200);
+        const auto frame = session.window->grabWindow();
+        QVERIFY(frame.save(directory + "/" + name + ".png"));
+        const auto rect = surface->mapRectToScene(surface->boundingRect());
+        const auto scale = frame.width() / qreal(session.window->width());
+        const QRect pixels = QRectF(rect.topLeft() * scale, rect.size() * scale).toAlignedRect();
+        QVERIFY(frame.copy(pixels.intersected(frame.rect()))
+                    .save(directory + "/" + name + "-panel.png"));
+    };
+    const auto surface = [&](const QString &name) -> QQuickItem * {
+        auto *popup = session.root->findChild<QObject *>(name);
+        return popup ? popup->property("background").value<QQuickItem *>() : nullptr;
+    };
+    click(session.item("playerbar-action-volume"));
+    QTRY_VERIFY(session.item("playbackVolumeSlider"));
+    QPointer<QQuickItem> volume = surface("playbackOptionsPopup");
+    QVERIFY(volume);
+    QTRY_COMPARE(volume->width(), 320.);
+    const auto volumeSize = volume->size();
+    const auto volumeSlider = session.item("playbackVolumeSlider");
+    const auto volumeTrack = volumeSlider->mapRectToItem(volume, volumeSlider->boundingRect());
+    capture("volume", volume);
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(!volume);
+    QVERIFY(!session.item("ktvMixSwitch"));
+    click(mic());
+    QTRY_VERIFY(session.item("ktvMixSwitch"));
+    QPointer<QQuickItem> toggle = session.item("ktvMixSwitch");
+    QVERIFY(!toggle->isEnabled());
+    // Exercise real pointer dispatch. A switch behind the title drag area never
+    // reaches the mixer, even if invoking its signal directly would succeed.
+    PlaybackServiceTestAccess::inputFacts(player, false);
+    QTRY_VERIFY(toggle->isEnabled());
+    auto *inactive = surface("playbackAccompanimentPopup");
+    QVERIFY(inactive);
+    QTRY_COMPARE(inactive->size(), volumeSize);
+    QVERIFY(!session.item("ktvBalance")->isEnabled());
+    QVERIFY(session.item("ktvMixPreset-0")->isEnabled());
+    capture("inactive", inactive);
+    click(toggle);
+    QTRY_VERIFY(!player.ktvMixer()->error().isEmpty());
+    QVERIFY(!toggle->property("checked").toBool());
+    QCOMPARE(session.item("ktvMixStatus")->property("text").toString(), player.ktvMixer()->error());
+    click(mic());
+    QTRY_VERIFY(!toggle);
+    player.ktvMixer()->reset();
+    const auto path = session.directory.filePath("original.wav");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QDataStream data(&file);
+    data.setByteOrder(QDataStream::LittleEndian);
+    constexpr quint32 bytes = 48000 * 2 * 6;
+    data.writeRawData("RIFF", 4);
+    data << quint32(36 + bytes);
+    data.writeRawData("WAVEfmt ", 8);
+    data << quint32(16) << quint16(1) << quint16(1) << quint32(48000) << quint32(96000)
+         << quint16(2) << quint16(16);
+    data.writeRawData("data", 4);
+    data << bytes;
+    QCOMPARE(file.write(QByteArray(bytes, '\0')), bytes);
+    file.close();
+    const auto voice = session.directory.filePath("voice.wav");
+    const auto backing = session.directory.filePath("instrumental.wav");
+    QVERIFY(QFile::copy(path, voice) && QFile::copy(path, backing));
+    // Resolve local WAVs through the production source pipeline. First expose
+    // only a vocal track so the incomplete-stem path must keep the presets usable.
+    auto complete = std::make_shared<bool>(false);
+    PlaybackSourceExtensions::Resolver resolver;
+    resolver.key = "fixture/stems";
+    resolver.resolve = true;
+    resolver.valid = [] { return true; };
+    resolver.invoke = [=](const QString &, const QVariantMap &args, QObject *,
+                          PlaybackSourceExtensions::Reply reply) {
+        auto kind = args.value("effect").toString();
+        if (kind == "accompaniment" && !*complete)
+            kind = "none";
+        const auto fileName = kind == "vocal" ? voice : kind == "accompaniment" ? backing : path;
+        reply(true, QVariantMap{{"url", QUrl::fromLocalFile(fileName).toString()},
+                                {"durationMs", 6000},
+                                {"effect", kind},
+                                {"sourceKind", "catalog"}});
+    };
+    QVERIFY(player.sourceExtensions()->add(std::move(resolver)));
+    PlaybackServiceTestAccess::prepareKtv(player, path);
+    click(session.item("playerbar-action-effect"));
+    QTRY_VERIFY(session.item("ktvMixSwitch") && session.item("songEffect-piano"));
+    auto *card = session.item("songEffectAccompanimentCard");
+    auto *panel = session.item("accompanimentPanel");
+    QVERIFY(card && panel);
+    QTRY_VERIFY(card->boundingRect().contains(panel->mapRectToItem(card, panel->boundingRect())));
+    QVERIFY(panel->width() < card->width());
+    for (const auto *removed : {"songEffect-none", "songEffect-vocal", "songEffect-accompaniment"})
+        QVERIFY(!session.item(removed));
+    click(session.item("ktvMixSwitch"));
+    QTRY_VERIFY(!player.ktvMixer()->pending() && !player.ktvMixer()->error().isEmpty());
+    QVERIFY(!player.multiSource());
+    click(session.item("ktvMixPreset-0"));
+    QTRY_COMPARE(player.appliedSongEffect(), QString("vocal"));
+    QVERIFY(!player.multiSource());
+    QCOMPARE(session.item("accompanimentChannel")->property("text").toString(),
+             QStringLiteral("人声"));
+    click(session.item("songEffect-piano"));
+    QTRY_COMPARE(player.appliedSongEffect(), QString("piano"));
+    *complete = true;
+    click(session.item("ktvMixSwitch"));
+    auto *mixer = player.ktvMixer();
+    QTRY_VERIFY_WITH_TIMEOUT(!mixer->pending(), 15000);
+    QVERIFY2(mixer->active() && player.laneState(2).has_value(), qPrintable(mixer->error()));
+    QCOMPARE(player.songEffect(), QString("none"));
+    QCOMPARE(player.appliedSongEffect(), QString("none"));
+    mixer->setBalance(.3);
+    capture("song-effects", surface("playbackEffectPopup"));
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(!session.item("ktvMixSwitch"));
+    QVERIFY(mixer->active());
+    QTRY_VERIFY(qAbs(player.positionMs() - 1500) < 100);
+    QTRY_VERIFY(mic() && mic()->property("actionActive").toBool());
+    QCOMPARE(mic()->property("actionBadge").toString(), "ON");
+    auto *line = session.item("ktvNextLine");
+    QVERIFY(line);
+    const auto lineRect = [&] { return line->mapRectToScene(line->boundingRect()); };
+    const auto originalRect = lineRect();
+    click(mic());
+    QTRY_VERIFY(session.item("ktvBalance") && session.item("ktvBalance")->isVisible());
+    toggle = session.item("ktvMixSwitch");
+    QVERIFY(toggle && toggle->property("checked").toBool());
+    const auto presetCenter = [&](int index) {
+        auto *preset = session.item("ktvMixPreset-" + QString::number(index));
+        return preset->mapToScene(preset->boundingRect().center()).x();
+    };
+    auto *slider = session.item("ktvBalance");
+    QVERIFY(session.item("ktvMixPreset-0") && session.item("ktvMixPreset-1") &&
+            session.item("ktvMixPreset-2"));
+    QTRY_VERIFY(qAbs(presetCenter(1) - slider->mapToScene(slider->boundingRect().center()).x()) <
+                2);
+    const auto levels = [&] {
+        auto *item = session.item("ktvMixStatus");
+        return item && item->isVisible() ? item->property("text").toString() : QString();
+    };
+    QTRY_COMPARE(levels(), QStringLiteral("原声 70% · 伴奏 30%"));
+    click(session.item("ktvMixPreset-1"));
+    QTRY_COMPARE(levels(), QStringLiteral("原声 100%"));
+    auto *mix = surface("playbackAccompanimentPopup");
+    QVERIFY(mix);
+    QVERIFY(!session.item("songEffectAccompanimentCard"));
+    QVERIFY(slider->isEnabled());
+    QTRY_COMPARE(mix->size(), volumeSize);
+    QCOMPARE(slider->mapRectToItem(mix, slider->boundingRect()), volumeTrack);
+    QVERIFY(session.item("ktvMixPreset-1")->mapToItem(mix, {0, 0}).y() >= volumeTrack.bottom());
+    const auto readout = [&] {
+        auto *channel = session.item("accompanimentChannel");
+        auto *percent = session.item("accompanimentValue");
+        return channel && percent
+                   ? channel->property("text").toString() + percent->property("text").toString()
+                   : QString();
+    };
+    QCOMPARE(readout(), QStringLiteral("原声100"));
+    capture("original", mix);
+    const auto originalPosition = player.positionMs();
+    const auto center = slider->mapToScene(slider->boundingRect().center()).toPoint();
+    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, center);
+    QTest::mouseMove(session.window, center + QPoint(36, 0));
+    QTRY_VERIFY(mixer->balance() > 0 && mixer->balance() < 1);
+    const int backingPercent = qRound(player.laneVolume(2));
+    QCOMPARE(readout(), QStringLiteral("伴奏") + QString::number(backingPercent));
+    QCOMPARE(levels(),
+             QStringLiteral("原声 %1% · 伴奏 %2%").arg(100 - backingPercent).arg(backingPercent));
+    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, center + QPoint(36, 0));
+    QCOMPARE(lineRect(), originalRect);
+    capture("ktv-mixer", mix);
+    click(session.item("ktvMixPreset-0"));
+    QCOMPARE(mixer->balance(), -1.);
+    QCOMPARE(readout(), QStringLiteral("人声100"));
+    QCOMPARE(levels(), QStringLiteral("人声 100%"));
+    click(session.item("ktvMixPreset-1"));
+    QCOMPARE(mixer->balance(), 0.);
+    mixer->setBalance(-.686);
+    QCOMPARE(levels(), QStringLiteral("人声 69% · 原声 31%"));
+    QCOMPARE(player.laneVolume(1), 68.6);
+    for (const auto value : {-1., -.5, 0., .25, 1., -.75, 0.}) {
+        mixer->setBalance(value);
+        QCOMPARE(player.laneVolume(0), 100. * (1 - std::abs(value)));
+        QCOMPARE(player.laneVolume(1), 100. * std::max(0., -value));
+        QCOMPARE(player.laneVolume(2), 100. * std::max(0., value));
+        QCOMPARE(player.positionMs(), originalPosition);
+        QVERIFY(!player.playing() && !player.loading());
+    }
+    auto *preset = session.item("ktvMixPreset-2");
+    QVERIFY(preset);
+    QTRY_VERIFY(session.window->contentItem()->boundingRect().contains(
+        preset->mapToScene(preset->boundingRect().center())));
+    click(preset);
+    QCOMPARE(mixer->balance(), 1.);
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(!toggle);
+    QVERIFY(mixer->active());
+    QCOMPARE(mixer->balance(), 1.);
+    QCOMPARE(lineRect(), originalRect);
+    QVERIFY(session.theme.extensions()->chooseSkin("lyric"));
+    QTRY_VERIFY(!session.item("ktvNextLine"));
+    QVERIFY(mixer->active());
+    actions->restoreDefaults();
+    session.theme.setMode(ThemeStore::Dark);
+    session.root->setProperty("surfaceScale", 1.25);
+    session.window->resize(920, 640);
+    QTRY_VERIFY(!mic() || !mic()->isVisible());
+    QTRY_VERIFY(session.item("playerbarMoreAction"));
+    QTest::qWait(100);
+    click(session.item("playerbarMoreAction"));
+    const auto row = [&] { return session.item("playerbarMenuAction-host/accompaniment"); };
+    QTRY_VERIFY(row() && row()->isVisible());
+    capture("more", surface("playerbarMorePopup"));
+    click(row());
+    QTRY_VERIFY(session.item("ktvBalance") && session.item("ktvBalance")->isVisible());
+    QCOMPARE(session.item("ktvBalance")->property("value").toDouble(), 1.);
+    QCOMPARE(levels(), QStringLiteral("伴奏 100%"));
+    QVERIFY(mixer->active());
+    mixer->setBalance(-.65);
+    QCOMPARE(levels(), QStringLiteral("人声 65% · 原声 35%"));
+    QCOMPARE(readout(), QStringLiteral("人声65"));
+    capture("ktv-mixer-dark", surface("playbackAccompanimentPopup"));
+    mixer->setBalance(1.);
+    player.seek(3100);
+    QTRY_VERIFY(qAbs(player.positionMs() - 3100) < 100);
+    QCOMPARE(player.laneVolume(2), 100.);
+    toggle = session.item("ktvMixSwitch");
+    QVERIFY(toggle);
+    click(session.item("playerbarMoreAction"));
+    QTRY_VERIFY(!toggle);
+    QTRY_VERIFY(row() && row()->isVisible());
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(!row());
+    session.window->resize(1400, 900);
+    QTRY_VERIFY(session.item("playerbar-action-effect") &&
+                session.item("playerbar-action-effect")->isVisible());
+    QTest::qWait(100);
+    click(session.item("playerbar-action-effect"));
+    QTRY_VERIFY(session.item("ktvMixSwitch") && session.item("songEffect-dj"));
+    QCOMPARE(levels(), QStringLiteral("伴奏 100%"));
+    mixer->setBalance(-.65);
+    capture("song-effects-dark", surface("playbackEffectPopup"));
+    click(session.item("songEffect-dj"));
+    QTRY_COMPARE(player.appliedSongEffect(), QString("dj"));
+    QVERIFY(!mixer->active() && !mixer->pending() && !player.multiSource());
+    click(session.item("ktvMixPreset-2"));
+    QTRY_COMPARE(player.appliedSongEffect(), QString("accompaniment"));
+    click(session.item("ktvMixSwitch"));
+    QTRY_VERIFY_WITH_TIMEOUT(mixer->active() && !mixer->pending(), 15000);
+    QCOMPARE(mixer->balance(), 1.);
+    QCOMPARE(player.laneVolume(2), 100.);
+    click(session.item("ktvMixSwitch"));
+    QTRY_VERIFY(!player.loading() && !player.multiSource());
+    QCOMPARE(player.appliedSongEffect(), QString("none"));
+    click(session.item("ktvMixPreset-0"));
+    QTRY_COMPARE(player.appliedSongEffect(), QString("vocal"));
+    click(session.item("ktvMixPreset-1"));
+    QTRY_COMPARE(player.appliedSongEffect(), QString("none"));
+    QTRY_VERIFY(qAbs(player.positionMs() - 3100) < 100);
+    player.stop();
+    QVERIFY(!mixer->active() && !mixer->pending() && !player.multiSource());
+}
+
+void PlaybackPageTest::ktvVideoFit()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    auto *appearance = session.playback.lyricAppearance();
+    QVERIFY(!appearance->ktvVideoFit());
+    QVERIFY(session.theme.extensions()->chooseSkin("ktv"));
+    const auto flags = Qt::Tool | Qt::WindowDoesNotAcceptFocus | Qt::WindowTransparentForInput;
+    QVERIFY(session.create(false, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)},
+                            {"opacity", .01},
+                            {"width", 960},
+                            {"height", 600}}));
+    QTRY_VERIFY(session.page()->property("opened").toBool());
+    QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
+    const auto directory = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    auto save = [&](const QString &name) {
+        if (!directory.isEmpty()) {
+            QTest::qWait(100);
+            QVERIFY(session.window->grabWindow().save(directory + "/" + name + ".png"));
+        }
+    };
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
+    QTRY_VERIFY(session.item("ktvLyricSkinCard"));
+    QVERIFY(QMetaObject::invokeMethod(session.item("ktvLyricSkinCard"), "clicked"));
+    QTRY_VERIFY(session.item("ktvVideoFitSelect"));
+    QVERIFY(findVisibleVisual(session.window->contentItem(), "lyricLineSpacingSetting"));
+    QVERIFY(findVisibleVisual(session.window->contentItem(), "lyricSecondarySpacingSetting"));
+    auto *picker = session.item("ktvVideoFitSelect");
+    QTRY_COMPARE(picker->property("currentIndex").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(picker, "choose", Q_ARG(int, 1)));
+    QVERIFY(appearance->ktvVideoFit());
+    QTRY_COMPARE(picker->property("currentIndex").toInt(), 1);
+    save("ktv-fit-settings");
+    {
+        LyricAppearance restored(session.settings);
+        QVERIFY(restored.ktvVideoFit());
+    }
+    appearance->setKtvVideoEnabled(false);
+    QVERIFY(!picker->isEnabled());
+    appearance->setKtvVideoEnabled(true);
+    auto *reset = session.item("simpleResetLyricSkin");
+    QVERIFY(reset && reset->isEnabled() && QMetaObject::invokeMethod(reset, "click"));
+    QVERIFY(!appearance->ktvVideoFit());
+    QCOMPARE(picker->property("currentIndex").toInt(), 0);
+    auto *drawer = session.page()->findChild<QObject *>("lyricSkinDrawer");
+    QVERIFY(drawer && QMetaObject::invokeMethod(drawer, "close"));
+    QTRY_VERIFY(!session.item("ktvVideoFitSelect"));
+
+    session.theme.setMotionEnabled(true);
+    auto *controller = session.playback.ktvVideo();
+    controller->setNetworkPreferences(nullptr);
+    PlaybackServiceTestAccess::position(session.playback, 100);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    using Access = DynamicCoverControllerTestAccess;
+    const auto clip = QFINDTESTDATA("../fixtures/network/silent-video-test.mp4");
+    QVERIFY(!clip.isEmpty());
+    Access::present(*controller, {QUrl::fromLocalFile(clip).toString()});
+    auto *video = session.item("ktvVideo");
+    QVERIFY(video);
+    QTRY_VERIFY(video->property("ready").toBool());
+    QPointer<QMediaPlayer> player = video->findChild<QMediaPlayer *>("playbackArtworkVideoPlayer");
+    QVERIFY(player && player->videoSink()->videoFrame().isValid());
+    // Freeze only the test decoder to compare the very same frame across layouts.
+    player->pause();
+    const auto position = player->position();
+    const auto rect = [](QQuickItem *surface) {
+        return surface->property("contentRect").toRectF();
+    };
+    QTRY_VERIFY(rect(video).top() < 0);
+    QVERIFY(!session.item("ktvVideoBackdrop"));
+    save("ktv-crop");
+    appearance->setKtvVideoFit(true);
+    QTRY_VERIFY(session.item("ktvVideoBackdrop"));
+    QTRY_COMPARE(rect(video), QRectF(180, 0, 600, 600));
+    QPointer<QQuickItem> backdrop = session.item("ktvVideoBackdrop");
+    save("ktv-fit");
+    if (QSGRendererInterface::isApiRhiBased(session.window->rendererInterface()->graphicsApi())) {
+        // The square test pattern has a bright red left edge and a green stripe.
+        // The dimmed extension outside the picture must also have video color.
+        QTRY_VERIFY([&] {
+            const auto frame = session.window->grabWindow();
+            if (frame.isNull())
+                return false;
+            const auto sample = [&](double x) {
+                return frame.pixelColor(qRound(x * frame.width()), qRound(.45 * frame.height()));
+            };
+            const auto margin = sample(.04);
+            const auto edge = sample(.2);
+            const auto stripe = sample(.33);
+            return edge.red() > edge.green() + 120 && stripe.green() > stripe.red() + 24 &&
+                   margin.red() > margin.green() + 35 && margin.red() < edge.red();
+        }());
+    }
+    session.window->resize(600, 600);
+    QTRY_COMPARE(rect(video), QRectF(0, 0, 600, 600));
+    QTRY_VERIFY(!backdrop);
+    session.window->resize(600, 760);
+    QTRY_COMPARE(rect(video), QRectF(0, 80, 600, 600));
+    QTRY_VERIFY(session.item("ktvVideoBackdrop"));
+    save("ktv-fit-tall");
+    QCOMPARE(player->position(), position);
+    QCOMPARE(Access::activeSurfaces(*controller), 1);
+
+    // Exercise the real follow-mode surface without mounting it as a desktop.
+    WallpaperController wallpaper(session.settings, false);
+    QQmlComponent component(&session.engine,
+                            QUrl("qrc:/qt/qml/EchoMusic/Shell/LyricWallpaper.qml"));
+    QScopedPointer<QObject> mirror(
+        component.createWithInitialProperties({{"playback", QVariant::fromValue(&session.playback)},
+                                               {"controller", QVariant::fromValue(&wallpaper)},
+                                               {"surfaceKey", "test"},
+                                               {"fps", 30},
+                                               {"width", 480},
+                                               {"height", 320},
+                                               {"opacity", .01}}));
+    QVERIFY2(mirror, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(mirror.data());
+    QVERIFY(window);
+    window->show();
+    window->setProperty("exposed", true);
+    QTRY_VERIFY(findVisual(window->contentItem(), "ktvVideoBackdrop"));
+    QCOMPARE(Access::activeSurfaces(*controller), 2);
+    appearance->setKtvVideoFit(false);
+    QTRY_VERIFY(!findVisual(window->contentItem(), "ktvVideoBackdrop"));
+    QTRY_VERIFY(!session.item("ktvVideoBackdrop"));
+    QTRY_VERIFY(rect(video).left() < 0);
+    mirror.reset();
+    QCOMPARE(Access::activeSurfaces(*controller), 1);
+    QVERIFY(player && player == video->findChild<QMediaPlayer *>("playbackArtworkVideoPlayer"));
+    appearance->setKtvVideoFit(true);
+    QTRY_VERIFY(session.item("ktvVideoBackdrop"));
+    PlaybackServiceTestAccess::playing(session.playback, false);
+    QTRY_VERIFY(!player && !session.item("ktvVideoBackdrop"));
+    QCOMPARE(Access::activeSurfaces(*controller), 0);
+}
+
+void PlaybackPageTest::ktvSkinSyncAndSurfaceLifetime()
+{
+    Session session;
+    auto *style = session.playback.lyricAppearance();
+    auto *controller = session.playback.ktvVideo();
+    style->ktv()->setFontScale(1.1);
+    style->setKtvQuality(3);
+    style->setKtvVideoEnabled(false);
+    {
+        LyricAppearance restored(session.settings);
+        QCOMPARE(restored.ktv()->fontScale(), 1.1);
+        QCOMPARE(restored.ktvQuality(), 3);
+        QVERIFY(!restored.ktvVideoEnabled());
+        QCOMPARE(restored.simple()->fontScale(), 1.);
+    }
+    controller->setNetworkPreferences(nullptr);
+    PlaybackTrack track;
+    track.id = "1";
+    track.songId = 1;
+    controller->setTrack(track);
+    using Access = DynamicCoverControllerTestAccess;
+    auto id = Access::begin(*controller, session.api);
+    Access::finish(
+        *controller, id,
+        R"([{"song_id":2,"backup":true},{"song_id":1,"backup":false,"audio_start_ms":960,"audio_end_ms":275519,"video_start_ms":17792,"video_end_ms":292351,"urls":["https://example.invalid/a"]}])");
+    QCOMPARE(controller->videoPosition(959, 300000), -1);
+    QCOMPARE(controller->videoPosition(2000, 300000), 18832);
+    QCOMPARE(controller->videoPosition(2000, 18000), -1);
+    QCOMPARE(controller->videoPosition(275519, 300000), -1);
+    controller->setSurfaceActive(&session.api, false);
+    track.id = "2";
+    track.songId = 2;
+    controller->setTrack(track);
+    id = Access::begin(*controller, session.api);
+    Access::finish(*controller, id, R"([{"song_id":2,"backup":true,"urls":[]}])");
+    QCOMPARE(controller->videoPosition(1850, 800), 250);
+    controller->setSurfaceActive(&session.api, false);
+    QVERIFY(session.create());
+    session.theme.setMotionEnabled(true);
+    PlaybackServiceTestAccess::position(session.playback, 100);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    QVERIFY(session.theme.extensions()->chooseSkin("ktv"));
+    QTRY_VERIFY(session.item("ktvLyricViewport"));
+    QCOMPARE(Access::activeSurfaces(*controller), 0);
+    style->setKtvVideoEnabled(true);
+    QTRY_COMPARE(Access::activeSurfaces(*controller), 1);
+    QCOMPARE(Access::activeSurfaces(*session.playback.dynamicCover()), 0);
+    const auto clip = QFINDTESTDATA("../fixtures/network/silent-video-test.mp4");
+    QVERIFY(!clip.isEmpty());
+    Access::present(*controller, {QUrl::fromLocalFile(clip).toString()});
+    auto *video = session.item("ktvVideo");
+    QVERIFY(video);
+    QTRY_VERIFY(video->property("ready").toBool());
+    QPointer<QMediaPlayer> player = video->findChild<QMediaPlayer *>("playbackArtworkVideoPlayer");
+    QVERIFY(player && !player->audioOutput());
+    PlaybackServiceTestAccess::position(session.playback, 520);
+    emit session.playback.seekCompleted();
+    QTRY_VERIFY(player && qAbs(player->position() - 520) < 150);
+    PlaybackServiceTestAccess::playing(session.playback, false);
+    QTRY_VERIFY(!player);
+    QCOMPARE(Access::activeSurfaces(*controller), 0);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    QTRY_COMPARE(Access::activeSurfaces(*controller), 1);
+    session.theme.setMotionEnabled(false);
+    QTRY_COMPARE(Access::activeSurfaces(*controller), 0);
+    session.theme.setMotionEnabled(true);
+    QTRY_COMPARE(Access::activeSurfaces(*controller), 1);
+    QVERIFY(session.theme.extensions()->chooseSkin("lyric"));
+    QTRY_VERIFY(!session.item("ktvLyricViewport"));
+    QTRY_COMPARE(Access::activeSurfaces(*controller), 0);
 }
 
 void PlaybackPageTest::simpleSkinPreferencesLayoutAndLifecycle()

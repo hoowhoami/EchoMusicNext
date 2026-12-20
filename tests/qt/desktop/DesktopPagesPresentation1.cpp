@@ -466,7 +466,7 @@ void DesktopPagesTest::productionEffectPanelAlignmentAndCompactContentTabs()
                             1.5 * scale);
                 }
                 if (tab == 0) {
-                    auto *preset = visual(session.window->contentItem(), "songEffect-none");
+                    auto *preset = visual(session.window->contentItem(), "songEffect-piano");
                     QVERIFY(preset);
                     auto *label = visual(preset, "effectPresetLabel");
                     QVERIFY(label);

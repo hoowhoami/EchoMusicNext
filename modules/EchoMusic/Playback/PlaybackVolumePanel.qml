@@ -44,35 +44,18 @@ Item {
             Item {
                 Layout.fillWidth: true
             }
-            RowLayout {
-                spacing: 3
-                EchoTextTagRow {
-                    objectName: "playbackVolumeValue"
-                    Layout.alignment: Qt.AlignBaseline
-                    text: Math.round(panel.playback.volume).toString()
-                    font: Theme.font(26, Theme.regularWeight)
-                    color: panel.colors.text
-                    alignFontBaseline: true
-                    lineHeight: 34
-                }
-                EchoTextTagRow {
-                    Layout.alignment: Qt.AlignBaseline
-                    text: "%"
-                    font: Theme.font(11, Theme.regularWeight)
-                    color: panel.colors.secondaryText
-                    alignFontBaseline: true
-                    lineHeight: 17
-                }
+            PlaybackLevelValue {
+                valueName: "playbackVolumeValue"
+                percent: Math.round(panel.playback.volume)
+                colors: panel.colors
             }
         }
-        EchoSlider {
+        PlaybackLevelSlider {
             id: slider
             objectName: "playbackVolumeSlider"
             colors: panel.colors
-            Layout.fillWidth: true
-            Layout.topMargin: 14
-            Layout.preferredHeight: 24
-            padding: 0
+            referenceValue: 100
+            gainColor: panel.gainColor
             from: 0
             to: panel.maximumVolume
             stepSize: 1
@@ -80,53 +63,6 @@ Item {
             onMoved: panel.playback.setVolume(value)
             Accessible.name: qsTr("音量")
             Accessible.description: panel.boosted ? qsTr("已启用软件增益，可能影响音质") : qsTr("100% 为原始增益参考点")
-            background: Item {
-                id: track
-                x: slider.leftPadding + slider.handle.width / 2
-                y: slider.topPadding + (slider.availableHeight - height) / 2
-                width: Math.max(0, slider.availableWidth - slider.handle.width)
-                height: 4
-                readonly property real reference: 100 / panel.maximumVolume
-                readonly property real normalWidth: Math.min(slider.position, reference) * width
-                readonly property real boostWidth: Math.max(0, slider.position - reference) * width
-                Rectangle {
-                    anchors.fill: parent
-                    radius: 2
-                    color: Theme.withAlpha(panel.colors.text, .12)
-                }
-                Rectangle {
-                    visible: panel.maximumVolume > 100
-                    x: slider.mirrored ? 0 : track.reference * track.width
-                    width: track.width * (1 - track.reference)
-                    height: parent.height
-                    radius: 2
-                    color: Theme.withAlpha(panel.gainColor, .14)
-                }
-                Rectangle {
-                    x: slider.mirrored ? track.width - width : 0
-                    width: track.normalWidth
-                    height: parent.height
-                    radius: 2
-                    color: panel.colors.accent
-                }
-                Rectangle {
-                    objectName: "playbackVolumeGainTrack"
-                    visible: panel.boosted
-                    x: slider.mirrored ? track.width * (1 - track.reference) - width : track.reference * track.width
-                    width: track.boostWidth
-                    height: parent.height
-                    radius: 2
-                    color: panel.gainColor
-                }
-                EchoDivider {
-                    visible: panel.maximumVolume > 100
-                    x: (slider.mirrored ? 1 - track.reference : track.reference) * track.width
-                    y: -2
-                    height: 8
-                    orientation: Qt.Vertical
-                    lineColor: panel.colors.secondaryText
-                }
-            }
         }
         Item {
             Layout.fillWidth: true
@@ -141,7 +77,7 @@ Item {
                 id: referenceAction
                 objectName: "playbackVolumeReference"
                 visible: panel.maximumVolume > 100
-                x: slider.handle.width / 2 + (parent.width - slider.handle.width) * (slider.mirrored ? 1 - 100 / panel.maximumVolume : 100 / panel.maximumVolume) - width / 2
+                x: slider.referenceX - width / 2
                 width: 38
                 height: 22
                 padding: 0

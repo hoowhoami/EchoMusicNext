@@ -14,7 +14,7 @@ EchoActionButton {
     required property bool hasSettings
     signal settingsRequested
     signal chosen
-    objectName: entryKey === "cover" ? "coverLyricSkinCard" : entryKey === "portrait" ? "portraitLyricSkinCard" : entryKey === "lyric" ? "simpleLyricSkinCard" : entryKey === "fullCover" ? "fullCoverLyricSkinCard" : entryKey === "photoWall" ? "photoWallLyricSkinCard" : "pluginLyricSkinCard"
+    objectName: entryKey === "cover" ? "coverLyricSkinCard" : entryKey === "portrait" ? "portraitLyricSkinCard" : entryKey === "lyric" ? "simpleLyricSkinCard" : entryKey === "fullCover" ? "fullCoverLyricSkinCard" : entryKey === "ktv" ? "ktvLyricSkinCard" : entryKey === "photoWall" ? "photoWallLyricSkinCard" : "pluginLyricSkinCard"
     implicitHeight: (width - leftPadding - rightPadding) * 9 / 16 + topPadding + bottomPadding + content.spacing + EchoControlSize.heightFor(EchoControlSize.Small)
     padding: 11
     bottomPadding: 6
@@ -53,7 +53,7 @@ EchoActionButton {
                 }
             }
             Rectangle {
-                visible: card && card.entryKey !== "photoWall" && card.entryKey !== "fullCover" && card.entryKey !== "portrait" && card.entryKey !== "lyric"
+                visible: card && card.entryKey !== "ktv" && card.entryKey !== "photoWall" && card.entryKey !== "fullCover" && card.entryKey !== "portrait" && card.entryKey !== "lyric"
                 x: 12
                 y: (parent.height - height) / 2
                 width: 34
@@ -71,6 +71,60 @@ EchoActionButton {
                     GradientStop {
                         position: 1
                         color: "#ec4899"
+                    }
+                }
+            }
+            Loader {
+                anchors.fill: parent
+                active: card && card.entryKey === "ktv"
+                sourceComponent: Rectangle {
+                    radius: Theme.controlRadius
+                    gradient: Gradient {
+                        GradientStop {
+                            position: 0
+                            color: "#322047"
+                        }
+                        GradientStop {
+                            position: .38
+                            color: "#925079"
+                        }
+                        GradientStop {
+                            position: 1
+                            color: "#101327"
+                        }
+                    }
+                    EchoIcon {
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        y: parent.height * .15
+                        width: 22
+                        height: 22
+                        name: "microphone"
+                        color: "#eddbfb"
+                    }
+                    Column {
+                        anchors.bottom: parent.bottom
+                        anchors.bottomMargin: 10
+                        anchors.horizontalCenter: parent.horizontalCenter
+                        spacing: 5
+                        Rectangle {
+                            width: 84
+                            height: 5
+                            radius: 2
+                            color: "#83ffffff"
+                            Rectangle {
+                                width: 51
+                                height: parent.height
+                                radius: 2
+                                color: "white"
+                            }
+                        }
+                        Rectangle {
+                            anchors.horizontalCenter: parent.horizontalCenter
+                            width: 58
+                            height: 3
+                            radius: 1
+                            color: "#70ffffff"
+                        }
                     }
                 }
             }
@@ -119,7 +173,7 @@ EchoActionButton {
                 }
             }
             Column {
-                visible: card && card.entryKey !== "photoWall"
+                visible: card && card.entryKey !== "ktv" && card.entryKey !== "photoWall"
                 x: card && (card.entryKey === "portrait" || card.entryKey === "lyric") ? 16 : card && card.entryKey === "fullCover" ? parent.width * .52 : 56
                 y: card && card.entryKey === "portrait" ? parent.height - height - 12 : (parent.height - height) / 2
                 width: parent.width - x - (x === 16 ? 16 : 12)

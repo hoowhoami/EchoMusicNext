@@ -16,6 +16,7 @@ qt_add_qml_module(
     QML_FILES
     AlbumDetailPage.qml
     AlbumDetailHeader.qml
+    AlbumIntroDialog.qml
 )
 target_link_libraries(
     echo_albums

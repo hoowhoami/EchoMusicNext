@@ -189,6 +189,110 @@ quint64 ApiClient::CatalogClient::albumSongs(quint64 albumId, quint32 page, quin
                       true, options);
 }
 
+quint64 ApiClient::CatalogClient::albumAudios(quint64 id, quint32 page, quint32 pageSize)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "album_audios"},
+                       {"query", QJsonObject{{"id", qint64(id)},
+                                             {"page", qint64(page)},
+                                             {"page_size", qint64(pageSize)}}}},
+                      true, {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::artistInfo(quint64 id)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "artist_info"}, {"id", qint64(id)}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::artistAuthor(quint64 id)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "artist_author"}, {"id", qint64(id)}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::artistMemory(quint64 id)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "artist_memory"}, {"id", qint64(id)}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::artistMemoryListened(quint64 id, quint32 page, quint32 pageSize)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "artist_memory_listened"},
+                       {"query", QJsonObject{{"id", qint64(id)},
+                                             {"page", qint64(page)},
+                                             {"page_size", qint64(pageSize)}}}},
+                      true, {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::artistSongHotword(quint64 id)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "artist_song_hotword"}, {"id", qint64(id)}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::artistSongHotwordSongs(quint64 id, quint32 page, quint32 pageSize,
+                                                         const QString &word)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "artist_song_hotword_songs"},
+                       {"query", QJsonObject{{"id", qint64(id)},
+                                             {"page", qint64(page)},
+                                             {"page_size", qint64(pageSize)},
+                                             {"word", word}}}},
+                      true, {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::ktvBgVideo(const QList<quint64> &ids, int quality)
+{
+    if (!api.currentAccountUserId() || ids.isEmpty())
+        return 0;
+    QJsonArray list;
+    for (const auto id : ids) {
+        if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+            return 0;
+        list.append(qint64(id));
+    }
+    return api.submit({{"operation", "ktv_bg_video"},
+                       {"query", QJsonObject{{"ids", list}, {"quality", quality}}}},
+                      true, {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::playPageRelated(quint64 song, quint64 artist)
+{
+    if (!api.currentAccountUserId() || (!song && !artist) ||
+        std::max(song, artist) > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit(
+        {{"operation", "play_page_related"}, {"song", qint64(song)}, {"artist", qint64(artist)}},
+        true, {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::songExponent(quint64 id)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "song_exponent"}, {"id", qint64(id)}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::songExponentRank(quint64 id)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "song_exponent_rank"}, {"id", qint64(id)}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
+quint64 ApiClient::CatalogClient::songExponentTrend(quint64 id)
+{
+    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+        return 0;
+    return api.submit({{"operation", "song_exponent_trend"}, {"id", qint64(id)}}, true,
+                      {AuthenticationMode::CurrentAccount, false});
+}
 quint64 ApiClient::CatalogClient::artistDetail(quint64 artistId, RequestOptions options)
 {
     if (artistId > quint64(std::numeric_limits<qint64>::max()))

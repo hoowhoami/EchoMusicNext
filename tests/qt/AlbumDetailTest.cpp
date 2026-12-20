@@ -1,4 +1,5 @@
 #include "AlbumDetailService.h"
+#include "NativeWindow.h"
 #include "CatalogRead.h"
 #include "SongMetadataService.h"
 #include "NetworkPreferences.h"
@@ -24,6 +25,12 @@ namespace EchoMusic
 class AlbumDetailContextTestAccess
 {
 public:
+    static void unionPending(AlbumDetailContext &c, quint64 id)
+    {
+        c.m_union = true;
+        pending(c, id, 1);
+        c.m_requests[id].aggregate = true;
+    }
     static void pending(AlbumDetailContext &c, quint64 id, quint32 page)
     {
         c.m_requests.insert(id, {page, c.m_api.sessionRevision(), c.m_generation});
@@ -164,6 +171,51 @@ class AlbumDetailTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void unionPublishesAlbumAndTracksTogether()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        RouteController router;
+        AlbumDetailService service(api, playback, router, false);
+        service.registerRoutes(router);
+        QVERIFY(router.navigate("album-detail", {}, "960399"));
+        auto *context = service.contextFor(router.current());
+        AlbumDetailContextTestAccess::unionPending(*context, 8501);
+        QVERIFY(context->detailLoading() && context->songsLoading());
+        auto value = domainPage(1, {1, 2});
+        value["detail"] = QJsonObject{
+            {"id", 960399},
+            {"title", "专辑"},
+            {"video_urls",
+             QJsonArray{"https://example.test/first.mp4", "https://example.test/second.mp4"}},
+            {"duration_ms", 360000},
+            {"artists", QJsonArray{QJsonObject{
+                            {"id", 1}, {"avatar_url", "https://example.test/artist.jpg"}}}}};
+        AlbumDetailContextTestAccess::accept(*context, 8501, value);
+        QVERIFY(context->complete());
+        QCOMPARE(context->songs()->count(), 2);
+        QCOMPARE(context->detail()["duration_ms"].toLongLong(), 360000);
+        QCOMPARE(context->detail()["duration_text"].toString(), QString("6 分钟"));
+        QVERIFY(!context->detail().contains("video_urls"));
+        QObject surface;
+        auto *video = context->artwork();
+        video->setSurfaceActive(&surface, true);
+        QCOMPARE(video->source(), QUrl("https://example.test/first.mp4"));
+        video->nextSource(video->source());
+        QCOMPARE(video->source(), QUrl("https://example.test/second.mp4"));
+        video->setSurfaceActive(&surface, false);
+        QVERIFY(playback.dynamicCover()->source().isEmpty());
+        QCOMPARE(context->detail()["artists"].toList().first().toMap()["avatar_url"].toString(),
+                 QString("https://example.test/artist.jpg"));
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy drain(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
+        api.shutdown();
+    }
     void refreshStagesSqlRecordsAndAtomicallyReplacesTheOldWindow()
     {
         QTemporaryDir dir;
@@ -761,7 +813,8 @@ Window {
         QCOMPARE(metadataRow->mapToItem(header, QPointF()), metadataPosition);
         QCOMPARE(introRow->mapToItem(header, QPointF()), introPosition);
         QTRY_VERIFY(count->isVisible());
-        QTRY_VERIFY(!introAction->isVisible());
+        // Structured metadata remains accessible even without an introduction.
+        QTRY_VERIFY(introAction->isVisible());
         QVERIFY(!introOwner->property("item").value<QObject *>());
         AlbumDetailContextTestAccess::setPublisher(
             *context, QStringLiteral("Long Label 唱片公司 ").repeated(20));
@@ -774,6 +827,40 @@ Window {
         QCOMPARE(header->property("expandedHeight").toReal(), 176.);
         AlbumDetailContextTestAccess::setPublisher(*context, "  ");
         QTRY_COMPARE(publish->property("text").toString(), QString("2008-10-15"));
+        // A union result keeps the provider's tag order and a single copy of
+        // identical short/full introductions, even for a previously bare album.
+        AlbumDetailContextTestAccess::pending(*context, 9881, 0);
+        auto rich = QJsonObject::fromVariantMap(context->detail());
+        rich["tags"] = QJsonArray{"年度热播", "蝰蛇超清"};
+        rich["tag_type"] = 3;
+        rich["duration_ms"] = 3720000;
+        rich["style"] = "2008发行 · 流行 · 国语";
+        rich["summary"] = "简短介绍";
+        rich["description"] = " 简短介绍 ";
+        rich["rating"] = 9;
+        rich["rating_count"] = 42;
+        AlbumDetailContextTestAccess::accept(*context, 9881, rich);
+        QTRY_COMPARE(header->property("expandedHeight").toReal(), 176.);
+        QTRY_VERIFY(albumVisual(header, "albumTag-0") && albumVisual(header, "albumTag-1"));
+        const auto *firstTag = albumVisual(header, "albumTag-0");
+        const auto *nextTag = albumVisual(header, "albumTag-1");
+        QCOMPARE(firstTag->property("text").toString(), QString("年度热播"));
+        QVERIFY(firstTag->property("tone") != nextTag->property("tone"));
+        auto *minutes = albumVisual(header, "albumSongCount");
+        QVERIFY(minutes && Test::settleNativeItem(minutes));
+        const auto tagStart = firstTag->mapToItem(minutes, QPointF(0, firstTag->height() / 2));
+        QVERIFY(tagStart.x() >= minutes->width());
+        QVERIFY(qAbs(tagStart.y() - minutes->height() / 2) <= 1);
+        QVERIFY(!albumVisual(header, "songDetailTertiaryDetails")->property("active").toBool());
+        QVERIFY(header->property("metaLine").toString().contains("1 小时 2 分钟"));
+        QVERIFY(QMetaObject::invokeMethod(introAction, "click"));
+        QTRY_VERIFY(introOwner->property("opened").toBool());
+        const auto *richIntro = introOwner->property("item").value<QObject *>();
+        QVERIFY(richIntro);
+        QCOMPARE(richIntro->property("rating").toString(), QString("9.0 分（42 人评分）"));
+        QVERIFY(richIntro->property("text").toString().isEmpty());
+        QVERIFY(QMetaObject::invokeMethod(introOwner, "close"));
+        QTRY_VERIFY(!introOwner->property("item").value<QObject *>());
         QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
         service.shutdown();
         router.shutdown();

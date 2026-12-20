@@ -222,6 +222,7 @@ Item {
         PlaybackLyricViewport {
             id: viewport
             objectName: "portraitLyricViewport"
+            skinStyle: portrait.settings
             anchors.horizontalCenter: parent.horizontalCenter
             y: portrait.height - portrait.expandedBottomInset - height - lyricStage.y
             transform: Translate {
@@ -236,20 +237,11 @@ Item {
             pageWidth: portrait.width
             pageHeight: portrait.height
             fontSize: Math.max(22, Math.min(32, portrait.width * .03)) * portrait.settings.fontScale
-            textWeight: portrait.settings.fontWeight
-            secondaryColor: LyricColors.pageSecondary(portrait.playback.lyricAppearance, portrait.playback.lyricAppearance.portrait, coverAccent, Theme.withAlpha(textColor, .3))
-            textColor: LyricColors.portraitPlayed(portrait.playback.lyricAppearance, coverAccent)
-            unplayedColor: LyricColors.portraitUnplayed(portrait.playback.lyricAppearance, coverAccent)
             horizontalAlignment: Qt.AlignHCenter
             secondaryFontSize: Math.max(12, fontSize * .55)
-            secondaryGap: fontSize * .22
+            baseSecondaryGap: fontSize * .22
             softFocus: portrait.settings.enableBlur
-            blurEnabled: portrait.settings.enableBlur
-            springEnabled: portrait.settings.enableSpring
             staggerEnabled: portrait.settings.enableSpring
-            scaleEnabled: portrait.settings.enableScale
-            hidePassed: false
-            focusPosition: .55
             compact: portrait.collapsed
             edgeFade: fontSize * 1.8
             rowBackgroundEnabled: !portrait.collapsed

@@ -68,6 +68,7 @@ class PlaybackService final : public QObject
     Q_PROPERTY(EchoMusic::LyricAppearance *lyricAppearance READ lyricAppearance CONSTANT)
     Q_PROPERTY(EchoMusic::DynamicCoverController *dynamicCover READ dynamicCover CONSTANT)
     Q_PROPERTY(EchoMusic::KtvMixer *ktvMixer READ ktvMixer CONSTANT)
+    Q_PROPERTY(EchoMusic::DynamicCoverController *ktvVideo READ ktvVideo CONSTANT)
     Q_PROPERTY(EchoMusic::PortraitController *portraits READ portraits CONSTANT)
     Q_PROPERTY(EchoMusic::PlaybackLibraryActions *libraryActions READ libraryActions NOTIFY changed)
     Q_PROPERTY(EchoMusic::SongCommands *songCommands READ songCommands CONSTANT)
@@ -229,6 +230,10 @@ public:
     KtvMixer *ktvMixer()
     {
         return &m_ktvMixer;
+    }
+    DynamicCoverController *ktvVideo()
+    {
+        return &m_ktvVideo;
     }
     DynamicCoverController *dynamicCover()
     {
@@ -724,7 +729,7 @@ private:
     PlaybackClimaxModel m_climax;
     ListeningReporter m_listening;
     LyricAppearance m_lyricAppearance;
-    DynamicCoverController m_dynamicCover;
+    DynamicCoverController m_dynamicCover, m_ktvVideo;
     KtvMixer m_ktvMixer;
     PortraitController m_portraits;
     LyricTextController m_lyricText;

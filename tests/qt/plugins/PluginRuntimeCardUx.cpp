@@ -1,6 +1,7 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
 #include "PluginCardRowModel.h"
+#include "PluginGridModel.h"
 #include "../DelegateInstances.h"
 #include <QImage>
 
@@ -373,6 +374,17 @@ void PluginRuntimeTest::pluginCardStateChangesPreserveDelegateAndScroll()
     QAbstractItemModelTester modelTest(&projection,
                                        QAbstractItemModelTester::FailureReportingMode::QtTest);
     QCOMPARE(projection.rowCount(), 2);
+    projection.setGridRow(1);
+    QSignalSpy rowResets(&projection, &QAbstractItemModel::modelReset);
+    for (const int columns : {3, 4, 2, 1, 2}) {
+        projection.setLimit(columns);
+        QCOMPARE(projection.rowCount(), columns);
+        for (int column = 0; column < columns; ++column)
+            QCOMPARE(projection.data(projection.index(column), Qt::UserRole + 1),
+                     manager.catalog()->data(manager.catalog()->index(columns + column),
+                                             Qt::UserRole + 1));
+    }
+    QCOMPARE(rowResets.count(), 0);
     host.router.registerPage({"plugin-management",
                               "/main/settings/plugins",
                               QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"),
@@ -406,6 +418,25 @@ Window { id:win; required property PluginManager manager; required property Rout
     QTRY_COMPARE(icon->property("status").toInt(), 1);
     QSignalSpy imageState(icon, SIGNAL(statusChanged()));
     QVERIFY(imageState.isValid());
+    auto *grid = window->findChild<PluginGridModel *>();
+    QVERIFY(grid);
+    QAbstractItemModelTester gridTest(grid, QAbstractItemModelTester::FailureReportingMode::QtTest);
+    QSignalSpy gridResets(grid, &QAbstractItemModel::modelReset);
+    for (const int width : {975, 976, 1020, 975, 760}) {
+        window->resize(width, 820);
+        const int columns = width >= 976 ? 3 : 2;
+        QTRY_COMPARE(grid->columns(), columns);
+        QTRY_COMPARE(grid->rowCount(), (40 + columns - 1) / columns);
+        QTRY_VERIFY(([&] {
+            auto *third = visual(window->contentItem(), "pluginCard-card-2");
+            return card && third && (third->mapToItem(card, QPointF{}).y() == 0) == (columns == 3);
+        })());
+        QVERIFY(card && neighbor && icon);
+        QCOMPARE(visual(window->contentItem(), "pluginCard-card-0"), card.data());
+        QCOMPARE(visual(window->contentItem(), "pluginCard-card-1"), neighbor.data());
+    }
+    QCOMPARE(gridResets.count(), 0);
+    QCOMPARE(imageState.count(), 0);
     const qreal height = card->height();
     auto entry = manager.m_entries[0].toMap();
     entry["compatible"] = false;

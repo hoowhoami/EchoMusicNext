@@ -1,6 +1,6 @@
 #include "LyricLine.h"
-#include <QTextBoundaryFinder>
 #include "LyricMaterial.h"
+#include <QVarLengthArray>
 #include <QSGGeometryNode>
 #include <QEasingCurve>
 #include <QTextBoundaryFinder>
@@ -66,8 +66,11 @@ LyricLine::LyricLine(QQuickItem *parent) : QQuickItem(parent)
 {
     m_font = QGuiApplication::font();
     setFlag(ItemHasContents);
-    connect(this, &QQuickItem::widthChanged, this, &LyricLine::layout);
-    connect(this, &QQuickItem::windowChanged, this, &LyricLine::rebuildMasks);
+    connect(this, &QQuickItem::widthChanged, this, [this] { layout(true); });
+    connect(this, &QQuickItem::windowChanged, this, [this](QQuickWindow *window) {
+        if (window)
+            invalidateMasks();
+    });
 }
 void LyricLine::setAlignment(Qt::Alignment value)
 {
@@ -134,7 +137,7 @@ void LyricLine::setWords(const QVariantList &value)
         return;
     m_words = value;
     rebuildTimeline();
-    rebuildMasks();
+    invalidateMasks();
     emit layoutChanged();
 }
 void LyricLine::rebuildTimeline()
@@ -185,7 +188,7 @@ void LyricLine::setStartMs(qint64 value)
         return;
     m_start = value;
     rebuildTimeline();
-    rebuildMasks();
+    invalidateMasks();
     emit layoutChanged();
 }
 void LyricLine::setDurationMs(qint64 value)
@@ -195,7 +198,7 @@ void LyricLine::setDurationMs(qint64 value)
         return;
     m_duration = value;
     rebuildTimeline();
-    rebuildMasks();
+    invalidateMasks();
     emit layoutChanged();
 }
 void LyricLine::setCurrent(bool value)
@@ -254,9 +257,9 @@ void LyricLine::setAnimateWords(bool value)
 }
 QVariantList LyricLine::glyphs() const
 {
-    if (m_publicGlyphRevision == m_maskRevision)
+    if (m_publicGlyphsValid)
         return m_publicGlyphs;
-    m_publicGlyphRevision = m_maskRevision;
+    m_publicGlyphsValid = true;
     m_publicGlyphs.clear();
     QTextBoundaryFinder boundaries(QTextBoundaryFinder::Grapheme, m_text);
     int start = 0;
@@ -328,8 +331,23 @@ QVariantList LyricLine::glyphs() const
     }
     return m_publicGlyphs;
 }
-void LyricLine::layout()
+void LyricLine::layout(bool widthOnly)
 {
+    // A wider left-aligned line often has exactly the same shaped text. Let Qt
+    // determine wrapping and compare the actual ranges and origins, including ruby.
+    using LineGeometry = QVarLengthArray<QPair<int, QRectF>, 4>;
+    const auto lineGeometry = [](const QTextLayout &layout) {
+        LineGeometry result;
+        for (int i = 0; i < layout.lineCount(); ++i) {
+            const auto line = layout.lineAt(i);
+            result.append({line.textLength(), line.naturalTextRect()});
+        }
+        return result;
+    };
+    const bool reuse = widthOnly && !m_masksDirty && m_alignment == Qt::AlignLeft;
+    const auto previous = reuse ? lineGeometry(m_layout) : LineGeometry{};
+    const auto previousRuby = reuse ? lineGeometry(m_rubyLayout) : LineGeometry{};
+
     m_layout.setText(m_text);
     m_layout.setFont(m_font);
     QTextOption option;
@@ -386,11 +404,35 @@ void LyricLine::layout()
     m_layout.endLayout();
     m_textHeight = y - m_paintPadding;
     setImplicitHeight(m_textHeight + 2 * m_paintPadding);
-    rebuildMasks();
+    if (!reuse || previous != lineGeometry(m_layout) || previousRuby != lineGeometry(m_rubyLayout))
+        invalidateMasks();
     emit layoutChanged();
+}
+void LyricLine::invalidateMasks()
+{
+    // Geometry and SDK glyph queries are synchronous. Only the immutable
+    // raster work can wait for the final size and font of this Quick frame.
+    m_publicGlyphsValid = false;
+    m_masksDirty = true;
+    if (window())
+        polish();
+    else
+        rebuildMasks();
+}
+void LyricLine::itemChange(ItemChange change, const ItemChangeData &data)
+{
+    QQuickItem::itemChange(change, data);
+    if (change == ItemDevicePixelRatioHasChanged && window())
+        invalidateMasks();
+}
+void LyricLine::updatePolish()
+{
+    if (m_masksDirty && window())
+        rebuildMasks();
 }
 void LyricLine::rebuildMasks()
 {
+    m_masksDirty = false;
     m_fragments.clear();
     m_atlases.clear();
     m_sweep.clear();
@@ -443,10 +485,13 @@ void LyricLine::rebuildMasks()
         }
         fragment.packed = QImage(pixels, QImage::Format_RGBA8888);
         for (int py = 0; py < pixels.height(); ++py) {
+            const auto *coverage = reinterpret_cast<const QRgb *>(mask.constScanLine(py));
+            const auto *halo =
+                glow.isNull() ? nullptr : reinterpret_cast<const QRgb *>(glow.constScanLine(py));
             auto *dst = fragment.packed.scanLine(py);
             for (int px = 0; px < pixels.width(); ++px) {
-                dst[px * 4] = qAlpha(mask.pixel(px, py));
-                dst[px * 4 + 1] = glow.isNull() ? 0 : qAlpha(glow.pixel(px, py));
+                dst[px * 4] = qAlpha(coverage[px]);
+                dst[px * 4 + 1] = halo ? qAlpha(halo[px]) : 0;
                 dst[px * 4 + 2] = 0;
                 dst[px * 4 + 3] = 255;
             }
@@ -807,6 +852,8 @@ QSGNode *LyricLine::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
 }
 void LyricLine::paint(QPainter *painter)
 {
+    if (m_masksDirty)
+        rebuildMasks();
     if (!m_current || m_highlightAmount <= 0) {
         painter->setPen(m_unplayed);
         m_layout.draw(painter, QPointF());

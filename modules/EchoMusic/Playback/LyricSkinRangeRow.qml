@@ -14,6 +14,7 @@ Control {
     property real from
     property real to
     property real stepSize
+    property bool snap: false
     signal moved(real value)
     Layout.fillWidth: true
     implicitHeight: contentItem.implicitHeight + 24
@@ -71,6 +72,7 @@ Control {
             from: row.from
             to: row.to
             stepSize: row.stepSize
+            snapMode: row.snap ? Slider.SnapAlways : Slider.NoSnap
             value: row.value
             Accessible.name: row.heading
             onMoved: row.moved(value)

@@ -22,7 +22,7 @@ class DynamicCoverControllerTestAccess
 public:
     static void present(DynamicCoverController &controller, const QStringList &urls)
     {
-        controller.m_urls = urls;
+        controller.m_clip.urls = urls;
         controller.m_index = 0;
         controller.publish();
     }

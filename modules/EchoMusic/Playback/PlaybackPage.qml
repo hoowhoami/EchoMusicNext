@@ -50,16 +50,33 @@ Popup {
     readonly property bool hostPresented: visible && hostWindowPresented
     readonly property bool presentationActive: hostPresented && !playbackPart.replaced && !playbackPart.contentReplaced
     readonly property bool resourceActive: presentationActive && !skinHost.loaded
+    readonly property LyricSkinStyle activeLyricStyle: {
+        const appearance = playback.lyricAppearance;
+        if (fullCoverSelected)
+            return appearance.fullCoverStyle;
+        if (wallSelected)
+            return appearance.wallStyle;
+        if (portraitSelected)
+            return appearance.portrait;
+        if (simpleSelected)
+            return appearance.simple;
+        if (ktvSelected)
+            return appearance.ktv;
+        return appearance;
+    }
+    readonly property bool ktvSelected: Theme.store.extensions.selectedSkin === "ktv"
     readonly property bool wallSelected: Theme.store.extensions.selectedSkin === "photoWall"
     readonly property bool portraitSelected: Theme.store.extensions.selectedSkin === "portrait"
     readonly property bool fullCoverSelected: Theme.store.extensions.selectedSkin === "fullCover"
     readonly property bool simpleSelected: Theme.store.extensions.selectedSkin === "lyric"
+    readonly property bool useCoverBody: !ktvSelected && !wallSelected && !portraitSelected && !simpleSelected
+    readonly property bool canAnimateCover: useCoverBody && !fullCoverSelected && sourceCover !== null && sourceCover.width > 0 && sourceCover.height > 0
     readonly property real portraitControlsOpacity: portraitBody.item ? (portraitBody.item as PortraitPlayback).controlsOpacity : 1
     readonly property bool portraitControlsShown: !portraitBody.item || (portraitBody.item as PortraitPlayback).controlsShown
     readonly property real lyricToolsMargin: 16
-    // The lyric viewport reaches the centered body's right edge, so a row's
-    // hover/press box would sit under the page-anchored lyric tools. Reserve
-    // that overlap plus a safe gap.
+    // Classic lyrics already exclude the tool strip. Other layouts share
+    // their right edge with the body and reserve the overlap inside each row.
+    readonly property bool classicCover: PlaybackCoverLayout.classic(width)
     readonly property real lyricOverlayReserve: Math.max(0, coverBody.x + coverBody.width - (page.width - lyricTools.width - lyricToolsMargin)) + 12
     readonly property Item toastAnchor: transport.item as Item
     signal globalSettingsRequested
@@ -77,7 +94,7 @@ Popup {
     // Match EchoMusic's LyricPage backgroundStyle -> lyricPageColorVariables:
     // artwork uses a black base; the solid mode uses the cover-derived color.
     // Hover ink still follows the current accent and its readability adjustment.
-    readonly property color paletteBackground: (portraitSelected || (playback.lyricAppearance.backgroundStyle !== "solid" || fullCoverSelected) && playback.cover.toString().length > 0) ? "#000000" : backgroundColor
+    readonly property color paletteBackground: (ktvSelected || portraitSelected || (playback.lyricAppearance.backgroundStyle !== "solid" || fullCoverSelected) && playback.cover.toString().length > 0) ? "#000000" : backgroundColor
     // Explicit inputs keep both background and accent changes observable to QML.
     readonly property var lyricPalette: Theme.store.lyricPalette(paletteBackground, Theme.accent)
     readonly property ThemeColors colors: ThemeColors {
@@ -187,7 +204,7 @@ Popup {
         running: page.resourceActive && page.playback.playing && page.playback.lyrics.count > 0 && page.playback.lyrics.scrollable
         onTriggered: {
             page.frameBudget += frameTime;
-            if (!page.playback.lyricAppearance.highRefreshRate) {
+            if (!page.activeLyricStyle.highRefreshRate) {
                 const steps = Math.floor((page.frameBudget + .0005) * 60);
                 if (steps < 1)
                     return;
@@ -296,7 +313,7 @@ Popup {
             }
             PauseAnimation {
                 // The transition job captures this before ScriptAction runs.
-                duration: page.restoringPresentation || !Theme.store.motionEnabled ? 0 : !page.wallSelected && !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 460 : 400
+                duration: page.restoringPresentation || !Theme.store.motionEnabled ? 0 : page.canAnimateCover ? 460 : 400
             }
         }
     }
@@ -311,7 +328,7 @@ Popup {
                 }
             }
             PauseAnimation {
-                duration: !Theme.store.motionEnabled ? 0 : !page.wallSelected && !page.portraitSelected && !page.simpleSelected && !page.fullCoverSelected && page.sourceCover && page.sourceCover.width > 0 && page.sourceCover.height > 0 ? 360 : 400
+                duration: !Theme.store.motionEnabled ? 0 : page.canAnimateCover ? 360 : 400
             }
         }
     }
@@ -349,7 +366,7 @@ Popup {
                 z: -1
                 playback: page.playback
                 resourceActive: page.presentationActive && visible
-                visible: !playbackPart.contentReplaced && (!skinHost.loaded || skinHost.entry.keepsHostBackground) && (!page.portraitSelected || !portraitBody.item || !(portraitBody.item as PortraitPlayback).backgroundReady)
+                visible: !page.ktvSelected && !playbackPart.contentReplaced && (!skinHost.loaded || skinHost.entry.keepsHostBackground) && (!page.portraitSelected || !portraitBody.item || !(portraitBody.item as PortraitPlayback).backgroundReady)
                 baseColor: page.backgroundColor
                 opacity: motion.hostOpacity
             }
@@ -374,7 +391,7 @@ Popup {
                     objectName: "playbackPageMotion"
                     anchors.fill: parent
                     z: 10
-                    sourceCover: page.wallSelected || page.portraitSelected || page.simpleSelected || page.fullCoverSelected ? null : page.sourceCover
+                    sourceCover: page.useCoverBody && !page.fullCoverSelected ? page.sourceCover : null
                     targetSlot: !page.fullCoverSelected && coverBody.item ? (coverBody.item as CoverPlayback).coverSlot : null
                     targetCover: !page.fullCoverSelected && coverBody.item ? (coverBody.item as CoverPlayback).cover : null
                 }
@@ -435,12 +452,12 @@ Popup {
                     id: coverBody
                     objectName: "coverPlaybackOwner"
                     anchors.horizontalCenter: parent.horizontalCenter
-                    y: 96
-                    width: (pageBackground.fullCover ? parent.width : Math.min(1400, parent.width)) - 64
+                    y: page.classicCover ? PlaybackCoverLayout.topInset : 96
+                    width: page.classicCover ? parent.width : (pageBackground.fullCover ? parent.width : Math.min(1400, parent.width)) - 64
                     height: Math.max(0, transport.y - y)
                     // An existing cover survives a foreground exit flight; a
                     // hidden/retiring popup never bootstraps a fallback body.
-                    active: page.hostWindowPresented && page.coverBodyAllowed && !page.wallSelected && !page.portraitSelected && !page.simpleSelected && !skinHost.loaded
+                    active: page.hostWindowPresented && page.coverBodyAllowed && page.useCoverBody && !skinHost.loaded
                     sourceComponent: CoverPlayback {
                         fullCover: pageBackground.fullCover && !pageBackground.failed
                         playback: page.playback
@@ -452,6 +469,19 @@ Popup {
                         renderTime: page.renderTime
                         controlsTopReserve: page.controlsTopReserve
                         overlayRightReserve: page.lyricOverlayReserve
+                    }
+                }
+                Loader {
+                    objectName: "ktvPlaybackOwner"
+                    anchors.fill: parent
+                    opacity: motion.hostOpacity * motion.contentOpacity
+                    active: page.resourceActive && page.ktvSelected
+                    sourceComponent: KtvPlayback {
+                        playback: page.playback
+                        renderTime: page.renderTime
+                        resourceActive: page.resourceActive
+                        controlsInset: transport.height + Math.max(16, page.controlsTopReserve + 8)
+                        toolsInset: lyricTools.width + page.lyricToolsMargin + 12
                     }
                 }
                 Loader {

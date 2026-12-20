@@ -22,7 +22,22 @@ namespace
 {
 // Deliberately finite public preference surface. Never enumerate EchoMusic::SettingsStore,
 // credentials, paths or arbitrary writable QObject properties.
+const QStringList lyricStyleFields{"fontScale",          "fontWeight",
+                                   "lineSpacingScale",   "secondarySpacingScale",
+                                   "textColor",          "useCoverColor",
+                                   "unplayedTextColor",  "unplayedUseCoverColor",
+                                   "secondaryTextColor", "secondaryUseCoverColor",
+                                   "highRefreshRate",    "wordFadeWidth"};
+const QStringList scrollingStyleFields =
+    lyricStyleFields +
+    QStringList{"alignPosition", "hidePassedLines", "enableSpring", "enableBlur", "enableScale"};
 const QMap<QString, QStringList> fields{
+    {"lyrics.cover", scrollingStyleFields},
+    {"lyrics.fullCover", scrollingStyleFields},
+    {"lyrics.photoWall", scrollingStyleFields},
+    {"lyrics.ktv", lyricStyleFields},
+    {"lyrics.simple", scrollingStyleFields},
+    {"lyrics.portrait", scrollingStyleFields},
     {"network", {"githubProxyUrl", "apiTimeoutSeconds", "playerTimeoutSeconds", "playerUserAgent"}},
     {"playback",
      {"mvAudioFallbackEnabled", "queueMode", "defaultQuality", "defaultMvQuality",
@@ -74,14 +89,25 @@ QVariantMap descriptor(const QString &domain, const QString &key, const QMetaPro
                                                                               : "number"},
                     {"writable", writablePreference(domain, key, property)}};
     const QMap<QString, QPair<double, double>> ranges{
-        {"keepAliveMax", {3, 30}},          {"volumeFadeMs", {0, 3000}},
-        {"autoNextDelaySeconds", {0, 600}}, {"autoNextMaxAttempts", {1, 999}},
-        {"atmosphereHeight", {20, 100}},    {"atmosphereStrength", {20, 200}},
-        {"transparency", {0, 100}},         {"panelOpacity", {0, 100}},
-        {"alignPosition", {0, 1}},          {"wordFadeWidth", {.05, 1}},
-        {"fontScale", {.7, 1.4}},           {"fontSize", {12, 22}},
-        {"secondaryFontSize", {10, 18}},    {"lineGap", {0, 12}},
-        {"fontWeight", {100, 900}},         {"mode", {0, 3}}};
+        {"keepAliveMax", {3, 30}},
+        {"volumeFadeMs", {0, 3000}},
+        {"autoNextDelaySeconds", {0, 600}},
+        {"autoNextMaxAttempts", {1, 999}},
+        {"atmosphereHeight", {20, 100}},
+        {"atmosphereStrength", {20, 200}},
+        {"transparency", {0, 100}},
+        {"panelOpacity", {0, 100}},
+        {"alignPosition", {0, 1}},
+        {"wordFadeWidth", {.05, 1}},
+        {"lineSpacingScale", {LyricTypography::minimumLine, LyricTypography::maximumSpacing}},
+        {"secondarySpacingScale",
+         {LyricTypography::minimumSecondary, LyricTypography::maximumSpacing}},
+        {"fontScale", {.7, 1.4}},
+        {"fontSize", {12, 22}},
+        {"secondaryFontSize", {10, 18}},
+        {"lineGap", {0, 12}},
+        {"fontWeight", {100, 900}},
+        {"mode", {0, 3}}};
     if (domain == "network" && key.endsWith("TimeoutSeconds")) {
         out["minimum"] = key == "apiTimeoutSeconds" ? 0 : 1;
         out["maximum"] = 300;
@@ -109,7 +135,7 @@ QVariantMap descriptor(const QString &domain, const QString &key, const QMetaPro
     if (key == "backgroundFps")
         out["choices"] = QVariantList{30, 60, 0};
     if (key == "fontWeight")
-        out["choices"] = domain == "lyrics"
+        out["choices"] = domain == "lyrics" || domain.startsWith("lyrics.")
                              ? QVariantList{100, 200, 300, 400, 500, 600, 700, 800, 900}
                              : QVariantList{400, 600, 780};
     return out;
@@ -188,7 +214,7 @@ EchoPluginSettings::EchoPluginSettings(EchoPluginContext &scope) : QObject(&scop
                 source->metaObject()->indexOfProperty(name.toUtf8()));
             if (prop.hasNotifySignal() && !connected.contains(prop.notifySignalIndex())) {
                 connected.insert(prop.notifySignalIndex());
-                connect(source, prop.notifySignal(), this, signal);
+                connect(source, prop.notifySignal(), this, signal, Qt::UniqueConnection);
             }
         }
     }
@@ -203,8 +229,19 @@ QObject *EchoPluginSettings::owner(const QString &domain) const
         return m_scope.host().settings;
     if (domain == "appearance")
         return &m_scope.host().theme;
-    if (domain == "lyrics")
+    // Fixed owners keep the patch target stable while permission UI is open.
+    if (domain == "lyrics" || domain == "lyrics.cover")
         return m_scope.host().playback.lyricAppearance();
+    if (domain == "lyrics.fullCover")
+        return m_scope.host().playback.lyricAppearance()->fullCoverStyle();
+    if (domain == "lyrics.photoWall")
+        return m_scope.host().playback.lyricAppearance()->wallStyle();
+    if (domain == "lyrics.ktv")
+        return m_scope.host().playback.lyricAppearance()->ktv();
+    if (domain == "lyrics.simple")
+        return m_scope.host().playback.lyricAppearance()->simple();
+    if (domain == "lyrics.portrait")
+        return m_scope.host().playback.lyricAppearance()->portrait();
     if (domain == "mini" && m_scope.host().floating)
         return m_scope.host().floating->mini();
     if (domain == "desktop" && m_scope.host().floating)

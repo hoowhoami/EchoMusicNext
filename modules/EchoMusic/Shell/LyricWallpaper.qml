@@ -77,7 +77,7 @@ Window {
             id: wallBackground
             objectName: "wallpaperBackgroundOwner"
             anchors.fill: parent
-            active: wall.follow && (!skin.loaded || skin.entry.keepsHostBackground)
+            active: wall.follow && Theme.store.extensions.selectedSkin !== "ktv" && (!skin.loaded || skin.entry.keepsHostBackground)
             sourceComponent: PlaybackBackground {
                 externalClock: wallClock
                 pauseWithPlayer: true
@@ -115,7 +115,7 @@ Window {
         Loader {
             anchors.fill: parent
             active: !skin.loaded && wall.visible
-            sourceComponent: !wall.follow ? lyrics : Theme.store.extensions.selectedSkin === "photoWall" ? mosaic : Theme.store.extensions.selectedSkin === "portrait" ? portrait : Theme.store.extensions.selectedSkin === "lyric" ? simple : cover
+            sourceComponent: !wall.follow ? lyrics : Theme.store.extensions.selectedSkin === "ktv" ? ktv : Theme.store.extensions.selectedSkin === "photoWall" ? mosaic : Theme.store.extensions.selectedSkin === "portrait" ? portrait : Theme.store.extensions.selectedSkin === "lyric" ? simple : cover
         }
     }
     Component {
@@ -135,6 +135,15 @@ Window {
                 focusPosition: .5
                 rowBackgroundEnabled: false
             }
+        }
+    }
+    Component {
+        id: ktv
+        KtvPlayback {
+            playback: wall.playback
+            renderTime: wall.renderTime
+            resourceActive: wall.exposed
+            controlsInset: 24
         }
     }
     Component {
@@ -200,7 +209,10 @@ Window {
             CoverPlayback {
                 fullCover: !!wallBackground.item && (wallBackground.item as PlaybackBackground).fullCover && !(wallBackground.item as PlaybackBackground).failed
                 anchors.fill: parent
-                anchors.margins: 48
+                anchors.topMargin: 48
+                anchors.bottomMargin: 48
+                anchors.leftMargin: classic ? 0 : 48
+                anchors.rightMargin: anchors.leftMargin
                 playback: wall.playback
                 colors: wallColors
                 renderTime: wall.renderTime

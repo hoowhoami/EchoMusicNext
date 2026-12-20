@@ -56,6 +56,8 @@ public:
     }
 
 protected:
+    void updatePolish() override;
+    void itemChange(ItemChange change, const ItemChangeData &data) override;
     QSGNode *updatePaintNode(QSGNode *, UpdatePaintNodeData *) override;
 
 public:
@@ -157,7 +159,8 @@ signals:
 
 private:
     friend class LyricLineTestAccess;
-    void layout();
+    void layout(bool widthOnly = false);
+    void invalidateMasks();
     void rebuildTimeline();
     void rebuildMasks();
     struct Word
@@ -196,7 +199,8 @@ private:
     std::atomic<int> m_renderBatches{0};
     QList<QImage> m_atlases;
     mutable QVariantList m_publicGlyphs;
-    mutable quint64 m_publicGlyphRevision = ~quint64(0);
+    mutable bool m_publicGlyphsValid = false;
+    bool m_masksDirty = false;
     quint64 m_maskRevision = 0;
     Qt::Alignment m_alignment = Qt::AlignLeft;
     QString m_text;

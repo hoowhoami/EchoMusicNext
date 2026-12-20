@@ -279,3 +279,174 @@ fn song_comment_orders_keep_images_and_page_totals() {
         }
     }
 }
+
+fn detail_sample(module: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/api")
+        .join(module)
+        .join("pr308-20261220.json");
+    let record: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(record["http_status"], 200);
+    serde_json::to_vec(&record["raw_response"]).unwrap()
+}
+
+#[test]
+fn union_album_preserves_credits_and_playback_resources() {
+    let album = module::album_audios::convert(&detail_sample("album_audios"), 1, 50).unwrap();
+    assert_eq!(album["detail"]["publisher"], "华纳唱片");
+    assert_eq!(album["detail"]["tag_type"], 1);
+    assert_eq!(album["detail"]["video_urls"], json!([]));
+    let mut source: Value = serde_json::from_slice(&detail_sample("album_audios")).unwrap();
+    source["data"]["album_info"]["dycover"] = json!({
+        "h264_url":"https://example.org/test.mp4",
+        "h264_backup_url":["https://example.org/test.mp4", "file:///tmp/x", "https://user@example.org/bad", "https://example.org/alt.mp4"]
+    });
+    let dynamic =
+        module::album_audios::convert(&serde_json::to_vec(&source).unwrap(), 1, 50).unwrap();
+    assert_eq!(
+        dynamic["detail"]["video_urls"],
+        json!([
+            "https://example.org/test.mp4",
+            "https://example.org/alt.mp4"
+        ])
+    );
+    assert_eq!(album["detail"]["rating_count"], 211);
+    assert_eq!(album["detail"]["duration_ms"], 2465628);
+    assert_eq!(album["detail"]["tags"].as_array().unwrap().len(), 3);
+    assert_eq!(album["detail"]["artists"][0]["id"], 5826);
+    assert_eq!(album["page"]["items"].as_array().unwrap().len(), 10);
+    let row = &album["page"]["items"][0];
+    assert_eq!(row["song"]["id"], "32161293");
+    assert_eq!(row["song"]["title"], "超快感");
+    assert_eq!(row["song"]["duration_ms"], 219715);
+    assert!(
+        row["metadata"]["resources"]
+            .as_array()
+            .unwrap()
+            .iter()
+            .any(|v| v["quality"] == "320" && v["size_bytes"] == 8789883)
+    );
+}
+#[test]
+fn artist_tabs_keep_listener_scopes_memory_flags_and_word_frequencies() {
+    let bio = module::artist_info::convert(&detail_sample("artist_info")).unwrap();
+    assert_eq!(bio["sections"][0]["title"], "简介");
+    assert_eq!(bio["sections"][1]["title"], "基本资料");
+    assert!(
+        bio["sections"][2]["content"]
+            .as_str()
+            .unwrap()
+            .contains("2000年")
+    );
+    assert_eq!(bio["monthly"], 13854791);
+    assert_eq!(bio["listeners"][1]["label"], "作词月听众数");
+    let authors = module::artist_author::convert(&detail_sample("artist_author")).unwrap();
+    assert_eq!(authors["profiles"][0]["collaborators"][0]["id"], 149624);
+    let memory = module::artist_memory::convert(&detail_sample("artist_memory")).unwrap();
+    let tracks =
+        module::artist_memory_listened::convert(&detail_sample("artist_memory_listened")).unwrap();
+    assert_eq!(memory["items"], tracks["items"]);
+    assert_eq!(memory["items"].as_array().unwrap().len(), 50);
+    assert_eq!(memory["items"][0]["metadata"]["artist_listened"], false);
+    assert_eq!(memory["stats"]["total"], 904);
+    let words =
+        module::artist_song_hotword::convert(&detail_sample("artist_song_hotword")).unwrap();
+    assert_eq!(words["words"][0], json!({"word":"世界","frequency":113}));
+    let matches =
+        module::artist_song_hotword_songs::convert(&detail_sample("artist_song_hotword_songs"))
+            .unwrap();
+    assert_eq!(matches["items"].as_array().unwrap().len(), 45);
+    assert_eq!(matches["items"][0]["id"], "32161300");
+    assert_eq!(
+        matches["items"][0]["metadata"]["resources"][2]["size_bytes"],
+        24217798
+    );
+}
+#[test]
+fn song_index_retains_decimals_and_chart_history() {
+    let basic = module::song_exponent::convert(&detail_sample("song_exponent")).unwrap();
+    assert_eq!(basic["index"], 25454.05);
+    assert_eq!(basic["listeners"], 55747109);
+    let trend =
+        module::song_exponent_trend::convert(&detail_sample("song_exponent_trend")).unwrap();
+    assert_eq!(trend["points"].as_array().unwrap().len(), 30);
+    assert_eq!(trend["points"][0]["timestamp"], 1795017600);
+    let charts = module::song_exponent_rank::convert(&detail_sample("song_exponent_rank")).unwrap();
+    assert_eq!(charts["charts"][0]["best"], 9);
+    assert_eq!(charts["charts"][0]["history"][0]["position"], 320);
+    assert_eq!(charts["custom"][0]["stats_key"], "song_kg_rank_cn_style");
+}
+
+fn playback_sample(module: &str, name: &str) -> Vec<u8> {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/api")
+        .join(module)
+        .join(format!("{name}-20261220.json"));
+    let record: Value = serde_json::from_slice(&std::fs::read(path).unwrap()).unwrap();
+    assert_eq!(record["http_status"], 200);
+    serde_json::to_vec(&record["raw_response"]).unwrap()
+}
+
+#[test]
+fn playback_related_scopes_listener_and_memory_by_identity() {
+    use module::play_page_related::convert;
+    let pair = playback_sample("play_page_related", "song-artist");
+    let data = convert(&pair, 32042818, 3520).unwrap();
+    assert_eq!(data["listeners"], 277);
+    assert_eq!(data["artist"], "周杰伦");
+    assert_eq!(data["first_like"], "2000.01.01");
+    assert_eq!(data["artist_id"], "3520");
+    assert!(data["plays"].is_null() && data["meet_days"].is_null());
+    assert_eq!(data["artist_seconds"], 0);
+    let mut enriched: Value = serde_json::from_slice(&pair).unwrap();
+    let body = &mut enriched["data"];
+    body["song_memory"]["first_listen"] = json!({"date":"2023.08.12","text":"清晨"});
+    body["song_memory"]["meet_days"] = json!({"days":98});
+    body["song_memory"]["accumulate_play"] = json!({"total":"36","duration":122});
+    body["singer_memory"]["listen_duration"] = json!(3541);
+    let full = convert(&serde_json::to_vec(&enriched).unwrap(), 32042818, 3520).unwrap();
+    assert_eq!(full["first_listen"], "2023.08.12");
+    assert_eq!(full["listen_note"], "清晨");
+    assert_eq!(full["meet_days"], 98);
+    assert_eq!(full["plays"], 36);
+    assert_eq!(full["minutes"], 122);
+    assert_eq!(full["artist_seconds"], 3541);
+    let other = convert(&pair, 1, 2).unwrap();
+    assert!(
+        other["listeners"].is_null() && other["first_like"].is_null() && other["artist"].is_null()
+    );
+    let song = convert(&playback_sample("play_page_related", "song"), 312274678, 0).unwrap();
+    assert!(song["artist"].is_null());
+    assert_eq!(song["listeners"], 6799);
+    let artist = convert(&playback_sample("play_page_related", "artist"), 0, 5826).unwrap();
+    assert!(artist["listeners"].is_null());
+    assert_eq!(artist["artist"], "孙燕姿");
+    assert!(
+        convert(
+            &playback_sample("play_page_related", "expired"),
+            32201262,
+            5097
+        )
+        .is_err()
+    );
+}
+
+#[test]
+fn ktv_tracks_keep_alignment_backups_and_rights() {
+    let bytes = playback_sample("ktv_bg_video", "batch");
+    let tracks = module::ktv_bg_video::convert(&bytes).unwrap();
+    assert_eq!(tracks.len(), 8);
+    assert_eq!(tracks[0]["backup"], true);
+    assert_eq!(tracks[0]["song_id"], 245296580);
+    assert_eq!(tracks[0]["urls"].as_array().unwrap().len(), 2);
+    assert!(tracks[0]["audio_start_ms"].is_null());
+    assert_eq!(tracks[2]["backup"], false);
+    assert_eq!(tracks[2]["audio_start_ms"], 960);
+    assert_eq!(tracks[2]["video_start_ms"], 17792);
+    assert_eq!(tracks[2]["video_end_ms"], 292351);
+    assert_eq!(tracks[2]["provider_extension"]["copyright"]["privilege"], 0);
+    let mut denied: Value = serde_json::from_slice(&bytes).unwrap();
+    denied["data"][2]["tracker_info"]["status"] = json!(0);
+    let unavailable = module::ktv_bg_video::convert(&serde_json::to_vec(&denied).unwrap()).unwrap();
+    assert_eq!(unavailable[2]["urls"], json!([]));
+}

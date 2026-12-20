@@ -817,6 +817,7 @@ ApplicationWindow {
             target: mainWindow.router
             function onDismissOverlays(): void {
                 addToPlaylistLoader.close();
+                accompanimentOwner.close();
             }
         }
         Connections {
@@ -847,8 +848,21 @@ ApplicationWindow {
             objectName: "playbackEffectPopupOwner"
             hostItem: mainWindow.contentItem
             sourceComponent: PlaybackEffectPopup {
+                closePolicy: Popup.CloseOnEscape | (anchorItem instanceof ShellActionButton ? Popup.CloseOnPressOutsideParent : Popup.CloseOnPressOutside)
                 playback: mainWindow.playbackService
                 anchorItem: playerBar.lastActionAnchor
+                uiScale: mainWindow.shellSettings.uiScale
+            }
+        }
+        EchoPopupLoader {
+            id: accompanimentOwner
+            objectName: "playbackAccompanimentPopupOwner"
+            hostItem: mainWindow.contentItem
+            sourceComponent: PlaybackAccompanimentPopup {
+                playback: mainWindow.playbackService
+                anchorItem: playerBar.lastActionAnchor
+                // More is only the anchor. Pressing it again opens the menu.
+                closePolicy: Popup.CloseOnEscape | (anchorItem instanceof ShellActionButton ? Popup.CloseOnPressOutsideParent : Popup.CloseOnPressOutside)
                 uiScale: mainWindow.shellSettings.uiScale
             }
         }
@@ -959,6 +973,8 @@ ApplicationWindow {
                     playbackQueueLoader.open();
                 } else if (kind === "effect") {
                     effectLoader.toggle();
+                } else if (kind === "accompaniment") {
+                    accompanimentOwner.toggle();
                 } else if (kind === "cast") {
                     castLoader.toggle();
                 } else if (kind === "sleep-timer") {

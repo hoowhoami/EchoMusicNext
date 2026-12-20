@@ -20,17 +20,31 @@ EchoUiGrid {
     property real overlayRightReserve: 0
     readonly property alias cover: albumCover
     readonly property alias coverSlot: pressure
-    readonly property bool narrow: body.pageWidth <= 768
+    readonly property bool narrow: pageWidth <= PlaybackCoverLayout.narrowWidth
+    readonly property bool classic: PlaybackCoverLayout.classic(pageWidth)
+    // The selected skin survives a narrow-window or missing-artwork fallback.
+    readonly property LyricSkinStyle lyricStyle: Theme.store.extensions.selectedSkin === "fullCover" ? playback.lyricAppearance.fullCoverStyle : playback.lyricAppearance
     property bool fullCover: false
     readonly property bool centered: !fullCover && playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
     readonly property real lyricReserve: Math.max(96, controlsTopReserve + 16)
     readonly property bool shortBody: centered ? height < 260 : height - lyricReserve < 400
     readonly property real narrowCover: shortBody ? Math.max(48, Math.min(140, centered ? height - 12 : height - lyricReserve - 128)) : 160
     columns: narrow || centered ? 1 : 2
-    columnSpacing: 32
+    columnSpacing: classic ? 0 : 32
     rowSpacing: shortBody ? 6 : 16
     EchoUiColumn {
         id: coverSide
+        // The metadata always takes the same space, even before the title arrives.
+        readonly property real metadataHeight: 24 + 33 + 6 + 21 + 24
+        readonly property real artworkSize: {
+            if (body.narrow)
+                return body.narrowCover;
+            const available = body.height - metadataHeight;
+            if (body.classic)
+                return Math.max(48, Math.min(available, PlaybackCoverLayout.artworkSize(body.pageWidth, body.pageHeight)));
+            return Math.max(48, Math.min(available - 24, 380, Math.max(220, width * .8)));
+        }
+        readonly property real metadataWidth: body.classic ? artworkSize - 16 : 348
         visible: !body.fullCover
         Layout.alignment: Qt.AlignHCenter | Qt.AlignVCenter
         partRole: "layout.playback"
@@ -38,21 +52,31 @@ EchoUiGrid {
         objectName: "playbackPageCoverSide"
         Layout.minimumWidth: 0
         Layout.maximumWidth: Layout.preferredWidth
-        Layout.preferredWidth: body.narrow ? body.width : Math.max(280, Math.min((body.width + 64) * 0.35, 420))
+        Layout.preferredWidth: body.narrow ? body.width : body.classic ? body.width * PlaybackCoverLayout.coverRatio : Math.max(280, Math.min((body.width + 64) * 0.35, 420))
         Layout.preferredHeight: body.narrow ? body.shortBody ? body.narrowCover + 6 : 260 : -1
         Layout.fillHeight: !body.narrow
         spacing: 0
         Item {
-            visible: !body.narrow
+            visible: !body.narrow && !body.classic
             Layout.fillHeight: true
         }
         CoverInteraction {
             id: pressure
             objectName: "playbackCoverInteraction"
             interactive: body.resourceActive && !body.fullCover && !body.pageMotion.coverFlight && body.pageMotion.hostOpacity === 1
-            Layout.topMargin: body.narrow ? body.shortBody ? 6 : 16 : 24
+            // Lift the square by 11% of window height within the classic stage.
+            // Short windows keep the metadata above the transport.
+            Layout.topMargin: {
+                if (body.narrow)
+                    return body.shortBody ? 6 : 16;
+                if (!body.classic)
+                    return 24;
+                const stageHeight = body.pageHeight - PlaybackCoverLayout.topInset - 80;
+                const preferred = (stageHeight - coverSide.artworkSize) / 2 - body.pageHeight * .11;
+                return Math.max(0, Math.min(preferred, body.height - coverSide.artworkSize - coverSide.metadataHeight));
+            }
             Layout.alignment: Qt.AlignHCenter
-            Layout.preferredWidth: body.narrow ? body.narrowCover : Math.max(48, Math.min(380, body.height - 132, Math.max(220, parent.width * 0.8)))
+            Layout.preferredWidth: coverSide.artworkSize
             Layout.preferredHeight: Layout.preferredWidth
             Item {
                 anchors.fill: parent
@@ -65,6 +89,7 @@ EchoUiGrid {
                     objectName: "playbackPageCover"
                     anchors.fill: parent
                     allowVideo: Theme.store.extensions.selectedSkin !== "fullCover"
+                    minimumDecodeSize: PlaybackCoverLayout.decodeSize(body.pageWidth, body.pageHeight)
                     artworkOpacity: body.pageMotion.coverFlight ? 0 : 1
                     playback: body.playback
                     colors: body.colors
@@ -111,10 +136,10 @@ EchoUiGrid {
             Layout.rightMargin: 16
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            Layout.maximumWidth: 380 - 32
+            Layout.maximumWidth: coverSide.metadataWidth
             Layout.alignment: Qt.AlignHCenter
             text: body.playback.title
-            horizontalAlignment: Text.AlignHCenter
+            horizontalAlignment: body.classic && !body.centered ? Text.AlignLeft : Text.AlignHCenter
             color: body.colors.text
             lineHeight: 33
             font: Theme.font(22, Theme.boldWeight)
@@ -132,10 +157,10 @@ EchoUiGrid {
             Layout.bottomMargin: body.narrow ? 0 : 24
             Layout.fillWidth: true
             Layout.minimumWidth: 0
-            Layout.maximumWidth: 380 - 32
+            Layout.maximumWidth: coverSide.metadataWidth
             Layout.alignment: Qt.AlignHCenter
             text: body.playback.artist
-            horizontalAlignment: Text.AlignHCenter
+            horizontalAlignment: body.classic && !body.centered ? Text.AlignLeft : Text.AlignHCenter
             color: body.colors.secondaryText
             lineHeight: 21
             font: Theme.font(14, Theme.mediumWeight)
@@ -153,11 +178,12 @@ EchoUiGrid {
     Item {
         id: lyricSide
         visible: !body.centered
+        Layout.rightMargin: body.classic ? PlaybackCoverLayout.toolsInset : 0
         Layout.fillWidth: true
         Layout.fillHeight: true
         Layout.minimumWidth: 0
         Layout.minimumHeight: 0
-        readonly property real textInset: Math.max(12, body.pageHeight * .045, body.pageWidth * .0225) * body.playback.lyricAppearance.fontScale
+        readonly property real textInset: Math.max(12, body.pageHeight * .045, body.pageWidth * .0225) * body.lyricStyle.fontScale
         EchoUiColumn {
             id: heading
             partRole: "layout.playback"
@@ -205,6 +231,7 @@ EchoUiGrid {
             active: body.resourceActive && !body.centered
             sourceComponent: PlaybackLyricViewport {
                 objectName: "playbackLyricViewport"
+                skinStyle: body.lyricStyle
                 edgeFade: body.fullCover ? 36 : 0
                 fontSize: body.fullCover ? lyricSide.textInset : defaultFontSize
                 playback: body.playback
@@ -213,7 +240,7 @@ EchoUiGrid {
                 resourceActive: body.resourceActive
                 pageWidth: body.pageWidth
                 pageHeight: body.pageHeight
-                overlayRightReserve: body.overlayRightReserve
+                overlayRightReserve: body.classic ? Math.max(0, body.overlayRightReserve - PlaybackCoverLayout.toolsInset) : body.overlayRightReserve
             }
         }
     }

@@ -114,11 +114,9 @@ RoutePage {
         objectName: "albumIntroDialogOwner"
         hostItem: page
         sourceComponent: Component {
-            EchoTextDialog {
-                id: intro
-                heading: page.audiobook ? qsTr("有声介绍") : qsTr("专辑介绍")
-                text: page.detail.detail.description || ""
-                preferredWidth: 520
+            AlbumIntroDialog {
+                detail: page.detail
+                audiobook: page.audiobook
                 uiScale: page.settings.uiScale
             }
         }

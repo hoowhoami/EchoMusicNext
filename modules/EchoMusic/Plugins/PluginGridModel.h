@@ -71,9 +71,19 @@ public:
         value = std::clamp(value, 1, 8);
         if (value == m_columns)
             return;
-        beginResetModel();
+        // Row roles are stable ordinals. Only the tail changes membership;
+        // retained rows update their card range through the columns binding.
+        const int before = rowCount();
+        const int after = m_source ? (m_source->rowCount() + value - 1) / value : 0;
+        if (after < before)
+            beginRemoveRows({}, after, before - 1);
+        else if (after > before)
+            beginInsertRows({}, before, after - 1);
         m_columns = value;
-        endResetModel();
+        if (after < before)
+            endRemoveRows();
+        else if (after > before)
+            endInsertRows();
         emit changed();
     }
 signals:

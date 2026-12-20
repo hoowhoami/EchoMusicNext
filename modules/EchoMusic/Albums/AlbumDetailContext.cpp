@@ -9,7 +9,8 @@ namespace EchoMusic
 AlbumDetailContext::AlbumDetailContext(ApiClient &api, PlaybackService &playback,
                                        RouteContext &route, bool networkEnabled,
                                        CommentAuthorService *authors)
-    : QObject(&route), m_api(api), m_route(route), m_actions(m_songs, playback, this),
+    : QObject(&route), m_api(api), m_route(route), m_playback(playback),
+      m_artwork(api, this, DynamicCoverController::AlbumDetail), m_actions(m_songs, playback, this),
       m_comments(api, route, networkEnabled, this, authors), m_network(networkEnabled)
 {
     m_songs.enableSessionStorage();
@@ -68,7 +69,7 @@ AlbumDetailContext::~AlbumDetailContext()
 bool AlbumDetailContext::detailLoading() const
 {
     for (const auto &pending : m_requests)
-        if (!pending.page)
+        if (!pending.page || (m_union && pending.page == 1))
             return true;
     return false;
 }
@@ -185,25 +186,48 @@ void AlbumDetailContext::reload()
         if (!valid || !albumId) {
             m_detailError = tr("专辑标识无效");
         } else {
-            // Start metadata and page one together. Later pages use batches of three,
-            // independently of metadata completion.
-            const auto id = m_api.albumDetail(albumId);
-            if (id)
-                m_requests.insert(id, {0, m_api.sessionRevision(), m_generation});
-            else
-                m_detailError = tr("专辑请求未能启动");
+            // Audio books still use their independent metadata and episode requests.
+            m_union = m_route.query().value("category").toString() != "2";
+            if (!m_union)
+                requestDetail();
             requestPage(1);
         }
     }
     emit changed();
 }
-void AlbumDetailContext::requestPage(quint32 page)
+void AlbumDetailContext::requestDetail()
+{
+    const auto id = m_api.albumDetail(m_route.resourceId().toULongLong());
+    if (id)
+        m_requests.insert(id, {0, m_api.sessionRevision(), m_generation});
+    else
+        m_detailError = tr("专辑请求未能启动");
+}
+void AlbumDetailContext::retryLegacyPage(quint32 page)
+{
+    // The endpoints share page numbers and page size. A single failed later
+    // page can be filled without discarding successful in-flight siblings.
+    if (page == 1) {
+        m_union = false;
+        requestDetail();
+    }
+    requestPage(page, true);
+    if (m_errors.contains(page) && !songsLoading())
+        consumeBatch();
+    emit changed();
+}
+void AlbumDetailContext::requestPage(quint32 page, bool fallback)
 {
     if (m_closed || !m_network || !m_route.active() || !m_songError.isEmpty())
         return;
-    const auto id = m_api.albumSongs(m_route.resourceId().toULongLong(), page, m_pageSize);
+    const auto albumId = m_route.resourceId().toULongLong();
+    const auto aggregate = m_union && !fallback;
+    const auto id = aggregate ? m_api.albumAudios(albumId, page, m_pageSize)
+                              : m_api.albumSongs(albumId, page, m_pageSize);
     if (id)
-        m_requests.insert(id, {page, m_api.sessionRevision(), m_generation});
+        m_requests.insert(id, {page, m_api.sessionRevision(), m_generation, aggregate});
+    else if (aggregate)
+        retryLegacyPage(page);
     else
         m_errors.insert(page, tr("专辑歌曲请求未能启动"));
 }
@@ -273,27 +297,62 @@ void AlbumDetailContext::accept(quint64 id, const QByteArray &bytes)
     }
     QJsonParseError parse;
     const auto doc = QJsonDocument::fromJson(bytes, &parse);
+    if (pending.aggregate) {
+        const auto result = doc.object();
+        const auto albumId = result["detail"].toObject().value("id").toVariant().toULongLong();
+        if (!result["page"].toObject().value("items").isArray() ||
+            ((pending.page == 1 || albumId) && albumId != m_route.resourceId().toULongLong())) {
+            retryLegacyPage(pending.page);
+            return;
+        }
+    }
     if (parse.error != QJsonParseError::NoError || (!doc.isObject() && !doc.isNull())) {
         if (pending.page)
             finishPage(pending.page, {}, tr("专辑歌曲数据无法解码"));
         else
             m_detailError = tr("专辑详情数据无法解码");
     } else if (!pending.page) {
-        if (doc.object().isEmpty())
-            m_detailError = tr("未找到此专辑");
-        else {
-            m_detail = doc.object();
-            m_detailError.clear();
-            m_actions.setQueueContext(m_detail["title"].toString(),
-                                      (m_route.query().value("category").toString() == "2"
-                                           ? QStringLiteral("queue:audiobook:")
-                                           : QStringLiteral("queue:album:")) +
-                                          m_route.resourceId());
-            ensureArtistAvatar();
+        applyDetail(doc.object());
+    } else {
+        if (pending.page == 1 && m_route.query().value("category").toString() != "2") {
+            auto detail = doc.object()["detail"].toObject();
+            const auto albumId = m_route.resourceId().toULongLong();
+            const auto first = doc.object()["page"].toObject()["items"].toArray().at(0).toObject();
+            const auto audioId = first["song"].toObject()["id"].toVariant().toULongLong();
+            std::optional<QStringList> urls;
+            if (pending.aggregate) {
+                urls = detail.take("video_urls").toVariant().toStringList();
+                applyDetail(detail);
+            }
+            m_artwork.setAlbum(*m_playback.dynamicCover(), albumId, audioId, urls);
         }
-    } else
         finishPage(pending.page, doc.object());
+    }
     emit changed();
+}
+void AlbumDetailContext::applyDetail(QJsonObject detail)
+{
+    if (detail.isEmpty()) {
+        m_detailError = tr("未找到此专辑");
+        return;
+    }
+    detail.remove("provider_extension");
+    const auto durationMs = detail.value("duration_ms").toInteger();
+    if (durationMs > 0) {
+        const auto minutes = qMax<qint64>(1, qRound64(durationMs / 60000.));
+        detail["duration_text"] = minutes < 60 ? tr("%1 分钟").arg(minutes)
+                                  : minutes % 60
+                                      ? tr("%1 小时 %2 分钟").arg(minutes / 60).arg(minutes % 60)
+                                      : tr("%1 小时").arg(minutes / 60);
+    }
+    m_detail = std::move(detail);
+    m_detailError.clear();
+    m_actions.setQueueContext(m_detail["title"].toString(),
+                              (m_route.query().value("category").toString() == "2"
+                                   ? QStringLiteral("queue:audiobook:")
+                                   : QStringLiteral("queue:album:")) +
+                                  m_route.resourceId());
+    ensureArtistAvatar();
 }
 void AlbumDetailContext::finishPage(quint32 page, const QJsonObject &value, const QString &error)
 {
@@ -418,6 +477,10 @@ void AlbumDetailContext::fail(quint64 id, const QByteArray &bytes)
     if (m_closed || pending.session != m_api.sessionRevision() ||
         pending.generation != m_generation || !m_route.active())
         return;
+    if (pending.aggregate) {
+        retryLegacyPage(pending.page);
+        return;
+    }
     const auto message = ApiClient::errorMessage(bytes, tr("专辑加载失败"));
     if (pending.page) {
         finishPage(pending.page, {}, message);

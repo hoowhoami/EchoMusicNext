@@ -201,7 +201,7 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
     QTRY_VERIFY(!session.theme.imageImporting());
     session.theme.setBackgroundText(Qt::white);
     QVERIFY(session.theme.applyBackground());
-    QCOMPARE(session.theme.text(), QColor(Qt::white));
+    QTRY_COMPARE(session.theme.text(), QColor(Qt::white));
     QVERIFY(session.theme.floatingText().lightnessF() < .3);
 
     drawer = session.openOwnedPopup("playbackQueueDrawerOwner");
@@ -214,8 +214,8 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
     QCOMPARE(list->property("count").toInt(), 50000);
     QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
     playback.libraryActions()->prepareViewedQueue();
-    auto *addDialog = session.root->findChild<QObject *>("addToPlaylistDialog");
-    QVERIFY(addDialog);
+    QPointer<QObject> addDialog;
+    QTRY_VERIFY((addDialog = session.root->findChild<QObject *>("addToPlaylistDialog")));
     QTRY_VERIFY(addDialog->property("opened").toBool());
     QVERIFY(visual(session.window->contentItem(), "playlistAddTargets"));
     const auto addDialogCapture = qEnvironmentVariable("ECHO_ADD_DIALOG_CAPTURE");
@@ -245,9 +245,11 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
             QCOMPARE(sidebar->width(), 88.);
             QCOMPARE(navigation->height(), 32.);
             if (tab == 0) {
-                auto *preset = visual(session.window->contentItem(), "songEffect-none");
+                auto *preset = visual(session.window->contentItem(), "songEffect-piano");
                 QVERIFY(preset);
-                QCOMPARE(preset->height(), 38.);
+                // Two 15px lines plus 8px vertical padding on each side.
+                QCOMPARE(preset->height(), 46.);
+                QVERIFY(visual(session.window->contentItem(), "accompanimentPanel"));
             }
             if (tab == 2) {
                 auto *libraryTabs = visual(session.window->contentItem(), "effectLibraryTabs");
@@ -359,7 +361,7 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
     QVERIFY(sleep->property("height").toDouble() > 180);
     auto *sleepHeading = visualText(session.window->contentItem(), QStringLiteral("定时关闭"));
     QVERIFY(sleepHeading);
-    QCOMPARE(sleepHeading->property("color").value<QColor>(), session.theme.floatingText());
+    QTRY_COMPARE(sleepHeading->property("color").value<QColor>(), session.theme.floatingText());
     if (!captureDirectory.isEmpty()) {
         session.theme.setFloatingFrosted(true);
         Test::FrameSpy frame(session.window);

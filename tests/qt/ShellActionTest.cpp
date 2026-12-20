@@ -490,12 +490,18 @@ private slots:
         more.setActions(model);
         more.setZone(M::More);
         more.setUsePreferredPlacement(true);
-        QVERIFY(keys(right).contains(handle.key));
+        QCOMPARE(keys(right),
+                 (QStringList{"host/quality", "host/effect", "host/desktop-lyric", "host/queue"}));
+        QVERIFY(keys(more).contains("host/accompaniment"));
+        QVERIFY(model->moveInPlayerZone("host/accompaniment", M::Right, "host/effect", true));
+        QVERIFY(keys(right).contains("host/accompaniment"));
+        model->restoreDefaults();
+        QVERIFY(keys(more).contains("host/accompaniment"));
         QVERIFY(model->moveInPlayerZone(handle.key, M::More, "host/cast", false));
         QVERIFY(!keys(right).contains(handle.key));
         QVERIFY(keys(more).contains(handle.key));
         QVERIFY(model->shiftInPlayerZone("host/quality", 1));
-        QStringList expected{"host/wallpaper"};
+        QStringList expected{"host/accompaniment", "host/wallpaper"};
 #ifdef Q_OS_WIN
         expected.append("host/taskbar-lyric");
 #endif

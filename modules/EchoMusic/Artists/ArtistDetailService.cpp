@@ -51,7 +51,7 @@ void ArtistDetailService::registerRoutes(RouteController &router)
     router.registerPage({"artist-detail",
                          "/main/artist/:id",
                          QUrl("qrc:/qt/qml/EchoMusic/Artists/ArtistDetailPage.qml"),
-                         {"tab"},
+                         {"tab", "dialog"},
                          true,
                          true,
                          false,
@@ -60,9 +60,8 @@ void ArtistDetailService::registerRoutes(RouteController &router)
                          QUrl("qrc:/qt/qml/EchoMusic/Music/SongDetailSkeleton.qml"),
                          {{"coverRound", true},
                           {"typeLabel", "ARTIST"},
-                          {"tabLabels", QStringList{tr("歌曲"), tr("专辑")}},
-                          {"tabKeys", QStringList{"songs", "albums"}},
-                          {"cardTabs", QStringList{"albums"}},
-                          {"showSearch", true}}});
+                          {"tabLabels", QStringList{tr("歌曲"), tr("专辑"), tr("热词")}},
+                          {"tabKeys", QStringList{"songs", "albums", "words"}},
+                          {"cardTabs", QStringList{"albums"}}}});
 }
 } // namespace EchoMusic

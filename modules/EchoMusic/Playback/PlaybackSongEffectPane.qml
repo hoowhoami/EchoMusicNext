@@ -15,30 +15,37 @@ Flickable {
     boundsBehavior: Flickable.StopAtBounds
     Column {
         id: body
-        x: 8
+        x: 16
         y: 8
-        width: parent.width - 16
+        width: parent.width - 32
         spacing: 12
+        Rectangle {
+            objectName: "songEffectAccompanimentCard"
+            width: body.width
+            implicitHeight: accompaniment.implicitHeight + 24
+            radius: Theme.cardRadius
+            color: Theme.floating.mutedSurface
+            PlaybackAccompanimentPanel {
+                id: accompaniment
+                x: 16
+                y: 12
+                width: parent.width - 32
+                playback: pane.playback
+            }
+        }
+        EchoTextLine {
+            text: qsTr("特色音效")
+            color: Theme.floating.text
+            font: Theme.font(13, Theme.semiboldWeight)
+        }
         Grid {
             columns: 3
             spacing: 8
             Repeater {
                 model: [
                     {
-                        id: "none",
-                        label: qsTr("原声")
-                    },
-                    {
                         id: "piano",
                         label: qsTr("钢琴")
-                    },
-                    {
-                        id: "vocal",
-                        label: qsTr("人声")
-                    },
-                    {
-                        id: "accompaniment",
-                        label: qsTr("伴奏")
                     },
                     {
                         id: "subwoofer",
@@ -64,7 +71,7 @@ Flickable {
                     text: modelData.label
                     accent: pane.playback.appliedSongEffect === modelData.id
                     enabled: pane.playback.hasTrack && !pane.playback.loading
-                    onClicked: pane.playback.setSongEffect(modelData.id)
+                    onClicked: pane.playback.setSongEffect(accent ? "none" : modelData.id)
                 }
             }
         }

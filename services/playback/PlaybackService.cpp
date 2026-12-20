@@ -174,7 +174,8 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                           "/catalog.sqlite"),
       m_artwork(nullptr, network ? network->imageNetworkFactory() : nullptr), m_catalog(this),
       m_lyrics(this), m_climax(api, this), m_listening(api, this),
-      m_lyricAppearance(settings, this), m_dynamicCover(api, this), m_ktvMixer(*this),
+      m_lyricAppearance(settings, this), m_dynamicCover(api, this),
+      m_ktvVideo(api, this, DynamicCoverController::Ktv), m_ktvMixer(*this),
       m_portraits(api, *m_lyricAppearance.portrait(), this),
       m_lyricText(m_lyrics, m_native, settings, this), m_lyricSource(api, settings, this)
 {
@@ -200,6 +201,10 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
     connect(&m_listening, &ListeningReporter::drained, this,
             &PlaybackService::listeningReportsDrained);
     m_dynamicCover.setNetworkPreferences(network);
+    m_ktvVideo.setNetworkPreferences(network);
+    m_ktvVideo.setVideoQuality(m_lyricAppearance.ktvQuality());
+    connect(&m_lyricAppearance, &LyricAppearance::ktvVideoChanged, this,
+            [this] { m_ktvVideo.setVideoQuality(m_lyricAppearance.ktvQuality()); });
     m_cast = std::make_unique<CastService>(m_native, *this, settings);
     m_cast->setNetwork(network);
     connect(m_cast.get(), &CastService::mediaRouteChanged, this,
@@ -221,6 +226,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
     });
     connect(this, &PlaybackService::changed, this, [this] {
         m_dynamicCover.setTrack(m_track);
+        m_ktvVideo.setTrack(m_track);
         m_portraits.setTrack(m_track);
     });
     // The application owns network policy. New readers snapshot HTTP preferences;

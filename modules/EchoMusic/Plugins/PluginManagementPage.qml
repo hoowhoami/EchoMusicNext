@@ -167,11 +167,11 @@ Item {
         columns: Math.max(1, Math.floor((page.width - Theme.pageHorizontalInset * 2 + 14) / 314))
         onChanged: Qt.callLater(page.revealTarget)
     }
-    ColumnLayout {
+    Item {
         anchors.fill: parent
-        spacing: 0
         PluginManagementHeader {
-            Layout.fillWidth: true
+            id: fixedHeader
+            width: parent.width
             directory: page.manager.runtime.directory
             marketplace: page.marketplace
             counts: [String(page.manager.runtime.count), page.manager.loaded || page.manager.catalogCount > 0 ? String(page.manager.catalogCount) : "-"]
@@ -202,14 +202,17 @@ Item {
         }
         EchoPageScrollContainer {
             id: viewport
-            Layout.fillWidth: true
-            Layout.fillHeight: true
+            anchors.top: fixedHeader.bottom
+            anchors.left: parent.left
+            anchors.right: parent.right
+            anchors.bottom: parent.bottom
             pageActive: page.context.active
             scrollView: list
             ListView {
                 id: list
                 objectName: "pluginCardList"
                 anchors.fill: parent
+                readonly property real cardWidth: Math.max(0, (list.width - Theme.pageHorizontalInset * 2 - (rows.columns - 1) * 14) / rows.columns)
                 model: rows
                 reuseItems: true
                 onCountChanged: if (page.revealPluginId)
@@ -375,7 +378,7 @@ Item {
                     PluginCardRowModel {
                         id: cardRecords
                         source: rows.source
-                        start: row.rowIndex * rows.columns
+                        gridRow: row.rowIndex
                         limit: rows.columns
                     }
                     RowLayout {
@@ -388,7 +391,7 @@ Item {
                             delegate: PluginCard {
                                 required property var pluginRecord
                                 objectName: "pluginCard-" + (pluginRecord.id || "invalid")
-                                Layout.preferredWidth: Math.max(0, (list.width - Theme.pageHorizontalInset * 2 - (rows.columns - 1) * 14) / rows.columns)
+                                Layout.preferredWidth: list.cardWidth
                                 Layout.fillHeight: true
                                 record: pluginRecord
                                 marketplace: page.marketplace

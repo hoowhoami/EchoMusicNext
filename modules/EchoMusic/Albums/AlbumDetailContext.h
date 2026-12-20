@@ -18,6 +18,8 @@ class AlbumDetailContext final : public QObject
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Owned by a mounted route")
+    Q_PROPERTY(EchoMusic::PlaybackService *playback READ playback CONSTANT)
+    Q_PROPERTY(EchoMusic::DynamicCoverController *artwork READ artwork CONSTANT)
     Q_PROPERTY(EchoMusic::CommentsController *comments READ comments CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogModel *songs READ songs CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
@@ -30,6 +32,14 @@ class AlbumDetailContext final : public QObject
     Q_PROPERTY(bool collected READ collected NOTIFY changed)
     Q_PROPERTY(bool collectionBusy READ collectionBusy NOTIFY changed)
 public:
+    PlaybackService *playback() const
+    {
+        return &m_playback;
+    }
+    DynamicCoverController *artwork()
+    {
+        return &m_artwork;
+    }
     bool collectionAvailable() const
     {
         return m_collections && m_collections->available(true, m_detail);
@@ -94,12 +104,16 @@ private:
     {
         quint32 page;
         quint64 session, generation;
+        bool aggregate = false;
     };
     void activate();
     void cancel();
     void cancelSongRequests();
-    void requestPage(quint32 page);
+    void requestPage(quint32 page, bool fallback = false);
+    void retryLegacyPage(quint32 page);
     void requestBatch();
+    void requestDetail();
+    void applyDetail(QJsonObject detail);
     void ensureArtistAvatar();
     void consumeBatch();
     void accept(quint64 id, const QByteArray &bytes);
@@ -108,6 +122,8 @@ private:
     LibraryCollectionService *m_collections = nullptr;
     ApiClient &m_api;
     RouteContext &m_route;
+    PlaybackService &m_playback;
+    DynamicCoverController m_artwork;
     SongCatalogModel m_songs;
     SnapshotRefresh m_publication;
     SnapshotRefresh::Token m_publishToken = 0;
@@ -132,6 +148,7 @@ private:
     quint64 m_generation = 0;
     quint32 m_nextPage = 1, m_pageSize = 30;
     QString m_detailError, m_songError;
+    bool m_union = false;
     bool m_network, m_closed = false, m_complete = false, m_refreshing = false;
 };
 } // namespace EchoMusic

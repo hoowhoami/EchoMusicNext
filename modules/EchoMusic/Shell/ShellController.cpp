@@ -64,8 +64,9 @@ ShellController::ShellController(EchoMusic::SettingsStore &settings, RouteContro
         contribution.defaultZone = zone;
         contribution.order = order;
         contribution.visible = visible;
-        contribution.supportsBadge = id == "quality" || id == "effect" || id == "desktop-lyric" ||
-                                     id == "wallpaper" || id == "taskbar-lyric" || id == "queue";
+        contribution.supportsBadge = id == "quality" || id == "effect" || id == "accompaniment" ||
+                                     id == "desktop-lyric" || id == "wallpaper" ||
+                                     id == "taskbar-lyric" || id == "queue";
         contribution.invoke = [] {};
         m_playerDefinitions.insert(command, contribution);
         m_playerHandles.insert(command, m_playerbar.registerAction(*this, std::move(contribution)));
@@ -85,6 +86,7 @@ ShellController::ShellController(EchoMusic::SettingsStore &settings, RouteContro
     playerbar(Share, "share", tr("分享"), "share", M::More, 40, false);
     playerbar(Quality, "quality", tr("音质"), "wave-sine", M::Right, 42);
     playerbar(Effect, "effect", tr("音效"), "adjustments-horizontal", M::Right, 44);
+    playerbar(Accompaniment, "accompaniment", tr("伴唱"), "microphone", M::More, 46);
     playerbar(DesktopLyric, "desktop-lyric", tr("桌面歌词"), "typography", M::Right, 50);
     playerbar(Wallpaper, "wallpaper", tr("动态歌词壁纸"), "photo", M::More, 51);
 #ifdef Q_OS_WIN
@@ -336,6 +338,17 @@ void ShellController::attachPlayback(PlaybackService &service)
                       std::pair{Queue, QString("queue")}, std::pair{Cast, QString("cast")}})
         bindPlayerAction(service, pair.first,
                          [this, kind = pair.second] { emit playbackPopupRequested(kind); });
+    auto *mixer = service.ktvMixer();
+    const auto accompaniment = bindPlayerAction(
+        *mixer, Accompaniment, [this] { emit playbackPopupRequested("accompaniment"); });
+    const auto syncAccompaniment = [this, mixer, accompaniment] {
+        m_playerbar.setState(accompaniment, true, true, false,
+                             mixer->active() && !mixer->pending() ? QStringLiteral("ON")
+                                                                  : QString(),
+                             mixer->active() || mixer->pending());
+    };
+    connect(mixer, &KtvMixer::changed, this, syncAccompaniment);
+    syncAccompaniment();
     const auto updateCast = [this, &service] {
         auto *output = service.cast();
         m_playerbar.setState(m_playerHandles.value(Cast), true, true, output->busy(),

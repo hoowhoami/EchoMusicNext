@@ -30,6 +30,7 @@ struct Data {
     #[serde(default, deserialize_with = "crate::util::response::optional")]
     total: Option<u64>,
     #[serde(default, deserialize_with = "crate::util::response::list")]
+    #[serde(alias = "song_list")]
     songs: Vec<Song>,
 }
 #[derive(Deserialize, Default)]
@@ -187,8 +188,15 @@ fn default_page_size() -> u32 {
 pub fn convert(bytes: &[u8], page: u32, page_size: u32) -> Result<AlbumTracks, ApiError> {
     let wire: Wire = request::decode(bytes)?;
     request::success(wire.status, wire.error_code)?;
-    let data: Data =
-        crate::util::response::from_value(wire.data).map_err(|_| ApiError::decode())?;
+    from_songs(wire.data, wire.extra.disc_cnt, page, page_size)
+}
+pub(super) fn from_songs(
+    value: serde_json::Value,
+    disc_count: Option<u32>,
+    page: u32,
+    page_size: u32,
+) -> Result<AlbumTracks, ApiError> {
+    let data: Data = crate::util::response::from_value(value).map_err(|_| ApiError::decode())?;
     let items = data
         .songs
         .into_iter()
@@ -329,7 +337,7 @@ pub fn convert(bytes: &[u8], page: u32, page_size: u32) -> Result<AlbumTracks, A
             total: data.total,
             items,
         },
-        disc_count: wire.extra.disc_cnt,
+        disc_count,
     })
 }
 #[derive(Serialize)]

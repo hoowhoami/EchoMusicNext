@@ -4,6 +4,7 @@ import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
 import EchoMusic.Music
+import EchoMusic.Playback
 
 // Album header using the shared sliver geometry and album-specific metadata rows.
 SongDetailHeader {
@@ -15,6 +16,8 @@ SongDetailHeader {
     readonly property var info: detailContext.detail
     readonly property var artistList: info.artists !== undefined && info.artists !== null ? info.artists : []
     readonly property int songCount: detailContext.songs.totalCount
+    readonly property bool enriched: !audiobook && (!!info.style || !!info.tags?.length || info.rating > 0 || info.duration_ms > 0)
+    readonly property string metaLine: [info.style || [publishedDate, info.category, info.language].filter(Boolean).join(" • "), qsTr("%1 首歌曲").arg(songCount), info.duration_text].filter(Boolean).join("  •  ")
     readonly property string publishedDate: String(info.published_at || "").split(/[ T]/)[0]
     readonly property string publisher: String(info.publisher || "").trim()
     readonly property string publicationText: [publishedDate, publisher].filter(value => value.length > 0).join(" · ")
@@ -85,12 +88,17 @@ SongDetailHeader {
     }
     heading: header.info.title || (header.audiobook ? qsTr("有声") : qsTr("专辑"))
     typeLabel: header.audiobook ? "AUDIOBOOK" : "ALBUM"
-    description: header.info.description || ""
+    alwaysShowIntro: !header.audiobook
+    description: header.info.summary || header.info.description || (header.info.tags || []).join("  ·  ")
     playable: header.detailContext.songs.count > 0
     loading: header.detailContext.detailLoading && !header.info.id
     coverComponent: Component {
-        EchoCover {
+        PlaybackAlbumCover {
             objectName: "albumDetailCover"
+            coverScope: "cover"
+            playback: header.detailContext.playback
+            albumController: header.detailContext.artwork
+            allowVideo: !header.audiobook && header.progress < .72
             source: header.info.cover_url || ""
             resourceActive: header.resourceActive
             cornerRadius: Theme.mediaRadius / header.coverScale
@@ -102,9 +110,9 @@ SongDetailHeader {
         DetailMetadataRow {
             authors: header.artistList
             avatarSource: header.artistList.length > 0 ? header.artistList[0].avatar_url || "" : ""
-            secondaryText: header.publicationText
-            secondaryMinimumWidth: Math.ceil(publicationDateMetrics.naturalWidth)
-            labels: header.categoryTags.concat(String(header.info.language || "").length > 0 ? [String(header.info.language)] : [])
+            secondaryText: header.enriched ? "" : header.publicationText
+            secondaryMinimumWidth: header.enriched ? -1 : Math.ceil(publicationDateMetrics.naturalWidth)
+            labels: header.enriched ? [] : header.categoryTags.concat(String(header.info.language || "").length > 0 ? [String(header.info.language)] : [])
             authorLinks: header.artistNavigation
             compact: header.width < 680
             resourceActive: header.resourceActive
@@ -118,8 +126,52 @@ SongDetailHeader {
             onAuthorActivated: id => header.router.navigate("artist-detail", {}, id)
         }
     }
-    secondaryDetailsComponent: null
-    descriptionLeadingComponent: Component {
+    secondaryDetailsComponent: enriched ? meta : null
+    Component {
+        id: meta
+        RowLayout {
+            objectName: "albumMetaRow"
+            spacing: 8
+            EchoTextLine {
+                objectName: "albumSongCount"
+                Layout.minimumWidth: 0
+                text: header.metaLine
+                font: Theme.font(11, Theme.semiboldWeight)
+                color: Theme.secondaryText
+                lineHeight: 20
+            }
+            Row {
+                id: tags
+                Layout.fillWidth: true
+                Layout.preferredWidth: 0
+                Layout.minimumWidth: 0
+                spacing: 6
+                Repeater {
+                    model: header.info.tags || []
+                    // Keep natural slots so a hidden tag never feeds back into
+                    // the available width. The dialog lists every tag.
+                    delegate: Item {
+                        id: slot
+                        required property string modelData
+                        required property int index
+                        implicitWidth: badge.implicitWidth
+                        implicitHeight: badge.implicitHeight
+                        EchoTag {
+                            id: badge
+                            objectName: "albumTag-" + slot.index
+                            visible: slot.x + slot.width <= tags.width
+                            text: slot.modelData
+                            tone: slot.index > 0 ? EchoTag.Muted : EchoTag.Custom
+                            customTone: header.info.tag_type === 1 ? "#d9930d" : header.info.tag_type === 3 ? "#f97316" : header.info.tag_type === 4 ? "#3b82f6" : Theme.accent
+                        }
+                    }
+                }
+            }
+        }
+    }
+    descriptionLeadingComponent: enriched ? null : legacyCount
+    Component {
+        id: legacyCount
         EchoTextTagRow {
             objectName: "albumSongCount"
             alignFontBaseline: true

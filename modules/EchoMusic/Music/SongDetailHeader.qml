@@ -16,6 +16,7 @@ Item {
     property string subtitle: ""
     property string metadata: ""
     property string description: ""
+    property bool alwaysShowIntro: false
     property bool uniformMetadataRows: descriptionLeadingComponent !== null
     // Detail metadata and introductions share one font-size recipe.
     property font descriptionFont: Theme.font(uniformMetadataRows ? 11 : 12, Theme.regularWeight)
@@ -244,7 +245,7 @@ Item {
                         id: detailsAction
                         objectName: header.objectNamePrefix + "songDetailDescriptionAction"
                         // Measure overflow against the full line before reserving button space.
-                        visible: preview.text.length > 0 && introductionMetrics.advanceWidth > introduction.availableWidth
+                        visible: header.alwaysShowIntro || (preview.text.length > 0 && introductionMetrics.advanceWidth > introduction.availableWidth)
                         text: qsTr("查看详情")
                         Accessible.name: qsTr("查看完整简介")
                         font: Theme.font(11, Theme.semiboldWeight)

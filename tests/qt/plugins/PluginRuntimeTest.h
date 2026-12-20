@@ -142,6 +142,7 @@ private slots:
     void installedPluginAuthorizationAndLifetime();
     void installedPluginDependencyProtection();
     void hostSettingsPersistenceSubscriptionsAndRevocation();
+    void lyricSpacingPerSkin();
     void lyricControlsAndProgressSnapping();
     void hostNetworkSettingsPersistencePermissionsAndRetirement();
     void builtGithubAccelerateStartupAndTakeover();

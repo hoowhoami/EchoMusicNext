@@ -24,7 +24,7 @@ ApplicationWindow {
         width: 56
         height: 56
         // This source sits outside the scaled page in the harness.
-        minimumDecodeSize: 380 * window.surfaceScale
+        minimumDecodeSize: PlaybackCoverLayout.decodeSize(window.width / window.surfaceScale, window.height / window.surfaceScale) * window.surfaceScale
         source: window.playback.cover
         opacity: playbackPage.coverMoving ? 0 : 1
     }
@@ -44,11 +44,46 @@ ApplicationWindow {
             }
         }
     }
+    EchoPopupLoader {
+        id: volumeOwner
+        hostItem: window.contentItem
+        sourceComponent: PlaybackOptionsPopup {
+            playback: window.playback
+            uiScale: window.uiScale
+            anchorItem: (playbackPage.controlsItem as PlayerBar)?.lastActionAnchor ?? null
+        }
+    }
+    EchoPopupLoader {
+        id: effectOwner
+        hostItem: window.contentItem
+        sourceComponent: PlaybackEffectPopup {
+            playback: window.playback
+            uiScale: window.uiScale
+            anchorItem: (playbackPage.controlsItem as PlayerBar)?.lastActionAnchor ?? null
+            closePolicy: Popup.CloseOnEscape | (anchorItem instanceof ShellActionButton ? Popup.CloseOnPressOutsideParent : Popup.CloseOnPressOutside)
+        }
+    }
+    EchoPopupLoader {
+        id: accompanimentOwner
+        hostItem: window.contentItem
+        sourceComponent: PlaybackAccompanimentPopup {
+            playback: window.playback
+            uiScale: window.uiScale
+            anchorItem: (playbackPage.controlsItem as PlayerBar)?.lastActionAnchor ?? null
+            closePolicy: Popup.CloseOnEscape | (anchorItem instanceof ShellActionButton ? Popup.CloseOnPressOutsideParent : Popup.CloseOnPressOutside)
+        }
+    }
     Connections {
         target: window.controller
         function onPlaybackPopupRequested(kind) {
             if (kind === "lyric-skins")
                 playbackPage.openSkins();
+            else if (kind === "accompaniment")
+                accompanimentOwner.toggle();
+            else if (kind === "volume")
+                volumeOwner.toggle();
+            else if (kind === "effect")
+                effectOwner.toggle();
         }
     }
     Component.onCompleted: playbackPage.open()

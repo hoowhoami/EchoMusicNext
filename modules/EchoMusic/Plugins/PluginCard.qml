@@ -274,17 +274,23 @@ Rectangle {
                 RowLayout {
                     Layout.fillHeight: false
                     Layout.fillWidth: true
-                    spacing: 8
+                    // Let empty space absorb resizing so short text keeps
+                    // its natural width and only elides once it has to.
+                    spacing: 0
                     Label {
-                        Layout.fillWidth: true
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
                         Layout.minimumWidth: 0
                         text: card.record.author || ""
                         font: Theme.font(12, Theme.regularWeight)
                         color: Theme.secondaryText
                         elide: Text.ElideRight
                     }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 8
+                    }
                     Label {
-                        Layout.maximumWidth: card.width - 88
+                        Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), card.width - 88)
                         text: card.marketplace && card.record.updateAvailable ? "v" + card.record.installedVersion + " → v" + card.record.version : "v" + (card.record.version || "—")
                         font: Theme.font(11, Theme.regularWeight)
                         color: Theme.secondaryText
@@ -325,7 +331,8 @@ Rectangle {
             Layout.maximumHeight: Layout.minimumHeight
             Label {
                 objectName: "pluginCardPlatforms"
-                anchors.fill: parent
+                width: visible ? Math.min(Math.ceil(implicitWidth), parent.width) : 0
+                height: parent.height
                 visible: !card.presentation.detail
                 text: qsTr("平台：%1").arg(card.record.platformLabel || qsTr("全部"))
                 font: Theme.font(12, Theme.regularWeight)
@@ -336,7 +343,8 @@ Rectangle {
             Item {
                 id: reason
                 objectName: "pluginCardWarning"
-                anchors.fill: parent
+                width: visible ? parent.width : 0
+                height: parent.height
                 visible: !!card.presentation.detail
                 EchoButtonContent {
                     id: warningRow
@@ -405,12 +413,12 @@ Rectangle {
                 RowLayout {
                     Layout.fillHeight: false
                     Layout.fillWidth: true
-                    spacing: 12
+                    spacing: 0
                     Label {
                         id: idLabel
                         Layout.preferredHeight: 16.5
                         objectName: "pluginCardId"
-                        Layout.fillWidth: true
+                        Layout.maximumWidth: Math.ceil(implicitWidth)
                         Layout.minimumWidth: 0
                         text: "ID: " + (card.record.id || "")
                         font: Theme.font(11, Theme.regularWeight)
@@ -425,11 +433,15 @@ Rectangle {
                             text: idLabel.text
                         }
                     }
+                    Item {
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 12
+                    }
                     Label {
                         id: sourceLabel
                         Layout.preferredHeight: 18
                         objectName: "pluginCardSource"
-                        Layout.maximumWidth: content.width * 0.55
+                        Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), content.width * 0.55)
                         text: (card.record.sourceConflict ? qsTr("来源冲突: ") : qsTr("来源: ")) + (card.marketplace && card.record.catalogSourceNames ? card.record.catalogSourceNames.join("、") : card.record.sourceName || qsTr("本地安装"))
                         font: Theme.font(12, Theme.regularWeight)
                         color: Theme.secondaryText
@@ -458,7 +470,8 @@ Rectangle {
                     Accessible.description: summary
                     EchoButtonContent {
                         objectName: "pluginHeatContent"
-                        anchors.fill: parent
+                        width: Math.min(Math.ceil(implicitWidth), parent.width)
+                        height: parent.height
                         text: qsTr("热度:")
                         font: Theme.font(12, Theme.regularWeight)
                         color: Theme.secondaryText

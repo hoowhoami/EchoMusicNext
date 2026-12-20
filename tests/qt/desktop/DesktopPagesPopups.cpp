@@ -42,13 +42,15 @@ void DesktopPagesTest::productionPopoversSwitchOnOneOutsideClick()
             if (scale > 1)
                 for (int step = 0; step < 5; ++step)
                     session.shell.zoomIn();
-            for (const auto &kind :
-                 {"volume", "speed", "quality", "play-mode", "effect", "cast", "sleep", "more"}) {
-                const auto owner = qstrcmp(kind, "effect") == 0  ? "playbackEffectPopupOwner"
-                                   : qstrcmp(kind, "cast") == 0  ? "playbackCastPopupOwner"
-                                   : qstrcmp(kind, "sleep") == 0 ? "sleepTimerPopupOwner"
-                                   : qstrcmp(kind, "more") == 0  ? "playerbarMorePopupOwner"
-                                                                 : "playbackOptionsPopupOwner";
+            for (const auto &kind : {"volume", "speed", "quality", "play-mode", "effect",
+                                     "accompaniment", "cast", "sleep", "more"}) {
+                const auto owner = qstrcmp(kind, "accompaniment") == 0
+                                       ? "playbackAccompanimentPopupOwner"
+                                   : qstrcmp(kind, "effect") == 0 ? "playbackEffectPopupOwner"
+                                   : qstrcmp(kind, "cast") == 0   ? "playbackCastPopupOwner"
+                                   : qstrcmp(kind, "sleep") == 0  ? "sleepTimerPopupOwner"
+                                   : qstrcmp(kind, "more") == 0   ? "playerbarMorePopupOwner"
+                                                                  : "playbackOptionsPopupOwner";
                 QVariantMap properties{{"anchorItem", QVariant::fromValue(&anchor)}};
                 if (qstrcmp(kind, "effect") == 0)
                     properties.insert("tab", 2);
@@ -104,21 +106,22 @@ void DesktopPagesTest::productionPopoverButtonsToggleAcrossThemesAndZoom()
             session.shell.resetZoom();
             while (session.shell.uiScale() < zoom - .001)
                 session.shell.zoomIn();
-            for (const QString kind :
-                 {"volume", "speed", "quality", "play-mode", "effect", "cast", "sleep-timer"}) {
+            for (const QString kind : {"volume", "speed", "quality", "play-mode", "effect",
+                                       "accompaniment", "cast", "sleep-timer"}) {
                 // Pin just this command so the test clicks the persistent real
                 // trigger, rather than a row retired with the More menu.
                 for (int row = 0; row < actions->rowCount(); ++row) {
                     const auto index = actions->index(row, 0);
                     const auto id = index.data(ShellActionModel::IdRole).toString();
-                    if (QStringList{"volume", "speed", "quality", "play-mode", "effect", "cast",
-                                    "sleep-timer"}
+                    if (QStringList{"volume", "speed", "quality", "play-mode", "effect",
+                                    "accompaniment", "cast", "sleep-timer"}
                             .contains(id))
                         QVERIFY(actions->setPlacement(
                             index.data(ShellActionModel::KeyRole).toString(),
                             id == kind ? ShellActionModel::Right : ShellActionModel::More));
                 }
-                const auto name = kind == "effect"        ? "playbackEffectPopup"
+                const auto name = kind == "accompaniment" ? "playbackAccompanimentPopup"
+                                  : kind == "effect"      ? "playbackEffectPopup"
                                   : kind == "cast"        ? "playbackCastPopup"
                                   : kind == "sleep-timer" ? "sleepTimerPopup"
                                                           : "playbackOptionsPopup";
@@ -167,13 +170,13 @@ void DesktopPagesTest::productionPopoverButtonsToggleAcrossThemesAndZoom()
     QVERIFY(page);
     QQuickItem *pageBar = nullptr;
     QTRY_VERIFY((pageBar = page->property("toastAnchor").value<QQuickItem *>()));
-    for (const QString kind :
-         {"volume", "speed", "quality", "play-mode", "effect", "cast", "sleep-timer"}) {
+    for (const QString kind : {"volume", "speed", "quality", "play-mode", "effect", "accompaniment",
+                               "cast", "sleep-timer"}) {
         for (int row = 0; row < actions->rowCount(); ++row) {
             const auto index = actions->index(row, 0);
             const auto id = index.data(ShellActionModel::IdRole).toString();
-            if (QStringList{"volume", "speed", "quality", "play-mode", "effect", "cast",
-                            "sleep-timer"}
+            if (QStringList{"volume", "speed", "quality", "play-mode", "effect", "accompaniment",
+                            "cast", "sleep-timer"}
                     .contains(id))
                 QVERIFY(actions->setPlacement(index.data(ShellActionModel::KeyRole).toString(),
                                               id == kind ? ShellActionModel::Right
@@ -182,7 +185,8 @@ void DesktopPagesTest::productionPopoverButtonsToggleAcrossThemesAndZoom()
         QQuickItem *trigger = nullptr;
         QTRY_VERIFY((trigger = visual(pageBar, "playerbar-action-" + kind)));
         QVERIFY(session.clickItem(trigger));
-        const auto name = kind == "effect"        ? "playbackEffectPopup"
+        const auto name = kind == "accompaniment" ? "playbackAccompanimentPopup"
+                          : kind == "effect"      ? "playbackEffectPopup"
                           : kind == "cast"        ? "playbackCastPopup"
                           : kind == "sleep-timer" ? "sleepTimerPopup"
                                                   : "playbackOptionsPopup";

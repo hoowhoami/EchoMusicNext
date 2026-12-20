@@ -10,6 +10,12 @@ KtvMixer::KtvMixer(PlaybackService &p)
     : QObject(&p), m_player(p), m_request(p.m_api, p.m_membership, this, &p.m_cloudSources,
                                           &p.m_sourceExtensions, &p.m_native)
 {
+    // Both a seamless switch and a paused reload publish changed after adoption.
+    // Track invalidation or a newer source selection cancels this intent in reset().
+    connect(&p, &PlaybackService::changed, this, [this] {
+        if (m_waitingForOriginal && !m_player.m_loading)
+            prepareOriginal();
+    });
     connect(&m_request, &PlaybackSourceRequest::failed, this,
             [this](const QString &) { fail(tr("这首歌暂无可用的伴唱音轨")); });
     connect(&m_request, &PlaybackSourceRequest::resolved, this,
@@ -65,9 +71,10 @@ bool KtvMixer::current() const
 {
     const auto &p = m_player;
     return m_pending && !m_active && !p.m_closing && p.m_loaded && !p.m_loading &&
-           p.m_audioSequence == m_sequence && !p.multiSource() && !p.m_cast->remote() &&
-           !p.m_cast->busy() && p.m_listenTogether->roomId().isEmpty() && p.m_urlIndex > 0 &&
-           p.m_urlIndex <= p.m_urls.size();
+           p.m_audioSequence == m_sequence && p.m_sourceKind == "catalog" &&
+           p.m_appliedEffect == "none" && p.m_songEffect == "none" && !p.multiSource() &&
+           !p.m_cast->remote() && !p.m_cast->busy() && p.m_listenTogether->roomId().isEmpty() &&
+           p.m_urlIndex > 0 && p.m_urlIndex <= p.m_urls.size();
 }
 void KtvMixer::setEnabled(bool enabled)
 {
@@ -83,26 +90,57 @@ void KtvMixer::setEnabled(bool enabled)
         }
         return;
     }
-    if (m_active || m_pending || p.m_closing)
+    if (m_active || m_pending || p.m_closing || p.m_loading)
         return;
     if (p.m_cast->remote() || p.m_cast->busy() || !p.m_listenTogether->roomId().isEmpty()) {
         fail(tr("请先退出投放或一起听"));
         return;
     }
     if (p.m_sourceKind != "catalog" || !p.m_track.localPath.isEmpty() || p.m_track.hash.isEmpty() ||
-        p.m_appliedEffect != "none" || p.live() || !p.seekable()) {
+        p.multiSource() || p.live() || !p.seekable()) {
         fail(tr("请使用曲库原声开启伴唱"));
         return;
     }
-    m_sequence = p.m_audioSequence;
+    const auto previous = p.m_appliedEffect;
+    // A single-track effect cannot be used as the original lane. Keep its
+    // endpoint when entering the mixer, but first load the unmodified song.
+    if (p.m_songEffect != "none")
+        p.setSongEffect("none");
+    else if (previous != "none")
+        p.refreshCurrentSource();
+    m_balance = previous == "vocal" ? -1. : previous == "accompaniment" ? 1. : 0.;
     m_pending = true;
     m_error.clear();
-    if (!current()) {
-        fail(tr("请等待原声加载完成"));
+    m_waitingForOriginal = p.m_loading;
+    emit balanceChanged();
+    if (m_waitingForOriginal)
+        emit changed();
+    else
+        prepareOriginal();
+}
+void KtvMixer::prepareOriginal()
+{
+    m_waitingForOriginal = false;
+    m_sequence = m_player.m_audioSequence;
+    if (!current() || !m_player.m_error.isEmpty()) {
+        fail(tr("原声尚未就绪，暂时无法开启伴唱"));
         return;
     }
     emit changed();
     resolve(false);
+}
+void KtvMixer::selectPreset(int balance)
+{
+    auto &p = m_player;
+    if (balance < -1 || balance > 1 || p.m_closing || !p.hasTrack() || p.m_loading || m_pending)
+        return;
+    if (m_active) {
+        setBalance(balance);
+        return;
+    }
+    // Single-track playback remains available even without a complete stem set.
+    reset();
+    p.setSongEffect(balance < 0 ? "vocal" : balance > 0 ? "accompaniment" : "none");
 }
 void KtvMixer::resolve(bool vocal)
 {
@@ -175,7 +213,7 @@ void KtvMixer::reset()
     if (m_active)
         m_player.setStemBalance(0.);
     m_backing.clear();
-    m_active = m_pending = false;
+    m_active = m_pending = m_waitingForOriginal = false;
     m_error.clear();
     m_balance = 0;
     emit balanceChanged();

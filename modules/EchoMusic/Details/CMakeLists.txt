@@ -34,6 +34,9 @@ qt_add_qml_module(
     PlaybackCommentDrawer.qml
     PlaybackSongDetailDrawer.qml
     SongDetailContent.qml
+    SongIndexSection.qml
+    SongListeningSection.qml
+    SongRankingEntry.qml
     SongDetailPage.qml
     SongInformationSection.qml
     MvDetailPage.qml

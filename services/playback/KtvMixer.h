@@ -32,6 +32,7 @@ public:
     }
     void setBalance(double balance);
     Q_INVOKABLE void setEnabled(bool enabled);
+    Q_INVOKABLE void selectPreset(int balance);
     void reset();
     void loaded();
     bool recover();
@@ -42,6 +43,7 @@ signals:
 private:
     friend class PlaybackServiceTestAccess;
     void fail(const QString &message);
+    void prepareOriginal();
     void resolve(bool vocal);
     void start(const QString &vocal, int accompanimentTrack, int vocalTrack);
     bool current() const;
@@ -49,7 +51,7 @@ private:
     PlaybackService &m_player;
     PlaybackSourceRequest m_request;
     quint64 m_sequence = 0, m_probe = 0;
-    bool m_active = false, m_pending = false, m_vocal = false;
+    bool m_active = false, m_pending = false, m_vocal = false, m_waitingForOriginal = false;
     double m_balance = 0;
     QString m_backing, m_error;
 };

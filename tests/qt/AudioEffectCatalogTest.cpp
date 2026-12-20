@@ -427,7 +427,7 @@ Window {
         for (int fontScale : {100, 125}) {
             theme.setGlobalFontSizeScale(fontScale);
             QVERIFY(popup->setProperty("tab", 0));
-            auto *song = visual(window->contentItem(), "songEffect-none");
+            auto *song = visual(window->contentItem(), "songEffect-piano");
             QVERIFY(song && song->setProperty("text", stressName));
             QTest::qWait(80);
             checkName(visual(song, "effectPresetLabel"), song, stressName);
@@ -1240,7 +1240,7 @@ Window {
         QQuickItem *search = nullptr, *list = nullptr;
         QTRY_VERIFY((search = visual(window->contentItem(), "effectPlazaSearch")));
         QTRY_VERIFY((list = visual(window->contentItem(), "effectPlazaResults")));
-        QVERIFY(!visual(window->contentItem(), "songEffect-none"));
+        QVERIFY(!visual(window->contentItem(), "songEffect-piano"));
         QVERIFY(!visual(window->contentItem(), "equalizerBand-0"));
         QVERIFY(!visual(window->contentItem(), "impulseMixMode"));
         catalog.setBrowsingActive(false);

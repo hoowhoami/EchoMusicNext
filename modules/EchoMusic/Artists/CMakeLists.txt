@@ -10,11 +10,17 @@ qt_add_qml_module(
     SOURCES
     ArtistDetailContext.h
     ArtistDetailContext.cpp
+    ArtistSection.h
+    ArtistSection.cpp
     ArtistDetailService.h
     ArtistDetailService.cpp
     QML_FILES
     ArtistDetailPage.qml
     ArtistDetailHeader.qml
+    ArtistProfile.qml
+    ArtistWordCloud.qml
+    ArtistMemoryDialog.qml
+    ArtistMemoryOverview.qml
 )
 target_link_libraries(
     echo_artists

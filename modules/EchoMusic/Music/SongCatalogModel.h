@@ -55,6 +55,7 @@ public:
         AlbumId,
         Recommendation,
         SearchPresentation,
+        ArtistListened,
         PresentationReady
     };
     explicit SongCatalogModel(QObject *parent = nullptr);

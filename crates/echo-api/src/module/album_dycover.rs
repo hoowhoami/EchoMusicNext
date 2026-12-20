@@ -44,6 +44,42 @@ pub struct DynamicCover {
     pub album_id: String,
     pub urls: Vec<String>,
 }
+impl Video {
+    fn urls(self) -> Vec<String> {
+        let video = self;
+        let mut urls = Vec::new();
+        // Prefer widely decoded H.264; keep signed URLs verbatim in ephemeral memory.
+        for url in video
+            .h264_url
+            .into_iter()
+            .chain(video.h264_backup_url.into_iter().flatten())
+        {
+            let url = url.trim();
+            if url.is_empty() {
+                continue;
+            }
+            let Ok(parsed) = reqwest::Url::parse(url) else {
+                continue;
+            };
+            if !matches!(parsed.scheme(), "http" | "https")
+                || parsed.host_str().is_none()
+                || !parsed.username().is_empty()
+                || parsed.password().is_some()
+            {
+                continue;
+            }
+            if !urls.iter().any(|item| item == url) {
+                urls.push(url.to_owned());
+            }
+        }
+        urls
+    }
+}
+pub(super) fn album_urls(value: serde_json::Value) -> Vec<String> {
+    serde_json::from_value::<Video>(value)
+        .map(Video::urls)
+        .unwrap_or_default()
+}
 pub fn convert(bytes: &[u8], album_id: u64) -> Result<Option<DynamicCover>, ApiError> {
     let wire: Wire = request::decode_envelope(bytes, "error_code")?;
     if wire.status != 1 {
@@ -56,26 +92,7 @@ pub fn convert(bytes: &[u8], album_id: u64) -> Result<Option<DynamicCover>, ApiE
         return Ok(None);
     };
     let resolved_album = item.base.and_then(|base| base.album_id).unwrap_or(album_id);
-    let mut urls = Vec::new();
-    // Prefer widely decoded H.264; keep signed URLs verbatim in ephemeral memory.
-    for url in video
-        .h264_url
-        .into_iter()
-        .chain(video.h264_backup_url.into_iter().flatten())
-    {
-        if url.is_empty() {
-            continue;
-        }
-        let Ok(parsed) = reqwest::Url::parse(&url) else {
-            continue;
-        };
-        if !matches!(parsed.scheme(), "http" | "https") || parsed.host_str().is_none() {
-            continue;
-        }
-        if !urls.contains(&url) {
-            urls.push(url);
-        }
-    }
+    let urls = video.urls();
     if urls.is_empty() {
         return Ok(None);
     }

@@ -15,10 +15,6 @@ Column {
     property bool compactInformation: false
     signal navigated
     property string expandedRanking: ""
-    function rankingItems(rank: var): var {
-        const matched = section.detail.rankingDetails.filter(item => rank.platform > 0 && item.platform === rank.platform || rank.platform_name && item.platform_name === rank.platform_name);
-        return matched.length ? matched : section.detail.rankings.length <= 1 ? section.detail.rankingDetails : [];
-    }
     spacing: 16
     SongInformationSection {
         width: parent.width
@@ -27,6 +23,20 @@ Column {
         compact: section.compactInformation
         onNavigated: section.navigated()
         router: section.router
+    }
+    SongListeningSection {
+        resourceActive: section.resourceActive
+        width: parent.width
+        detail: section.detail
+        colors: section.colors
+        router: section.router
+        onNavigated: section.navigated()
+    }
+    SongIndexSection {
+        width: parent.width
+        detail: section.detail
+        resourceActive: section.resourceActive
+        colors: section.colors
     }
     Repeater {
         model: [
@@ -68,7 +78,7 @@ Column {
     }
     Column {
         width: parent.width
-        visible: section.detail.rankings.length > 0
+        visible: platforms.count > 0
         spacing: 12
         Label {
             text: qsTr("榜单成就")
@@ -84,14 +94,14 @@ Column {
             wrapMode: Text.Wrap
         }
         Repeater {
+            id: platforms
             model: section.detail.rankings
             delegate: Rectangle {
                 id: ranking
                 required property var modelData
-                required property int index
-                readonly property string cardKey: String(modelData.platform || modelData.platform_name || "rank") + ":" + index
+                readonly property string cardKey: String(modelData.platform || modelData.platform_name || "rank")
                 readonly property bool expanded: section.expandedRanking === cardKey
-                readonly property var items: section.rankingItems(modelData)
+                readonly property var items: modelData.items
                 width: parent.width
                 implicitHeight: rankContent.implicitHeight
                 radius: Theme.cardRadius
@@ -138,14 +148,16 @@ Column {
                                 }
                                 Label {
                                     Layout.fillWidth: true
-                                    text: qsTr("累计上榜：%1次    最近上榜：%2").arg(ranking.modelData.ranking_times === null ? "—" : ranking.modelData.ranking_times).arg(ranking.modelData.last_time || qsTr("未知"))
+                                    visible: text.length > 0
+                                    text: [ranking.modelData.ranking_times != null ? qsTr("累计上榜：%1次").arg(ranking.modelData.ranking_times) : "", ranking.modelData.last_time ? qsTr("最近上榜：%1").arg(ranking.modelData.last_time) : ""].filter(Boolean).join("    ")
                                     font: Theme.font(12, Theme.regularWeight)
                                     color: section.colors.secondaryText
                                     wrapMode: Text.Wrap
                                 }
                             }
                             EchoTag {
-                                text: qsTr("第 %1 名").arg(ranking.modelData.ranking_num === null ? "—" : ranking.modelData.ranking_num)
+                                visible: ranking.modelData.ranking_num != null
+                                text: qsTr("第 %1 名").arg(ranking.modelData.ranking_num ?? "—")
                                 tone: EchoTag.Accent
                                 size: EchoTag.Small
                                 font: Theme.font(14, Theme.boldWeight)
@@ -179,35 +191,13 @@ Column {
                         Layout.rightMargin: 18
                         Layout.bottomMargin: ranking.expanded ? 18 : 0
                         visible: ranking.expanded
-                        spacing: 10
+                        spacing: 16
                         Repeater {
-                            model: ranking.items
-                            delegate: RowLayout {
-                                id: rankingEntry
-                                required property var modelData
+                            model: ranking.expanded ? ranking.items : []
+                            delegate: SongRankingEntry {
                                 Layout.fillWidth: true
-                                spacing: 12
-                                ColumnLayout {
-                                    Layout.fillWidth: true
-                                    Layout.minimumWidth: 0
-                                    Label {
-                                        Layout.fillWidth: true
-                                        text: rankingEntry.modelData.name || ""
-                                        color: section.colors.text
-                                        font: Theme.font(13, Theme.semiboldWeight)
-                                        elide: Text.ElideRight
-                                    }
-                                    Label {
-                                        text: qsTr("%1 · 累计上榜 %2 次").arg(rankingEntry.modelData.platform_name || "").arg(rankingEntry.modelData.count === null ? "—" : rankingEntry.modelData.count)
-                                        color: section.colors.secondaryText
-                                        font: Theme.font(11, Theme.regularWeight)
-                                    }
-                                }
-                                Label {
-                                    text: rankingEntry.modelData.top_ranking > 0 ? qsTr("最高第 %1 名").arg(rankingEntry.modelData.top_ranking) : rankingEntry.modelData.top_ranking === 0 ? qsTr("暂无排名") : "—"
-                                    color: section.colors.accentText
-                                    font: Theme.font(12, Theme.semiboldWeight)
-                                }
+                                Layout.minimumWidth: 0
+                                colors: section.colors
                             }
                         }
                         Label {

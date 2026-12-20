@@ -1,4 +1,5 @@
 #pragma once
+#include "ArtistSection.h"
 #include "ProfileService.h"
 #include "ApiClient.h"
 #include "RouteController.h"
@@ -22,6 +23,11 @@ class ArtistDetailContext final : public QObject
     Q_PROPERTY(EchoMusic::SongCatalogModel *songs READ songs CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogModel *albums READ albums CONSTANT)
+    Q_PROPERTY(EchoMusic::ArtistSection *profileSection READ profileSection CONSTANT)
+    Q_PROPERTY(EchoMusic::ArtistSection *wordSection READ wordSection CONSTANT)
+    Q_PROPERTY(EchoMusic::ArtistSection *memorySection READ memorySection CONSTANT)
+    Q_PROPERTY(QString listenerName READ listenerName NOTIFY changed)
+    Q_PROPERTY(QString listenerAvatar READ listenerAvatar NOTIFY changed)
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
     Q_PROPERTY(QString sort READ sort NOTIFY changed)
     Q_PROPERTY(QString albumSort READ albumSort NOTIFY changed)
@@ -39,6 +45,26 @@ class ArtistDetailContext final : public QObject
     Q_PROPERTY(bool blocked READ blocked NOTIFY changed)
     Q_PROPERTY(bool blockBusy READ blockBusy NOTIFY changed)
 public:
+    ArtistSection *profileSection()
+    {
+        return &m_bio;
+    }
+    ArtistSection *wordSection()
+    {
+        return &m_words;
+    }
+    ArtistSection *memorySection()
+    {
+        return &m_memory;
+    }
+    QString listenerName() const
+    {
+        return m_profile ? m_profile->account()->nickname() : QString{};
+    }
+    QString listenerAvatar() const
+    {
+        return m_profile ? m_profile->account()->avatarUrl() : QString{};
+    }
     void attachProfile(ProfileService &profile);
     bool interactionAvailable() const
     {
@@ -167,6 +193,7 @@ private:
     SongCatalogModel m_songs;
     SongCatalogActions m_actions;
     SongCatalogModel m_albums;
+    ArtistSection m_bio, m_words, m_memory;
     SnapshotRefresh m_publication;
     SnapshotRefresh::Token m_publishToken = 0;
     std::unique_ptr<SongSourceCache> m_refreshCache;

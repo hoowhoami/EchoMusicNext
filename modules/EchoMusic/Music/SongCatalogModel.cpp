@@ -247,6 +247,7 @@ QHash<int, QByteArray> SongCatalogModel::roleNames() const
             {QualityLabel, "qualityLabel"},
             {QualityTags, "qualityTags"},
             {CatalogPlayable, "catalogPlayable"},
+            {ArtistListened, "artistListened"},
             {Original, "original"}};
 }
 QVariant SongCatalogModel::data(const QModelIndex &index, int role) const
@@ -279,6 +280,7 @@ QVariant SongCatalogModel::sourceData(int source, int role) const
             return m_selected.contains(entry.id);
         case CatalogPlayable:
             return entry.playable;
+        case ArtistListened:
         case Original:
             return false;
         case DurationMs:
@@ -295,6 +297,10 @@ QVariant SongCatalogModel::sourceData(int source, int role) const
         }
     }
     switch (role) {
+    case ArtistListened:
+        // Only an explicit positive listening fact receives the accent highlight.
+        return view->domainSong.value("metadata").toObject().value("artist_listened") ==
+               QJsonValue(true);
     case SearchPresentation:
         return view->domainSong.value("search_presentation").toObject().toVariantMap();
     case Recommendation:

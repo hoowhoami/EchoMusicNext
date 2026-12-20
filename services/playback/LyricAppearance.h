@@ -1,31 +1,31 @@
 #pragma once
-#include <QObject>
 #include "SettingsStore.h"
 #include "LyricPortraitAppearance.h"
-#include "LyricSimpleAppearance.h"
+#include "LyricSkinStyle.h"
 namespace EchoMusic
 {
-/// GUI-thread, application-owned global and cover lyric preferences, with an
-/// independent portrait and lyrics-only children. No mutable QML preference copy.
+/// Global lyric preferences and the ordinary cover style. Other skins have independent owners.
 ///
 /// Explicit skin colors take priority over explicit global colors, per slot.
 /// Each view resolves its own defaults when neither layer is configured.
 /// Selecting the cover skin's default ink is an explicit skin color, so it
 /// can override a customized global color without clearing that global slot.
-class LyricAppearance final : public QObject
+class LyricAppearance final : public LyricSkinStyle
 {
     Q_OBJECT
-    Q_PROPERTY(QString secondaryTextColor READ secondaryTextColor WRITE setSecondaryTextColor NOTIFY
-                   changed)
-    Q_PROPERTY(bool secondaryUseCoverColor READ secondaryUseCoverColor WRITE
-                   setSecondaryUseCoverColor NOTIFY changed)
+    Q_PROPERTY(EchoMusic::LyricSkinStyle *fullCoverStyle READ fullCoverStyle CONSTANT)
+    Q_PROPERTY(EchoMusic::LyricSkinStyle *wallStyle READ wallStyle CONSTANT)
     Q_PROPERTY(QString secondaryColor READ secondaryColor WRITE setSecondaryColor NOTIFY changed)
     Q_PROPERTY(bool secondaryFollowCoverColor READ secondaryFollowCoverColor WRITE
                    setSecondaryFollowCoverColor NOTIFY changed)
     Q_PROPERTY(QString skinKey READ skinKey CONSTANT)
     Q_PROPERTY(EchoMusic::LyricPortraitAppearance *portrait READ portrait CONSTANT)
-    Q_PROPERTY(EchoMusic::LyricSimpleAppearance *simple READ simple CONSTANT)
-    Q_PROPERTY(bool customized READ customized NOTIFY changed)
+    Q_PROPERTY(
+        bool ktvVideoEnabled READ ktvVideoEnabled WRITE setKtvVideoEnabled NOTIFY ktvVideoChanged)
+    Q_PROPERTY(int ktvQuality READ ktvQuality WRITE setKtvQuality NOTIFY ktvVideoChanged)
+    Q_PROPERTY(bool ktvVideoFit READ ktvVideoFit WRITE setKtvVideoFit NOTIFY ktvVideoFitChanged)
+    Q_PROPERTY(EchoMusic::LyricSkinStyle *ktv READ ktv CONSTANT)
+    Q_PROPERTY(EchoMusic::LyricSkinStyle *simple READ simple CONSTANT)
     Q_PROPERTY(QString wallQuality READ wallQuality WRITE setWallQuality NOTIFY wallInputChanged)
     Q_PROPERTY(qreal wallSpeed READ wallSpeed WRITE setWallSpeed NOTIFY wallInputChanged)
     Q_PROPERTY(
@@ -36,19 +36,8 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(bool fullCoverCustomized READ fullCoverCustomized NOTIFY changed)
     Q_PROPERTY(bool fullCoverDynamic READ fullCoverDynamic WRITE setFullCoverDynamic NOTIFY changed)
     Q_PROPERTY(bool fullCoverOpaque READ fullCoverOpaque WRITE setFullCoverOpaque NOTIFY changed)
-    Q_PROPERTY(double alignPosition READ alignPosition WRITE setAlignPosition NOTIFY changed)
-    Q_PROPERTY(bool enableSpring READ enableSpring WRITE setEnableSpring NOTIFY changed)
-    Q_PROPERTY(bool highRefreshRate READ highRefreshRate WRITE setHighRefreshRate NOTIFY changed)
-    Q_PROPERTY(bool enableBlur READ enableBlur WRITE setEnableBlur NOTIFY changed)
-    Q_PROPERTY(bool enableScale READ enableScale WRITE setEnableScale NOTIFY changed)
-    Q_PROPERTY(bool hidePassedLines READ hidePassedLines WRITE setHidePassedLines NOTIFY changed)
-    Q_PROPERTY(double wordFadeWidth READ wordFadeWidth WRITE setWordFadeWidth NOTIFY changed)
     Q_PROPERTY(
         bool dynamicAlbumCover READ dynamicAlbumCover WRITE setDynamicAlbumCover NOTIFY changed)
-    Q_PROPERTY(QString textColor READ textColor WRITE setTextColor NOTIFY changed)
-    Q_PROPERTY(bool useCoverColor READ useCoverColor WRITE setUseCoverColor NOTIFY changed)
-    Q_PROPERTY(double fontScale READ fontScale WRITE setFontScale NOTIFY changed)
-    Q_PROPERTY(int fontWeight READ fontWeight WRITE setFontWeight NOTIFY changed)
     Q_PROPERTY(QString backgroundStyle READ backgroundStyle WRITE setBackgroundStyle NOTIFY changed)
     Q_PROPERTY(int backgroundFps READ backgroundFps WRITE setBackgroundFps NOTIFY changed)
     Q_PROPERTY(bool freezeOnPause READ freezeOnPause WRITE setFreezeOnPause NOTIFY changed)
@@ -61,21 +50,7 @@ class LyricAppearance final : public QObject
     Q_PROPERTY(bool followCoverColor READ followCoverColor WRITE setFollowCoverColor NOTIFY changed)
     Q_PROPERTY(bool unplayedFollowCoverColor READ unplayedFollowCoverColor WRITE
                    setUnplayedFollowCoverColor NOTIFY changed)
-    Q_PROPERTY(
-        QString unplayedTextColor READ unplayedTextColor WRITE setUnplayedTextColor NOTIFY changed)
-    Q_PROPERTY(bool unplayedUseCoverColor READ unplayedUseCoverColor WRITE setUnplayedUseCoverColor
-                   NOTIFY changed)
 public:
-    QString secondaryTextColor() const
-    {
-        return m_secondaryTextColor;
-    }
-    bool secondaryUseCoverColor() const
-    {
-        return m_secondaryUseCoverColor;
-    }
-    void setSecondaryTextColor(const QString &value);
-    void setSecondaryUseCoverColor(bool value);
     QString secondaryColor() const
     {
         return m_secondaryColor;
@@ -86,7 +61,34 @@ public:
     }
     void setSecondaryColor(const QString &value);
     void setSecondaryFollowCoverColor(bool value);
-    LyricSimpleAppearance *simple()
+    bool ktvVideoEnabled() const
+    {
+        return m_ktvVideoEnabled;
+    }
+    int ktvQuality() const
+    {
+        return m_ktvQuality;
+    }
+    bool ktvVideoFit() const
+    {
+        return m_ktvVideoFit;
+    }
+    void setKtvVideoFit(bool value);
+    void setKtvVideoEnabled(bool value);
+    void setKtvQuality(int value);
+    LyricSkinStyle *fullCoverStyle()
+    {
+        return &m_fullCoverStyle;
+    }
+    LyricSkinStyle *wallStyle()
+    {
+        return &m_wallStyle;
+    }
+    LyricSkinStyle *ktv()
+    {
+        return &m_ktv;
+    }
+    LyricSkinStyle *simple()
     {
         return &m_simple;
     }
@@ -110,29 +112,18 @@ public:
     {
         return m_unplayedFollowCoverColor;
     }
-    QString unplayedTextColor() const
-    {
-        return m_unplayedTextColor;
-    }
-    bool unplayedUseCoverColor() const
-    {
-        return m_unplayedUseCoverColor;
-    }
     void setPlayedColor(const QString &);
     void setUnplayedColor(const QString &);
     void setFollowCoverColor(bool);
     void setUnplayedFollowCoverColor(bool);
-    void setUnplayedTextColor(const QString &);
-    void setUnplayedUseCoverColor(bool);
     Q_INVOKABLE void resetColors();
-    Q_INVOKABLE void resetSkinColors();
     explicit LyricAppearance(EchoMusic::SettingsStore &settings, QObject *parent = nullptr);
     QString skinKey() const
     {
         return QStringLiteral("cover");
     }
-    bool customized() const;
-    Q_INVOKABLE void resetSkin();
+    bool customized() const override;
+    void resetSkin() override;
     QString wallSource() const
     {
         return m_wallSource;
@@ -165,66 +156,11 @@ public:
     void setWallImages(const QString &);
     bool fullCoverCustomized() const;
     Q_INVOKABLE void resetFullCover();
-    double alignPosition() const
-    {
-        return m_alignPosition;
-    }
-    void setAlignPosition(double value);
-    bool enableSpring() const
-    {
-        return m_enableSpring;
-    }
-    void setEnableSpring(bool value);
-    bool highRefreshRate() const
-    {
-        return m_highRefreshRate;
-    }
-    void setHighRefreshRate(bool value);
-    bool enableBlur() const
-    {
-        return m_enableBlur;
-    }
-    void setEnableBlur(bool value);
-    bool enableScale() const
-    {
-        return m_enableScale;
-    }
-    void setEnableScale(bool value);
-    bool hidePassedLines() const
-    {
-        return m_hidePassedLines;
-    }
-    void setHidePassedLines(bool value);
-    double wordFadeWidth() const
-    {
-        return m_wordFadeWidth;
-    }
-    void setWordFadeWidth(double value);
     bool dynamicAlbumCover() const
     {
         return m_dynamicAlbumCover;
     }
     void setDynamicAlbumCover(bool value);
-    QString textColor() const
-    {
-        return m_textColor;
-    }
-    void setTextColor(const QString &value);
-    bool useCoverColor() const
-    {
-        return m_useCoverColor;
-    }
-    void setUseCoverColor(bool value);
-    double fontScale() const
-    {
-        return m_fontScale;
-    }
-    void setFontScale(double value);
-    int fontWeight() const
-    {
-        return m_fontWeight;
-    }
-    void setFontWeight(int value);
     QString backgroundStyle() const
     {
         return m_backgroundStyle;
@@ -266,40 +202,27 @@ public:
                m_backgroundStyle != "soft";
     }
 signals:
+    void ktvVideoChanged();
+    void ktvVideoFitChanged();
     void wallChanged();
     void wallInputChanged();
-    void changed();
 
 private:
-    QString m_secondaryTextColor;
-    bool m_secondaryUseCoverColor = false;
     QString m_secondaryColor;
     bool m_secondaryFollowCoverColor = false;
-    EchoMusic::SettingsStore &m_settings;
+    LyricSkinStyle m_fullCoverStyle, m_wallStyle;
     LyricPortraitAppearance m_portrait;
-    LyricSimpleAppearance m_simple;
+    LyricSkinStyle m_simple, m_ktv;
+    bool m_ktvVideoEnabled = true;
+    bool m_ktvVideoFit = false;
+    int m_ktvQuality = 2;
     QString m_playedColor, m_unplayedColor;
     bool m_followCoverColor = false, m_unplayedFollowCoverColor = false;
-    QString m_unplayedTextColor;
-    bool m_unplayedUseCoverColor = false;
-    double m_alignPosition = 0.5;
-    bool m_enableSpring = true;
-    bool m_highRefreshRate = false;
-    bool m_enableBlur = true;
-    bool m_enableScale = true;
-    bool m_hidePassedLines = false;
-    double m_wordFadeWidth = 0.5;
     bool m_dynamicAlbumCover = false;
-    QString m_textColor = {};
-    bool m_useCoverColor = false;
-    double m_fontScale = 1.;
-    int m_fontWeight = 900;
     QString m_backgroundStyle = QStringLiteral("solid");
     int m_backgroundFps = 60;
     bool m_freezeOnPause = false;
     bool m_bassPulse = false;
-    bool sharedCoverCustomized() const;
-    void resetSharedCover();
     QString m_wallQuality = "auto";
     qreal m_wallSpeed = 1;
     qreal m_wallCardScale = 1;

@@ -10,7 +10,9 @@ import EchoMusic.Music
 // The loading cover uses the same circular shape.
 SongDetailHeader {
     id: header
-    compactExpandedActions: width < 680
+    signal memoryRequested
+    alwaysShowIntro: true
+    compactExpandedActions: width < 830
     required property ArtistDetailContext detailContext
     property string shareId: ""
     readonly property var info: detailContext.detail
@@ -37,8 +39,14 @@ SongDetailHeader {
     }
     additionalActions: Component {
         RowLayout {
-            visible: header.detailContext.interactionAvailable || !!header.detailContext.actions.sharing
             spacing: 8
+            EchoSoftButton {
+                objectName: "artistMemoryButton"
+                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                text: qsTr("听歌足迹")
+                glyph: "clock"
+                onClicked: header.memoryRequested()
+            }
             EchoSoftButton {
                 display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                 objectName: "artistFollowButton"
@@ -71,8 +79,14 @@ SongDetailHeader {
     }
     collapsedActions: Component {
         RowLayout {
-            visible: header.detailContext.interactionAvailable || !!header.detailContext.actions.sharing
             spacing: 8
+            EchoIconButton {
+                objectName: "artistMemoryCollapsed"
+                text: qsTr("听歌足迹")
+                tooltipText: text
+                glyph: "clock"
+                onClicked: header.memoryRequested()
+            }
             EchoIconButton {
                 objectName: "artistFollowCollapsed"
                 visible: header.detailContext.interactionAvailable

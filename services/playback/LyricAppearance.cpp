@@ -20,13 +20,40 @@ static bool validQuality(const QString &value)
     return value == "auto" || value == "ultra" || value == "high" || value == "medium" ||
            value == "low" || value == "minimal";
 }
-LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *parent)
-    : QObject(parent), m_settings(settings), m_portrait(settings, this), m_simple(settings, this)
+void LyricAppearance::setKtvVideoEnabled(bool value)
 {
-    setSecondaryTextColor(
-        settings.value(SettingsKeys::Lyrics::AppearanceSecondaryTextColor, QString()).toString());
-    setSecondaryUseCoverColor(
-        settings.value(SettingsKeys::Lyrics::AppearanceSecondaryUseCoverColor, false).toBool());
+    if (m_ktvVideoEnabled == value)
+        return;
+    m_ktvVideoEnabled = value;
+    m_settings.setValue(SettingsKeys::Lyrics::KtvVideo, value);
+    emit ktvVideoChanged();
+}
+void LyricAppearance::setKtvVideoFit(bool value)
+{
+    if (m_ktvVideoFit == value)
+        return;
+    m_ktvVideoFit = value;
+    m_settings.setValue(SettingsKeys::Lyrics::KtvVideoFit, value);
+    emit ktvVideoFitChanged();
+}
+void LyricAppearance::setKtvQuality(int value)
+{
+    if (value < 1 || value > 4 || value == m_ktvQuality)
+        return;
+    m_ktvQuality = value;
+    m_settings.setValue(SettingsKeys::Lyrics::KtvQuality, value);
+    emit ktvVideoChanged();
+}
+LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *parent)
+    : LyricSkinStyle(settings, Layout::Cover, parent),
+      m_fullCoverStyle(settings, Layout::FullCover, this),
+      m_wallStyle(settings, Layout::PhotoWall, this), m_portrait(settings, this),
+      m_simple(settings, Layout::Simple, this), m_ktv(settings, Layout::Ktv, this)
+{
+    connect(&m_fullCoverStyle, &LyricSkinStyle::changed, this, &LyricAppearance::changed);
+    setKtvVideoEnabled(settings.value(SettingsKeys::Lyrics::KtvVideo, true).toBool());
+    m_ktvVideoFit = settings.value(SettingsKeys::Lyrics::KtvVideoFit, false).toBool();
+    setKtvQuality(settings.value(SettingsKeys::Lyrics::KtvQuality, 2).toInt());
     setSecondaryColor(
         settings.value(SettingsKeys::Lyrics::PageSecondaryColor, QString()).toString());
     setSecondaryFollowCoverColor(
@@ -39,37 +66,9 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
     setUnplayedFollowCoverColor(
         settings.value(EchoMusic::SettingsKeys::Lyrics::PageUnplayedFollowCoverColor, false)
             .toBool());
-    setAlignPosition(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceAlignPosition, 0.5).toDouble());
-    setEnableSpring(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceEnableSpring, true).toBool());
-    setHighRefreshRate(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceHighRefreshRate, false).toBool());
-    setEnableBlur(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceEnableBlur, true).toBool());
-    setEnableScale(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceEnableScale, true).toBool());
-    setHidePassedLines(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceHidePassedLines, false).toBool());
-    setWordFadeWidth(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceWordFadeWidth, 0.5).toDouble());
     setDynamicAlbumCover(
         settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceDynamicAlbumCover, false)
             .toBool());
-    setTextColor(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceTextColor, QString()).toString());
-    setUnplayedTextColor(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceUnplayedTextColor, QString())
-            .toString());
-    setUnplayedUseCoverColor(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceUnplayedUseCoverColor, false)
-            .toBool());
-    setUseCoverColor(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceUseCoverColor, false).toBool());
-    setFontScale(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceFontScale, 1.).toDouble());
-    setFontWeight(
-        settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceFontWeight, 900).toInt());
     const auto style = settings.value(SettingsKeys::Lyrics::AppearanceBackgroundStyle).toString();
     if (isBackgroundStyle(style))
         m_backgroundStyle = style;
@@ -182,24 +181,6 @@ void LyricAppearance::setUnplayedFollowCoverColor(bool value)
     m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::PageUnplayedFollowCoverColor, value);
     emit changed();
 }
-void LyricAppearance::setUnplayedTextColor(const QString &value)
-{
-    if (!value.isEmpty() && !QColor(value).isValid())
-        return;
-    if (m_unplayedTextColor == value)
-        return;
-    m_unplayedTextColor = value;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceUnplayedTextColor, value);
-    emit changed();
-}
-void LyricAppearance::setUnplayedUseCoverColor(bool value)
-{
-    if (m_unplayedUseCoverColor == value)
-        return;
-    m_unplayedUseCoverColor = value;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceUnplayedUseCoverColor, value);
-    emit changed();
-}
 void LyricAppearance::resetColors()
 {
     setSecondaryColor("");
@@ -209,124 +190,26 @@ void LyricAppearance::resetColors()
     setFollowCoverColor(false);
     setUnplayedFollowCoverColor(false);
 }
-void LyricAppearance::resetSkinColors()
-{
-    setSecondaryTextColor("");
-    setSecondaryUseCoverColor(false);
-    setTextColor(QString());
-    setUseCoverColor(false);
-    setUnplayedTextColor(QString());
-    setUnplayedUseCoverColor(false);
-}
 bool LyricAppearance::customized() const
 {
-    return sharedCoverCustomized() || m_dynamicAlbumCover;
+    return LyricSkinStyle::customized() || m_dynamicAlbumCover;
 }
 bool LyricAppearance::fullCoverCustomized() const
 {
-    return sharedCoverCustomized() || !m_fullCoverDynamic || !m_fullCoverOpaque ||
+    return m_fullCoverStyle.customized() || !m_fullCoverDynamic || !m_fullCoverOpaque ||
            !m_fullCoverAutoTrim;
-}
-bool LyricAppearance::sharedCoverCustomized() const
-{
-    return !m_secondaryTextColor.isEmpty() || m_secondaryUseCoverColor || m_alignPosition != 0.5 ||
-           m_enableSpring != true || m_highRefreshRate != false || m_enableBlur != true ||
-           m_enableScale != true || m_hidePassedLines != false || m_wordFadeWidth != 0.5 ||
-           m_textColor != QString() || m_useCoverColor != false ||
-           m_unplayedTextColor != QString() || m_unplayedUseCoverColor != false ||
-           m_fontScale != 1. || m_fontWeight != 900;
 }
 void LyricAppearance::resetSkin()
 {
-    resetSharedCover();
+    LyricSkinStyle::resetSkin();
     setDynamicAlbumCover(false);
 }
 void LyricAppearance::resetFullCover()
 {
-    resetSharedCover();
+    m_fullCoverStyle.resetSkin();
     setFullCoverAutoTrim(true);
     setFullCoverDynamic(true);
     setFullCoverOpaque(true);
-}
-void LyricAppearance::resetSharedCover()
-{
-    setAlignPosition(0.5);
-    setEnableSpring(true);
-    setHighRefreshRate(false);
-    setEnableBlur(true);
-    setEnableScale(true);
-    setHidePassedLines(false);
-    setWordFadeWidth(0.5);
-    resetSkinColors();
-    setFontScale(1.);
-    setFontWeight(900);
-}
-void LyricAppearance::setAlignPosition(double value)
-{
-    if (!std::isfinite(value))
-        return;
-    const auto normalized = qBound(0., value, 1.);
-    if (m_alignPosition == normalized)
-        return;
-    m_alignPosition = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceAlignPosition, normalized);
-    emit changed();
-}
-void LyricAppearance::setEnableSpring(bool value)
-{
-    const auto normalized = value;
-    if (m_enableSpring == normalized)
-        return;
-    m_enableSpring = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceEnableSpring, normalized);
-    emit changed();
-}
-void LyricAppearance::setHighRefreshRate(bool value)
-{
-    const auto normalized = value;
-    if (m_highRefreshRate == normalized)
-        return;
-    m_highRefreshRate = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceHighRefreshRate, normalized);
-    emit changed();
-}
-void LyricAppearance::setEnableBlur(bool value)
-{
-    const auto normalized = value;
-    if (m_enableBlur == normalized)
-        return;
-    m_enableBlur = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceEnableBlur, normalized);
-    emit changed();
-}
-void LyricAppearance::setEnableScale(bool value)
-{
-    const auto normalized = value;
-    if (m_enableScale == normalized)
-        return;
-    m_enableScale = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceEnableScale, normalized);
-    emit changed();
-}
-void LyricAppearance::setHidePassedLines(bool value)
-{
-    const auto normalized = value;
-    if (m_hidePassedLines == normalized)
-        return;
-    m_hidePassedLines = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceHidePassedLines, normalized);
-    emit changed();
-}
-void LyricAppearance::setWordFadeWidth(double value)
-{
-    if (!std::isfinite(value))
-        return;
-    const auto normalized = qBound(.05, value, 1.);
-    if (m_wordFadeWidth == normalized)
-        return;
-    m_wordFadeWidth = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceWordFadeWidth, normalized);
-    emit changed();
 }
 void LyricAppearance::setDynamicAlbumCover(bool value)
 {
@@ -335,46 +218,6 @@ void LyricAppearance::setDynamicAlbumCover(bool value)
         return;
     m_dynamicAlbumCover = normalized;
     m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceDynamicAlbumCover, normalized);
-    emit changed();
-}
-void LyricAppearance::setTextColor(const QString &value)
-{
-    if (!value.isEmpty() && !QColor(value).isValid())
-        return;
-    const auto normalized = value;
-    if (m_textColor == normalized)
-        return;
-    m_textColor = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceTextColor, normalized);
-    emit changed();
-}
-void LyricAppearance::setUseCoverColor(bool value)
-{
-    const auto normalized = value;
-    if (m_useCoverColor == normalized)
-        return;
-    m_useCoverColor = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceUseCoverColor, normalized);
-    emit changed();
-}
-void LyricAppearance::setFontScale(double value)
-{
-    if (!std::isfinite(value))
-        return;
-    const auto normalized = qBound(.7, value, 1.4);
-    if (m_fontScale == normalized)
-        return;
-    m_fontScale = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceFontScale, normalized);
-    emit changed();
-}
-void LyricAppearance::setFontWeight(int value)
-{
-    const auto normalized = qBound(100, qRound(value / 100.) * 100, 900);
-    if (m_fontWeight == normalized)
-        return;
-    m_fontWeight = normalized;
-    m_settings.setValue(EchoMusic::SettingsKeys::Lyrics::AppearanceFontWeight, normalized);
     emit changed();
 }
 void LyricAppearance::setBackgroundStyle(const QString &style)
@@ -450,20 +293,4 @@ void LyricAppearance::setSecondaryFollowCoverColor(bool value)
     emit changed();
 }
 
-void LyricAppearance::setSecondaryTextColor(const QString &value)
-{
-    if ((!value.isEmpty() && !QColor(value).isValid()) || m_secondaryTextColor == value)
-        return;
-    m_secondaryTextColor = value;
-    m_settings.setValue(SettingsKeys::Lyrics::AppearanceSecondaryTextColor, value);
-    emit changed();
-}
-void LyricAppearance::setSecondaryUseCoverColor(bool value)
-{
-    if (m_secondaryUseCoverColor == value)
-        return;
-    m_secondaryUseCoverColor = value;
-    m_settings.setValue(SettingsKeys::Lyrics::AppearanceSecondaryUseCoverColor, value);
-    emit changed();
-}
 } // namespace EchoMusic

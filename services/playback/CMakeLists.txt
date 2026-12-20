@@ -48,10 +48,12 @@ add_library(
     KtvMixer.cpp
     DynamicCoverController.h
     DynamicCoverController.cpp
+    LyricTypography.h
+    LyricTypography.cpp
     LyricAppearance.h
     LyricAppearance.cpp
-    LyricSimpleAppearance.h
-    LyricSimpleAppearance.cpp
+    LyricSkinStyle.h
+    LyricSkinStyle.cpp
     LyricPortraitAppearance.h
     LyricPortraitAppearance.cpp
     PhotoWallModel.h

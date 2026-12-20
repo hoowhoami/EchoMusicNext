@@ -1,4 +1,5 @@
 set_source_files_properties(LyricColors.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
+set_source_files_properties(PlaybackCoverLayout.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(
     echo_playback
     STATIC
@@ -35,9 +36,12 @@ qt_add_qml_module(
     PlaybackLiveStatus.qml
     PlaybackControls.qml
     PlaybackPage.qml
+    PlaybackCoverLayout.qml
     CoverPlayback.qml
     CoverInteraction.qml
     SimplePlayback.qml
+    KtvPlayback.qml
+    KtvLine.qml
     PortraitPlayback.qml
     PhotoWallCanvas.qml
     PhotoWallPlayback.qml
@@ -63,10 +67,12 @@ qt_add_qml_module(
     LyricVerticalLine.qml
     InterludeDots.qml
     LyricSkinSettings.qml
+    LyricStyleSections.qml
     LyricSkinSection.qml
     LyricSkinSettingRow.qml
     LyricSkinToggleRow.qml
     LyricSkinRangeRow.qml
+    LyricTypographyRows.qml
     LyricSkinColorRow.qml
     PortraitSkinSettings.qml
     LyricSkinCard.qml
@@ -80,12 +86,16 @@ qt_add_qml_module(
     PlaybackQueueRow.qml
     PlaybackQueueReorder.qml
     PlaybackOptionsPopup.qml
+    PlaybackLevelSlider.qml
+    PlaybackLevelValue.qml
     PlaybackVolumePanel.qml
     PlaybackVolumeBoostMark.qml
     PlaybackCastPopup.qml
     CastDeviceGroup.qml
     SleepTimerPopup.qml
     PlaybackEffectPopup.qml
+    PlaybackAccompanimentPanel.qml
+    PlaybackAccompanimentPopup.qml
     PlaybackEffectPresetButton.qml
     PlaybackEffectName.qml
     PlaybackSongEffectPane.qml

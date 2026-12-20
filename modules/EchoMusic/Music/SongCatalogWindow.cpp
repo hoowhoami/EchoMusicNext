@@ -395,9 +395,10 @@ void SongCatalogModel::notifyViewRows(const QSet<int> &sources)
     // playability. Avoid re-evaluating those bindings and notify each contiguous
     // range once rather than dispatching a full model update for every song.
     static const QList<int> roles{
-        Title,      ArtistText,     AlbumText,          CoverUrl,         DurationText, ExtraText,
-        DurationMs, PrivilegeTags,  QualityLabel,       QualityTags,      Original,     ArtistLinks,
-        AlbumId,    Recommendation, SearchPresentation, PresentationReady};
+        Title,          ArtistText,       AlbumText,     CoverUrl,       DurationText,
+        ExtraText,      DurationMs,       PrivilegeTags, QualityLabel,   QualityTags,
+        Original,       ArtistLinks,      AlbumId,       Recommendation, SearchPresentation,
+        ArtistListened, PresentationReady};
     for (qsizetype i = 0; i < rows.size();) {
         const int first = rows[i];
         int last = first;

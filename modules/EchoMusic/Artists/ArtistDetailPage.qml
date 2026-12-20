@@ -11,11 +11,19 @@ RoutePage {
     id: page
     required property ArtistDetailService service
     readonly property ArtistDetailContext detail: service.contextFor(context)
-    readonly property string activeTab: context.query.tab === "albums" ? "albums" : "songs"
+    readonly property list<string> tabKeys: ["songs", "albums", "words"]
+    readonly property list<string> tabLabels: [qsTr("歌曲"), qsTr("专辑"), qsTr("热词")]
+    readonly property int tabIndex: Math.max(0, tabKeys.indexOf(String(context.query.tab || "songs")))
+    readonly property string activeTab: tabKeys[tabIndex]
+    readonly property ArtistSection feed: activeTab === "words" ? detail.wordSection : null
+    readonly property bool songTab: activeTab === "songs" || !!feed
+    readonly property SongCatalogActions currentActions: feed ? feed.actions : detail.actions
+    readonly property SongCatalogModel currentSongs: feed ? feed.songs : detail.songs
+    readonly property CatalogSongList currentList: activeTab === "words" ? wordList : songList
     readonly property real expandedHeaderHeight: (heading.item as SongDetailHeader)?.expandedHeight ?? 176
-    readonly property bool compactToolbar: width < 540
+    readonly property bool compactToolbar: width < 740
     readonly property real songToolbarRowHeight: 56
-    readonly property real toolbarHeight: page.songToolbarRowHeight + (page.activeTab === "songs" ? 44 : 0)
+    readonly property real tableTop: expandedHeaderHeight + songToolbarRowHeight
     objectName: "artistDetailPage"
     function ensureTabData(): void {
         if (page.activeTab === "albums")
@@ -41,14 +49,28 @@ RoutePage {
         if (!page.pageActive) {
             batchOwner.close();
             introOwner.close();
+            memoryOwner.close();
             songMenuOwner.close();
         } else
             ensureTabData();
     }
     onActiveTabChanged: {
+        batchOwner.close();
         songMenuOwner.close();
         ensureTabData();
     }
+    // Consume a song-detail link once. Back navigation must not reopen a dismissed dialog.
+    readonly property bool openMemoryLink: page.pageActive && memoryOwner.available && context.query.dialog === "memory"
+    function consumeMemoryLink(): void {
+        if (!openMemoryLink)
+            return;
+        memoryOwner.open();
+        const query = Object.assign({}, page.context.query);
+        delete query.dialog;
+        page.router.replaceQuery(query);
+    }
+    onOpenMemoryLinkChanged: if (openMemoryLink)
+        Qt.callLater(consumeMemoryLink)
     Component.onCompleted: ensureTabData()
     EchoPageScrollContainer {
         id: viewport
@@ -56,9 +78,9 @@ RoutePage {
         visible: !initialSkeleton.active
         anchors.fill: parent
         pageActive: page.pageActive
-        scrollView: page.activeTab === "albums" ? albumGrid : songList.listView
-        coordinatedViews: [songList.listView, albumGrid]
-        stickyHeaders: [header, toolbar]
+        scrollView: page.activeTab === "albums" ? albumGrid : page.currentList.listView
+        coordinatedViews: [songList.listView, albumGrid, wordList.listView]
+        stickyHeaders: [header, toolbar, tableHeader]
         CatalogSongList {
             id: songList
             anchors.fill: parent
@@ -69,7 +91,7 @@ RoutePage {
             contentInset: Theme.pageHorizontalInset
             // Each view reserves its own toolbar extent even while hidden.
             // Switching tabs must not move Qt's origin before scroll restoration.
-            topMargin: page.expandedHeaderHeight + page.songToolbarRowHeight + 44
+            topMargin: page.tableTop + tableHeader.height
             loading: page.detail.songsLoading && !page.detail.songs.totalCount
             loadingMore: page.detail.songsLoading && page.detail.songs.totalCount > 0
             errorMessage: page.detail.errorMessage
@@ -77,6 +99,21 @@ RoutePage {
             resourceActive: page.pageActive && visible
             onRetryRequested: page.detail.reload()
             onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
+        }
+        FeedList {
+            id: wordList
+            objectName: "artistWordList"
+            overviewHeight: cloud.implicitHeight
+            section: page.detail.wordSection
+            visible: page.activeTab === "words"
+            emptyComponent: Component {
+                EchoTextLine {
+                    implicitHeight: 120
+                    text: qsTr("暂无热词歌曲")
+                    color: Theme.secondaryText
+                    horizontalAlignment: Text.AlignHCenter
+                }
+            }
         }
         GridView {
             id: albumGrid
@@ -211,10 +248,12 @@ RoutePage {
                         shareId: String(page.detail.detail.id || page.context.resourceId)
                         scrollTop: viewport.scrollTop
                         resourceActive: page.pageActive
-                        showPlaybackActions: page.activeTab === "songs"
-                        onPlayRequested: page.detail.actions.play()
+                        showPlaybackActions: page.songTab
+                        playable: page.currentSongs.count > 0
+                        onPlayRequested: page.currentActions.play()
                         onBatchRequested: batchOwner.open()
                         onIntroRequested: introOwner.open()
+                        onMemoryRequested: memoryOwner.open()
                     }
                 }
             }
@@ -224,7 +263,7 @@ RoutePage {
             container: viewport
             flowPosition: page.expandedHeaderHeight
             stickyTop: header.height
-            height: page.toolbarHeight
+            height: page.songToolbarRowHeight
             EchoDivider {
                 objectName: "artistTabDivider"
                 x: Theme.pageHorizontalInset
@@ -232,88 +271,142 @@ RoutePage {
                 width: Math.max(0, parent.width - Theme.pageHorizontalInset * 2)
                 lineColor: Theme.subtleBorder
             }
-            ColumnLayout {
+            RowLayout {
+                id: tabTools
+                objectName: "artistTabToolbarRow"
+                readonly property real searchSpace: width - tabs.implicitWidth - locate.implicitWidth - 2 * spacing - (sortLoader.visible ? sortLoader.implicitWidth + spacing : 0)
                 anchors.fill: parent
-                spacing: 0
-                RowLayout {
-                    objectName: "artistTabToolbarRow"
+                anchors.leftMargin: Theme.pageHorizontalInset
+                anchors.rightMargin: Theme.pageHorizontalInset
+                spacing: page.compactToolbar ? 4 : 8
+                EchoDetailTabs {
+                    id: tabs
                     Layout.fillWidth: true
-                    Layout.preferredHeight: page.songToolbarRowHeight
-                    Layout.minimumHeight: page.songToolbarRowHeight
-                    Layout.maximumHeight: page.songToolbarRowHeight
-                    Layout.fillHeight: false
-                    Layout.leftMargin: Theme.pageHorizontalInset
-                    Layout.rightMargin: Theme.pageHorizontalInset
-                    spacing: page.compactToolbar ? 4 : 8
-                    EchoDetailTabs {
-                        Layout.minimumWidth: 0
-                        spacing: page.compactToolbar ? 10 : 32
-                        onReturnRequested: viewport.returnToTop()
-                        Layout.preferredHeight: 56
-                        labels: [qsTr("歌曲"), qsTr("专辑")]
-                        counts: page.compactToolbar ? [] : [page.detail.songs.totalCount > 0 ? String(page.detail.songs.totalCount) : "", page.detail.albums.totalCount > 0 ? String(page.detail.albums.totalCount) : ""]
-                        objectNames: ["artistTabSongs", "artistTabAlbums"]
-                        currentIndex: page.activeTab === "songs" ? 0 : 1
-                        onPicked: index => page.selectTab(index === 0 ? "songs" : "albums")
+                    Layout.preferredWidth: 0
+                    Layout.minimumWidth: 0
+                    spacing: page.feed && page.width < 360 ? 4 : page.compactToolbar ? 10 : 32
+                    onReturnRequested: viewport.returnToTop()
+                    Layout.preferredHeight: 56
+                    labels: page.tabLabels
+                    counts: {
+                        if (page.compactToolbar)
+                            return [];
+                        const songs = page.detail.songs.totalCount;
+                        const albums = page.detail.albums.totalCount;
+                        return [songs > 0 ? String(songs) : "", albums > 0 ? String(albums) : "", page.detail.wordSection.facts.total ?? ""];
                     }
-                    Item {
-                        visible: page.width >= 400
-                        Layout.fillWidth: true
-                    }
-                    Loader {
-                        visible: page.activeTab === "songs"
-                        sourceComponent: Component {
-                            EchoSelect {
-                                objectName: "artistSongSort"
-                                model: [qsTr("最新"), qsTr("最热")]
-                                currentIndex: page.detail.sort === "hot" ? 1 : 0
-                                implicitWidth: page.compactToolbar ? 88 : 108
-                                onActivated: index => page.detail.setSort(index === 1 ? "hot" : "new")
-                            }
+                    objectNames: ["artistTabSongs", "artistTabAlbums", "artistTabWords"]
+                    currentIndex: page.tabIndex
+                    onPicked: index => page.selectTab(page.tabKeys[index])
+                }
+                Loader {
+                    id: sortLoader
+                    visible: page.activeTab === "songs"
+                    sourceComponent: Component {
+                        EchoSelect {
+                            objectName: "artistSongSort"
+                            model: [qsTr("最新"), qsTr("最热")]
+                            currentIndex: page.detail.sort === "hot" ? 1 : 0
+                            implicitWidth: page.compactToolbar ? 88 : 108
+                            onActivated: index => page.detail.setSort(index === 1 ? "hot" : "new")
                         }
-                    }
-                    EchoTextField {
-                        objectName: "artistSongFilter"
-                        visible: page.activeTab === "songs"
-                        Layout.preferredWidth: page.compactToolbar ? Math.max(72, Math.min(160, page.width - 250)) : 160
-                        Layout.minimumWidth: page.compactToolbar ? 64 : 80
-                        placeholderText: page.compactToolbar ? qsTr("搜索") : qsTr("搜索歌曲...")
-                        text: page.detail.songs.query
-                        clearable: !page.compactToolbar || text.length > 0
-                        onTextEdited: page.detail.songs.query = text
-                    }
-                    SongLocateButton {
-                        objectName: "artistLocate"
-                        visible: page.activeTab === "songs"
-                        onClicked: {
-                            const index = page.detail.songs.indexOf(page.detail.actions.currentTrackId);
-                            if (index >= 0)
-                                EchoListPositioning.positionIfNeeded(songList.listView, index, ListView.Center, songList.pageContainer);
-                        }
-                    }
-                    EchoTextField {
-                        objectName: "artistAlbumFilter"
-                        visible: page.activeTab === "albums"
-                        Layout.preferredWidth: 160
-                        Layout.minimumWidth: 80
-                        placeholderText: qsTr("搜索专辑...")
-                        text: page.detail.albums.query
-                        clearable: true
-                        onTextEdited: page.detail.albums.query = text
                     }
                 }
-                SongListHeader {
-                    visible: page.activeTab === "songs"
-                    Layout.fillWidth: true
-                    Layout.leftMargin: Theme.pageHorizontalInset
-                    Layout.rightMargin: Theme.pageHorizontalInset
-                    geometry: songList.geometry
-                    sortField: page.detail.songs.sortField
-                    sortDirection: page.detail.songs.sortDirection
-                    onSortPicked: field => page.detail.songs.toggleSort(field)
+                EchoTextField {
+                    objectName: "artistSongFilter"
+                    visible: page.songTab
+                    Layout.preferredWidth: Math.max(Layout.minimumWidth, Math.min(160, tabTools.searchSpace))
+                    Layout.minimumWidth: page.compactToolbar ? 64 : 80
+                    placeholderText: page.compactToolbar || width < 120 ? qsTr("搜索") : qsTr("搜索歌曲...")
+                    text: page.currentSongs.query
+                    clearable: !page.compactToolbar || text.length > 0
+                    onTextEdited: page.currentSongs.query = text
+                }
+                SongLocateButton {
+                    id: locate
+                    objectName: "artistLocate"
+                    visible: page.songTab
+                    onClicked: {
+                        const index = page.currentSongs.indexOf(page.currentActions.currentTrackId);
+                        if (index >= 0)
+                            EchoListPositioning.positionIfNeeded(page.currentList.listView, index, ListView.Center, viewport);
+                    }
+                }
+                EchoTextField {
+                    objectName: "artistAlbumFilter"
+                    visible: page.activeTab === "albums"
+                    Layout.preferredWidth: 160
+                    Layout.minimumWidth: 80
+                    placeholderText: qsTr("搜索专辑...")
+                    text: page.detail.albums.query
+                    clearable: true
+                    onTextEdited: page.detail.albums.query = text
                 }
             }
         }
+        EchoPageStickyHeader {
+            container: viewport
+            sticky: false
+            flowPosition: page.tableTop
+            leftInset: Theme.pageHorizontalInset
+            rightInset: Theme.pageHorizontalInset
+            height: page.currentList.topMargin - page.tableTop - tableHeader.height
+            visible: !!page.feed && height > 0
+            ArtistWordCloud {
+                id: cloud
+                anchors.fill: parent
+                visible: page.activeTab === "words"
+                section: page.detail.wordSection
+                onPicked: index => {
+                    section.selectWord(index);
+                    viewport.returnToTop();
+                }
+            }
+        }
+        EchoPageStickyHeader {
+            id: tableHeader
+            container: viewport
+            visible: page.songTab
+            flowPosition: page.currentList.topMargin - height
+            stickyTop: header.height + page.songToolbarRowHeight
+            leftInset: Theme.pageHorizontalInset
+            rightInset: Theme.pageHorizontalInset
+            height: 44
+            SongListHeader {
+                anchors.fill: parent
+                geometry: page.currentList.geometry
+                sortField: page.currentSongs.sortField
+                sortDirection: page.currentSongs.sortDirection
+                onSortPicked: field => page.currentSongs.toggleSort(field)
+            }
+        }
+    }
+    component FeedList: CatalogSongList {
+        required property ArtistSection section
+        anchors.fill: parent
+        collection: section.songs
+        actions: section.actions
+        pageContainer: viewport
+        required property real overviewHeight
+        property real reservedHeight: 0
+        // The first response and responsive wrapping can change the margin
+        // after Qt has restored this tab's scroll position.
+        onOverviewHeightChanged: {
+            if (visible)
+                viewport.preservePosition(() => reservedHeight = overviewHeight);
+            else
+                reservedHeight = overviewHeight;
+        }
+        topMargin: page.tableTop + reservedHeight + tableHeader.height
+        loading: section.loading && !collection.totalCount
+        loadingMore: section.loading && collection.totalCount > 0
+        hasMore: section.hasMore
+        errorMessage: section.errorMessage
+        menuSongId: page.menuSongId
+        resourceActive: page.pageActive && visible
+        onLoadMoreRequested: section.more()
+        onRetryRequested: section.retry()
+        onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
     }
     Loader {
         id: initialSkeleton
@@ -321,10 +414,10 @@ RoutePage {
         active: page.detail.detailLoading && !page.detail.detail.id
         sourceComponent: SongDetailSkeleton {
             routeQuery: page.context.query
-            tabLabels: [qsTr("歌曲"), qsTr("专辑")]
-            currentTab: page.activeTab === "songs" ? 0 : 1
+            tabLabels: page.tabLabels
+            currentTab: page.tabIndex
             cards: page.activeTab === "albums"
-            showSearch: true
+            showSearch: page.songTab || page.activeTab === "albums"
             expandedHeight: page.expandedHeaderHeight
             typeLabel: "ARTIST"
             coverRound: true
@@ -338,8 +431,8 @@ RoutePage {
         sourceComponent: Component {
             SongCatalogBatchDrawer {
                 id: batch
-                actions: page.detail.actions
-                collection: page.detail.songs
+                actions: page.currentActions
+                collection: page.currentSongs
                 uiScale: page.settings.uiScale
             }
         }
@@ -348,14 +441,21 @@ RoutePage {
         id: introOwner
         objectName: "artistIntroDialogOwner"
         hostItem: page
-        sourceComponent: Component {
-            EchoTextDialog {
-                id: intro
-                heading: qsTr("歌手介绍")
-                text: page.detail.detail.description || ""
-                preferredWidth: 520
-                uiScale: page.settings.uiScale
-            }
+        onVisibleChanged: page.detail.profileSection.setDialogVisible(visible)
+        sourceComponent: ArtistProfile {
+            detail: page.detail
+            router: page.router
+            uiScale: page.settings.uiScale
+        }
+    }
+    EchoPopupLoader {
+        id: memoryOwner
+        objectName: "artistMemoryDialogOwner"
+        hostItem: page
+        onVisibleChanged: page.detail.memorySection.setDialogVisible(visible)
+        sourceComponent: ArtistMemoryDialog {
+            detail: page.detail
+            uiScale: page.settings.uiScale
         }
     }
     EchoPopupLoader {
@@ -367,7 +467,7 @@ RoutePage {
                 id: songMenu
                 parent: Overlay.overlay
                 uiScale: page.settings.uiScale
-                commands: page.detail.actions
+                commands: page.currentActions
                 onClosed: page.menuSongId = ""
             }
         }

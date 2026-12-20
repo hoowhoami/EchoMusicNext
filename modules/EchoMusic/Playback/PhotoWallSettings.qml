@@ -8,6 +8,8 @@ import EchoMusic.Playback
 ColumnLayout {
     id: form
     required property LyricAppearance appearance
+    required property color coverColor
+    required property real uiScale
     spacing: 18
     LyricSkinSection {
         heading: qsTr("照片墙")
@@ -137,13 +139,21 @@ ColumnLayout {
             onMoved: value => form.appearance.wallLift = value
         }
     }
+    LyricStyleSections {
+        id: styleSections
+        appearance: form.appearance
+        textStyle: form.appearance.wallStyle
+        coverColor: form.coverColor
+        uiScale: form.uiScale
+    }
     EchoSoftButton {
         objectName: "photoWallReset"
         Layout.alignment: Qt.AlignRight
         text: qsTr("恢复全部默认")
         colors: Theme.floating
-        enabled: form.appearance.wallQuality !== "auto" || form.appearance.wallSpeed !== 1 || form.appearance.wallCardScale !== 1 || form.appearance.wallLift !== 12 || form.appearance.wallSource !== "queue" || form.appearance.wallImages !== "covers"
+        enabled: form.appearance.wallStyle.customized || form.appearance.wallQuality !== "auto" || form.appearance.wallSpeed !== 1 || form.appearance.wallCardScale !== 1 || form.appearance.wallLift !== 12 || form.appearance.wallSource !== "queue" || form.appearance.wallImages !== "covers"
         onClicked: {
+            form.appearance.wallStyle.resetSkin();
             form.appearance.wallQuality = "auto";
             form.appearance.wallSpeed = 1;
             form.appearance.wallCardScale = 1;
@@ -151,5 +161,8 @@ ColumnLayout {
             form.appearance.wallSource = "queue";
             form.appearance.wallImages = "covers";
         }
+    }
+    function closePopups(): void {
+        styleSections.closePopups();
     }
 }
