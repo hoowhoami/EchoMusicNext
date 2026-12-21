@@ -33,10 +33,9 @@ public:
     Q_INVOKABLE QVariantList queryAll(const QVariantMap &selector = {});
     Q_INVOKABLE QVariantMap preflightBatch(const QVariantList &entries, const QString &id = {});
     Q_INVOKABLE QVariantMap preflight(const QVariantMap &selector, const QVariantMap &definition);
-    Q_INVOKABLE EchoMusic::EchoPluginRegistration *observe(const QString &id,
-                                                           const QVariantMap &selector,
-                                                           const QJSValue &callback,
-                                                           bool immediate = true);
+    Q_INVOKABLE EchoMusic::EchoPluginRegistration *
+    observeChanges(const QString &id, const QVariantMap &selector, const QVariantList &changes,
+                   const QJSValue &callback, bool immediate = true);
     Q_INVOKABLE EchoMusic::EchoUiPartMount *mount(const QString &id, EchoMusic::EchoUiPartRef *part,
                                                   const QString &position, const QString &component,
                                                   int priority = 0);

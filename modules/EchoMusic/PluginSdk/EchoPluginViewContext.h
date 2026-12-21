@@ -14,10 +14,10 @@ class EchoPluginViewContext final : public QObject
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Injected by the appearance host")
-    Q_PROPERTY(bool active READ active NOTIFY changed)
+    Q_PROPERTY(bool active READ active NOTIFY activeChanged)
     Q_PROPERTY(QString surface READ surface CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginPlayer *player READ player CONSTANT)
-    Q_PROPERTY(QVariantMap snapshot READ snapshot NOTIFY changed)
+    Q_PROPERTY(QVariantMap snapshot READ snapshot NOTIFY snapshotChanged)
 public:
     EchoPluginViewContext(EchoPluginContext &, QString surface, QObject *owner);
     bool active() const;
@@ -34,9 +34,14 @@ signals:
     /// Synchronous appearance close/hide/replacement notification. The view is
     /// still active here; the existing lease is revoked immediately afterwards.
     void aboutToClose();
-    void changed();
+    void activeChanged();
+    void snapshotChanged();
+private slots:
+    void refreshActive();
 
 private:
+    bool eventFilter(QObject *, QEvent *) override;
+    bool m_lastActive = false;
     friend class EchoPluginCoverStream;
     QPointer<EchoPluginContext> m_scope;
     QPointer<QObject> m_owner;

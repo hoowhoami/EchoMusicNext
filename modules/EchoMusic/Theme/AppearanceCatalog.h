@@ -163,6 +163,11 @@ public:
         return !m_preview.isEmpty();
     }
     bool insert(AppearanceEntry *);
+    /// Retire registrations on exit without replacing the saved playback skin.
+    void beginShutdown()
+    {
+        m_shuttingDown = true;
+    }
     void remove(const QString &token);
     void removeInstallation(const QString &installation);
     EchoMusic::SettingsStore &settings()
@@ -198,6 +203,7 @@ private:
     EchoMusic::SettingsStore &m_settings;
     QHash<QString, QPointer<AppearanceEntry>> m_entries;
     bool m_invalidationPending = false;
+    bool m_shuttingDown = false;
     QString m_selectedTheme, m_selectedSkin = "cover", m_preview;
     QPointer<QObject> m_previewOwner;
     QMetaObject::Connection m_previewOwnerConnection;

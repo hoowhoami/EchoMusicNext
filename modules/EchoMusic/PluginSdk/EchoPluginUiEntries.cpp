@@ -1,4 +1,5 @@
 #include "EchoPluginUi.h"
+#include "EchoPluginBinding_p.h"
 #include "EchoPluginContext.h"
 #include "SidebarLayoutModel.h"
 #include "RouteController.h"
@@ -111,19 +112,26 @@ EchoPluginRegistration *EchoPluginUi::sidebarEntry(const QString &id, const QJSV
     entry.owner = lease;
     entry.shortcut = shortcut;
     entry.values = values;
-    entry.visible = [this, guard, v = definition.property("visible")] {
-        return guard && guard->active() && m_scope.active() && condition(m_scope, v);
+    auto predicate = [this, lease, model, guard](QJSValue value, bool invert) {
+        auto *binding = value.isCallable()
+                            ? new EchoPluginBinding(m_scope.engine(), lease,
+                                                    [model] { model->refreshPlugins(); })
+                            : nullptr;
+        return [this, guard, binding, value, invert] {
+            if (!guard || !guard->active() || !m_scope.active())
+                return false;
+            if (value.isUndefined())
+                return true;
+            auto result = binding ? binding->read([this, value, invert] {
+                return invert ? m_scope.call(value)
+                              : m_scope.call(value, {m_scope.engine().newObject()});
+            })
+                                  : value;
+            return result.isBool() && result.toBool() != invert;
+        };
     };
-    entry.enabled = [this, guard, v = definition.property("disabled")] {
-        if (!guard || !guard->active() || !m_scope.active())
-            return false;
-        if (v.isUndefined())
-            return true;
-        if (v.isBool())
-            return !v.toBool();
-        auto result = m_scope.call(v);
-        return !result.isError() && result.isBool() && !result.toBool();
-    };
+    entry.visible = predicate(definition.property("visible"), false);
+    entry.enabled = predicate(definition.property("disabled"), true);
     entry.invoke = [this, guard, cb, route = values.value("route").toString()] {
         if (!guard || !guard->active() || !m_scope.active())
             return;
@@ -138,13 +146,13 @@ EchoPluginRegistration *EchoPluginUi::sidebarEntry(const QString &id, const QJSV
             return *generation != 0;
         },
         [model, lease, generation] { model->unregisterPluginEntry(lease->key(), *generation); });
-    connect(&m_scope.host().api, &ApiClient::sessionChanged, lease,
-            [model] { model->refreshPlugins(); });
-    connect(&m_scope.host().account, &AccountService::sessionAdopted, lease,
-            [model] { model->refreshPlugins(); });
-    connect(this, &EchoPluginUi::stateChanged, lease, [model] { model->refreshPlugins(); });
-    connect(m_scope.player(), &EchoPluginPlayer::changed, lease,
-            [model] { model->refreshPlugins(); });
+    auto resetConditions = [lease, model] {
+        for (auto *binding : lease->findChildren<EchoPluginBinding *>())
+            binding->invalidate();
+        model->refreshPlugins();
+    };
+    connect(&m_scope.host().api, &ApiClient::sessionChanged, lease, resetConditions);
+    connect(&m_scope.host().account, &AccountService::sessionAdopted, lease, resetConditions);
     if (m_scope.committed() && !lease->commit())
         lease->dispose();
     return lease;

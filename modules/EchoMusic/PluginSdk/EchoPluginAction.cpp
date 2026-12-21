@@ -1,5 +1,6 @@
 #include "EchoPluginAction.h"
 #include "EchoPluginContext.h"
+#include "EchoPluginBinding_p.h"
 #include "EchoPluginUi.h"
 #include "ShellController.h"
 #include <QJSValueIterator>
@@ -81,6 +82,9 @@ EchoPluginAction::EchoPluginAction(EchoPluginContext &scope, EchoPluginRegistrat
         }
         m_state["busy"] = false;
         m_state["visible"] = false;
+        for (auto *binding : std::as_const(m_bindings))
+            binding->deleteLater();
+        m_bindings.clear();
         m_definition = {};
         emit changed();
         setParent(nullptr);
@@ -90,9 +94,6 @@ EchoPluginAction::EchoPluginAction(EchoPluginContext &scope, EchoPluginRegistrat
     });
     connect(&scope, &EchoPluginContext::sessionInvalidated, &lease,
             &EchoPluginRegistration::dispose);
-    connect(&scope, &EchoPluginContext::appearanceChanged, this, &EchoPluginAction::refresh);
-    connect(scope.ui(), &EchoPluginUi::stateChanged, this, &EchoPluginAction::refresh);
-    connect(scope.player(), &EchoPluginPlayer::changed, this, &EchoPluginAction::refresh);
 }
 bool EchoPluginAction::active() const
 {
@@ -102,10 +103,18 @@ bool EchoPluginAction::busy() const
 {
     return m_running && !m_running->finished();
 }
-QJSValue EchoPluginAction::evaluate(const QString &name) const
+QJSValue EchoPluginAction::evaluate(const QString &name)
 {
     auto value = m_definition.property(name);
-    return value.isCallable() && active() ? m_scope->call(value) : value;
+    if (!value.isCallable() || !active()) {
+        if (auto *binding = m_bindings.take(name))
+            binding->deleteLater();
+        return value;
+    }
+    auto *&binding = m_bindings[name];
+    if (!binding)
+        binding = new EchoPluginBinding(m_scope->engine(), this, [this] { queueRefresh(); });
+    return binding->read([this, value] { return m_scope->call(value); });
 }
 bool EchoPluginAction::publish(bool playerbar, const QString &id)
 {
@@ -134,6 +143,12 @@ bool EchoPluginAction::publish(bool playerbar, const QString &id)
     return m_handle.generation != 0;
 }
 void EchoPluginAction::refresh()
+{
+    for (auto *binding : std::as_const(m_bindings))
+        binding->invalidate();
+    queueRefresh();
+}
+void EchoPluginAction::queueRefresh()
 {
     if (!active() || std::exchange(m_queued, true))
         return;

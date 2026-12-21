@@ -137,7 +137,7 @@ void PluginRuntimeTest::nativeUiStateStylesAndCommands()
     host.engine.globalObject().setProperty("pinnedToggle", host.engine.newQObject(toggle));
     QVERIFY(toggle->actions().contains("activate"));
     QVERIFY(toggle->state().contains("checked"));
-    QSignalSpy changed(toggle, &EchoUiPartRef::changed);
+    QSignalSpy changed(toggle, &EchoUiPartRef::stateChanged);
     auto *rule = scope->ui()->styles()->registerRule(
         "state", {{"key", "contractSwitch"}, {"state", QVariantMap{{"checked", true}}}},
         {{"opacity", .4}}, 5);
@@ -244,11 +244,92 @@ void PluginRuntimeTest::nativeUiPresentationBoundary()
     auto *ancestor = visual(window->contentItem(), "contractAncestor");
     auto *transform = root->findChild<QObject *>("contractTransform");
     QVERIFY(presentation && ancestor && transform);
-    QSignalSpy changes(part, &EchoUiPartRef::changed);
+    QCOMPARE(part->metaObject()->indexOfSignal("changed()"), -1);
     QTRY_VERIFY(part->visible() && presentation->presented());
+
+    // A single layout pass moves and resizes several ancestors. Queries see
+    // live coordinates, while plugin bindings only need the settled result.
+    QCoreApplication::sendPostedEvents(part, QEvent::MetaCall);
+    QSignalSpy geometry(part, &EchoUiPartRef::geometryChanged);
+    QSignalSpy sizes(part, &EchoUiPartRef::localSizeChanged);
+    QSignalSpy shown(part, &EchoUiPartRef::visibleChanged);
+    QSignalSpy state(part, &EchoUiPartRef::stateChanged);
+    QSignalSpy visuals(part, &EchoUiPartRef::visualsChanged);
+    QSignalSpy palette(part, &EchoUiPartRef::paletteChanged);
+    QSignalSpy model(part, &EchoUiPartRef::modelContextChanged);
+    QQmlComponent probe(&host.engine);
+    probe.setData(R"(
+import QtQuick
+import EchoMusic.PluginSdk
+QtObject {
+ required property EchoUiPartRef part
+ signal evaluated()
+ readonly property bool presented: part.visible
+ readonly property bool enabled: { evaluated(); return part.valid && part.state.enabled }
+ readonly property real localWidth: { evaluated(); return part.localSize.width }
+ readonly property var data: { evaluated(); return part.modelContext }
+ readonly property var colors: { evaluated(); return part.palette }
+ readonly property var appearance: { evaluated(); return part.visuals }
+})",
+                  QUrl("qrc:/part-dependencies.qml"));
+    std::unique_ptr<QObject> bindings(
+        probe.createWithInitialProperties({{"part", QVariant::fromValue(part)}}));
+    QVERIFY2(bindings, qPrintable(probe.errorString()));
+    QSignalSpy reads(bindings.get(), SIGNAL(evaluated()));
+    QCOMPARE(bindings->property("localWidth").toDouble(), 100.);
+    // A real replacement can rely on QML bindings alone without any C++
+    // listeners or a legacy onChanged handler keeping presentation work alive.
+    auto *ancestorPart = scope->ui()->parts()->queryUnique({{"key", "contractAncestor"}});
+    QVERIFY(ancestorPart);
+    std::unique_ptr<QObject> qmlOnly(
+        probe.createWithInitialProperties({{"part", QVariant::fromValue(ancestorPart)}}));
+    QVERIFY(qmlOnly && qmlOnly->property("presented").toBool());
+    const auto initial = part->geometry();
+    for (int i = 1; i <= 12; ++i) {
+        ancestor->setWidth(150 + i);
+        ancestor->setHeight(120 + i);
+        ancestor->setX(i);
+        QCOMPARE(part->geometry(), initial.translated(i, 0));
+    }
+    QCOMPARE(geometry.size(), 0);
+    QCoreApplication::sendPostedEvents(part, QEvent::MetaCall);
+    QCOMPARE(geometry.size(), 1);
+    ancestor->setX(0);
+    QCoreApplication::sendPostedEvents(part, QEvent::MetaCall);
+    QCOMPARE(geometry.size(), 2);
+    ancestor->setWidth(190);
+    QCoreApplication::sendPostedEvents(ancestorPart, QEvent::MetaCall);
+    QCOMPARE(qmlOnly->property("localWidth").toDouble(), 190.);
+    ancestor->setX(5);
+    ancestor->setX(0);
+    QCoreApplication::sendPostedEvents(part, QEvent::MetaCall);
+    QCOMPARE(geometry.size(), 2);
+    QCOMPARE(sizes.size() + shown.size() + state.size() + visuals.size() + palette.size() +
+                 model.size(),
+             0);
+    QCOMPARE(reads.size(), 0);
+
+    auto *target = visual(window->contentItem(), "contractTarget");
+    QVERIFY(target);
+    target->setWidth(105);
+    target->setHeight(83);
+    QCoreApplication::sendPostedEvents(part, QEvent::MetaCall);
+    QCOMPARE(geometry.size(), 3);
+    QCOMPARE(sizes.size(), 1);
+    QCOMPARE(bindings->property("localWidth").toDouble(), 105.);
+    QCOMPARE(reads.size(), 1);
+    target->setEnabled(false);
+    QVERIFY(!bindings->property("enabled").toBool());
+    QCOMPARE(state.size(), 1);
+    QCOMPARE(reads.size(), 2);
+    target->setProperty("color", QColor("blue"));
+    QCOMPARE(visuals.size(), 1);
+    QCOMPARE(reads.size(), 3);
+    target->setEnabled(true);
     ancestor->setOpacity(0);
+    QCOMPARE(shown.size(), 1);
+    QVERIFY(!qmlOnly->property("presented").toBool());
     QTRY_VERIFY(!part->visible() && !presentation->presented());
-    QVERIFY(!changes.isEmpty());
     ancestor->setOpacity(1);
     QTRY_VERIFY(part->visible() && presentation->presented());
     transform->setProperty("x", 300);
@@ -390,6 +471,29 @@ ApplicationWindow {
     QCOMPARE(source.columnCount(), 2);
     QCOMPARE(projection->data(projection->index(7, 0), Qt::DisplayRole).toString(), "native-7");
     QCOMPARE(projection->mapToSource(projection->index(7, 1)), source.index(7, 1));
+    if (!table) {
+        auto *ref = scope->ui()->parts()->queryUnique({{"key", "modelProjectionView"}});
+        QVERIFY(ref);
+        const auto pin = host.engine.newQObject(ref);
+        view->setProperty("currentIndex", 4);
+        QSignalSpy contexts(ref, &EchoUiPartRef::modelContextChanged);
+        source.setData(source.index(17, 0), "unrelated");
+        source.setData(source.index(4, 1), "unrelated-column");
+        QCOMPARE(contexts.size(), 0);
+        source.setData(source.index(4, 0), "current");
+        QCOMPARE(contexts.size(), 1);
+        view->setProperty("currentIndex", 7);
+        QCOMPARE(contexts.size(), 2);
+        QCOMPARE(ref->modelContext()
+                     .value("values")
+                     .toMap()
+                     .value("model")
+                     .toMap()
+                     .value("currentIndex")
+                     .toInt(),
+                 7);
+        view->setProperty("currentIndex", 0);
+    }
     QPersistentModelIndex persistent(projection->index(7, 0));
     source.sort(0, Qt::DescendingOrder);
     QCOMPARE(persistent.data(Qt::DisplayRole).toString(), "native-7");
@@ -421,11 +525,11 @@ ApplicationWindow {
             inert->setPosition({-10, -10});
             inert->setSize({1, 1});
         }
-        const auto second =
-            pluginPackage(host.temporary.path(), "model-load-second",
-                          "export function activate(c) { "
-                          "c.ui.styles.registerRule('view',{key:'modelProjectionView'},{opacity:1})"
-                          "; c.ui.parts.observe('view',{key:'modelProjectionView'},()=>{}); }");
+        const auto second = pluginPackage(
+            host.temporary.path(), "model-load-second",
+            "export function activate(c) { "
+            "c.ui.styles.registerRule('view',{key:'modelProjectionView'},{opacity:1})"
+            "; c.ui.parts.observeChanges('view',{key:'modelProjectionView'},[],()=>{}); }");
         host.runtime.importDirectory(second);
         QTRY_COMPARE(host.runtime.state(host.runtime.installationForId("model-load-second")),
                      PluginRuntime::Active);

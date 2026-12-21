@@ -9,6 +9,7 @@
 #include <QScopedValueRollback>
 #include <QtQml/private/qqmlproperty_p.h>
 #include <QtQuick/private/qquicktableview_p_p.h>
+#include <QtQuick/private/qquickitemview_p.h>
 #include <QtQml/private/qqmlanybinding_p.h>
 #include <numeric>
 #include <cmath>
@@ -19,6 +20,40 @@ namespace EchoMusic
 {
 namespace
 {
+struct ContextRows
+{
+    int current = -1;
+    QList<int> selected;
+    bool truncated = false;
+};
+ContextRows contextRows(QQuickItem *view, QItemSelectionModel *selection,
+                        const EchoUiExtensionModel *projection)
+{
+    ContextRows result;
+    if (!selection && view)
+        selection = view->property("selectionModel").value<QItemSelectionModel *>();
+    if (!selection) {
+        result.current = view ? view->property("currentIndex").toInt() : -1;
+        if (projection)
+            result.current = projection->nativeSection(result.current, false);
+        return result;
+    }
+    result.current = selection->currentIndex().row();
+    QSet<int> seen;
+    for (const auto &range : selection->selection()) {
+        for (int row = range.top(); row <= range.bottom(); ++row) {
+            if (seen.contains(row))
+                continue;
+            if (seen.size() == 64) {
+                result.truncated = true;
+                return result;
+            }
+            seen.insert(row);
+            result.selected.append(row);
+        }
+    }
+    return result;
+}
 class ModelChooser final : public QQmlAbstractDelegateComponent
 {
 public:
@@ -79,6 +114,11 @@ EchoUiModelAdapter::EchoUiModelAdapter(QQuickItem *view, QQmlEngine &engine)
     wire("contentWidth", "nativeWidthChanged()");
     wire("flickableDirection", "nativeDirectionChanged()");
     wire("selectionModel", "nativeSelectionChanged()");
+    if (auto *list = qobject_cast<QQuickItemView *>(view))
+        connect(list, &QQuickItemView::currentIndexChanged, this, [this] {
+            if (m_view && !m_nativeSelection)
+                EchoUiPartRegistry::forEngine(m_engine)->modelDataChanged(m_view);
+        });
     wire("labels", "nativeSemanticChanged()");
     connect(&m_projection, &QAbstractItemModel::modelAboutToBeReset, this, [this] {
         if (!m_view)
@@ -168,7 +208,25 @@ void EchoUiModelAdapter::setModelInput(const QVariant &value)
             if (m_view)
                 EchoUiPartRegistry::forEngine(m_engine)->modelDataChanged(m_view);
         };
-        m_modelContextConnections << connect(model, &QAbstractItemModel::dataChanged, this, notify)
+        // The public context contains column zero of the current and selected
+        // source rows only. Other edits are already delivered by the delegate model.
+        const auto dataChanged = [this, notify](const QModelIndex &first, const QModelIndex &last) {
+            if (!m_view || first.parent().isValid() || first.column() > 0)
+                return;
+            const auto rows =
+                contextRows(m_view, m_nativeSelection, m_restored ? nullptr : &m_projection);
+            const auto affected = [&](int row) { return first.row() <= row && row <= last.row(); };
+            if (affected(rows.current) ||
+                std::any_of(rows.selected.cbegin(), rows.selected.cend(), affected))
+                notify();
+        };
+        m_modelContextConnections << connect(model, &QAbstractItemModel::dataChanged, this,
+                                             dataChanged)
+                                  << connect(model, &QAbstractItemModel::layoutChanged, this,
+                                             notify)
+                                  << connect(model, &QAbstractItemModel::rowsInserted, this, notify)
+                                  << connect(model, &QAbstractItemModel::rowsMoved, this, notify)
+                                  << connect(model, &QAbstractItemModel::rowsRemoved, this, notify)
                                   << connect(model, &QAbstractItemModel::modelReset, this, notify);
     }
     if (m_nativeModel && m_nativeModel != &m_valuesModel)
@@ -296,6 +354,8 @@ void EchoUiModelAdapter::nativeSelectionChanged()
         write("selectionModel", QVariant::fromValue<QItemSelectionModel *>(m_selectionBridge));
     } else
         setSelectionInput(m_view->property("selectionModel").value<QObject *>());
+    if (m_view)
+        EchoUiPartRegistry::forEngine(m_engine)->modelDataChanged(m_view);
 }
 void EchoUiModelAdapter::nativeModelChanged()
 {
@@ -310,6 +370,8 @@ void EchoUiModelAdapter::nativeModelChanged()
         refresh();
     } else
         setModelInput(m_view->property("model"));
+    if (m_view)
+        EchoUiPartRegistry::forEngine(m_engine)->modelDataChanged(m_view);
 }
 void EchoUiModelAdapter::nativeDelegateChanged()
 {
@@ -461,38 +523,15 @@ QVariantMap EchoUiModelAdapter::contextData() const
         }
         return result;
     };
+    const auto rows = contextRows(m_view, m_nativeSelection, m_restored ? nullptr : &m_projection);
     QVariantList selected;
-    bool truncated = false;
-    auto *selection = m_nativeSelection.data();
-    if (!selection && m_view)
-        selection = m_view->property("selectionModel").value<QItemSelectionModel *>();
-    if (selection) {
-        QSet<int> seen;
-        for (const auto &range : selection->selection()) {
-            for (int row = range.top(); row <= range.bottom(); ++row) {
-                if (seen.contains(row))
-                    continue;
-                if (seen.size() == 64) {
-                    truncated = true;
-                    break;
-                }
-                seen.insert(row);
-                selected.append(QVariantMap{{"index", row}, {"values", rowValues(row)}});
-            }
-            if (truncated)
-                break;
-        }
-    }
-    int current = selection ? selection->currentIndex().row()
-                  : m_view  ? m_view->property("currentIndex").toInt()
-                            : -1;
-    if (!m_restored && !selection)
-        current = m_projection.nativeSection(current, false);
+    for (int row : rows.selected)
+        selected.append(QVariantMap{{"index", row}, {"values", rowValues(row)}});
     qsizetype budget = 32768;
-    return EchoUiValue::json(QVariantMap{{"currentIndex", current},
-                                         {"current", rowValues(current)},
+    return EchoUiValue::json(QVariantMap{{"currentIndex", rows.current},
+                                         {"current", rowValues(rows.current)},
                                          {"selection", selected},
-                                         {"selectionTruncated", truncated}},
+                                         {"selectionTruncated", rows.truncated}},
                              budget)
         .toMap();
 }

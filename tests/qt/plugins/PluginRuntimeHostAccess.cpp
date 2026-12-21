@@ -709,12 +709,22 @@ void PluginRuntimeTest::hostActionsDynamicAsyncAndLifecycle()
     model->setCapacity(ShellActionModel::Right, 4);
     auto definition = js(
         host,
-        R"(({title:'动态操作', icon:'music',tooltip:'实际提示',defaultPlacement:'right',order:3,badge:function(){return c.ui.state.count||0;},badgeTitle:'计数',visible:function(){return !c.ui.state.hidden;},disabled:function(){return !!c.ui.state.disabled;},onClick:function(){probe.runs=(probe.runs||0)+1;return new Promise(function(resolve){probe.finishAction=resolve;});}}))");
+        R"(({title:'动态操作', icon:'music',tooltip:'实际提示',defaultPlacement:'right',order:3,active:function(){probe.volumeReads=(probe.volumeReads||0)+1;return c.player.volume>50;},badge:function(){probe.countReads=(probe.countReads||0)+1;return c.ui.state.count||0;},badgeTitle:'计数',visible:function(){return !c.ui.state.hidden;},disabled:function(){return !!c.ui.state.disabled;},onClick:function(){probe.runs=(probe.runs||0)+1;return new Promise(function(resolve){probe.finishAction=resolve;});}}))");
     auto *action = scope->ui()->registerPlayerbarActionDefinition("dynamic", definition);
     QVERIFY(action);
     auto actionRoot = host.engine.newQObject(action);
     const auto key = action->key();
     QTRY_COMPARE(action->state().value("badge").toString(), "0");
+    const int initialReads = js(host, "probe.volumeReads").toInt();
+    QVERIFY(initialReads > 0);
+    emit host.playback.positionChanged();
+    emit host.playback.clockChanged();
+    emit host.playback.changed();
+    QCoreApplication::processEvents();
+    QCOMPARE(js(host, "probe.volumeReads").toInt(), initialReads);
+    host.playback.setVolume(host.playback.volume() == 40 ? 60 : 40);
+    QTRY_COMPARE(js(host, "probe.volumeReads").toInt(), initialReads + 1);
+    QCOMPARE(js(host, "probe.countReads").toInt(), 1);
     QVERIFY(model->activate(key));
     QVERIFY(action->busy());
     QVERIFY(!model->activate(key));

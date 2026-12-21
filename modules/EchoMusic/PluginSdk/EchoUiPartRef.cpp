@@ -3,7 +3,9 @@
 #include "EchoUiPartRegistration.h"
 #include "EchoUiPartRegistry.h"
 #include "EchoUiPresentation.h"
+#include "EchoQueuedNotice.h"
 #include "EchoUiValue.h"
+#include <QtQuick/private/qquickitem_p.h>
 #include <QJsonDocument>
 #include <QColor>
 #include <QMetaProperty>
@@ -16,35 +18,54 @@ EchoUiPartRef::EchoUiPartRef(EchoPluginContext &scope, EchoUiPartRegistration &p
                              QObject *parent)
     : QObject(parent), m_scope(&scope), m_part(&part), m_id(part.identity()), m_role(part.role()),
       m_key(part.key()), m_surface(part.surface()), m_window(part.windowId()),
-      m_properties(part.properties()), m_actions(part.actions()),
-      m_replaceable(part.replaceable() || part.canCompose())
+      m_actions(part.actions()), m_replaceable(part.replaceable() || part.canCompose())
 {
     m_owner = part.owner();
     m_epoch = scope.accountEpoch();
-    connect(&part, &EchoUiPartRegistration::changed, this, &EchoUiPartRef::notify);
-    connect(&part, &QObject::destroyed, this, &EchoUiPartRef::notify);
+    if (m_role == "scroll.container") {
+        connect(&part, &EchoUiPartRegistration::scrollPositionChanged, this,
+                &EchoUiPartRef::scrollPositionChanged);
+        connect(&part, &EchoUiPartRegistration::scrollAtBottomChanged, this,
+                &EchoUiPartRef::scrollAtBottomChanged);
+    }
+    connect(&part, &EchoUiPartRegistration::stateChanged, this,
+            [this] { publish(&EchoUiPartRef::stateChanged); });
+    connect(&part, &EchoUiPartRegistration::visualsChanged, this,
+            [this] { publish(&EchoUiPartRef::visualsChanged); });
+    connect(&part, &EchoUiPartRegistration::modelContextChanged, this,
+            [this] { publish(&EchoUiPartRef::modelContextChanged); });
+    connect(&part, &EchoUiPartRegistration::declarationChanged, this,
+            &EchoUiPartRef::refreshStructure);
+    connect(&part, &EchoUiPartRegistration::factoryChanged, this, &EchoUiPartRef::refreshStructure);
+    connect(&part, &QObject::destroyed, this, &EchoUiPartRef::invalidate);
     connect(&part, &EchoUiPartRegistration::eventOccurred, this,
             [this](const auto &event, const auto &payload) {
                 if (valid())
                     emit eventOccurred(event, payload);
             });
-    connect(&scope, &EchoPluginContext::activeChanged, this, &EchoUiPartRef::notify);
-    connect(&scope, &QObject::destroyed, this, &EchoUiPartRef::notify);
+    connect(&scope, &EchoPluginContext::activeChanged, this, &EchoUiPartRef::invalidate);
+    connect(&scope, &QObject::destroyed, this, &EchoUiPartRef::invalidate);
     m_registry = EchoUiPartRegistry::forEngine(scope.engine());
-    if (m_registry)
+    if (m_registry) {
         m_registry->retainPart(this, part);
-    if (m_registry)
         connect(m_registry, &EchoUiPartRegistry::removed, this, [this](const auto &id) {
             if (id == m_id)
-                notify();
+                invalidate();
         });
-    if (m_registry)
-        connect(m_registry, &EchoUiPartRegistry::structureChanged, this, &EchoUiPartRef::notify);
-    if (part.target()) {
-        m_presentation = new EchoUiPresentation(part.target(), this);
-        connect(m_presentation, &EchoUiPresentation::changed, this, &EchoUiPartRef::notify);
+        connect(m_registry, &EchoUiPartRegistry::structureChanged, this,
+                &EchoUiPartRef::refreshStructure);
     }
-    watchAncestors();
+    m_structure = structure();
+    if (auto *target = part.target()) {
+        m_visible = visible();
+        m_size = target->size();
+        m_bounds = target->boundingRect();
+        m_transform = QQuickItemPrivate::get(target)->itemToWindowTransform();
+        m_presentation = new EchoUiPresentation(target, this);
+        connect(m_presentation, &EchoUiPresentation::changed, this,
+                &EchoUiPartRef::presentationChanged);
+    }
+    watchPalette();
     part.acquireState();
 }
 EchoUiPartRef::~EchoUiPartRef()
@@ -72,6 +93,10 @@ EchoUiPartRegistration *EchoUiPartRef::registration() const
 bool EchoUiPartRef::visible() const
 {
     return valid() && m_part->presented();
+}
+QSizeF EchoUiPartRef::localSize() const
+{
+    return valid() && m_part->target() ? m_part->target()->size() : QSizeF(0, 0);
 }
 QRectF EchoUiPartRef::geometry() const
 {
@@ -155,6 +180,14 @@ QVariantMap EchoUiPartRef::actionSchema() const
     }
     return schema;
 }
+qreal EchoUiPartRef::scrollPosition() const
+{
+    return valid() && m_role == "scroll.container" ? m_part->scrollPosition() : 0;
+}
+bool EchoUiPartRef::scrollAtBottom() const
+{
+    return valid() && m_role == "scroll.container" && m_part->scrollAtBottom();
+}
 QVariantMap EchoUiPartRef::state() const
 {
     qsizetype budget = 65536;
@@ -203,62 +236,145 @@ QVariantMap EchoUiPartRef::palette() const
             result.insert(name, colors->property(name.toUtf8()));
     return result;
 }
-void EchoUiPartRef::paletteChanged()
+void EchoUiPartRef::refreshPalette()
 {
-    watchAncestors();
-    notify();
+    watchPalette();
+    paletteColorChanged();
 }
-void EchoUiPartRef::notify()
+void EchoUiPartRef::paletteColorChanged()
 {
-    if (!valid() && !std::exchange(m_invalidated, true)) {
-        if (m_registry)
-            m_registry->releaseStructure(this);
-        for (const auto &connection : m_ancestors)
-            disconnect(connection);
-        m_ancestors.clear();
-        delete m_presentation;
-        m_presentation = nullptr;
-        if (m_part)
-            disconnect(m_part, nullptr, this, nullptr);
-        if (m_scope)
-            disconnect(m_scope, nullptr, this, nullptr);
-        if (m_registry)
-            disconnect(m_registry, nullptr, this, nullptr);
-        if (m_part)
-            m_part->releaseState();
-        m_part = nullptr;
-        emit invalidated();
+    publish(&EchoUiPartRef::paletteChanged);
+}
+QStringList EchoUiPartRef::structure() const
+{
+    // Do not call parentId() here: only explicit parent traversal opts into
+    // discovery of unnamed intermediate nodes.
+    if (!valid())
+        return {};
+    return QStringList{
+               m_part->parentId(), address(),    scope(),        resourceKey(),
+               surface(),          layoutKind(), layoutEngine(), QString::number(composable())} +
+           insertionPositions() + properties();
+}
+void EchoUiPartRef::refreshStructure()
+{
+    const auto next = structure();
+    if (next == m_structure)
+        return;
+    m_structure = next;
+    publish(&EchoUiPartRef::structureChanged);
+}
+void EchoUiPartRef::presentationChanged()
+{
+    if (!valid())
+        return;
+    // Data-only bindings need neither polygon clipping nor a queued transform.
+    // A newly connected reader after an unobserved interval gets a fresh sample.
+    if (isSignalConnected(QMetaMethod::fromSignal(&EchoUiPartRef::geometryChanged)) ||
+        (m_size != localSize() &&
+         isSignalConnected(QMetaMethod::fromSignal(&EchoUiPartRef::localSizeChanged)))) {
+        queueCoalescedNotice(this, m_geometryPending, [this] {
+            if (!valid() || !m_part->target())
+                return;
+            auto *target = m_part->target();
+            const auto size = target->size();
+            const auto resized = std::exchange(m_size, size) != size;
+            if (!isSignalConnected(QMetaMethod::fromSignal(&EchoUiPartRef::geometryChanged))) {
+                m_geometryKnown = false;
+                if (resized)
+                    emit localSizeChanged();
+                return;
+            }
+            // mapPoint also observes rotations and flips with the same bounding box.
+            const auto bounds = target->boundingRect();
+            const auto transform = QQuickItemPrivate::get(target)->itemToWindowTransform();
+            const bool moved = !m_geometryKnown || m_bounds != bounds || m_transform != transform;
+            m_geometryKnown = true;
+            m_bounds = bounds;
+            m_transform = transform;
+            const QPointer<EchoUiPartRef> self(this);
+            if (resized)
+                emit localSizeChanged();
+            if (self && valid() && moved)
+                emit geometryChanged();
+        });
+    } else {
+        m_size = localSize();
+        m_geometryKnown = false;
     }
-    emit changed();
+    if (isSignalConnected(QMetaMethod::fromSignal(&EchoUiPartRef::visibleChanged))) {
+        const bool shown = visible();
+        const bool transition = std::exchange(m_visible, shown) != shown;
+        if (!std::exchange(m_visibilityKnown, true) || transition)
+            publish(&EchoUiPartRef::visibleChanged);
+    } else {
+        m_visibilityKnown = false;
+    }
 }
-void EchoUiPartRef::watchAncestors()
+void EchoUiPartRef::publish(Change signal)
 {
-    for (const auto &c : m_ancestors)
+    if (!valid())
+        return;
+    (this->*signal)();
+}
+void EchoUiPartRef::invalidate()
+{
+    if (valid() || std::exchange(m_invalidated, true))
+        return;
+    if (m_registry)
+        m_registry->releaseStructure(this);
+    for (const auto &connection : m_paletteConnections)
+        disconnect(connection);
+    m_paletteConnections.clear();
+    delete m_presentation;
+    m_presentation = nullptr;
+    if (m_part)
+        disconnect(m_part, nullptr, this, nullptr);
+    if (m_scope)
+        disconnect(m_scope, nullptr, this, nullptr);
+    if (m_registry)
+        disconnect(m_registry, nullptr, this, nullptr);
+    if (m_part)
+        m_part->releaseState();
+    m_part = nullptr;
+    // Bindings that only read a data property must also clear their value.
+    const QPointer<EchoUiPartRef> self(this);
+    for (auto signal : {&EchoUiPartRef::invalidated, &EchoUiPartRef::localSizeChanged,
+                        &EchoUiPartRef::visibleChanged, &EchoUiPartRef::geometryChanged,
+                        &EchoUiPartRef::stateChanged, &EchoUiPartRef::modelContextChanged,
+                        &EchoUiPartRef::visualsChanged, &EchoUiPartRef::paletteChanged,
+                        &EchoUiPartRef::structureChanged, &EchoUiPartRef::scrollPositionChanged,
+                        &EchoUiPartRef::scrollAtBottomChanged}) {
+        if (!self)
+            break;
+        (this->*signal)();
+    }
+}
+void EchoUiPartRef::watchPalette()
+{
+    for (const auto &c : m_paletteConnections)
         disconnect(c);
-    m_ancestors.clear();
+    m_paletteConnections.clear();
     if (!valid())
         return;
     for (auto *item = m_part->target(); item; item = item->parentItem()) {
-        const auto update = [this] { notify(); };
-        m_ancestors << connect(item, &QQuickItem::widthChanged, this, update)
-                    << connect(item, &QQuickItem::visibleChanged, this, update)
-                    << connect(item, &QQuickItem::heightChanged, this, update)
-                    << connect(item, &QQuickItem::clipChanged, this, update)
-                    << connect(item, &QQuickItem::xChanged, this, update)
-                    << connect(item, &QQuickItem::yChanged, this, update)
-                    << connect(item, &QQuickItem::scaleChanged, this, update)
-                    << connect(item, &QQuickItem::rotationChanged, this, update)
-                    << connect(item, &QQuickItem::parentChanged, this, [this] {
-                           watchAncestors();
-                           notify();
-                       });
+        // EchoUiPresentation already observes transforms, clipping and geometry.
+        m_paletteConnections << connect(item, &QQuickItem::parentChanged, this, [this] {
+            // A new visual parent can change inherited layout and scope.
+            const QPointer<EchoUiPartRef> self(this);
+            refreshPalette();
+            if (self)
+                publish(&EchoUiPartRef::modelContextChanged);
+            if (self)
+                publish(&EchoUiPartRef::visualsChanged);
+        });
         const auto index = item->metaObject()->indexOfProperty("colors");
         if (index >= 0) {
             const auto property = item->metaObject()->property(index);
             if (property.hasNotifySignal())
-                m_ancestors << connect(
-                    item, property.notifySignal(), this,
-                    metaObject()->method(metaObject()->indexOfSlot("paletteChanged()")));
+                m_paletteConnections
+                    << connect(item, property.notifySignal(), this,
+                               metaObject()->method(metaObject()->indexOfSlot("refreshPalette()")));
         }
     }
     if (auto *colors = paletteFor(m_part->target()))
@@ -267,9 +383,9 @@ void EchoUiPartRef::watchAncestors()
             if (index >= 0) {
                 const auto property = colors->metaObject()->property(index);
                 if (property.hasNotifySignal())
-                    m_ancestors << connect(
+                    m_paletteConnections << connect(
                         colors, property.notifySignal(), this,
-                        metaObject()->method(metaObject()->indexOfSignal("changed()")));
+                        metaObject()->method(metaObject()->indexOfSlot("paletteColorChanged()")));
             }
         }
 }

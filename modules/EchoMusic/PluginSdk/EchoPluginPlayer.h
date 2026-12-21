@@ -8,9 +8,11 @@
 #include <QAbstractListModel>
 #include <QVariantMap>
 #include <QUrl>
+#include <QColor>
 namespace EchoMusic
 {
 class EchoPluginContext;
+class PlaybackEventChannel;
 class PlaybackService;
 /// Read-only projections forward incremental model notifications; plugin code
 /// cannot invoke mutation slots on the host's queue/lyric/climax models.
@@ -55,22 +57,28 @@ class EchoPluginPlayer final : public QObject
     QML_UNCREATABLE("Owned by EchoPluginContext")
     Q_PROPERTY(EchoMusic::EchoPluginAudioSource *audioSource READ audioSource CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginFavorites *favorites READ favorites CONSTANT)
+    Q_PROPERTY(QVariantMap currentTrack READ currentTrack NOTIFY currentTrackChanged)
     Q_PROPERTY(QVariantMap snapshot READ snapshot NOTIFY snapshotChanged)
     Q_PROPERTY(QVariantMap clock READ clock NOTIFY clockChanged)
     Q_PROPERTY(QVariantMap lyricsInfo READ lyricsInfo NOTIFY lyricChanged)
-    Q_PROPERTY(QString revision READ revision NOTIFY changed)
-    Q_PROPERTY(QString title READ title NOTIFY changed)
-    Q_PROPERTY(QString artist READ artist NOTIFY changed)
-    Q_PROPERTY(QString album READ album NOTIFY changed)
-    Q_PROPERTY(QUrl coverUrl READ coverUrl NOTIFY changed)
-    Q_PROPERTY(bool loading READ loading NOTIFY changed)
-    Q_PROPERTY(bool hasTrack READ hasTrack NOTIFY changed)
-    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
-    Q_PROPERTY(bool playing READ playing NOTIFY changed)
+    Q_PROPERTY(QString revision READ revision NOTIFY revisionChanged)
+    Q_PROPERTY(QString title READ title NOTIFY titleChanged)
+    Q_PROPERTY(QString artist READ artist NOTIFY artistChanged)
+    Q_PROPERTY(QString album READ album NOTIFY albumChanged)
+    Q_PROPERTY(QColor coverColor READ coverColor NOTIFY coverColorChanged)
+    Q_PROPERTY(int playMode READ playMode NOTIFY playModeChanged)
+    Q_PROPERTY(bool personalFm READ personalFm NOTIFY personalFmChanged)
+    Q_PROPERTY(bool favorite READ favorite NOTIFY favoriteChanged)
+    Q_PROPERTY(bool favoriteBusy READ favoriteBusy NOTIFY favoriteBusyChanged)
+    Q_PROPERTY(QUrl coverUrl READ coverUrl NOTIFY coverUrlChanged)
+    Q_PROPERTY(bool loading READ loading NOTIFY loadingChanged)
+    Q_PROPERTY(bool hasTrack READ hasTrack NOTIFY hasTrackChanged)
+    Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY errorMessageChanged)
+    Q_PROPERTY(bool playing READ playing NOTIFY playingChanged)
     Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
-    Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY changed)
-    Q_PROPERTY(double volume READ volume NOTIFY changed)
-    Q_PROPERTY(double speed READ speed NOTIFY changed)
+    Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationMsChanged)
+    Q_PROPERTY(double volume READ volume NOTIFY volumeChanged)
+    Q_PROPERTY(double speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(EchoMusic::EchoPluginReadModel *queue READ queue CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginLyricModel *lyrics READ lyrics CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginReadModel *climax READ climax CONSTANT)
@@ -84,6 +92,7 @@ public:
     {
         return &m_favorites;
     }
+    QVariantMap currentTrack() const;
     QVariantMap snapshot() const;
     QVariantMap clock() const;
     Q_INVOKABLE double samplePosition() const;
@@ -102,6 +111,11 @@ public:
     QString title() const;
     QString artist() const;
     QString album() const;
+    QColor coverColor() const;
+    int playMode() const;
+    bool personalFm() const;
+    bool favorite() const;
+    bool favoriteBusy() const;
     QUrl coverUrl() const;
     bool loading() const;
     bool hasTrack() const;
@@ -139,15 +153,33 @@ public:
     Q_INVOKABLE EchoMusic::EchoPluginOperation *clear();
 signals:
     void lyricChanged();
-    void eventOccurred(const QString &event, const QVariantMap &payload);
-    void changed();
+    void coverColorChanged();
+    void playModeChanged();
+    void personalFmChanged();
+    void favoriteChanged();
+    void favoriteBusyChanged();
     void positionChanged();
     void clockChanged();
     void snapshotChanged();
+    void currentTrackChanged();
+    void revisionChanged();
+    void titleChanged();
+    void artistChanged();
+    void albumChanged();
+    void coverUrlChanged();
+    void loadingChanged();
+    void hasTrackChanged();
+    void errorMessageChanged();
+    void playingChanged();
+    void durationMsChanged();
+    void volumeChanged();
+    void speedChanged();
 
 private:
     EchoPluginOperation *command(std::function<void()> invoke);
     void publishStateEvents();
+    void dispatch(const QString &name, const QVariantMap &value = {});
+    QHash<QString, PlaybackEventChannel *> m_channels;
     void invalidateLyricDocument();
     mutable QJSValue m_lyricLines;
     QVariantMap m_previous;

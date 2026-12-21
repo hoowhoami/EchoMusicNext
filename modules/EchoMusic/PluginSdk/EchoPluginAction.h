@@ -49,8 +49,10 @@ signals:
 
 private:
     friend class EchoPluginUi;
+    void queueRefresh();
     void reconcile();
-    QJSValue evaluate(const QString &) const;
+    QJSValue evaluate(const QString &);
+    QHash<QString, class EchoPluginBinding *> m_bindings;
     QPointer<EchoPluginContext> m_scope;
     QPointer<EchoPluginRegistration> m_lease;
     QPointer<ShellActionModel> m_model;

@@ -121,11 +121,12 @@ inline QString package(const QString &root, const QByteArray &entry,
 struct Host
 {
     QTemporaryDir temporary;
-    EchoMusic::SettingsStore settings{temporary.path() + "/settings.ini"};
+    const QString profile;
+    EchoMusic::SettingsStore settings{profile + "/settings.ini"};
     ApiClient api{DeviceIdentity::temporary()};
     AccountService account{api};
     SharingCommands sharing{account};
-    PlaybackService playback{api, settings, nullptr, temporary.path() + "/playback.sqlite"};
+    PlaybackService playback{api, settings, nullptr, profile + "/playback.sqlite"};
     ThemeStore theme{settings};
     RouteController router;
     ShellSettings shellSettings{settings};
@@ -165,10 +166,12 @@ struct Host
                            &sharing,
                            nullptr,
                            touchpad},
-                          temporary.path() + "/plugins"};
+                          profile + "/plugins"};
     explicit Host(const std::function<void(const QString &)> &prepareRoot = {},
-                  bool withNetwork = false, PrecisionTouchpad *input = nullptr)
-        : network(withNetwork ? std::make_unique<NetworkPreferences>(settings, api) : nullptr),
+                  bool withNetwork = false, PrecisionTouchpad *input = nullptr,
+                  const QString &profileRoot = {})
+        : profile(profileRoot.isEmpty() ? temporary.path() : profileRoot),
+          network(withNetwork ? std::make_unique<NetworkPreferences>(settings, api) : nullptr),
           touchpad(input)
     {
         theme.attachToEngine(engine);

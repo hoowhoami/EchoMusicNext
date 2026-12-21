@@ -70,6 +70,19 @@ ItemDelegate {
             easing.bezierCurve: Theme.easeSongRemove
         }
     }
+    // Only project live delegate roles for an observed row. This does not
+    // hydrate the catalog, retain playback snapshots or follow layout changes.
+    EchoUiScope.modelContext: publicRow.observed && row.resourceActive ? ({
+            song: {
+                resourceId: row.resourceId,
+                title: row.title,
+                artist: row.artistText,
+                album: row.albumText,
+                albumId: row.albumId,
+                durationText: row.durationText,
+                favorite: row.favorite
+            }
+        }) : ({})
     EchoUiPart {
         id: publicRow
         target: row

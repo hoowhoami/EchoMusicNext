@@ -61,15 +61,29 @@ qint64 EchoPluginLyricModel::singingStartAt(int row) const
 {
     return m_scope.active() ? m_scope.host().playback.lyrics()->singingStartAt(row) : -1;
 }
+class PlaybackEventChannel final : public QObject
+{
+    Q_OBJECT
+public:
+    using QObject::QObject;
+    bool observed() const
+    {
+        return isSignalConnected(QMetaMethod::fromSignal(&PlaybackEventChannel::delivered));
+    }
+signals:
+    void delivered(const QVariantMap &value);
+};
+void EchoPluginPlayer::dispatch(const QString &name, const QVariantMap &value)
+{
+    auto *channel = m_channels.value(name);
+    if (channel && m_scope.active() && channel->observed())
+        emit channel->delivered(value.isEmpty() ? snapshot() : value);
+}
 EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &host)
     : QObject(&scope), m_scope(scope), m_host(host), m_audioSource(scope), m_favorites(scope),
       m_queue(*host.queue(), this), m_lyrics(scope, this), m_climax(*host.climax(), this)
 {
-    connect(&m_climax, &EchoPluginReadModel::changed, this, [this] {
-        if (m_scope.active() &&
-            isSignalConnected(QMetaMethod::fromSignal(&EchoPluginPlayer::eventOccurred)))
-            emit eventOccurred("climaxchange", snapshot());
-    });
+    connect(&m_climax, &EchoPluginReadModel::changed, this, [this] { dispatch("climaxchange"); });
     connect(&host, &PlaybackService::clockChanged, this, [this] {
         if (!m_scope.active())
             return;
@@ -77,10 +91,8 @@ EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &ho
         if (clock().value("displayState") != m_previous.value("displayState"))
             publishStateEvents();
         emit snapshotChanged();
-        if (isSignalConnected(QMetaMethod::fromSignal(&EchoPluginPlayer::eventOccurred)))
-            emit eventOccurred("clock", snapshot());
+        dispatch("clock");
     });
-    connect(this, &EchoPluginPlayer::changed, this, &EchoPluginPlayer::snapshotChanged);
     connect(&scope, &EchoPluginContext::activeChanged, this,
             &EchoPluginPlayer::invalidateLyricDocument);
     connect(&scope, &EchoPluginContext::activeChanged, this, &EchoPluginPlayer::lyricChanged);
@@ -88,11 +100,9 @@ EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &ho
     connect(&scope, &EchoPluginContext::activeChanged, this, &EchoPluginPlayer::snapshotChanged);
     m_previous = snapshot();
     publishStateEvents();
-    connect(host.personalFm(), &PersonalFmController::changed, this, &EchoPluginPlayer::changed);
-    connect(&host, &PlaybackService::changed, this, [this] {
-        publishStateEvents();
-        emit changed();
-    });
+    connect(host.personalFm(), &PersonalFmController::changed, this,
+            &EchoPluginPlayer::publishStateEvents);
+    connect(&host, &PlaybackService::changed, this, &EchoPluginPlayer::publishStateEvents);
     connect(host.lyrics(), &LyricModel::changed, this, [this] {
         invalidateLyricDocument();
         emit lyricChanged();
@@ -104,13 +114,11 @@ EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &ho
     connect(host.lyricSource(), &LyricSourceController::changed, this,
             &EchoPluginPlayer::lyricChanged);
     connect(&host, &PlaybackService::positionChanged, this, [this] {
-        if (isSignalConnected(QMetaMethod::fromSignal(&EchoPluginPlayer::eventOccurred)))
-            emit eventOccurred("timeupdate", snapshot());
+        dispatch("timeupdate");
+        emit snapshotChanged();
     });
-    connect(&host, &PlaybackService::playbackEnded, this,
-            [this] { emit eventOccurred("ended", snapshot()); });
-    connect(&host, &PlaybackService::seekCompleted, this,
-            [this] { emit eventOccurred("seek", snapshot()); });
+    connect(&host, &PlaybackService::playbackEnded, this, [this] { dispatch("ended"); });
+    connect(&host, &PlaybackService::seekCompleted, this, [this] { dispatch("seek"); });
     connect(&host, &PlaybackService::positionChanged, this, &EchoPluginPlayer::positionChanged);
 }
 QString EchoPluginPlayer::title() const
@@ -381,32 +389,58 @@ double EchoPluginPlayer::samplePosition() const
 {
     return m_scope.active() ? m_host.clockPosition() : 0;
 }
-QVariantMap EchoPluginPlayer::snapshot() const
+QVariantMap EchoPluginPlayer::currentTrack() const
 {
     const auto &track = m_host.currentTrack();
+    return QVariantMap{
+        {"id", track.id},
+        {"hash", track.hash},
+        {"sourceId", track.catalogMetadata.value("plugin_source").toString()},
+        {"data", track.catalogMetadata.value("plugin_data").toObject().toVariantMap()},
+        {"title", track.title},
+        {"artist", track.artist},
+        {"artistLinks", track.artistLinks()},
+        {"album", track.album},
+        {"albumId", QString::number(track.albumId)},
+        {"songId", QString::number(track.songId)},
+        {"cover", track.cover},
+        {"durationMs", QVariant::fromValue(track.durationMs)}};
+}
+QColor EchoPluginPlayer::coverColor() const
+{
+    return m_host.coverColor();
+}
+int EchoPluginPlayer::playMode() const
+{
+    return int(m_host.playMode());
+}
+bool EchoPluginPlayer::personalFm() const
+{
+    return m_host.personalFm()->active();
+}
+bool EchoPluginPlayer::favorite() const
+{
+    return m_host.libraryActions() && m_host.libraryActions()->favorite();
+}
+bool EchoPluginPlayer::favoriteBusy() const
+{
+    return m_host.libraryActions() &&
+           (m_host.libraryActions()->favoriteLoading() || m_host.libraryActions()->favoriteBusy());
+}
+QVariantMap EchoPluginPlayer::snapshot() const
+{
+    const auto timing = clock();
     return {
-        {"clock", clock()},
-        {"displayState", clock().value("displayState")},
-        {"busyReason", clock().value("busyReason")},
+        {"clock", timing},
+        {"displayState", timing.value("displayState")},
+        {"busyReason", timing.value("busyReason")},
         {"revision", revision()},
-        {"track",
-         QVariantMap{{"id", track.id},
-                     {"hash", track.hash},
-                     {"sourceId", track.catalogMetadata.value("plugin_source").toString()},
-                     {"data", track.catalogMetadata.value("plugin_data").toObject().toVariantMap()},
-                     {"title", track.title},
-                     {"artist", track.artist},
-                     {"artistLinks", track.artistLinks()},
-                     {"album", track.album},
-                     {"albumId", QString::number(track.albumId)},
-                     {"songId", QString::number(track.songId)},
-                     {"cover", track.cover},
-                     {"durationMs", QVariant::fromValue(track.durationMs)}}},
+        {"track", currentTrack()},
         {"title", title()},
         {"artist", artist()},
         {"album", album()},
         {"cover", coverUrl()},
-        {"coverColor", m_host.coverColor()},
+        {"coverColor", coverColor()},
         {"playing", playing()},
         {"loading", loading()},
         {"hasTrack", hasTrack()},
@@ -417,7 +451,7 @@ QVariantMap EchoPluginPlayer::snapshot() const
         {"seekable", m_host.seekable()},
         {"volume", volume()},
         {"speed", speed()},
-        {"playMode", int(m_host.playMode())},
+        {"playMode", playMode()},
         {"quality", m_host.quality()},
         {"effectiveQuality", m_host.effectiveQuality()},
         {"resolvedQuality", m_host.resolvedQuality()},
@@ -426,16 +460,15 @@ QVariantMap EchoPluginPlayer::snapshot() const
         {"sourceKind", m_host.sourceKind()},
         {"sourceNotice", m_host.sourceNotice()},
         {"sourceNoticeCode", m_host.sourceNoticeCode()},
-        {"favorite", m_host.libraryActions() && m_host.libraryActions()->favorite()},
-        {"favoriteBusy", m_host.libraryActions() && (m_host.libraryActions()->favoriteLoading() ||
-                                                     m_host.libraryActions()->favoriteBusy())},
+        {"favorite", favorite()},
+        {"favoriteBusy", favoriteBusy()},
         {"favoriteLoading", m_host.libraryActions() && m_host.libraryActions()->favoriteLoading()},
         {"favoriteAvailable",
          m_host.libraryActions() && m_host.libraryActions()->favoriteAvailable()},
         {"favoriteKnown", m_host.libraryActions() && m_host.libraryActions()->favoriteKnown()},
         {"favoriteError",
          m_host.libraryActions() ? m_host.libraryActions()->favoriteError() : QString()},
-        {"personalFm", m_host.personalFm()->active()},
+        {"personalFm", personalFm()},
         {"fm", QVariantMap{{"signedIn", m_host.personalFm()->signedIn()},
                            {"busy", m_host.personalFm()->busy()},
                            {"mode", m_host.personalFm()->mode()},
@@ -454,31 +487,69 @@ void EchoPluginPlayer::publishStateEvents()
         disconnect(m_libraryConnection);
         m_library = m_host.libraryActions();
         if (m_library)
-            m_libraryConnection =
-                connect(m_host.libraryActions(), &PlaybackLibraryActions::changed, this, [this] {
-                    publishStateEvents();
-                    emit changed();
-                });
+            m_libraryConnection = connect(m_host.libraryActions(), &PlaybackLibraryActions::changed,
+                                          this, &EchoPluginPlayer::publishStateEvents);
     }
     // Publish the baseline before callbacks: an observer may invalidate the
     // provider synchronously and cause another state notification.
     const auto previous = std::exchange(m_previous, state);
-    bool favoriteChanged = false;
+    const auto differs = [&](const QString &field) {
+        return state.value(field) != previous.value(field);
+    };
+    if (differs("revision") || differs("track"))
+        emit currentTrackChanged();
+    if (differs("revision"))
+        emit revisionChanged();
+    if (differs("title"))
+        emit titleChanged();
+    if (differs("artist"))
+        emit artistChanged();
+    if (differs("album"))
+        emit albumChanged();
+    if (differs("cover"))
+        emit coverUrlChanged();
+    if (differs("loading"))
+        emit loadingChanged();
+    if (differs("hasTrack"))
+        emit hasTrackChanged();
+    if (differs("errorMessage"))
+        emit errorMessageChanged();
+    if (differs("playing"))
+        emit playingChanged();
+    if (differs("durationMs"))
+        emit durationMsChanged();
+    if (differs("volume"))
+        emit volumeChanged();
+    if (differs("speed"))
+        emit speedChanged();
+    if (differs("coverColor"))
+        emit coverColorChanged();
+    if (differs("playMode"))
+        emit playModeChanged();
+    if (differs("personalFm"))
+        emit personalFmChanged();
+    if (differs("favorite"))
+        emit favoriteChanged();
+    if (differs("favoriteBusy"))
+        emit favoriteBusyChanged();
+    if (state != previous)
+        emit snapshotChanged();
+    bool favoriteStateChanged = false;
     for (const auto &field : {"favorite", "favoriteAvailable", "favoriteKnown", "favoriteLoading",
                               "favoriteBusy", "favoriteError"})
-        favoriteChanged |= state.value(field) != previous.value(field);
-    if (favoriteChanged)
-        emit eventOccurred("favoritechange", state);
+        favoriteStateChanged |= state.value(field) != previous.value(field);
+    if (favoriteStateChanged)
+        dispatch("favoritechange", state);
     if (state.value("revision") != previous.value("revision"))
-        emit eventOccurred("trackchange", state);
+        dispatch("trackchange", state);
     if (state.value("playing") != previous.value("playing"))
-        emit eventOccurred(playing() ? "play" : "pause", state);
+        dispatch(playing() ? "play" : "pause", state);
     if (state.value("loading") != previous.value("loading") ||
         state.value("playing") != previous.value("playing") ||
         state.value("displayState") != previous.value("displayState"))
-        emit eventOccurred("statechange", state);
+        dispatch("statechange", state);
     if (!errorMessage().isEmpty() && state.value("errorMessage") != previous.value("errorMessage"))
-        emit eventOccurred("error", state);
+        dispatch("error", state);
 }
 EchoPluginOperation *EchoPluginPlayer::control(const QString &action, const QVariantMap &args)
 {
@@ -515,11 +586,10 @@ EchoPluginRegistration *EchoPluginPlayer::on(const QString &id, const QString &e
     };
     lease->stage(
         [this, lease, event, deliver, immediate, connection] {
-            *connection = connect(this, &EchoPluginPlayer::eventOccurred, lease,
-                                  [event, deliver](const QString &name, const QVariantMap &value) {
-                                      if (event == name)
-                                          deliver(value);
-                                  });
+            auto *&channel = m_channels[event];
+            if (!channel)
+                channel = new PlaybackEventChannel(this);
+            *connection = connect(channel, &PlaybackEventChannel::delivered, lease, deliver);
             if (immediate && (event != "play" || playing()))
                 QTimer::singleShot(0, lease, [this, deliver] { deliver(snapshot()); });
             return true;
@@ -530,3 +600,4 @@ EchoPluginRegistration *EchoPluginPlayer::on(const QString &id, const QString &e
     return lease;
 }
 } // namespace EchoMusic
+#include "EchoPluginPlayer.moc"

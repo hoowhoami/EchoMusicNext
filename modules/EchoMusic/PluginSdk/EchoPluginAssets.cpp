@@ -136,7 +136,7 @@ struct EchoPluginAnimationCache
     QPointer<EchoPluginOperation> operation;
     QPointer<QTimer> timer;
     QElapsedTimer clock;
-    QMetaObject::Connection sourceConnection;
+    QMetaObject::Connection sourceConnection, revisionConnection;
     std::shared_ptr<QTemporaryDir> directory;
     QString error;
     bool started = false, ready = false, running = false, finished = false;
@@ -1579,13 +1579,15 @@ EchoPluginOperation *EchoPluginAssets::imageRequest(int command, const QUrl &sou
     job->cover = source;
     if (currentCover) {
         const std::weak_ptr<EchoPluginAssetJob> weak = job;
-        connect(m_scope.player(), &EchoPluginPlayer::changed, job->operation, [this, weak] {
+        const auto cancelStale = [this, weak] {
             const auto current = weak.lock();
             if (current && current->operation && !current->operation->finished() &&
                 (current->revision != m_scope.host().playback.sourceRevision() ||
                  current->cover != m_scope.player()->coverUrl()))
                 current->operation->cancel();
-        });
+        };
+        connect(m_scope.player(), &EchoPluginPlayer::revisionChanged, job->operation, cancelStale);
+        connect(m_scope.player(), &EchoPluginPlayer::coverUrlChanged, job->operation, cancelStale);
     }
     if (!remote) {
         run(job);
@@ -2040,19 +2042,23 @@ EchoPluginAssetAnimation *EchoPluginAssets::animation(const QUrl &source, int wi
             if (const auto current = weak.lock())
                 updateAnimation(current);
         });
-        if (cover)
-            cache->sourceConnection = connect(
-                m_scope.player(), &EchoPluginPlayer::changed, this, [this, weak, source, revision] {
-                    if (const auto current = weak.lock();
-                        current && (source != m_scope.player()->coverUrl() ||
-                                    (!current->ready &&
-                                     revision != m_scope.host().playback.sourceRevision()))) {
-                        const auto leases = current->leases;
-                        for (const auto &value : leases)
-                            if (value)
-                                value->dispose();
-                    }
-                });
+        if (cover) {
+            const auto cancelStale = [this, weak, source, revision] {
+                if (const auto current = weak.lock();
+                    current &&
+                    (source != m_scope.player()->coverUrl() ||
+                     (!current->ready && revision != m_scope.host().playback.sourceRevision()))) {
+                    const auto leases = current->leases;
+                    for (const auto &value : leases)
+                        if (value)
+                            value->dispose();
+                }
+            };
+            cache->sourceConnection =
+                connect(m_scope.player(), &EchoPluginPlayer::coverUrlChanged, this, cancelStale);
+            cache->revisionConnection =
+                connect(m_scope.player(), &EchoPluginPlayer::revisionChanged, this, cancelStale);
+        }
         ++m_store->animationEntries;
         m_animations.insert(key, cache);
     }
@@ -2173,6 +2179,7 @@ void EchoPluginAssets::releaseAnimation(EchoPluginAssetAnimation *lease)
         if (cache->leases.isEmpty()) {
             m_animations.remove(cache->key);
             QObject::disconnect(cache->sourceConnection);
+            QObject::disconnect(cache->revisionConnection);
             if (cache->timer) {
                 cache->timer->stop();
                 cache->timer->deleteLater();

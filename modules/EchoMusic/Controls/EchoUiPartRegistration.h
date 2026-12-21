@@ -166,6 +166,14 @@ public:
     QVariantMap state() const;
     QVariantMap modelContext() const;
     void setState(const QVariantMap &v);
+    qreal scrollPosition() const
+    {
+        return m_state.value("position").toDouble();
+    }
+    bool scrollAtBottom() const
+    {
+        return m_state.value("atBottom").toBool();
+    }
     bool replaced() const
     {
         return !m_replacement.isEmpty();
@@ -199,6 +207,10 @@ signals:
     void nativeStyleBindingsChanged();
     void factoryChanged();
     void stateChanged();
+    void scrollPositionChanged();
+    void scrollAtBottomChanged();
+    void visualsChanged();
+    void modelContextChanged();
     void identityChanged();
     void observedChanged();
     void declarationChanged();
@@ -214,6 +226,7 @@ private slots:
     void constructionFinished();
     void nativeActivated();
     void nativeStateChanged();
+    void nativeVisualsChanged();
 
 private:
     friend class EchoUiPartRegistry;

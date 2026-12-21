@@ -88,7 +88,8 @@ EchoUiPluginModelRecipe::EchoUiPluginModelRecipe(EchoPluginUiParts &owner,
             if (operation)
                 operation->cancel();
     };
-    connect(&part, &EchoUiPartRegistration::changed, this, cancelStale);
+    connect(&part, &EchoUiPartRegistration::modelContextChanged, this, cancelStale);
+    connect(&part, &EchoUiPartRegistration::identityChanged, this, cancelStale);
     connect(&owner.scope().host().router, &RouteController::routeChanged, this, cancelStale);
 }
 void EchoUiPluginModelRecipe::setContext(const QVariantMap &context)
@@ -579,12 +580,7 @@ void EchoUiModelContribution::start()
                                  if (m_instances.contains(id))
                                      schedule();
                              });
-    m_connections << connect(m_registry, &EchoUiPartRegistry::partChanged, this,
-                             [this](auto *part) {
-                                 if (m_instances.contains(part->identity()))
-                                     schedule();
-                             })
-                  << connect(&m_owner->scope().host().router, &RouteController::routeChanged, this,
+    m_connections << connect(&m_owner->scope().host().router, &RouteController::routeChanged, this,
                              &EchoUiModelContribution::schedule);
     schedule();
 }
@@ -754,6 +750,10 @@ void EchoUiModelContribution::reconcile()
             auto *recipe = new EchoUiPluginModelRecipe(*m_owner, *part, token, this);
             Instance created;
             created.recipe = recipe;
+            // The recipe owns this subscription. Moving or resizing a view
+            // cannot invalidate the model provider's input.
+            connect(part, &EchoUiPartRegistration::modelContextChanged, recipe,
+                    [this] { schedule(); });
             created.token = token;
             m_instances[id] = created;
             connect(recipe, &EchoUiPluginModelRecipe::constructionFailed, this,

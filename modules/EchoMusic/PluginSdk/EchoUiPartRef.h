@@ -4,6 +4,7 @@
 #include "EchoPluginOperation.h"
 #include <QPointer>
 #include <QRectF>
+#include <QTransform>
 #include <QVariantMap>
 #include <QtQml/qqmlregistration.h>
 namespace EchoMusic
@@ -19,35 +20,38 @@ class EchoUiPartRef final : public QObject
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Returned by ui.parts")
-    Q_PROPERTY(QString parentId READ parentId NOTIFY changed)
-    Q_PROPERTY(QString address READ address NOTIFY changed)
-    Q_PROPERTY(QString scope READ scope NOTIFY changed)
-    Q_PROPERTY(QString resourceKey READ resourceKey NOTIFY changed)
-    Q_PROPERTY(bool persistent READ persistent NOTIFY changed)
-    Q_PROPERTY(QString layoutKind READ layoutKind NOTIFY changed)
-    Q_PROPERTY(QString layoutEngine READ layoutEngine NOTIFY changed)
-    Q_PROPERTY(QStringList insertionPositions READ insertionPositions NOTIFY changed)
-    Q_PROPERTY(bool automatic READ automatic NOTIFY changed)
+    Q_PROPERTY(QString parentId READ parentId NOTIFY structureChanged)
+    Q_PROPERTY(QString address READ address NOTIFY structureChanged)
+    Q_PROPERTY(QString scope READ scope NOTIFY structureChanged)
+    Q_PROPERTY(QString resourceKey READ resourceKey NOTIFY structureChanged)
+    Q_PROPERTY(bool persistent READ persistent NOTIFY structureChanged)
+    Q_PROPERTY(QString layoutKind READ layoutKind NOTIFY structureChanged)
+    Q_PROPERTY(QString layoutEngine READ layoutEngine NOTIFY structureChanged)
+    Q_PROPERTY(QStringList insertionPositions READ insertionPositions NOTIFY structureChanged)
+    Q_PROPERTY(bool automatic READ automatic NOTIFY structureChanged)
     Q_PROPERTY(QString owner READ owner CONSTANT)
-    Q_PROPERTY(bool composable READ composable NOTIFY changed)
+    Q_PROPERTY(bool composable READ composable NOTIFY structureChanged)
     Q_PROPERTY(int contractVersion READ contractVersion CONSTANT)
     Q_PROPERTY(QString id READ id CONSTANT)
     Q_PROPERTY(QString revision READ id CONSTANT)
     Q_PROPERTY(QString role READ role CONSTANT)
     Q_PROPERTY(QString key READ key CONSTANT)
-    Q_PROPERTY(QString surface READ surface NOTIFY changed)
+    Q_PROPERTY(QString surface READ surface NOTIFY structureChanged)
     Q_PROPERTY(QString window READ window CONSTANT)
-    Q_PROPERTY(bool valid READ valid NOTIFY changed)
-    Q_PROPERTY(bool visible READ visible NOTIFY changed)
-    Q_PROPERTY(QRectF geometry READ geometry NOTIFY changed)
-    Q_PROPERTY(QVariantMap state READ state NOTIFY changed)
-    Q_PROPERTY(QVariantMap modelContext READ modelContext NOTIFY changed)
-    Q_PROPERTY(QVariantMap stateSchema READ stateSchema NOTIFY changed)
-    Q_PROPERTY(QVariantMap actionSchema READ actionSchema NOTIFY changed)
-    Q_PROPERTY(QVariantMap visuals READ visuals NOTIFY changed)
-    Q_PROPERTY(QVariantMap visualSources READ visualSources NOTIFY changed)
-    Q_PROPERTY(QVariantMap palette READ palette NOTIFY changed)
-    Q_PROPERTY(QStringList properties READ properties NOTIFY changed)
+    Q_PROPERTY(bool valid READ valid NOTIFY invalidated)
+    Q_PROPERTY(bool visible READ visible NOTIFY visibleChanged)
+    Q_PROPERTY(QSizeF localSize READ localSize NOTIFY localSizeChanged)
+    Q_PROPERTY(QRectF geometry READ geometry NOTIFY geometryChanged)
+    Q_PROPERTY(qreal scrollPosition READ scrollPosition NOTIFY scrollPositionChanged)
+    Q_PROPERTY(bool scrollAtBottom READ scrollAtBottom NOTIFY scrollAtBottomChanged)
+    Q_PROPERTY(QVariantMap state READ state NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap modelContext READ modelContext NOTIFY modelContextChanged)
+    Q_PROPERTY(QVariantMap stateSchema READ stateSchema NOTIFY stateChanged)
+    Q_PROPERTY(QVariantMap actionSchema READ actionSchema NOTIFY structureChanged)
+    Q_PROPERTY(QVariantMap visuals READ visuals NOTIFY visualsChanged)
+    Q_PROPERTY(QVariantMap visualSources READ visualSources NOTIFY visualsChanged)
+    Q_PROPERTY(QVariantMap palette READ palette NOTIFY paletteChanged)
+    Q_PROPERTY(QStringList properties READ properties NOTIFY structureChanged)
     Q_PROPERTY(QStringList actions READ actions CONSTANT)
     Q_PROPERTY(bool replaceable READ replaceable CONSTANT)
 public:
@@ -98,10 +102,13 @@ public:
     }
     bool valid() const;
     bool visible() const;
+    QSizeF localSize() const;
     QRectF geometry() const;
     QVariantMap visuals() const;
     QVariantMap visualSources() const;
     QVariantMap palette() const;
+    qreal scrollPosition() const;
+    bool scrollAtBottom() const;
     QVariantMap state() const;
     QVariantMap modelContext() const;
     QVariantMap stateSchema() const;
@@ -122,16 +129,36 @@ public:
     Q_INVOKABLE EchoMusic::EchoPluginOperation *invoke(const QString &action,
                                                        const QVariantMap &arguments = {});
 signals:
-    void changed();
+    void scrollPositionChanged();
+    void scrollAtBottomChanged();
+    void stateChanged();
+    void modelContextChanged();
+    void visualsChanged();
+    void paletteChanged();
+    void visibleChanged();
+    void localSizeChanged();
+    void geometryChanged();
+    void structureChanged();
     void invalidated();
     void eventOccurred(const QString &event, const QVariantMap &payload);
 
 private slots:
-    void paletteChanged();
+    void refreshPalette();
+    void paletteColorChanged();
 
 private:
-    void watchAncestors();
-    void notify();
+    void watchPalette();
+    using Change = void (EchoUiPartRef::*)();
+    void publish(Change);
+    void invalidate();
+    void presentationChanged();
+    void refreshStructure();
+    QStringList structure() const;
+    QStringList m_structure;
+    QTransform m_transform;
+    QRectF m_bounds;
+    QSizeF m_size;
+    bool m_visible = false, m_visibilityKnown = true, m_geometryKnown = true;
     QPointer<EchoPluginContext> m_scope;
     QPointer<EchoUiPartRegistry> m_registry;
     QPointer<EchoUiPartRegistration> m_part;
@@ -139,9 +166,9 @@ private:
     QPointer<EchoUiPresentation> m_presentation;
     QString m_owner;
     QString m_id, m_role, m_key, m_surface, m_window;
-    QStringList m_properties, m_actions;
-    QList<QMetaObject::Connection> m_ancestors;
+    QStringList m_actions;
+    QList<QMetaObject::Connection> m_paletteConnections;
     quint64 m_epoch = 0;
-    bool m_replaceable = false, m_invalidated = false;
+    bool m_replaceable = false, m_invalidated = false, m_geometryPending = false;
 };
 } // namespace EchoMusic

@@ -21,11 +21,24 @@ EchoUiPluginContentFactory::EchoUiPluginContentFactory(EchoPluginContext &scope,
                                                        EchoUiPartRegistration &part,
                                                        const QString &path, QObject *owner,
                                                        bool sibling, QString key, bool preparing)
-    : EchoUiContentFactory(owner), m_scope(&scope), m_part(&part), m_component(&scope.engine()),
-      m_key(std::move(key)), m_sibling(sibling), m_preparing(preparing)
+    : EchoUiContentFactory(owner), m_identity(part.identity()), m_epoch(scope.accountEpoch()),
+      m_scope(&scope), m_part(&part), m_component(&scope.engine()), m_key(std::move(key)),
+      m_sibling(sibling), m_preparing(preparing)
 {
-    m_observer = new EchoUiPartRef(scope, part, this);
-    connect(m_observer, &EchoUiPartRef::changed, this, &EchoUiContentFactory::presentationChanged);
+    // Preparing a factory only needs the presentation boundary. Do not
+    // acquire a second reader for palette, model data or native control state.
+    auto *observer = new EchoUiPresentation(part.target(), this);
+    if (auto *registry = EchoUiPartRegistry::forEngine(scope.engine()))
+        registry->retainPart(observer, part);
+    m_suspended = suspended();
+    const auto refresh = [this] {
+        const auto next = suspended();
+        if (std::exchange(m_suspended, next) != next)
+            emit presentationChanged();
+    };
+    connect(observer, &EchoUiPresentation::changed, this, refresh);
+    connect(&scope, &EchoPluginContext::activeChanged, this, refresh);
+    connect(&part, &EchoUiPartRegistration::identityChanged, this, refresh);
     connect(&m_component, &QQmlComponent::statusChanged, this, [this](auto status) {
         if (status == QQmlComponent::Error)
             fail(m_component.errorString());
@@ -154,7 +167,8 @@ bool EchoUiPluginContentFactory::prepare(QQuickItem *parent)
 }
 bool EchoUiPluginContentFactory::suspended() const
 {
-    if (!m_observer || !m_observer->valid())
+    if (!m_scope || !m_scope->active() || m_scope->accountEpoch() != m_epoch || !m_part ||
+        m_part->identity() != m_identity)
         return true;
     if (m_sibling) {
         auto *parent = m_part && m_part->target() ? m_part->target()->parentItem() : nullptr;
@@ -162,7 +176,7 @@ bool EchoUiPluginContentFactory::suspended() const
     }
     const bool measure = m_part && m_part->target() &&
                          (m_part->target()->width() <= 0 || m_part->target()->height() <= 0);
-    return !m_observer->visible() &&
+    return !m_part->presented() &&
            !(measure && m_part && EchoUiPresentation::measurable(m_part->target()));
 }
 bool EchoUiPluginContentFactory::ready() const
@@ -689,8 +703,6 @@ void EchoUiContribution::reconcile()
                 part->acquireState();
             instance.token = m_lease->key() + ':' + m_lease->revision() + ':' + identity + ':' +
                              QString::number(m_revision);
-            instance.stateConnection = connect(part, &EchoUiPartRegistration::stateChanged, this,
-                                               &EchoUiContribution::schedule);
             m_instances.insert(identity, instance);
         }
         auto &instance = m_instances[identity];
@@ -707,7 +719,7 @@ void EchoUiContribution::reconcile()
                 instance.error.clear();
             }
         }
-        if (!instance.stateConnection)
+        if (instance.observing && !instance.stateConnection)
             instance.stateConnection = connect(part, &EchoUiPartRegistration::stateChanged, this,
                                                &EchoUiContribution::schedule);
         if (condition)

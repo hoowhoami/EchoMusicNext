@@ -68,7 +68,7 @@
 
 ## 公开界面区域与样式
 
-`ctx.ui.parts`提供类型化区域引用的`query/queryAll/observe/mount`；`ctx.ui.styles.registerRule(id, selector, values, priority)`注册逐属性视觉规则，返回可更新、调整优先级及撤销的句柄。manifest以`ui.parts`、`ui.styles`协商能力，SDK版本保持1.0.0。
+`ctx.ui.parts`提供类型化区域引用的`query/queryAll/observeChanges/mount`；`ctx.ui.styles.registerRule(id, selector, values, priority)`注册逐属性视觉规则，返回可更新、调整优先级及撤销的句柄。manifest以`ui.parts`、`ui.styles`协商能力，SDK版本保持1.0.0。
 
 动态贡献在目标及其祖先构造完成后才匹配；异步加载途中或已经取消的控件不发布给插件。
 
@@ -95,6 +95,8 @@
 | mini.panel | Mini完整卡片正文 | background、radius、borderColor/borderWidth、opacity；可replace并保留原播放及窗口命令 |
 
 `EchoUiPartRef`只有公开描述、几何/视觉快照与明确动作，不返回宿主Item。委托key变化、池化/离页、账号或窗口世代变化使旧引用失效。挂载支持append/prepend/before/after/replace及background/foreground；插入位置使用Qt原生子项/布局语义。替换仲裁保留业务命令，只有成功构造的组件才隐藏原正文。隐藏、最小化或完全离开窗口/祖先裁剪区域时释放完整组件树，恢复按需创建；失效/停用后不接受晚到组件。
+
+部件属性按实例和变化组通知。`ui.parts.changes` 提供 `observeChanges`、分类信号与本地逻辑尺寸 `localSize`。共享歌曲行通过 `modelContext.values.song` 提供本行展示资料。`playback.currentTrack` 提供与 `snapshot.track` 一致的当前歌曲，播放源版本或资料变化时通知。`playback.properties` 为页面有效性、音量、模式、收藏、电台及封面色提供独立信号。`ui.parts.scrollPosition` 为滚动容器提供 `scrollPosition` 和 `scrollAtBottom`。旧的 `onPlayerChanged`、`player.changed/eventOccurred`、`page.changed`、`part.changed` 和 `ui.parts.observe` 已移除。按事件订阅使用 `player.on`，完整快照仍可按需读取。详见[公共 SDK 迁移指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/plugin-change-notifications.md)。
 
 完整作者签名及用法见[作者仓库ui.parts文档](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/ui-parts.md)。主题中心候选与完整播放页皮肤/Mini统一主题还具有独立选择及配置协议，不能把本节的局部扩展基础当作这些产品能力的完成证明。
 

@@ -116,7 +116,7 @@ void AppearanceCatalog::remove(const QString &token)
             e->resolver = {};
             e->configuration()->retire();
             emit e->changed();
-            if (e->kind == "skin" && m_selectedSkin == e->key) {
+            if (!m_shuttingDown && e->kind == "skin" && m_selectedSkin == e->key) {
                 m_selectedSkin = "cover";
                 m_settings.setValue(SettingsKeys::Appearance::ExtensionSkin, "cover");
             }

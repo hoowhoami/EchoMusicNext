@@ -109,6 +109,7 @@ qt_add_qml_module(
     EchoPluginContext.cpp
     EchoPluginPresentation.cpp
     EchoPluginAction.h
+    EchoPluginBinding_p.h
     EchoPluginAction.cpp
     EchoPluginCover.h
     EchoPluginCover.cpp

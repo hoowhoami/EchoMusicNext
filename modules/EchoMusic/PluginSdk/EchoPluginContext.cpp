@@ -296,29 +296,6 @@ EchoPluginRegistration *EchoPluginContext::setTimer(const QString &id, int inter
         lease->commit();
     return lease;
 }
-EchoPluginRegistration *EchoPluginContext::onPlayerChanged(const QString &id,
-                                                           const QJSValue &callback)
-{
-    if (!callback.isCallable())
-        return nullptr;
-    auto *lease = registration("playerEvent", id);
-    if (!lease)
-        return nullptr;
-    auto connection = std::make_shared<QMetaObject::Connection>();
-    lease->stage(
-        [this, lease, callback, connection] {
-            *connection =
-                connect(m_player, &EchoPluginPlayer::changed, lease, [this, callback, lease] {
-                    if (m_accepting && lease->active())
-                        call(callback);
-                });
-            return true;
-        },
-        [connection] { disconnect(*connection); });
-    if (m_committed)
-        lease->commit();
-    return lease;
-}
 EchoPluginRegistration *EchoPluginContext::registerCommand(const QString &id,
                                                            const QJSValue &callback)
 {

@@ -333,29 +333,27 @@ void EchoUiPartRegistry::flushScopeChanges()
 }
 void EchoUiPartRegistry::modelDataChanged(QQuickItem *view)
 {
-    const auto declarations = m_targetDeclarations.value(view);
-    QList<QPointer<EchoUiPartRegistration>> parts;
-    for (auto *part : declarations)
-        parts.append(part);
-    for (auto part : parts)
-        if (part) {
-            emit part->changed();
-            if (part)
-                emit partChanged(part);
-        }
+    const auto parts = m_targetDeclarations.value(view);
+    notifyModelContext({parts.begin(), parts.end()});
 }
 void EchoUiPartRegistry::modelContextChanged(QQuickItem *root)
 {
-    if (!root)
-        return;
+    if (root)
+        notifyModelContext(declarationsWithin(root, true));
+}
+void EchoUiPartRegistry::notifyModelContext(const QList<EchoUiPartRegistration *> &declarations)
+{
     QList<QPointer<EchoUiPartRegistration>> targets;
-    for (auto *part : declarationsWithin(root, true))
+    for (auto *part : declarations)
         targets.append(part);
-    for (auto part : targets)
-        if (part) {
+    for (auto part : targets) {
+        if (part)
+            emit part->modelContextChanged();
+        if (part)
             emit part->changed();
+        if (part)
             emit partChanged(part);
-        }
+    }
 }
 void EchoUiPartRegistry::rebuildAddresses() const
 {

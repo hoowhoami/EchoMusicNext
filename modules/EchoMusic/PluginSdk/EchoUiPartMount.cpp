@@ -22,10 +22,13 @@ EchoUiPartMount::EchoUiPartMount(EchoPluginUiParts &owner, EchoPluginRegistratio
 {
     m_registry = owner.registry();
     QQmlEngine::setObjectOwnership(m_ref, QQmlEngine::CppOwnership);
-    connect(m_ref, &EchoUiPartRef::changed, this, [this] {
-        reconcile();
-        emit changed();
-    });
+    connect(m_ref, &EchoUiPartRef::visibleChanged, this, &EchoUiPartMount::reconcile);
+    connect(m_ref, &EchoUiPartRef::structureChanged, this, &EchoUiPartMount::reconcile);
+    if (auto *target = part.target()) {
+        connect(target, &QQuickItem::widthChanged, this, &EchoUiPartMount::reconcile);
+        connect(target, &QQuickItem::heightChanged, this, &EchoUiPartMount::reconcile);
+        connect(target, &QQuickItem::parentChanged, this, &EchoUiPartMount::reconcile);
+    }
     connect(m_ref, &EchoUiPartRef::invalidated, this, &EchoUiPartMount::dispose);
     connect(&part, &EchoUiPartRegistration::replacementChanged, this, &EchoUiPartMount::reconcile);
     connect(&part, &EchoUiPartRegistration::mountOrderChanged, this, [this] {

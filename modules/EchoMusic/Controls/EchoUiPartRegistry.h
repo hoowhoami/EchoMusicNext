@@ -151,6 +151,7 @@ private:
     QSet<QString> m_styleDependencySources;
     QHash<QString, QSet<QString>> m_styleTargets, m_partStyleTokens;
     void forgetPartStyles(const QString &);
+    void notifyModelContext(const QList<EchoUiPartRegistration *> &);
     void rebuildAddresses() const;
     QSet<EchoUiPartRegistration *> m_declarations;
     QHash<EchoUiPartRegistration *, QQuickItem *> m_declarationTargets;

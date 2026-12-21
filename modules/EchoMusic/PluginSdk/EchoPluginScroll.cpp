@@ -39,7 +39,8 @@ EchoUiPartRef *EchoPluginScroll::current()
 EchoPluginRegistration *EchoPluginScroll::observe(const QString &id, const QVariantMap &v,
                                                   const QJSValue &callback, bool immediate)
 {
-    return m_scope.ui()->parts()->observe(id, selector(v), callback, immediate);
+    return m_scope.ui()->parts()->observeChanges(id, selector(v), {"state", "visible"}, callback,
+                                                 immediate);
 }
 EchoPluginOperation *EchoPluginScroll::invoke(EchoUiPartRef *r, const QString &action, double value)
 {

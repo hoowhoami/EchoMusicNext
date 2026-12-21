@@ -57,7 +57,9 @@ private:
     QPointer<EchoUiPartRef> m_preparedPart;
     QPointer<EchoPluginContext> m_preparedScope;
     QPointer<EchoPluginViewContext> m_preparedPage;
-    EchoUiPartRef *m_observer = nullptr;
+    QString m_identity;
+    quint64 m_epoch;
+    bool m_suspended = true;
     QPointer<QQuickItem> m_view;
     QPointer<EchoPluginContext> m_scope;
     QPointer<EchoUiPartRegistration> m_part;

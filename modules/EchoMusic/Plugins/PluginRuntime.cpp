@@ -4,6 +4,7 @@
 #include "EchoUiPartRegistry.h"
 #include "AccountService.h"
 #include "AppIconService.h"
+#include "ThemeStore.h"
 #include "StorageSnapshot.h"
 #include "EchoPluginFilePicker.h"
 #include "PlaybackService.h"
@@ -529,8 +530,9 @@ void PluginRuntime::shutdown()
     if (std::exchange(m_closing, true))
         return;
     qCInfo(pluginRuntimeLog) << "shutdown started plugins=" << rowCount();
-    // Preserve the last requested shortcut icons before leases and arbitrary
-    // plugin cleanup callbacks start withdrawing contributions.
+    // Preserve user choices before leases and plugin cleanup callbacks
+    // start withdrawing contributions.
+    m_host.theme.extensions()->beginShutdown();
     if (m_host.appIcons)
         m_host.appIcons->beginShutdown();
     for (auto *picker : findChildren<EchoPluginFilePicker *>())

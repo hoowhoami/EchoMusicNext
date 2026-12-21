@@ -16,7 +16,7 @@ template <typename F> void queueCoalescedNotice(QObject *self, bool &pending, F 
         return;
     QMetaObject::invokeMethod(
         self,
-        [self, &pending, work = std::forward<F>(work)]() mutable {
+        [&pending, work = std::forward<F>(work)]() mutable {
             pending = false;
             work();
         },

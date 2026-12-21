@@ -11,7 +11,7 @@ Item {
     required property EchoPluginViewContext page
     property font baseFont: Theme.store.lyricBaseFont
     property color playedColor: Theme.text
-    property color secondaryColor: page.player.lyricsInfo.secondaryFollowCoverColor ? Theme.store.lyricAccent(page.player.snapshot.coverColor) : page.player.lyricsInfo.secondaryColor || unplayedColor
+    property color secondaryColor: page.player.lyricsInfo.secondaryFollowCoverColor ? Theme.store.lyricAccent(page.player.coverColor) : page.player.lyricsInfo.secondaryColor || unplayedColor
     property color unplayedColor: Theme.secondaryText
     property bool followCurrent: true
     readonly property bool live: visible && page.active && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized

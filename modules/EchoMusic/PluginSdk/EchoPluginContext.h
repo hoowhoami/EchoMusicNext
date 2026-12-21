@@ -328,8 +328,6 @@ public:
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *onDispose(const QJSValue &callback);
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *setTimer(const QString &id, int intervalMs,
                                                             bool repeat, const QJSValue &callback);
-    Q_INVOKABLE EchoMusic::EchoPluginRegistration *onPlayerChanged(const QString &id,
-                                                                   const QJSValue &callback);
     Q_INVOKABLE EchoMusic::EchoPluginRegistration *registerCommand(const QString &id,
                                                                    const QJSValue &callback);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *executeCommand(const QString &id,

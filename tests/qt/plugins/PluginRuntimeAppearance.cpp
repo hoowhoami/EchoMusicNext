@@ -5,6 +5,7 @@
 #include "EchoPluginAppearance.h"
 #include "EchoPluginViewContext.h"
 #include "AppearanceHost.h"
+#include "SettingsKeys.h"
 #include "EchoUiPartRegistry.h"
 #include "EchoUiPartRegistration.h"
 #include "EchoPluginUiParts.h"
@@ -945,6 +946,56 @@ void PluginRuntimeTest::appearanceProductionThemeSkinAndMini()
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Disabled);
     QTRY_VERIFY(!miniHost->property("loaded").toBool());
     QTRY_VERIFY(themeDialog.isNull());
+}
+void PluginRuntimeTest::appearanceSkinRestart()
+{
+    const auto profile = qEnvironmentVariable("ECHO_TEST_SKIN_PROFILE");
+    if (!profile.isEmpty()) {
+        auto host = std::make_unique<Host>(nullptr, false, nullptr, profile);
+        const auto installation = installBackgroundSkins(*host);
+        QVERIFY(!installation.isEmpty());
+        QVERIFY(host->theme.extensions()->chooseSkin(installation + ":skin:shared"));
+        QSignalSpy drained(&host->runtime, &PluginRuntime::closed);
+        host.reset();
+        QCOMPARE(drained.count(), 1);
+        return;
+    }
+
+    QTemporaryDir directory;
+    QVERIFY(directory.isValid());
+    QProcess firstRun;
+    auto environment = QProcessEnvironment::systemEnvironment();
+    environment.insert("ECHO_TEST_SKIN_PROFILE", directory.path());
+    firstRun.setProcessEnvironment(environment);
+    firstRun.setProcessChannelMode(QProcess::MergedChannels);
+    firstRun.start(QCoreApplication::applicationFilePath(), {"appearanceSkinRestart"});
+    QVERIFY(firstRun.waitForFinished(20000));
+    QCOMPARE(firstRun.exitStatus(), QProcess::NormalExit);
+    QVERIFY2(firstRun.exitCode() == 0, firstRun.readAll().constData());
+
+    Host host({}, false, nullptr, directory.path());
+    const auto installation = host.runtime.installationForId("test.runtime");
+    QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    auto *catalog = host.theme.extensions();
+    QCOMPARE(catalog->selectedSkin(), installation + ":skin:shared");
+    QVERIFY(catalog->skin());
+    host.theme.setMotionEnabled(false);
+    auto root = productionWindow(host, host.shellSettings);
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && QMetaObject::invokeMethod(window, "openPlayback"));
+    auto *skin = window->findChild<AppearanceHost *>("pluginPlaybackSkinHost");
+    QVERIFY(skin);
+    QTRY_VERIFY(skin->loaded());
+    QCOMPARE(skin->entry(), catalog->skin());
+    const auto frame = window->grabWindow();
+    QVERIFY(!frame.isNull());
+    QCOMPARE(frame.pixelColor(frame.rect().center()), QColor("#22cc44"));
+
+    QVERIFY(host.runtime.setEnabled(installation, false));
+    QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Disabled);
+    QTRY_VERIFY(!skin->loaded());
+    QCOMPARE(catalog->selectedSkin(), QString("cover"));
+    QCOMPARE(host.settings.value(SettingsKeys::Appearance::ExtensionSkin).toString(), "cover");
 }
 void PluginRuntimeTest::appearanceSkinHostBackground()
 {

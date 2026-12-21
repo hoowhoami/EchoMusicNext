@@ -287,10 +287,15 @@ void PluginRuntimeTest::uiPartsIdentityObservationAndPublicActions()
     Host host;
     const auto installation = activatePartPlugin(host, "test.parts", R"(
  c.ui.setState({added:0,removed:0,events:0});
- c.ui.parts.observe('watch',{role:'control.button'},function(e) {
+ if (!c.ui.parts.observeChanges('rows',{role:'song.row'},['modelContext'],function(e) {
+    if (e.type === 'changed') c.ui.setState(Object.assign({},c.ui.state,{row:e.part.key, updates:(c.ui.state.updates || 0)+1}));
+ })) throw new Error(c.ui.parts.errorMessage);
+ if (c.ui.parts.observeChanges('bad',{role:'control.button'},['misspelled'],()=>{}))
+    throw new Error('unknown change accepted');
+ c.ui.parts.observeChanges('watch',{role:'control.button'},['event'],function(e) {
   if (e.part.key !== 'partButton' && e.part.key !== 'partOtherButton') return;
   var s=c.ui.state;
-  c.ui.setState({added:s.added+(e.type==='added'?1:0), removed:s.removed+(e.type==='removed'?1:0), events:s.events+(e.type==='event'?1:0)});
+  c.ui.setState(Object.assign({},s,{added:s.added+(e.type==='added'?1:0), removed:s.removed+(e.type==='removed'?1:0), events:s.events+(e.type==='event'?1:0)}));
  });
 )");
     QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
@@ -314,6 +319,49 @@ void PluginRuntimeTest::uiPartsIdentityObservationAndPublicActions()
     QCOMPARE(op->state(), EchoPluginOperation::Succeeded);
     QCOMPARE(root->property("activationCount").toInt(), 1);
     QTRY_COMPARE(scope->ui()->state().value("events").toInt(), 1);
+    QQmlComponent rows(&host.engine);
+    rows.setData(R"(
+import QtQuick
+import EchoMusic.Music
+Column {
+ width: 560
+ component RowItem: SongRow {
+    width: parent.width; height: 60; geometry: SongListGeometry {}
+    resourceId: "song-" + index; title: "Title " + index; artistText: "Artist"
+    albumText: "Album"; coverUrl: ""; durationText: "03:00"; extraText: ""
+    artistLinks: []; albumId: ""
+ }
+ RowItem { id: first; index: 1 }
+ RowItem { index: 2 }
+ function edit() { first.title = "Changed"; first.favorite = true }
+})",
+                 QUrl("qrc:/part-song-rows.qml"));
+    std::unique_ptr<QObject> list(rows.create());
+    QVERIFY2(list, qPrintable(rows.errorString()));
+    auto *column = qobject_cast<QQuickItem *>(list.get());
+    QVERIFY(column);
+    column->setParentItem(window->contentItem());
+    QTRY_COMPARE(parts->queryAll({{"role", "song.row"}}).size(), 2);
+    auto *first = parts->queryUnique({{"role", "song.row"}, {"key", "song-1"}});
+    auto *other = parts->queryUnique({{"role", "song.row"}, {"key", "song-2"}});
+    QVERIFY(first && other);
+    const auto pinFirst = host.engine.newQObject(first);
+    const auto pinOther = host.engine.newQObject(other);
+    QCoreApplication::processEvents();
+    QCOMPARE(scope->ui()->state().value("updates").toInt(), 0);
+    QSignalSpy otherChanges(other, &EchoUiPartRef::modelContextChanged);
+    column->setWidth(520);
+    QCoreApplication::processEvents();
+    QCOMPARE(scope->ui()->state().value("updates").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(column, "edit"));
+    QTRY_COMPARE(scope->ui()->state().value("updates").toInt(), 1);
+    QCOMPARE(scope->ui()->state().value("row").toString(), "song-1");
+    const auto song = first->modelContext().value("values").toMap().value("song").toMap();
+    QCOMPARE(song.value("title").toString(), "Changed");
+    QVERIFY(song.value("favorite").toBool());
+    QCOMPARE(otherChanges.size(), 0);
+    list.reset();
+    QVERIFY(!first->valid() && !other->valid());
     auto *page = parts->query({{"role", "page.test"}});
     QVERIFY(page);
     auto keepPage = host.engine.newQObject(page);
@@ -481,7 +529,7 @@ Item {
   if (visible && enabled && part.valid && part.state.activeFocus)
    action.forceActiveFocus(Qt.OtherFocusReason);
  }
- Connections { target: root.part; function onChanged() { root.transferFocus(); } }
+ Connections { target: root.part; function onStateChanged() { root.transferFocus(); } }
  EchoSoftButton {
   id: action
   objectName: "shareReplacementAction-" + root.part.key

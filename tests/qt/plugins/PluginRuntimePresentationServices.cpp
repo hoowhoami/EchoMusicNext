@@ -306,7 +306,28 @@ void PluginRuntimeTest::playbackClockNativeSamplesAndPluginLifetime()
     Calls calls{host};
     auto *scope = installPresentationServices(host, "presentation-a");
     QVERIFY(scope);
-    QSignalSpy events(scope->player(), &EchoPluginPlayer::eventOccurred);
+    QCOMPARE(scope->player()->metaObject()->indexOfSignal("changed()"), -1);
+    QObject visibility;
+    visibility.setProperty("active", true);
+    auto *page = new EchoPluginViewContext(*scope, "dependency-test", &visibility);
+    QVERIFY(page && page->active());
+    QSignalSpy active(page, &EchoPluginViewContext::activeChanged);
+    QSignalSpy snapshots(page, &EchoPluginViewContext::snapshotChanged);
+    emit host.playback.positionChanged();
+    emit host.playback.clockChanged();
+    QVERIFY(!snapshots.isEmpty());
+    QCOMPARE(active.count(), 0);
+    visibility.setProperty("active", false);
+    QCOMPARE(active.count(), 1);
+    visibility.setProperty("active", true);
+    QCOMPARE(active.count(), 2);
+
+    QSignalSpy tracks(scope->player(), &EchoPluginPlayer::currentTrackChanged);
+    QSignalSpy titles(scope->player(), &EchoPluginPlayer::titleChanged);
+    QSignalSpy volumes(scope->player(), &EchoPluginPlayer::volumeChanged);
+    host.engine.globalObject().setProperty("trackEvents", 0);
+    QVERIFY(scope->player()->on("track-probe", "trackchange",
+                                host.engine.evaluate("(function(){trackEvents++;})")));
     QByteArray pcm(8000 * 2 * 15, '\0'), bytes;
     QDataStream stream(&bytes, QIODevice::WriteOnly);
     stream.setByteOrder(QDataStream::LittleEndian);
@@ -337,7 +358,16 @@ void PluginRuntimeTest::playbackClockNativeSamplesAndPluginLifetime()
     const auto projected = scope->player()->samplePosition();
     QTest::qWait(30);
     QVERIFY(scope->player()->samplePosition() >= projected);
-    host.playback.setVolume(44);
+    QVERIFY(!tracks.isEmpty());
+    QVERIFY(!titles.isEmpty());
+    QCOMPARE(scope->player()->currentTrack(), scope->player()->snapshot().value("track").toMap());
+    const auto initialTracks = host.engine.globalObject().property("trackEvents").toInt();
+    QVERIFY(initialTracks > 0);
+    tracks.clear();
+    titles.clear();
+    volumes.clear();
+    host.playback.setVolume(host.playback.volume() == 44 ? 43 : 44);
+    QCOMPARE(volumes.size(), 1);
     // Unrelated state reads and writes cannot turn an old observation into a fresh tick.
     QCOMPARE(scope->player()->clock().value("sampledAt"), stamp);
     host.playback.pause();
@@ -354,6 +384,9 @@ void PluginRuntimeTest::playbackClockNativeSamplesAndPluginLifetime()
     QTRY_COMPARE(scope->player()->clock().value("displayState").toString(), "paused");
     host.playback.setSpeed(1.5);
     QCOMPARE(scope->player()->clock().value("playbackRate").toDouble(), 1.5);
+    QCOMPARE(tracks.size(), 0);
+    QCOMPARE(titles.size(), 0);
+    QCOMPARE(host.engine.globalObject().property("trackEvents").toInt(), initialTracks);
     QObject owner;
     owner.setProperty("active", true);
     auto *presentation = scope->createPresentation(&owner, "test-clock");
@@ -376,7 +409,7 @@ void PluginRuntimeTest::playbackClockNativeSamplesAndPluginLifetime()
     auto *player = scope->player();
     QVERIFY(host.api.setAccount(9911, "not-real"));
     QVERIFY(presentation->player()->clock().isEmpty());
-    QVERIFY(events.size() > 0);
+    QVERIFY(!page->active());
     Q_UNUSED(player);
     host.playback.stop();
 }

@@ -142,7 +142,7 @@ ApplicationWindow {
     QCOMPARE(registry->query({{"key", "rawAnchor"}}).size(), 0);
     const auto installation = compositionPlugin(host, "native-container", R"(
  c.ui.parts.contribute('insert',{key:'rawAnchor'},{operation:'insert',position:'after',component:'View.qml',layout:{preferredWidth:48,preferredHeight:32}});
- c.ui.parts.observe('parent',{parentOf:{key:'rawAnchor'}}, event => c.ui.setState({lastParentEvent:event.type}));
+ c.ui.parts.observeChanges('parent',{parentOf:{key:'rawAnchor'}},[], event => c.ui.setState({lastParentEvent:event.type}));
 )",
                                                 insertView);
     QTRY_VERIFY(visual(window->contentItem(), "compositionInserted"));

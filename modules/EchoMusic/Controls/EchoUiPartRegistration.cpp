@@ -124,6 +124,13 @@ void EchoUiPartRegistration::nativeStateChanged()
     if (m_registry)
         m_registry->nativeStateChanged(this);
 }
+void EchoUiPartRegistration::nativeVisualsChanged()
+{
+    emit visualsChanged();
+    emit changed();
+    if (m_registry && !m_identity.isEmpty())
+        emit m_registry->partChanged(this);
+}
 void EchoUiPartRegistration::nativeActivated()
 {
     publish("activated");
@@ -137,7 +144,16 @@ void EchoUiPartRegistration::setState(const QVariantMap &v)
 {
     if (m_state == v)
         return;
-    m_state = v;
+    if (role() == "scroll.container") {
+        const auto y = scrollPosition();
+        const auto end = scrollAtBottom();
+        m_state = v;
+        if (y != scrollPosition())
+            emit scrollPositionChanged();
+        if (end != scrollAtBottom())
+            emit scrollAtBottomChanged();
+    } else
+        m_state = v;
     emit stateChanged();
     if (m_registry)
         m_registry->nativeStateChanged(this);
@@ -247,34 +263,30 @@ void EchoUiPartRegistration::connectTarget()
     m_connections.clear();
     if (!m_target)
         return;
-    QSet<int> wiredSignals;
-    const auto stateSlot = metaObject()->method(metaObject()->indexOfSlot("nativeStateChanged()"));
     const auto activatedSlot = metaObject()->method(metaObject()->indexOfSlot("nativeActivated()"));
-    auto watched = observed() ? EchoUiNativeContract::stateProperties(m_target) : QStringList();
-    if (observed())
-        watched += nativeProperties().values();
-    for (const auto &name : watched) {
-        const auto index = m_target->metaObject()->indexOfProperty(name.toUtf8());
-        if (index < 0)
-            continue;
-        const auto property = m_target->metaObject()->property(index);
-        if (property.hasNotifySignal() && !wiredSignals.contains(property.notifySignalIndex())) {
-            wiredSignals.insert(property.notifySignalIndex());
-            m_connections << connect(m_target, property.notifySignal(), this, stateSlot);
-        }
-    }
-    if (observed())
-        if (auto *attached = nativeLayout(m_target)) {
-            for (const auto &name : EchoUiLayout::itemProperties(m_target->parentItem())) {
-                const auto index = attached->metaObject()->indexOfProperty(name.toUtf8());
-                if (index >= 0) {
-                    const auto property = attached->metaObject()->property(index);
-                    if (property.hasNotifySignal())
-                        m_connections
-                            << connect(attached, property.notifySignal(), this, stateSlot);
+    if (observed()) {
+        // A native control may use one notify signal for several properties.
+        // Deduplicate within a group, without losing either group on overlap.
+        auto watch = [this](QObject *source, const QStringList &names, const char *slot) {
+            QSet<int> wired;
+            const auto method = metaObject()->method(metaObject()->indexOfSlot(slot));
+            for (const auto &name : names) {
+                const auto index = source->metaObject()->indexOfProperty(name.toUtf8());
+                if (index < 0)
+                    continue;
+                const auto property = source->metaObject()->property(index);
+                if (property.hasNotifySignal() && !wired.contains(property.notifySignalIndex())) {
+                    wired.insert(property.notifySignalIndex());
+                    m_connections << connect(source, property.notifySignal(), this, method);
                 }
             }
-        }
+        };
+        watch(m_target, EchoUiNativeContract::stateProperties(m_target), "nativeStateChanged()");
+        watch(m_target, nativeProperties().values(), "nativeVisualsChanged()");
+        if (auto *attached = nativeLayout(m_target))
+            watch(attached, EchoUiLayout::itemProperties(m_target->parentItem()),
+                  "nativeVisualsChanged()");
+    }
     if (const int index = m_target->metaObject()->indexOfSignal("clicked()");
         observed() && index >= 0)
         m_connections << connect(m_target, m_target->metaObject()->method(index), this,
@@ -328,6 +340,7 @@ void EchoUiPartRegistration::setBaseValues(const QVariantMap &values)
     if (m_base == values)
         return;
     m_base = values;
+    emit visualsChanged();
     emit changed();
 }
 void EchoUiPartRegistration::setStyleObserved(bool value)
@@ -354,6 +367,8 @@ void EchoUiPartRegistration::setResolved(const QVariantMap &values, const QVaria
         return;
     if (valuesChanged)
         emit overridesChanged();
+    if (self)
+        emit visualsChanged();
     if (self)
         emit changed();
     if (!valuesChanged)

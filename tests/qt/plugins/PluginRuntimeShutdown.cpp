@@ -158,7 +158,7 @@ export function activate(ctx) {
   ctx.registerCommand('read',()=>awaitOperation(ctx.io.readValue('answer')));
   ctx.registerCommand('slow',()=>awaitOperation(ctx.io.writeValue('slow',123)));
   ctx.setTimer('volume',60000,true,()=>ctx.player.setVolume(80));
-  ctx.onPlayerChanged('observe',()=>{});
+  ctx.player.on('observe','trackchange',()=>{});
   ctx.ui.createTask('task','Plugin task').setProgress(25,'Loading');
   ctx.onDispose(()=>{ throw new Error('cleanup failure must not skip others'); });
   return awaitOperation(ctx.io.writeValue('answer',{value:42}))

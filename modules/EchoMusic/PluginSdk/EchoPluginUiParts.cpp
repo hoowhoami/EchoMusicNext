@@ -372,9 +372,38 @@ QVariantMap EchoPluginUiParts::preflight(const QVariantMap &selector, const QVar
             {"uniqueSelector", unique},
             {"targets", targets}};
 }
-EchoPluginRegistration *EchoPluginUiParts::observe(const QString &id, const QVariantMap &selector,
-                                                   const QJSValue &callback, bool immediate)
+EchoPluginRegistration *EchoPluginUiParts::observeChanges(const QString &id,
+                                                          const QVariantMap &selector,
+                                                          const QVariantList &changes,
+                                                          const QJSValue &callback, bool immediate)
 {
+    using Change = void (EchoUiPartRef::*)();
+    static const QHash<QString, Change> groups{
+        {"state", &EchoUiPartRef::stateChanged},
+        {"scrollPosition", &EchoUiPartRef::scrollPositionChanged},
+        {"scrollAtBottom", &EchoUiPartRef::scrollAtBottomChanged},
+        {"modelContext", &EchoUiPartRef::modelContextChanged},
+        {"geometry", &EchoUiPartRef::geometryChanged},
+        {"localSize", &EchoUiPartRef::localSizeChanged},
+        {"visible", &EchoUiPartRef::visibleChanged},
+        {"visuals", &EchoUiPartRef::visualsChanged},
+        {"palette", &EchoUiPartRef::paletteChanged},
+        {"structure", &EchoUiPartRef::structureChanged}};
+    QList<Change> subscriptions;
+    const bool events = changes.contains("event");
+    for (const auto &value : changes) {
+        const auto name =
+            value.metaType().id() == QMetaType::QString ? value.toString() : QString();
+        if (name == "event")
+            continue;
+        const auto signal = groups.value(name);
+        if (!signal) {
+            error("Unknown UI part change group: " + name);
+            return nullptr;
+        }
+        if (!subscriptions.contains(signal))
+            subscriptions.append(signal);
+    }
     if (!callback.isCallable() || !EchoUiPartRegistry::validSelector(selector) || !registry()) {
         error("Invalid UI part observer");
         return nullptr;
@@ -395,6 +424,7 @@ EchoPluginRegistration *EchoPluginUiParts::observe(const QString &id, const QVar
             quint64 epoch;
         };
         QList<Event> events;
+        QSet<QObject *> pendingChanges;
         QHash<QString, QList<QMetaObject::Connection>> connections;
         QHash<QString, QJSValue> refs;
         QList<QMetaObject::Connection> registryConnections;
@@ -413,15 +443,20 @@ EchoPluginRegistration *EchoPluginUiParts::observe(const QString &id, const QVar
                                                   const QVariantMap &payload = QVariantMap()) {
         if (!m_scope.active() || !lease->active())
             return;
-        if (type == "changed")
-            for (const auto &pending : state->events)
-                if (pending.type == type && pending.part.strictlyEquals(ref))
-                    return;
+        // A filtered observer sees the settled values in added. Initial
+        // attachment and the first parent/layout pass need no second callback.
+        if (type == "changed" || type == "added") {
+            auto *object = ref.toQObject();
+            if (type == "changed" && state->pendingChanges.contains(object))
+                return;
+            state->pendingChanges.insert(object);
+        }
         state->events.append({type, ref, event, payload, m_scope.accountEpoch()});
         if (std::exchange(state->scheduled, true))
             return;
         QTimer::singleShot(0, lease, [this, state, lease, callback] {
             state->scheduled = false;
+            state->pendingChanges.clear();
             const auto events = std::exchange(state->events, {});
             for (const auto &event : events) {
                 if (!m_scope.active() || !m_scope.committed() || !lease->active())
@@ -437,23 +472,29 @@ EchoPluginRegistration *EchoPluginUiParts::observe(const QString &id, const QVar
             }
         });
     };
-    auto attach = [this, state, lease, selector, enqueue](EchoUiPartRegistration *part,
-                                                          bool announce) {
+    auto attach = [this, state, lease, selector, enqueue, events,
+                   subscriptions](EchoUiPartRegistration *part, bool announce) {
         if (!part || !EchoUiPartRegistry::matches(*part, selector) ||
             part->surface() == "inspector")
             return;
         const auto identity = part->identity();
         if (state->connections.contains(identity))
             return;
-        const auto ref = m_scope.engine().newQObject(reference(*part));
+        auto *target = reference(*part);
+        const auto ref = m_scope.engine().newQObject(target);
         state->refs.insert(identity, ref);
-        state->connections[identity] = {
-            connect(part, &EchoUiPartRegistration::changed, lease,
-                    [ref, enqueue] { enqueue("changed", ref); }),
-            connect(part, &EchoUiPartRegistration::eventOccurred, lease,
-                    [ref, enqueue](const auto &event, const auto &payload) {
-                        enqueue("event", ref, event, payload);
-                    })};
+        auto &connections = state->connections[identity];
+        const auto changed = [target, ref, enqueue] {
+            if (target->valid())
+                enqueue("changed", ref);
+        };
+        for (const auto signal : subscriptions)
+            connections << connect(target, signal, lease, changed);
+        if (events)
+            connections << connect(part, &EchoUiPartRegistration::eventOccurred, lease,
+                                   [ref, enqueue](const auto &event, const auto &payload) {
+                                       enqueue("event", ref, event, payload);
+                                   });
         if (announce)
             enqueue("added", ref);
     };
@@ -501,6 +542,7 @@ EchoPluginRegistration *EchoPluginUiParts::observe(const QString &id, const QVar
             state->refs.clear();
             state->registryConnections.clear();
             state->events.clear();
+            state->pendingChanges.clear();
         });
     if (m_scope.committed())
         lease->commit();

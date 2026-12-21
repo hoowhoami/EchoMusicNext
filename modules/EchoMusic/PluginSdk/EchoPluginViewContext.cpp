@@ -8,6 +8,7 @@
 #include "FloatingPlayerController.h"
 #include "WindowController.h"
 #include <QMetaProperty>
+#include <QEvent>
 #include <QTimer>
 #include <cmath>
 namespace EchoMusic
@@ -16,10 +17,23 @@ EchoPluginViewContext::EchoPluginViewContext(EchoPluginContext &s, QString surfa
     : QObject(owner ? owner : &s), m_scope(&s), m_owner(owner), m_surface(std::move(surface)),
       m_epoch(s.accountEpoch()), m_visualScoped(owner != nullptr)
 {
-    connect(s.player(), &EchoPluginPlayer::changed, this, &EchoPluginViewContext::changed);
-    connect(s.player(), &EchoPluginPlayer::clockChanged, this, &EchoPluginViewContext::changed);
-    connect(s.player(), &EchoPluginPlayer::positionChanged, this, &EchoPluginViewContext::changed);
-    connect(&s, &EchoPluginContext::activeChanged, this, &EchoPluginViewContext::changed);
+    m_lastActive = active();
+    connect(s.player(), &EchoPluginPlayer::snapshotChanged, this,
+            &EchoPluginViewContext::snapshotChanged);
+    connect(this, &EchoPluginViewContext::activeChanged, this,
+            &EchoPluginViewContext::snapshotChanged);
+    connect(&s, &EchoPluginContext::activeChanged, this, &EchoPluginViewContext::refreshActive);
+    connect(&s, &EchoPluginContext::sessionInvalidated, this,
+            &EchoPluginViewContext::refreshActive);
+    if (owner) {
+        const auto prop =
+            owner->metaObject()->property(owner->metaObject()->indexOfProperty("active"));
+        if (prop.hasNotifySignal())
+            connect(owner, prop.notifySignal(), this,
+                    metaObject()->method(metaObject()->indexOfSlot("refreshActive()")));
+        else if (!prop.isValid())
+            owner->installEventFilter(this);
+    }
     if (owner)
         if (auto *host = qobject_cast<AppearanceHost *>(owner->parent()))
             connect(host, &AppearanceHost::presentationClosing, this,
@@ -27,6 +41,19 @@ EchoPluginViewContext::EchoPluginViewContext(EchoPluginContext &s, QString surfa
                         if (closing == owner && active())
                             emit aboutToClose();
                     });
+}
+void EchoPluginViewContext::refreshActive()
+{
+    const bool current = active();
+    if (std::exchange(m_lastActive, current) != current)
+        emit activeChanged();
+}
+bool EchoPluginViewContext::eventFilter(QObject *object, QEvent *event)
+{
+    if (object == m_owner && event->type() == QEvent::DynamicPropertyChange &&
+        static_cast<QDynamicPropertyChangeEvent *>(event)->propertyName() == "active")
+        refreshActive();
+    return false;
 }
 bool EchoPluginViewContext::active() const
 {

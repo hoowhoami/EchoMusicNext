@@ -15,7 +15,7 @@ EchoPluginLyrics::EchoPluginLyrics(EchoPluginContext &scope) : QObject(&scope), 
     connect(scope.host().playback.lyrics(), &LyricModel::changed, this,
             [this] { ++m_documentRevision; });
     connect(scope.player(), &EchoPluginPlayer::lyricChanged, this, &EchoPluginLyrics::changed);
-    connect(scope.player(), &EchoPluginPlayer::changed, this, &EchoPluginLyrics::changed);
+    connect(scope.player(), &EchoPluginPlayer::revisionChanged, this, &EchoPluginLyrics::changed);
     connect(scope.host().playback.lyricSource(), &LyricSourceController::changed, this,
             &EchoPluginLyrics::changed);
 }
