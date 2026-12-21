@@ -61,6 +61,7 @@ private slots:
     void miniScaleAndMenuUseProductionSurfaces();
     void lyricSettingsShareCoverPickerAndExcludeTaskbar();
     void floatingPreferencesAndFilteredTimelineKeepIdentity();
+    void desktopLyricToolbarOverflow();
     void desktopLyricsMatchSourceChromeAndHoverUnlock();
     void desktopLyricWindowShowsWhileMainHidden();
     void floatingWindowsIgnoreMainWindowMinimize();

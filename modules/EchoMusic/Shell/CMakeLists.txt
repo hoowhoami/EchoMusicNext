@@ -86,6 +86,8 @@ qt_add_qml_module(
     WindowActions.qml
     DesktopLyricButton.qml
     DesktopLyricTextToggles.qml
+    DesktopLyricToolbar.qml
+    DesktopLyricMorePopup.qml
     LyricWallpaper.qml
     DesktopLyricWindow.qml
     TaskbarLyricWindow.qml

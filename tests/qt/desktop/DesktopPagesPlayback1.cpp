@@ -1792,6 +1792,214 @@ void DesktopPagesTest::floatingPreferencesAndFilteredTimelineKeepIdentity()
         FloatingPlayerController::fitBounds({5000, 5000, 360, 64}, {area}, area, {360, 64})));
 }
 
+void DesktopPagesTest::desktopLyricToolbarOverflow()
+{
+    const auto originalCursor = QCursor::pos();
+    const auto restoreCursor = qScopeGuard([&] { Test::setNativePointerPosition(originalCursor); });
+    Session session;
+    session.theme.setMotionEnabled(false);
+    PlaybackService playback(session.api, session.preferences);
+    session.theme.attachToEngine(session.engine);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    const auto cleanup = qScopeGuard([&session] {
+        session.windows.shutdown();
+        session.root.reset();
+    });
+    const auto title = QStringLiteral("星光落在河岸上 A very long song name for the desktop");
+    const auto artist = QStringLiteral("夜航乐队 Artist");
+    PlaybackServiceTestAccess::trackPresentation(playback, title, artist);
+    const QJsonArray lines{QJsonObject{{"text", "星光落在河岸上"},
+                                       {"start_ms", 0},
+                                       {"duration_ms", 20000},
+                                       {"translation", "Starlight"},
+                                       {"romanization", "xing guang"},
+                                       {"words", QJsonArray{}}}};
+    auto *lyrics = playback.lyricText();
+    QVERIFY(lyrics->replace({{"lines", lines}}, "toolbar-regression"));
+    auto *floating = session.windows.floating();
+    floating->setDesktopEnabled(true);
+    QQmlComponent component(&session.engine,
+                            QUrl("qrc:/qt/qml/EchoMusic/Shell/DesktopLyricWindow.qml"));
+    session.root.reset(
+        component.createWithInitialProperties({{"service", QVariant::fromValue(floating)},
+                                               {"playback", QVariant::fromValue(&playback)}}));
+    QVERIFY2(session.root, qPrintable(component.errorString()));
+    auto *desktop = qobject_cast<QQuickWindow *>(session.root.data());
+    QVERIFY(desktop);
+    desktop->setGeometry(36, 350, 720, 170);
+    floating->desktop()->setAlwaysOnTop(true);
+    QVERIFY(QTest::qWaitForWindowExposed(desktop));
+    const auto item = [&](const QString &name) {
+        return visual(desktop->contentItem(), "desktopLyric" + name);
+    };
+    auto *bar = item("Toolbar");
+    auto *more = item("More");
+    auto *song = item("Title");
+    auto *play = item("Play");
+    auto *owner = desktop->findChild<QObject *>("desktopLyricMoreOwner");
+    QVERIFY(bar && more && song && play && owner);
+    const auto menu = [&]() { return owner->property("item").value<QObject *>(); };
+    const auto click = [](QQuickItem *button) {
+        QVERIFY(button && button->isVisible() && button->isEnabled());
+        const auto point = button->mapToScene(button->boundingRect().center()).toPoint();
+        QTest::mouseClick(button->window(), Qt::LeftButton, Qt::NoModifier, point);
+    };
+    const auto capture = qEnvironmentVariable("ECHO_FLOATING_CAPTURE_DIR");
+    if (!capture.isEmpty())
+        QVERIFY(QDir().mkpath(capture));
+    const auto save = [&](QQuickWindow *window, const QString &name) {
+        return capture.isEmpty() || window->grabWindow().save(capture + "/" + name + ".png");
+    };
+    const auto checkLayout = [&](int size, bool vertical) {
+        desktop->resize(vertical ? QSize(180, size) : QSize(size, 170));
+        // A queued frameSwapped may still describe the previous Cocoa size.
+        // Inspect the scene after rendering the requested client area.
+        QTRY_COMPARE(bar->property("extent").toInt(), size);
+        QTRY_COMPARE(desktop->grabWindow().size(),
+                     desktop->size() * desktop->effectiveDevicePixelRatio());
+        const auto bounds = [&](QQuickItem *control) {
+            return control->mapRectToScene(control->boundingRect());
+        };
+        QList<QRectF> occupied;
+        for (auto name : {"Title", "Offsets", "Transport", "WindowActions"}) {
+            auto *control = item(name);
+            QVERIFY(control);
+            if (!control->isVisible())
+                continue;
+            const auto rect = bounds(control);
+            QVERIFY2(desktop->contentItem()->boundingRect().contains(rect), name);
+            for (auto other : occupied)
+                QVERIFY2(!other.intersects(rect),
+                         qPrintable(QString("%1 %2 %3 vs %4")
+                                        .arg(size)
+                                        .arg(name)
+                                        .arg(QDebug::toString(other), QDebug::toString(rect))));
+            occupied.append(rect);
+        }
+        if (size >= 180)
+            QVERIFY(qAbs((vertical ? bounds(play).center().y() : bounds(play).center().x()) -
+                         size / 2.) <= 1);
+        QVERIFY(play->isVisible());
+    };
+    Test::moveNativePointer(desktop, {40, 25});
+    QTRY_VERIFY(bar->isEnabled());
+    QVERIFY(!menu());
+    auto *settings = item("Settings");
+    QVERIFY(settings);
+    auto translated = lines.at(0).toObject();
+    translated.remove("romanization");
+    auto plain = translated;
+    plain.remove("translation");
+    const auto checkStableActions = [&](int size, bool vertical) {
+        checkLayout(size, vertical);
+        const bool inlineSettings = size >= (vertical ? 510 : 514);
+        auto *trigger = inlineSettings ? settings : more;
+        const auto position = trigger->mapToScene({0, 0});
+        const auto verifyTrigger = [&] {
+            checkLayout(size, vertical);
+            QCOMPARE(settings->isVisible(), inlineSettings);
+            QCOMPARE(more->isVisible(), !inlineSettings);
+            QCOMPARE(trigger->mapToScene({0, 0}), position);
+        };
+        verifyTrigger();
+        lyrics->clear();
+        verifyTrigger();
+        QVERIFY(lyrics->replace({{"lines", QJsonArray{plain}}}, "plain"));
+        verifyTrigger();
+        QVERIFY(lyrics->replace({{"lines", QJsonArray{translated}}}, "translation-only"));
+        verifyTrigger();
+        QVERIFY(lyrics->replace({{"lines", lines}}, "toolbar-regression"));
+        verifyTrigger();
+    };
+    for (int size : {420, 454, 513, 514, 540, 587, 588})
+        checkStableActions(size, false);
+    for (int size :
+         {720, 588, 587, 520, 454, 420, 360, 320, 280, 270, 269, 240, 180, 120, 100, 80}) {
+        checkLayout(size, false);
+        if (size >= 360)
+            QVERIFY(song->isVisible() && song->width() >= 48);
+        if (size == 360 || size == 454) {
+            QVERIFY(more->isVisible() && item("Lock")->isVisible() && item("Close")->isVisible());
+            QVERIFY(item("Previous")->isVisible() && item("Next")->isVisible());
+            QVERIFY(save(desktop, QString("desktop-%1").arg(size)));
+        }
+    }
+    for (int size : {360, 80}) {
+        session.theme.setMode(size == 360 ? ThemeStore::Light : ThemeStore::Dark);
+        lyrics->setWantTranslation(true);
+        lyrics->setWantRomanization(true);
+        checkLayout(size, false);
+        Test::moveNativePointer(desktop, more->mapToScene({15, 15}).toPoint());
+        QTRY_VERIFY(bar->isEnabled());
+        click(more);
+        QTRY_VERIFY(menu() && menu()->property("opened").toBool());
+        QPointer<QObject> popup = menu();
+        auto *content = popup->property("contentItem").value<QQuickItem *>();
+        QVERIFY(content && content->window() && content->window() != desktop);
+        auto entry = [&](const QString &name) {
+            return visual(content, "desktopLyricMenu" + name);
+        };
+        QTRY_VERIFY(entry("Plus") && entry("Plus")->isVisible());
+        QVERIFY(entry("Settings")->isVisible() && !settings->isVisible());
+        QTRY_VERIFY(entry("OffsetLabel")->width() >= entry("OffsetLabel")->implicitWidth());
+#ifdef Q_OS_MACOS
+        if (QGuiApplication::platformName() == "cocoa")
+            QTRY_VERIFY(nativeFloatingAppearance(content->window()).value("level").toLongLong() >
+                        nativeFloatingAppearance(desktop).value("level").toLongLong());
+#endif
+        QVERIFY(entry("Track")->isVisible() == (size == 80));
+        if (size == 80) {
+            QCOMPARE(entry("Track")->property("text").toString(), title + " - " + artist);
+            QVERIFY(entry("Close")->isVisible() && entry("Lock")->isVisible());
+        }
+        auto *last = entry(size == 360 ? "Settings" : "Close");
+        QTRY_VERIFY(last->mapToScene({0, last->height()}).y() <= content->window()->height());
+        QTRY_COMPARE(content->window()->grabWindow().size(),
+                     content->window()->size() * content->window()->effectiveDevicePixelRatio());
+        QVERIFY(save(content->window(), QString("menu-%1").arg(size)));
+        const bool translation = lyrics->wantTranslation();
+        click(entry("Translation"));
+        QTRY_COMPARE(lyrics->wantTranslation(), !translation);
+        QVERIFY(lyrics->wantRomanization());
+        click(entry("Plus"));
+        click(entry("Plus"));
+        QTRY_COMPARE(lyrics->trackOffsetMs(), 2 * qRound(lyrics->offsetStep() * 1000));
+        QVERIFY(save(content->window(), QString("adjusted-%1").arg(size)));
+        click(entry("TranslationSwitch"));
+        QTRY_COMPARE(lyrics->wantTranslation(), translation);
+        click(entry("Reset"));
+        QTRY_COMPARE(lyrics->trackOffsetMs(), 0);
+        if (size == 360)
+            click(more);
+        else
+            desktop->resize(720, 170);
+        QTRY_VERIFY(!menu() && !popup);
+    }
+    floating->desktop()->setLayout("vertical");
+    for (int size : {454, 509, 510})
+        checkStableActions(size, true);
+    for (int size : {600, 454, 360, 240, 180, 120, 80})
+        checkLayout(size, true);
+    QVERIFY(more->isVisible());
+    floating->desktop()->setLayout("horizontal");
+    checkLayout(720, false);
+    QVERIFY(!more->isVisible() && song->isVisible() && item("Offsets")->isVisible());
+    const auto position = item("Offset-1")->mapToScene({0, 0});
+    lyrics->adjustTrackOffset(1);
+    checkLayout(720, false);
+    QCOMPARE(item("Offset-1")->mapToScene({0, 0}), position);
+    lyrics->resetTrackOffset();
+    QVERIFY(lyrics->replace({{"lines", QJsonArray{translated}}}, "translation-only"));
+    checkLayout(454, false);
+    QVERIFY(song->isVisible() && item("Text-translation")->isVisible());
+    QVERIFY(!item("Text-romanization")->isVisible());
+    lyrics->clear();
+    checkLayout(360, false);
+    QVERIFY(!item("TextToggles")->isVisible() && !item("Offsets")->isVisible());
+    QVERIFY(more->isVisible() && song->isVisible());
+    QVERIFY(warnings.isEmpty());
+}
+
 void DesktopPagesTest::desktopLyricsMatchSourceChromeAndHoverUnlock()
 {
     if (QGuiApplication::platformName() == "offscreen")
@@ -1841,7 +2049,9 @@ void DesktopPagesTest::desktopLyricsMatchSourceChromeAndHoverUnlock()
     auto *viewport = visual(desktop->contentItem(), "desktopLyricViewport");
     auto *lock = visual(desktop->contentItem(), "desktopLyricLock");
     QVERIFY(panel && toolbar && viewport && lock);
-    QVERIFY(!visual(desktop->contentItem(), "desktopLyricMore"));
+    auto *overflow = visual(desktop->contentItem(), "desktopLyricMore");
+    QVERIFY(overflow);
+    QTRY_VERIFY(!overflow->isVisible());
     auto *source = visual(desktop->contentItem(), "desktopLyricSource");
     auto *settings = visual(desktop->contentItem(), "desktopLyricSettings");
     auto *translation = visual(desktop->contentItem(), "desktopLyricText-translation");
@@ -2349,6 +2559,8 @@ void DesktopPagesTest::floatingWindowsIgnoreMainWindowMinimize()
 
 void DesktopPagesTest::nativeFloatingWindowsShareStateAndReleaseAcrossCycles()
 {
+    const auto originalCursor = QCursor::pos();
+    const auto restoreCursor = qScopeGuard([&] { Test::setNativePointerPosition(originalCursor); });
     Session session;
     session.theme.setMotionEnabled(false);
     PlaybackService playback(session.api, session.preferences);
@@ -2395,7 +2607,9 @@ void DesktopPagesTest::nativeFloatingWindowsShareStateAndReleaseAcrossCycles()
         if (cycle == 0) {
             playback.lyricText()->setWantTranslation(false);
             playback.lyricText()->setWantRomanization(false);
-            QVERIFY(!visual(desktop->contentItem(), "desktopLyricMore"));
+            auto *overflow = visual(desktop->contentItem(), "desktopLyricMore");
+            QVERIFY(overflow);
+            QTRY_VERIFY(!overflow->isVisible());
             for (const auto &name :
                  {QString("desktopLyricSource"), QString("desktopLyricSettings"),
                   QString("desktopLyricOffset--1"), QString("desktopLyricOffset-1")}) {
@@ -2409,6 +2623,8 @@ void DesktopPagesTest::nativeFloatingWindowsShareStateAndReleaseAcrossCycles()
             auto *romanization = visual(desktop->contentItem(), "desktopLyricText-romanization");
             QVERIFY(translation && translation->isVisible());
             QVERIFY(romanization && romanization->isVisible());
+            Test::moveNativePointer(desktop, translation->mapToScene({16, 16}).toPoint());
+            QTRY_VERIFY(translation->isEnabled());
             QTest::mouseClick(desktop, Qt::LeftButton, Qt::NoModifier,
                               translation->mapToScene({16, 16}).toPoint());
             QTRY_VERIFY(playback.lyricText()->wantTranslation());
@@ -2431,9 +2647,10 @@ void DesktopPagesTest::nativeFloatingWindowsShareStateAndReleaseAcrossCycles()
                 qAbs(actions->mapToScene({actions->width(), 0}).x() - (desktop->width() - 12)) < 1);
             auto *title = visual(desktop->contentItem(), "desktopLyricTitle");
             QVERIFY(title);
-            title->setProperty(
-                "text",
-                QStringLiteral("这是很长的曲目信息 Long title does not shift playback controls"));
+            PlaybackServiceTestAccess::trackPresentation(
+                playback,
+                QStringLiteral("这是很长的曲目信息 Long title does not shift playback controls"),
+                "Artist");
             for (const int width : {720, 420, 360, 280, 240}) {
                 desktop->resize(width, 200);
                 QTRY_VERIFY(
@@ -2459,10 +2676,10 @@ void DesktopPagesTest::nativeFloatingWindowsShareStateAndReleaseAcrossCycles()
             QTRY_COMPARE(viewport->property("fontSize").toInt(), 64);
             floating->desktop()->setLayout("horizontal");
             desktop->resize(80, 100);
-            auto *close = visual(desktop->contentItem(), "desktopLyricClose");
-            QVERIFY(close);
-            QTRY_VERIFY(close->mapToScene({0, 0}).x() >= 6 &&
-                        close->mapToScene({close->width(), 0}).x() <= 74);
+            auto *more = visual(desktop->contentItem(), "desktopLyricMore");
+            QVERIFY(more);
+            QTRY_VERIFY(more->isVisible() && more->mapToScene({0, 0}).x() >= 6 &&
+                        more->mapToScene({more->width(), 0}).x() <= 74);
             desktop->resize(720, 200);
             QCoreApplication::processEvents();
             // Font/content changes must never write a new native size.

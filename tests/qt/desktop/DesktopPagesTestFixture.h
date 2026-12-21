@@ -216,6 +216,13 @@ public:
                                                                   {"size_bytes", 23456789}}}};
         emit p.changed();
     }
+    static void trackPresentation(PlaybackService &playback, const QString &title,
+                                  const QString &artist)
+    {
+        playback.m_track.title = title;
+        playback.m_track.artist = artist;
+        emit playback.changed();
+    }
     // Actual public lyric API with presentation metadata, independent of audio URL authorization.
     static void lyricMetadata(PlaybackService &playback, const PlaybackTrack &track)
     {

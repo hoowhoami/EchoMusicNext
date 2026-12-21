@@ -425,8 +425,11 @@ void FloatingPlayerController::applyDesktop()
     m_desktopWindow->setFlags(flags);
     m_desktopWindow->setVisible(m_desktopEnabled);
 #ifdef Q_OS_MACOS
-    if (QGuiApplication::platformName() == "cocoa")
+    if (QGuiApplication::platformName() == "cocoa") {
         configureMacFloating(m_desktopWindow, m_desktop.alwaysOnTop(), true);
+        for (auto *popup : QGuiApplication::topLevelWindows())
+            syncFloatingPopup(popup);
+    }
 #endif
     positionUnlock();
     syncUnlockMonitoring();
@@ -466,27 +469,23 @@ void FloatingPlayerController::applyMini()
     if (QGuiApplication::platformName() == "cocoa") {
         configureMacFloating(m_miniWindow, m_mini.alwaysOnTop(), false);
         for (auto *popup : QGuiApplication::topLevelWindows())
-            syncMiniPopup(popup);
+            syncFloatingPopup(popup);
     }
 #endif
 }
-void FloatingPlayerController::syncMiniPopup(QWindow *popup)
+void FloatingPlayerController::syncFloatingPopup(QWindow *popup)
 {
 #ifdef Q_OS_MACOS
-    if (m_shutdown || !m_miniWindow || !popup || popup == m_miniWindow || !popup->isVisible() ||
-        QGuiApplication::platformName() != "cocoa")
-        return;
-    bool belongsToMini = false;
-    for (auto *parent = popup->transientParent(); parent; parent = parent->transientParent())
-        if (parent == m_miniWindow) {
-            belongsToMini = true;
-            break;
-        }
-    if (!belongsToMini)
+    if (m_shutdown || !popup || !popup->isVisible() || QGuiApplication::platformName() != "cocoa")
         return;
     auto *parent = popup->transientParent();
-    if (parent != m_miniWindow)
-        syncMiniPopup(parent);
+    auto *host = parent;
+    while (host && host != m_miniWindow && host != m_desktopWindow)
+        host = host->transientParent();
+    if (!host)
+        return;
+    if (parent != host)
+        syncFloatingPopup(parent);
     configureMacFloatingPopup(popup, parent);
 #else
     Q_UNUSED(popup);
@@ -612,7 +611,7 @@ void FloatingPlayerController::endMiniWidthResize()
 bool FloatingPlayerController::eventFilter(QObject *watched, QEvent *event)
 {
 #ifdef Q_OS_MACOS
-    if (!m_shutdown && m_miniWindow &&
+    if (!m_shutdown && (m_miniWindow || m_desktopWindow) &&
         (event->type() == QEvent::Show || event->type() == QEvent::WindowActivate)) {
         if (auto *window = qobject_cast<QWindow *>(watched)) {
             const QPointer<QWindow> guard(window);
@@ -621,11 +620,11 @@ bool FloatingPlayerController::eventFilter(QObject *watched, QEvent *event)
             QTimer::singleShot(0, this, [this, guard] {
                 if (!guard)
                     return;
-                if (guard == m_miniWindow) {
+                if (guard == m_miniWindow || guard == m_desktopWindow) {
                     for (auto *popup : QGuiApplication::topLevelWindows())
-                        syncMiniPopup(popup);
+                        syncFloatingPopup(popup);
                 } else {
-                    syncMiniPopup(guard);
+                    syncFloatingPopup(guard);
                 }
             });
         }

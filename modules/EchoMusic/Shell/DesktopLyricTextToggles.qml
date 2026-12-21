@@ -10,9 +10,11 @@ Rectangle {
     id: group
     required property PlaybackService playback
     property bool vertical: false
+    property bool compact: vertical
+    readonly property int cellSize: compact ? 30 : 32
     readonly property int count: Number(playback.lyrics.hasTranslation) + Number(playback.lyrics.hasRomanization)
-    implicitWidth: vertical ? 30 : count * 32
-    implicitHeight: vertical ? count * 30 : 32
+    implicitWidth: vertical ? cellSize : count * cellSize
+    implicitHeight: vertical ? count * cellSize : cellSize
     radius: Theme.controlRadius
     color: "#1affffff"
     GridLayout {
@@ -31,8 +33,8 @@ Rectangle {
                 readonly property bool last: !translation || !group.playback.lyrics.hasRomanization
                 objectName: "desktopLyricText-" + modelData
                 visible: translation ? group.playback.lyrics.hasTranslation : group.playback.lyrics.hasRomanization
-                implicitWidth: group.vertical ? 30 : 32
-                implicitHeight: group.vertical ? 30 : 32
+                implicitWidth: group.cellSize
+                implicitHeight: group.cellSize
                 hoverEnabled: true
                 checked: translation ? group.playback.lyricText.wantTranslation : group.playback.lyricText.wantRomanization
                 text: translation ? qsTr("译") : qsTr("音")

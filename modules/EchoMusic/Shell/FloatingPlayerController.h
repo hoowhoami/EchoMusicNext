@@ -123,7 +123,7 @@ private:
     bool m_boundsPending = false;
     void applyDesktop();
     void applyMini();
-    void syncMiniPopup(QWindow *);
+    void syncFloatingPopup(QWindow *);
     void positionUnlock();
     void syncUnlockMonitoring();
     void updateUnlockHover();

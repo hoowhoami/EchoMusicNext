@@ -2285,26 +2285,162 @@
     </message>
 </context>
 <context>
-    <name>DesktopLyricTextToggles</name>
+    <name>DesktopLyricMorePopup</name>
     <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="37"/>
-        <source>译</source>
-        <translation>译</translation>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="125"/>
+        <source>上一首</source>
+        <translation>上一首</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="37"/>
-        <source>音</source>
-        <translation>音</translation>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="132"/>
+        <source>下一首</source>
+        <translation>下一首</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="38"/>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="141"/>
+        <source>选择歌词</source>
+        <translation>选择歌词</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="151"/>
         <source>翻译</source>
         <translation>翻译</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="38"/>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="159"/>
         <source>音译</source>
         <translation>音译</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="182"/>
+        <source>歌词偏移</source>
+        <translation>歌词偏移</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="197"/>
+        <source>歌词后退 %1 秒</source>
+        <translation>歌词后退 %1 秒</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="202"/>
+        <source>%1 秒</source>
+        <translation>%1 秒</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="211"/>
+        <source>歌词前进 %1 秒</source>
+        <translation>歌词前进 %1 秒</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="219"/>
+        <source>重置单曲偏移</source>
+        <translation>重置单曲偏移</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="228"/>
+        <source>桌面歌词设置</source>
+        <translation>桌面歌词设置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="238"/>
+        <source>锁定桌面歌词</source>
+        <translation>锁定桌面歌词</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricMorePopup.qml" line="248"/>
+        <source>关闭桌面歌词</source>
+        <translation>关闭桌面歌词</translation>
+    </message>
+</context>
+<context>
+    <name>DesktopLyricTextToggles</name>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="40"/>
+        <source>译</source>
+        <translation>译</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="40"/>
+        <source>音</source>
+        <translation>音</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="41"/>
+        <source>翻译</source>
+        <translation>翻译</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricTextToggles.qml" line="41"/>
+        <source>音译</source>
+        <translation>音译</translation>
+    </message>
+</context>
+<context>
+    <name>DesktopLyricToolbar</name>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="93"/>
+        <source>歌词后退 %1 秒</source>
+        <translation>歌词后退 %1 秒</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="93"/>
+        <source>歌词前进 %1 秒</source>
+        <translation>歌词前进 %1 秒</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="93"/>
+        <source>重置单曲偏移</source>
+        <translation>重置单曲偏移</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="111"/>
+        <source>上一首</source>
+        <translation>上一首</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="119"/>
+        <source>暂停</source>
+        <translation>暂停</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="119"/>
+        <source>播放</source>
+        <translation>播放</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="127"/>
+        <source>下一首</source>
+        <translation>下一首</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="143"/>
+        <source>选择歌词</source>
+        <translation>选择歌词</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="160"/>
+        <source>桌面歌词设置</source>
+        <translation>桌面歌词设置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="169"/>
+        <source>更多</source>
+        <translation>更多</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="180"/>
+        <source>锁定桌面歌词</source>
+        <translation>锁定桌面歌词</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="181"/>
+        <source>锁定后鼠标穿透，从解锁按钮或托盘解锁</source>
+        <translation>锁定后鼠标穿透，从解锁按钮或托盘解锁</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricToolbar.qml" line="189"/>
+        <source>关闭桌面歌词</source>
+        <translation>关闭桌面歌词</translation>
     </message>
 </context>
 <context>
@@ -2319,69 +2455,9 @@
 <context>
     <name>DesktopLyricWindow</name>
     <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="21"/>
+        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="17"/>
         <source>EchoMusicNext 桌面歌词</source>
         <translation>EchoMusicNext 桌面歌词</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="112"/>
-        <source>歌词后退 %1 秒</source>
-        <translation>歌词后退 %1 秒</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="112"/>
-        <source>歌词前进 %1 秒</source>
-        <translation>歌词前进 %1 秒</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="112"/>
-        <source>重置单曲偏移</source>
-        <translation>重置单曲偏移</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="134"/>
-        <source>上一首</source>
-        <translation>上一首</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="142"/>
-        <source>暂停</source>
-        <translation>暂停</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="142"/>
-        <source>播放</source>
-        <translation>播放</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="149"/>
-        <source>下一首</source>
-        <translation>下一首</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="173"/>
-        <source>选择歌词</source>
-        <translation>选择歌词</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="189"/>
-        <source>桌面歌词设置</source>
-        <translation>桌面歌词设置</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="201"/>
-        <source>锁定桌面歌词</source>
-        <translation>锁定桌面歌词</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="202"/>
-        <source>锁定后鼠标穿透，从解锁按钮或托盘解锁</source>
-        <translation>锁定后鼠标穿透，从解锁按钮或托盘解锁</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Shell/DesktopLyricWindow.qml" line="209"/>
-        <source>关闭桌面歌词</source>
-        <translation>关闭桌面歌词</translation>
     </message>
 </context>
 <context>
