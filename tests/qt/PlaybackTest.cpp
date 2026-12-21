@@ -1,6 +1,8 @@
 #include "PlaybackQueueCatalog.h"
 #include "PlaybackRepository.h"
 #include "PlaybackDuration.h"
+#include "SongMetadataService.h"
+#include "SessionDatabase.h"
 #include "AudioEngine.h"
 #include "PlaybackService.h"
 #include "PlaybackOutputController.h"
@@ -123,6 +125,10 @@ public:
     static PlaybackRepository *repository(PlaybackService &p)
     {
         return p.m_repository.get();
+    }
+    static qint64 pendingSeek(const PlaybackService &p)
+    {
+        return p.m_seekCheckpoint;
     }
     static void savePosition(PlaybackService &p)
     {
@@ -705,7 +711,11 @@ private slots:
             const auto seq =
                 TrackTransitionControllerTestAccess::incomingSequence(*playback.transition());
             QVERIFY(seq > 0);
+            A::outputEvent(playback,
+                           {{"event", "duration-change"}, {"track_seq", seq}, {"duration", 202.5}});
+            QCOMPARE(playback.durationMs(), 178916);
             A::outputEvent(playback, {{"event", "file-loaded"}, {"seq", seq}, {"time", 3.6}});
+            QCOMPARE(playback.durationMs(), 202500);
             QCOMPARE(playback.positionMs(), 3600);
         } else if (boundary == "eof") {
             A::acknowledge(playback, false);
@@ -850,6 +860,79 @@ private slots:
         }
         api.shutdown();
     }
+    void restoredSelectionKeepsCachedArtworkBeforePlay_data()
+    {
+        QTest::addColumn<bool>("sql");
+        QTest::newRow("memory") << false;
+        QTest::newRow("session-sql") << true;
+    }
+    void restoredSelectionKeepsCachedArtworkBeforePlay()
+    {
+        QFETCH(bool, sql);
+        using A = PlaybackServiceTestAccess;
+        QTemporaryDir dir;
+        auto song = track(1);
+        song.localPath.clear();
+        song.hash = QString(32, 'a');
+        song.id = "cloud:" + song.hash;
+        song.catalogMetadata = {{"source_kind", "cloud"},
+                                {"cloud_source", QJsonObject{{"hash", song.hash}}}};
+        const auto database = dir.filePath("queue.sqlite");
+        {
+            PlaybackRepository repository(database);
+            QSignalSpy closed(&repository, &PlaybackRepository::closed);
+            repository.save(0, {{"default", "Queue", {song}, 0, {}}}, "default", "default");
+            repository.shutdown();
+            QTRY_COMPARE(closed.count(), 1);
+        }
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+            return std::function<void()>([] {});
+        });
+        SessionDatabase session(dir.filePath("session"));
+        SongMetadataService metadata(api);
+        if (sql)
+            metadata.enableSqlIndex(session);
+        metadata.enableCoverCache(dir.filePath("covers"));
+        QImage image(32, 32, QImage::Format_RGB32);
+        image.fill(QColor("#20b060"));
+        const auto file = dir.filePath("reader.png");
+        QVERIFY(image.save(file));
+        metadata.publishEmbeddedCover(song.toCatalog(), file);
+        const auto cached = [&] {
+            return metadata.complete(song.toCatalog())["cover_url"].toString();
+        };
+        QTRY_VERIFY(!cached().isEmpty());
+        const auto cover = cached();
+        PlaybackService playback(api, settings, nullptr, database);
+        playback.setStartupHeld(true);
+        playback.attachMetadata(metadata);
+        bool lostCover = false;
+        QObject observations;
+        connect(&playback, &PlaybackService::changed, &observations, [&] {
+            if (A::hydrated(playback) && playback.cover().isEmpty())
+                lostCover = true;
+        });
+        QTRY_VERIFY_WITH_TIMEOUT(A::ready(playback) && A::hydrated(playback), 15000);
+        QVERIFY(!lostCover);
+        QCOMPARE(playback.cover(), cover);
+        QCOMPARE(playback.currentTrack().catalogMetadata["embedded_cover_url"].toString(), cover);
+        QCOMPARE(playback.currentTrack().toDomain()["cover"].toString(), QString());
+        QVERIFY(!A::hasAudioSource(playback));
+        QTRY_VERIFY(!playback.coverPng().isEmpty());
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        QSignalSpy picturesClosed(&metadata, &SongMetadataService::closed);
+        metadata.shutdown();
+        QTRY_COMPARE(picturesClosed.size(), 1);
+        QSignalSpy sessionClosed(&session, &SessionDatabase::closed);
+        session.shutdown();
+        QTRY_COMPARE(sessionClosed.size(), 1);
+        api.shutdown();
+    }
+
     void restoredMetadataLoadsWithoutPlaying_data()
     {
         QTest::addColumn<bool>("releaseBeforeRestore");
@@ -1107,6 +1190,85 @@ private slots:
         QCOMPARE(playback.trackId(), trackId);
         QVERIFY(playback.loading());
         playback.stop();
+    }
+
+    void cloudDurationSurvivesReloadAndOutputRetry_data()
+    {
+        QTest::addColumn<bool>("knownDuration");
+        QTest::newRow("known-before-reload") << true;
+        QTest::newRow("first-known-on-output-restart") << false;
+    }
+    void cloudDurationSurvivesReloadAndOutputRetry()
+    {
+        QFETCH(bool, knownDuration);
+        using A = PlaybackServiceTestAccess;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(
+            100, [&api](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                if (request["operation"] == "user_cloud_url")
+                    QTimer::singleShot(0, &api, [done = std::move(done)] {
+                        done({0, R"({"urls":["/missing-cloud-test.wav"]})"});
+                    });
+                return std::function<void()>([] {});
+            });
+        PlaybackService playback(api, settings, nullptr, dir.filePath("queue.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(A::ready(playback), 15000);
+        A::holdNativeEvents(playback);
+        auto song = track(1);
+        song.localPath.clear();
+        song.hash = QString(32, 'a');
+        song.id = "cloud:" + song.hash;
+        song.durationMs = knownDuration ? 298000 : 0;
+        song.catalogMetadata = {{"source_kind", "cloud"},
+                                {"cloud_source", QJsonObject{{"hash", song.hash}}}};
+        playback.playTracks({song}, 0, "Cloud", "cloud");
+        const auto first = playback.audioSequence();
+        QTRY_VERIFY(playback.audioSequence() != first);
+        QCOMPARE(playback.durationMs(), qint64(song.durationMs));
+        if (knownDuration)
+            A::outputEvent(playback, {{"event", "duration-change"}, {"duration", 297.5}});
+        A::loaded(playback);
+        A::acknowledge(playback, true);
+        A::outputEvent(playback, {{"event", "time-update"}, {"time", 84.0}});
+        const auto before = qint64(playback.audioSequence());
+        A::outputEvent(playback, {{"event", "stalled"}, {"track_seq", before}});
+        QTRY_VERIFY(qint64(playback.audioSequence()) != before);
+        A::outputEvent(playback, {{"event", "duration-change"}, {"duration", 0.0}});
+        A::loaded(playback);
+        QCOMPARE(A::pendingSeek(playback), 84000);
+        A::acknowledge(playback, true);
+        A::outputEvent(playback, {{"event", "seeked"}, {"time", 84.0}});
+        QCOMPARE(A::pendingSeek(playback), -1);
+        A::outputEvent(playback, {{"event", "error"},
+                                  {"error_code", "output-device-unavailable"},
+                                  {"message", "WASAPI device error"}});
+        QCOMPARE(playback.durationMs(), knownDuration ? 297500 : 0);
+        const auto retained = playback.audioSequence();
+        playback.play();
+        QCOMPARE(playback.audioSequence(), retained);
+        A::outputEvent(playback,
+                       {{"event", "state-change"},
+                        {"track_seq", qint64(retained)},
+                        {"state", QJsonObject{{"playing", true},
+                                              {"paused", false},
+                                              {"duration", knownDuration ? 0.0 : 297.5}}}});
+        QVERIFY(playback.playing());
+        QCOMPARE(playback.positionMs(), 84000);
+        QCOMPARE(playback.durationMs(), 297500);
+        A::outputEvent(playback,
+                       {{"event", "duration-change"}, {"track_seq", before}, {"duration", 5.0}});
+        QCOMPARE(playback.durationMs(), 297500);
+        A::outputEvent(playback, {{"event", "duration-change"}, {"duration", 296.0}});
+        QCOMPARE(playback.durationMs(), 296000);
+        A::outputEvent(playback, {{"event", "source-switched"}, {"time", 85.0}, {"duration", 0.0}});
+        QCOMPARE(playback.durationMs(), 296000);
+        QCOMPARE(playback.positionMs(), 85000);
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
     }
 
     void outputFailureKeepsLoadedReaderAndDoesNotSkip_data()
@@ -2552,7 +2714,9 @@ private slots:
             file.close();
             auto t = track(j);
             t.localPath = path;
-            t.durationMs = seconds * 1000;
+            // Like a cloud URL, the second source has no declared length.
+            // Its duration must come from the incoming reader at handoff.
+            t.durationMs = j == 0 ? seconds * 1000 : 0;
             const auto cover = dir.filePath(QString("cover%1.png").arg(j));
             QImage image(32, 32, QImage::Format_RGB32);
             image.fill(j == 0 ? QColor("#d03050") : QColor("#20b060"));
@@ -2615,6 +2779,7 @@ private slots:
         QCOMPARE(history[0].toObject()["play_count"].toInteger(), 1);
         QCOMPARE(history[1].toObject()["play_count"].toInteger(), 1);
         QCOMPARE(playback.queue()->currentIndex(), 1);
+        QCOMPARE(playback.durationMs(), overlap ? 45000 : 10000);
         QTRY_COMPARE(playback.coverColor(), QColor("#20b060"));
         for (const auto &accent : accents)
             QVERIFY(accent == QColor("#d03050") || accent == QColor("#20b060"));

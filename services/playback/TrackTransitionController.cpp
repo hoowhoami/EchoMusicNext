@@ -465,7 +465,8 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     // Preparing its successor does not start or end a report.
     p.m_listening.flush(true);
     p.finishHistory();
-    const auto track = m_target;
+    auto track = m_target;
+    p.completePresentation(track);
     const auto privileges = m_privileges, source = m_resolved;
     const auto fallback = m_fallback;
     const auto index = m_targetIndex;
@@ -523,7 +524,11 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     p.m_appliedEffect = p.m_sourceEffect;
     p.m_effectError = fallback ? tr("所选音效暂未生效，继续使用原声") : QString();
     p.m_position = qint64(event.value("time").toDouble() * 1000);
-    p.m_duration = qint64(source.value("duration_ms").toDouble());
+    const auto capabilities = event.value("capabilities").toObject();
+    p.m_timelineKind = capabilities.value("timelineKind").toString("unknown");
+    p.m_seekable = capabilities.value("seekable").toBool(true);
+    const auto duration = source.value("duration_ms").toInteger();
+    p.m_duration = p.live() ? 0 : duration > 0 ? duration : qint64(track.durationMs);
     p.m_progress.reset();
     p.m_loaded = true;
     p.m_loading = false;
@@ -555,6 +560,15 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
 bool TrackTransitionController::handleEvent(const QJsonObject &event)
 {
     const auto kind = event.value("event").toString();
+    // Native handoff sends the incoming duration before file-loaded. Stage
+    // it with that preparation only, keeping the audible clock untouched.
+    if (kind == "duration-change" && m_sequence &&
+        quint64(event.value("track_seq").toInteger()) == m_sequence) {
+        const auto duration = qint64(event.value("duration").toDouble() * 1000);
+        if (duration > 0)
+            m_resolved["duration_ms"] = duration;
+        return true;
+    }
     if (kind.startsWith("next-source-")) {
         if (quint64(event.value("preparation_revision").toInteger()) != m_revision ||
             m_context.isEmpty())

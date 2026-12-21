@@ -149,6 +149,13 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_transition->clear();
         }
     }
+    // A failed open or a reader without a known length can report zero.
+    // Only an explicit live input clears the range of the current song.
+    if ((kind == "duration-change" || kind == "source-switched") && !m_playback.live()) {
+        const auto duration = qint64(event.value("duration").toDouble() * 1000);
+        if (duration > 0)
+            m_playback.m_duration = duration;
+    }
     m_playback.m_progress.observe(event);
     // Core generations/revisions must be adopted before recovery inspects them;
     // a stale snapshot cannot end the current output's startup wait.
@@ -180,8 +187,6 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         m_playback.m_appliedEffect = m_playback.m_sourceEffect;
         m_playback.m_seamless = false;
         m_playback.m_position = qint64(event.value("time").toDouble() * 1000);
-        m_playback.m_duration =
-            m_playback.live() ? 0 : qint64(event.value("duration").toDouble() * 1000);
         m_playback.m_error.clear();
         publishMedia();
         m_playback.m_lyricText.setPosition(m_playback.m_position);
@@ -214,17 +219,17 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         m_playback.m_error.clear();
         publishMedia();
         if (m_playback.m_resumePosition >= 0) {
-            if (!m_playback.m_cast->remoteMedia())
-                m_playback.m_seekCheckpoint =
-                    qBound<qint64>(0, m_playback.m_resumePosition, m_playback.m_duration);
+            // A seekable reader may not know its duration yet. Zero is not
+            // an upper bound for a position already reached before recovery.
+            const auto target = m_playback.m_duration > 0
+                                    ? qMin(m_playback.m_resumePosition, m_playback.m_duration)
+                                    : m_playback.m_resumePosition;
             if (m_playback.m_cast->remoteMedia())
-                m_playback.m_cast->seek(
-                    qBound<qint64>(0, m_playback.m_resumePosition, m_playback.m_duration));
-            else
-                m_playback.m_engine.command(
-                    AudioEngine::Seek,
-                    double(qBound<qint64>(0, m_playback.m_resumePosition, m_playback.m_duration)) /
-                        1000.);
+                m_playback.m_cast->seek(target);
+            else {
+                m_playback.m_seekCheckpoint = target;
+                m_playback.m_engine.command(AudioEngine::Seek, double(target) / 1000.);
+            }
             m_playback.m_resumePosition = -1;
         }
         if (m_playback.m_autoplay) {
@@ -244,8 +249,6 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         m_playback.m_listenTogether->nativeTrackReady();
         emit m_playback.changed();
     } else if (kind == "duration-change") {
-        m_playback.m_duration =
-            m_playback.live() ? 0 : qint64(event.value("duration").toDouble() * 1000);
         m_playback.m_climax.setDuration(m_playback.m_duration);
         m_playback.m_lyricSource.setDuration(m_playback.m_duration);
         emit m_playback.changed();
@@ -298,6 +301,15 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_startPending = false;
             m_playback.m_failure->succeeded();
             if (m_playback.m_loaded) {
+                // Reopening only the output sends a state snapshot, without
+                // another file-loaded or duration-change for the retained input.
+                const auto duration = qint64(s.value("duration").toDouble() * 1000);
+                if (seq.toInteger() > 0 && !m_playback.live() && m_playback.m_duration <= 0 &&
+                    duration > 0) {
+                    m_playback.m_duration = duration;
+                    m_playback.m_climax.setDuration(duration);
+                    m_playback.m_lyricSource.setDuration(duration);
+                }
                 m_playback.logStartup("startup_ready");
                 m_playback.m_startupTimer.invalidate();
                 m_playback.m_urlTimer.invalidate();

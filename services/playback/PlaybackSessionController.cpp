@@ -71,7 +71,13 @@ void PlaybackSessionController::restoreCurrentMetadata()
             emit m_playback.changed();
             return;
         }
+        // The queue projection may already have gained a cached cover while
+        // the worker was reading the full payload. No identity change follows.
+        const auto beforeCover = m_playback.cover();
+        m_playback.completePresentation(full);
         m_playback.m_track = std::move(full);
+        if (m_playback.cover() != beforeCover)
+            m_playback.loadCurrentArtwork();
         m_restoredMetadataPending = true;
         ensureRestoredMetadata();
         emit m_playback.changed();

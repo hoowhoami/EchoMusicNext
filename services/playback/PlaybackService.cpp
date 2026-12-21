@@ -79,6 +79,10 @@ void PlaybackService::acknowledgeRecovery()
     if (m_repository)
         m_repository->acknowledgeRecovery();
 }
+bool PlaybackService::completePresentation(PlaybackTrack &track) const
+{
+    return m_metadata && track.applyPresentation(m_metadata->complete(track.toCatalog()));
+}
 void PlaybackService::attachMetadata(SongMetadataService &metadata)
 {
     if (m_metadata == &metadata)
@@ -116,14 +120,10 @@ void PlaybackService::attachMetadata(SongMetadataService &metadata)
             if (!m_metadata || m_closing || !hasTrack())
                 return;
             const auto beforeCover = cover();
-            if (!m_track.applyPresentation(m_metadata->complete(m_track.toCatalog())))
+            if (!completePresentation(m_track))
                 return;
-            if (const auto source = cover(); source != beforeCover) {
-                if (source.isEmpty()) {
-                    m_coverPng.clear();
-                }
-                m_artwork.load(source, m_sequence);
-            }
+            if (cover() != beforeCover)
+                loadCurrentArtwork();
             publishMedia();
             emit changed();
         };
@@ -279,8 +279,6 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                 const auto accepted = mergeResolvedTrack(track);
                 m_track = accepted;
                 m_privileges = privileges;
-                if (m_metadata)
-                    m_track.applyPresentation(m_metadata->complete(m_track.toCatalog()));
                 m_artwork.load(cover(), m_sequence);
                 requestLyrics();
                 emit changed();
@@ -292,8 +290,10 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                     return;
                 // Keep the canonical view id adopted by the settled index; the
                 // asynchronous source snapshot still carries the legacy one.
-                const auto accepted = mergeResolvedTrack(track);
-                m_track = accepted;
+                const auto beforeCover = cover();
+                m_track = mergeResolvedTrack(track);
+                if (cover() != beforeCover)
+                    loadCurrentArtwork();
                 m_privileges = privileges;
                 const auto kind = source.value("source_kind")
                                       .toString(track.localPath.isEmpty() ? "catalog" : "local");
@@ -339,8 +339,15 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                         m_urls.append(url);
                         m_urlAudioTracks.append(0);
                     }
-                if (!m_loaded)
-                    m_duration = qint64(source.value("duration_ms").toDouble());
+                // Cloud URL results carry no duration. A reload still owns the
+                // current decoder's last known range until a positive update.
+                if (!m_loaded && !live()) {
+                    const auto duration = source.value("duration_ms").toInteger();
+                    if (duration > 0)
+                        m_duration = duration;
+                    else if (m_duration <= 0 && kind != "mv")
+                        m_duration = qint64(m_track.durationMs);
+                }
                 logStartup("source_ready");
                 loadNextUrl();
                 emit changed();
@@ -1051,6 +1058,7 @@ PlaybackTrack PlaybackService::mergeResolvedTrack(const PlaybackTrack &track) co
     const auto cloud = m_track.catalogMetadata.value("cloud_source").toObject();
     if (!cloud.isEmpty() && merged.catalogMetadata.value("cloud_source").toObject().isEmpty())
         merged.catalogMetadata["cloud_source"] = cloud;
+    completePresentation(merged);
     return merged;
 }
 bool PlaybackService::loadLanes(const PlaybackTrack &primary, const QStringList &sources,
@@ -1105,6 +1113,7 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
             : -1;
     auto resolved = snapshot;
     adoptCloudIdentity(resolved);
+    completePresentation(resolved);
     m_failure->started(preserveFailureChain);
     finishHistory();
     const auto saved = m_resume.start(m_sourceKey, resolved);

@@ -635,6 +635,9 @@ private:
     /// Re-apply the live identity to an asynchronous source snapshot that may
     /// still carry the legacy view id observed when the request started.
     PlaybackTrack mergeResolvedTrack(const PlaybackTrack &track) const;
+    // Reapply current shared facts when an asynchronous snapshot replaces the
+    // same selection without changing its identity or subscription.
+    bool completePresentation(PlaybackTrack &track) const;
     void resolve();
     void loadNextUrl();
     void beginStartupTiming(const char *stage = "source_started");
