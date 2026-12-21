@@ -229,6 +229,10 @@ public:
 class PlaybackServiceTestAccess
 {
 public:
+    static quint64 audioSequence(const PlaybackService &p)
+    {
+        return p.m_audioSequence;
+    }
     static void prepareKtv(PlaybackService &p, const QString &original)
     {
         p.m_track.id = "ktv-test";
@@ -8217,8 +8221,22 @@ void PlaybackPageTest::photoWallPlaybackAndHistory()
     QTest::mouseClick(session.window, Qt::LeftButton, {}, center(tile));
     QTRY_VERIFY(tile->property("enlarged").toBool());
     QCOMPARE(session.playback.queue()->currentIndex(), 0);
+    session.playback.pause();
+    QTRY_VERIFY(!session.playback.playing());
+    auto *current = session.item("photoWallTile-0-0");
+    QVERIFY(current);
+    QTest::mouseMove(session.window, center(current));
+    QTRY_VERIFY(findVisual(current, "photoWallPlay"));
+    QTest::mouseDClick(session.window, Qt::LeftButton, {},
+                       center(findVisual(current, "photoWallPlay")));
+    QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
+    QCOMPARE(session.playback.queue()->currentIndex(), 0);
+    QTRY_VERIFY(session.item("photoWallCurrent"));
+    tile = session.item("photoWallTile-1-0");
+    QVERIFY(tile);
     QTest::mouseDClick(session.window, Qt::LeftButton, {}, center(tile));
     QTRY_COMPARE(session.playback.queue()->currentIndex(), 1);
+    QTRY_COMPARE(session.playback.currentTrack().stableKey(), tracks[1].stableKey());
     QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
     QCOMPARE(session.playback.queue()->rowCount(), 6);
     session.playback.lyricAppearance()->setWallSource("history");
@@ -8227,6 +8245,8 @@ void PlaybackPageTest::photoWallPlaybackAndHistory()
     QTRY_COMPARE(history->property("songTitle").toString(), tracks.first().title);
     QTest::mouseDClick(session.window, Qt::LeftButton, {}, center(history));
     QTRY_COMPARE(session.playback.queue()->currentIndex(), 0);
+    // Queue selection precedes the audio engine committing the history track.
+    QTRY_COMPARE(session.playback.currentTrack().stableKey(), tracks.first().stableKey());
     QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
     QCOMPARE(session.playback.queue()->rowCount(), 6);
     for (int i = 7; i <= 40; ++i) {
@@ -8242,12 +8262,72 @@ void PlaybackPageTest::photoWallPlaybackAndHistory()
     QTRY_VERIFY(session.item("photoWallTile-1-0"));
     auto *edge = session.item("photoWallTile-1-0");
     QTRY_COMPARE(edge->property("songTitle").toString(), tracks[1].title);
-    const auto point = edge->mapToScene(edge->boundingRect().center()).toPoint();
-    QTest::mouseDClick(session.window, Qt::LeftButton, {}, point);
+    QTest::mouseMove(session.window, center(edge));
+    QTRY_VERIFY(findVisual(edge, "photoWallPlay"));
+    auto *canvas = session.item("photoWallCanvas");
+    QSignalSpy playRequests(canvas, SIGNAL(playRequested(int)));
+    const auto point = center(findVisual(edge, "photoWallPlay"));
+    QTest::mouseMove(session.window, point);
+    QTest::mouseClick(session.window, Qt::LeftButton, {}, point);
+    QCOMPARE(playRequests.size(), 0);
+    tracks.swapItemsAt(1, 2);
+    session.playback.queue()->replace(tracks, 0);
+    QTRY_COMPARE(edge->property("songTitle").toString(), tracks[1].title);
+    QTest::qWait(150);
+    QCOMPARE(playRequests.size(), 0);
+    QCOMPARE(session.playback.queue()->currentIndex(), 0);
+    QTRY_VERIFY(findVisual(edge, "photoWallPlay"));
+    QTest::mouseClick(session.window, Qt::LeftButton, {},
+                      center(findVisual(edge, "photoWallPlay")));
+    QTRY_COMPARE(playRequests.size(), 1);
     QTRY_COMPARE(session.playback.queue()->currentIndex(), 1);
+    QTRY_COMPARE(session.playback.currentTrack().stableKey(), tracks[1].stableKey());
     QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
     session.playback.pause();
 }
+void PlaybackPageTest::photoWallSkinPreview()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QVERIFY(session.theme.extensions()->chooseSkin("photoWall"));
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)}, {"opacity", .01}}));
+    QVERIFY(QMetaObject::invokeMethod(session.page(), "openSkins"));
+    QTRY_VERIFY(session.item("photoWallSkinPreview"));
+    auto *card = session.item("photoWallLyricSkinCard");
+    auto *sample = session.item("photoWallSkinPreview");
+    QVERIFY(card && card->property("selected").toBool());
+    const auto capture = qEnvironmentVariable("ECHO_WALL_CAPTURE");
+    for (const auto scale : {1., 1.25}) {
+        session.window->resize(qRound(1200 * scale), qRound(900 * scale));
+        session.root->setProperty("surfaceScale", scale);
+        QTRY_VERIFY(sample->width() > 0 && sample->height() > 0);
+        const auto coverage = [sample] {
+            const auto viewport = sample->boundingRect();
+            qreal area = 0;
+            for (auto *child : sample->childItems()) {
+                if (!child->property("song").isValid())
+                    continue;
+                const auto box =
+                    child->mapRectToItem(sample, child->boundingRect()).intersected(viewport);
+                area += box.width() * box.height();
+            }
+            return area / (viewport.width() * viewport.height());
+        };
+        QTRY_VERIFY(coverage() > .7);
+        if (!capture.isEmpty()) {
+            QTest::qWait(300);
+            const auto frame = session.window->grabWindow();
+            const auto ratio = frame.devicePixelRatio();
+            const auto rect = card->mapRectToScene(card->boundingRect());
+            const auto bounds = QRectF(rect.topLeft() * ratio, rect.size() * ratio).toAlignedRect();
+            QVERIFY(frame.copy(bounds).save(capture + QString("/preview-%1.png").arg(scale)));
+        }
+    }
+}
+
 void PlaybackPageTest::photoWallResizeKeepsCardGeometry()
 {
     Session session;
@@ -8651,12 +8731,32 @@ void PlaybackPageTest::photoWallWindowAndLifetime()
     QVERIFY(side);
     QTest::mouseMove(session.window, center(side));
     QTRY_VERIFY(side->property("hovered").toBool());
+    QTRY_VERIFY(findVisual(side, "photoWallPlay"));
+    const auto playPoint = center(findVisual(side, "photoWallPlay"));
+    QTest::mouseMove(session.window, playPoint);
+    QTRY_VERIFY(findVisual(side, "photoWallPlay") &&
+                findVisual(side, "photoWallPlay")->property("hovered").toBool());
     if (!capture.isEmpty()) {
         QTest::qWait(180);
-        QVERIFY(session.window->grabWindow().save(capture + "/wall-hover.png"));
+        const auto frame = session.window->grabWindow();
+        QVERIFY(frame.save(capture + "/wall-hover.png"));
+        const auto ratio = frame.devicePixelRatio();
+        const auto rect = side->mapRectToScene(side->boundingRect());
+        const auto bounds = QRectF(rect.topLeft() * ratio, rect.size() * ratio).toAlignedRect();
+        QVERIFY(frame.copy(bounds).save(capture + "/wall-button.png"));
     }
+    QSignalSpy playRequests(canvas, SIGNAL(playRequested(int)));
+    QTest::mousePress(session.window, Qt::LeftButton, {}, playPoint);
+    QTest::mouseMove(session.window, center(side));
+    QTest::mouseRelease(session.window, Qt::LeftButton, {}, center(side));
+    QTest::qWait(150);
+    QCOMPARE(playRequests.size(), 0);
+    QCOMPARE(canvas->property("panX").toReal(), 0.);
+    QVERIFY(!side->property("enlarged").toBool());
     QTest::mouseClick(session.window, Qt::LeftButton, {}, center(side));
     QTRY_VERIFY(side->property("enlarged").toBool());
+    QVERIFY(!findVisual(side, "photoWallPlay"));
+    QCOMPARE(playRequests.size(), 0);
     QCOMPARE(session.playback.queue()->currentIndex(), 0);
     QVERIFY(!lyrics->isVisible());
     QVERIFY(home());
@@ -9246,12 +9346,14 @@ void PlaybackPageTest::ktvBalanceUsesOneClock()
     // Resolve local WAVs through the production source pipeline. First expose
     // only a vocal track so the incomplete-stem path must keep the presets usable.
     auto complete = std::make_shared<bool>(false);
+    auto resolutions = std::make_shared<int>(0);
     PlaybackSourceExtensions::Resolver resolver;
     resolver.key = "fixture/stems";
     resolver.resolve = true;
     resolver.valid = [] { return true; };
     resolver.invoke = [=](const QString &, const QVariantMap &args, QObject *,
                           PlaybackSourceExtensions::Reply reply) {
+        ++*resolutions;
         auto kind = args.value("effect").toString();
         if (kind == "accompaniment" && !*complete)
             kind = "none";
@@ -9429,7 +9531,36 @@ void PlaybackPageTest::ktvBalanceUsesOneClock()
     QTRY_VERIFY_WITH_TIMEOUT(mixer->active() && !mixer->pending(), 15000);
     QCOMPARE(mixer->balance(), 1.);
     QCOMPARE(player.laneVolume(2), 100.);
+    const auto sequence = PlaybackServiceTestAccess::audioSequence(player);
+    const auto pausedPosition = player.positionMs();
+    const auto beforeReuse = *resolutions;
+    QVERIFY(session.settings.value(SettingsKeys::Playback::StemMixEnabled, false).toBool());
+    QTRY_COMPARE(session.settings.value(SettingsKeys::Playback::StemBalance, 0.).toDouble(), 1.);
     click(session.item("ktvMixSwitch"));
+    QTRY_VERIFY(!player.loading() && !player.multiSource());
+    QVERIFY(mixer->warm());
+    QVERIFY(!session.settings.value(SettingsKeys::Playback::StemMixEnabled, true).toBool());
+    QCOMPARE(player.positionMs(), pausedPosition);
+    mixer->setEnabled(true);
+    QVERIFY(mixer->active() && !mixer->pending());
+    QCOMPARE(mixer->balance(), 1.);
+    QCOMPARE(PlaybackServiceTestAccess::audioSequence(player), sequence);
+    mixer->setEnabled(false);
+    mixer->releaseIdle();
+    QVERIFY(!mixer->warm());
+    mixer->setEnabled(true);
+    QVERIFY(mixer->pending());
+    mixer->setBalance(-.42);
+    mixer->setEnabled(false);
+    QVERIFY(!mixer->active() && !mixer->pending());
+    mixer->setEnabled(true);
+    QTRY_VERIFY_WITH_TIMEOUT(mixer->active(), 15000);
+    QCOMPARE(*resolutions, beforeReuse);
+    QCOMPARE(mixer->balance(), -.42);
+    QCOMPARE(player.laneVolume(1), 42.);
+    QCOMPARE(PlaybackServiceTestAccess::audioSequence(player), sequence);
+    QCOMPARE(player.positionMs(), pausedPosition);
+    mixer->setEnabled(false);
     QTRY_VERIFY(!player.loading() && !player.multiSource());
     QCOMPARE(player.appliedSongEffect(), QString("none"));
     click(session.item("ktvMixPreset-0"));

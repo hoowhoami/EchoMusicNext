@@ -13,7 +13,10 @@ pub mod embedded_metadata;
 pub mod events;
 mod input_timing;
 mod multitrack;
-pub use multitrack::{LaneSource, ReplaceLaneTask, load_lane_sources, load_lanes, replace_lane};
+pub use multitrack::{
+    AttachLanesTask, LaneSource, ReplaceLaneTask, attach_lanes, cancel_lane_attachment,
+    detach_lanes, load_lane_sources, load_lanes, replace_lane,
+};
 pub use shared::lanes::{LaneState, lane_state, lane_volume, set_lane_volume, set_stem_balance};
 pub mod media_probe;
 // Windows owns exclusive mode directly in the WASAPI backend.
@@ -175,6 +178,7 @@ struct PlayerRuntime {
     armed_transition_request: Option<u64>,
     gapless_prepare_interrupt: Option<(u64, Arc<PreparationCancellation>)>,
     source_open_interrupt: Option<(u64, Arc<AtomicBool>)>,
+    lane_attachment: Option<Arc<multitrack::LaneAttachmentRequest>>,
     lane_open_interrupts: Vec<Arc<AtomicBool>>,
     seek_restart_interrupt: Option<Arc<AtomicBool>>,
     seek_request_seq: u64,
@@ -230,6 +234,7 @@ struct PreparedSource {
 }
 
 struct PreparedNextSource {
+    lane_aux: Option<Vec<shared::lanes::Auxiliary>>,
     decoder: decoder::DecoderData,
     predecoded: Vec<shared::DecodedAudioChunk>,
     url: String,
@@ -337,6 +342,7 @@ impl PlayerRuntime {
             armed_transition_request: None,
             gapless_prepare_interrupt: None,
             source_open_interrupt: None,
+            lane_attachment: None,
             lane_open_interrupts: Vec::new(),
             seek_restart_interrupt: None,
             seek_request_seq: 0,
@@ -391,7 +397,13 @@ impl PlayerRuntime {
         self.source_open_interrupt = Some((request_seq, interrupt));
     }
 
+    fn cancel_pending_lane_attachment(&mut self) {
+        if let Some(request) = self.lane_attachment.take() {
+            request.cancel();
+        }
+    }
     fn cancel_pending_source_open(&mut self) {
+        self.cancel_pending_lane_attachment();
         for interrupt in self.lane_open_interrupts.drain(..) {
             interrupt.store(true, Ordering::Release);
         }
@@ -563,6 +575,7 @@ pub(crate) fn prepare_next_source_task_for_test(
         url,
         seq,
         audio_stream_ordinal: None,
+        stems: Vec::new(),
         pending_prepare,
         interrupt,
         normalization_gain_db,
@@ -764,14 +777,14 @@ pub(crate) fn on_core_loop_tick(runtime: &mut PlayerRuntime) {
 }
 
 pub(crate) fn emit_shared_event(shared: &SharedAudio, event: PlayerEvent) {
-    if !shared.can_publish_events() {
+    if shared.is_secondary() || !shared.can_publish_events() {
         return;
     }
     emit_event(contextualize_shared_event(shared, event));
 }
 
 fn emit_shared_events(shared: &SharedAudio, events: Vec<PlayerEvent>) {
-    if !shared.can_publish_events() {
+    if shared.is_secondary() || !shared.can_publish_events() {
         return;
     }
     emit_events(
@@ -1103,6 +1116,7 @@ fn prepare_source_with_output(
                                 ),
                             );
                         }
+                        PlaybackSignal::LaneTransitionPromote => shared::lanes::promote_lane_transition(&signal_shared),
                         PlaybackSignal::TrackSwitch(info) => {
                             apply_track_switch(info, signal_shared.clone());
                         }
@@ -1512,6 +1526,9 @@ pub(crate) fn activate_gapless_next_decoder(
     info.capabilities = next.decoder.capabilities();
     // A plain prepared handoff preserves the recording and applies no song
     // effect. Planned silence trimming/mixing is reported by the armed path.
+    if let Some(aux) = next.lane_aux {
+        shared::lanes::install_lane_transition(&shared, aux, true);
+    }
     shared.mark_gapless_boundary(info);
     let mut decoded_position_secs = 0.0;
     let mut produced_frames = 0u64;
@@ -2485,6 +2502,7 @@ pub fn switch_source(
 }
 
 pub struct PrepareNextSourceTask {
+    stems: Vec<LaneSource>,
     url: String,
     seq: u64,
     audio_stream_ordinal: Option<usize>,
@@ -2617,7 +2635,35 @@ impl Command for PrepareNextSourceTask {
         let duration = decoder.duration_secs();
         let preferred_output_sample_format =
             config.resolve_output_sample_format(decoder.source_sample_format());
+        let lane_aux = if self.stems.is_empty() {
+            if shared.lanes.get().is_some() {
+                return Ok(false);
+            }
+            None
+        } else {
+            if !shared.lanes.get().is_some_and(|bus| bus.is_attached())
+                || !multitrack::valid_stems(&self.stems)
+            {
+                return Ok(false);
+            }
+            let position = transition
+                .as_ref()
+                .map_or(0., |plan| plan.b_start_secs)
+                .max(0.);
+            let Ok(aux) = multitrack::prepare_transition_aux(
+                &shared,
+                std::mem::take(&mut self.stems),
+                &config,
+                position,
+                &self.interrupt,
+                self.normalization_gain_db,
+            ) else {
+                return Ok(false);
+            };
+            Some(aux)
+        };
         let mut prepared = Some(PreparedNextSource {
+            lane_aux,
             decoder,
             predecoded,
             url: self.url.clone(),
@@ -2720,7 +2766,7 @@ fn arm_prepared_transition(runtime: &mut PlayerRuntime, prepared: PreparedNextSo
     );
     info.embedded_metadata = Some(prepared.decoder.embedded_metadata());
     info.capabilities = prepared.decoder.capabilities();
-    let armed = armed_transition_from_prepared(
+    let mut armed = armed_transition_from_prepared(
         plan,
         prepared.decoder,
         prepared.predecoded,
@@ -2731,6 +2777,7 @@ fn arm_prepared_transition(runtime: &mut PlayerRuntime, prepared: PreparedNextSo
         prepared.request_id,
         runtime.current_seq,
     );
+    armed.lane_aux = prepared.lane_aux;
     let request_id = prepared.request_id;
     match commands.try_send(decoder::DecodeCommand::ArmTransition {
         armed: Box::new(armed),
@@ -2945,9 +2992,18 @@ impl Command for CommitPreparedNextSourceTask {
                 (transition_ms.ceil() as u64).max(TRANSPORT_FADE_OUT_MS),
             ));
         }
+        if !shared.is_decode_generation_current(generation) {
+            return Err(crate::EngineError::from_reason(
+                "prepared track switch superseded",
+            ));
+        }
+        // Wake a paused decoder blocked on a full queue before sending the switch.
+        shared.paused.store(true, Ordering::Release);
+        let generation = shared.reset_for_decode_resume(0.0, &shared.dsp_settings());
         let send_result = commands.send(decoder::DecodeCommand::SwitchTrack {
             decoder: Box::new(next.decoder),
             predecoded: next.predecoded,
+            lane_aux: next.lane_aux,
             info,
             preferred_output_sample_format: next.preferred_output_sample_format,
             normalization_gain_db: next.normalization_gain_db,
@@ -2968,7 +3024,7 @@ impl Command for CommitPreparedNextSourceTask {
                 crate::EngineError::from_reason("prepared track switch timed out".to_string())
             })?
             .map_err(crate::EngineError::from_reason)?;
-        if !was_playing {
+        {
             let resume_shared = shared.clone();
             call_core_command_blocking("resume-prepared-track-switch", move |runtime| {
                 runtime.cancel_idle_output_release();
@@ -3043,7 +3099,12 @@ pub fn begin_next_source_preparation() -> crate::Result<f64> {
         let Some(session) = runtime.session.as_ref() else {
             return Ok(0.0);
         };
-        if session.shared.lanes.get().is_some() {
+        if session
+            .shared
+            .lanes
+            .get()
+            .is_some_and(|bus| !bus.is_attached())
+        {
             return Ok(0.);
         }
         Ok(session.shared.begin_gapless_prepare() as f64)
@@ -3088,6 +3149,24 @@ pub fn prepare_next_source(
     request_id: f64,
     normalization_gain_db: Option<f64>,
 ) -> Work<PrepareNextSourceTask> {
+    prepare_next_with_stems(
+        url,
+        track_id,
+        seq,
+        request_id,
+        normalization_gain_db,
+        Vec::new(),
+    )
+}
+pub fn prepare_next_with_stems(
+    url: String,
+    track_id: Option<i64>,
+    seq: Option<f64>,
+    request_id: f64,
+    normalization_gain_db: Option<f64>,
+    stems: Vec<LaneSource>,
+) -> Work<PrepareNextSourceTask> {
+    let has_stems = !stems.is_empty();
     let request_id = request_id.max(0.0) as u64;
     let interrupt = Arc::new(PreparationCancellation::default());
     let interrupt_for_command = interrupt.clone();
@@ -3096,7 +3175,7 @@ pub fn prepare_next_source(
             .session
             .as_ref()
             .filter(|session| {
-                session.shared.lanes.get().is_none()
+                session.shared.lanes.get().is_some() == has_stems
                     && session
                         .shared
                         .gapless_prepare_request_is_current(request_id)
@@ -3113,6 +3192,7 @@ pub fn prepare_next_source(
         url,
         seq: seq.unwrap_or(0.0).max(0.0) as u64,
         audio_stream_ordinal: track_id.and_then(audio_stream_ordinal_from_track_id),
+        stems,
         pending_prepare,
         interrupt,
         normalization_gain_db: normalization_gain_db.unwrap_or(0.0) as f32,

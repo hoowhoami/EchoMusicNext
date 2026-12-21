@@ -31,6 +31,7 @@ private slots:
     void lyricPreviewUsesTimedPresentation();
     void progressReleaseWaitsForSeekConfirmation_data();
     void progressReleaseWaitsForSeekConfirmation();
+    void photoWallSkinPreview();
     void photoWallResizeKeepsCardGeometry();
     void photoWallWindowAndLifetime();
     void photoWallPlaybackAndHistory();

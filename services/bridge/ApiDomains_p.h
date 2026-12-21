@@ -66,7 +66,7 @@ struct ApiClient::CatalogClient
     quint64 playPageRelated(quint64 song, quint64 artist);
     quint64 songExponent(quint64 id);
     quint64 songExponentRank(quint64 id);
-    quint64 songExponentTrend(quint64 id);
+    quint64 songExponentTrend(quint64 id, int days);
     quint64 artistDetail(quint64 artistId, RequestOptions options);
     quint64 artistSongs(quint64 artistId, quint32 page, quint32 pageSize, const QString &sort,
                         RequestOptions options);

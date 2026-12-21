@@ -296,7 +296,7 @@ void CastService::refresh()
 }
 void CastService::connectTarget(const QString &id, const QString &pin)
 {
-    if (m_playback.multiSource()) {
+    if (m_playback.multiSource() || m_playback.ktvMixer()->pending()) {
         m_error = tr("多路播放不支持 AirPlay 或 DLNA 投放");
         emit changed();
         return;
@@ -306,6 +306,7 @@ void CastService::connectTarget(const QString &id, const QString &pin)
         return;
     if (id == m_active)
         return;
+    m_playback.ktvMixer()->releaseIdle();
     cancelDiscovery();
     if (remote()) {
         m_nextTarget = id;

@@ -41,6 +41,8 @@ public:
     void load(const QString &source, quint64 sequence, qint64 audioTrack = 0);
     /// Two or three already resolved sources. Slot zero owns all transport events.
     void loadLanes(const QStringList &sources, quint64 sequence, const QList<int> &tracks = {});
+    void attachStems(const QByteArray &stems, quint64 sequence, quint64 revision, double balance);
+    void cancelStems(quint64 sequence, bool release);
     void replaceLane(int slot, const QString &source);
     /// Gain targets are process-wide atomics, independent of the worker-owned handle.
     bool setStemBalance(double position);
@@ -54,7 +56,7 @@ public:
     void beginSourceChange();
     void beginNext(quint64 revision);
     void prepareNext(const QString &source, qint64 trackId, quint64 sequence, quint64 requestId,
-                     quint64 revision, double normalizationGainDb);
+                     quint64 revision, double normalizationGainDb, const QByteArray &stems = {});
     void clearNext();
     void commitNext(quint64 revision);
     void adoptSequence(quint64 sequence);

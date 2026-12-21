@@ -113,6 +113,10 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
     if (!event.value("source_revision").isNull() && !event.value("source_revision").isUndefined() &&
         quint64(event.value("source_revision").toInteger()) != m_playback.m_sourceRevision)
         return;
+    if (kind == "stems-attached") {
+        m_playback.m_ktvMixer.attached(event);
+        return;
+    }
     if (kind == "output-format-changed") {
         // Re-prepare audio tied to the old format, retaining song/queue/media
         // intent. The track checks above reject a late event from an older song.
@@ -195,6 +199,7 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         else
             m_playback.m_climax.load(m_playback.m_track, m_playback.m_duration);
         m_playback.m_lyricSource.setDuration(m_playback.m_duration);
+        m_playback.m_ktvMixer.originalReady();
         emit m_playback.changed();
         emit m_playback.timelineReset();
         emit m_playback.positionChanged();
@@ -202,7 +207,6 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         if (quint64(event.value("seq").toDouble()) != m_playback.m_audioSequence)
             return;
         m_playback.logStartup("file_loaded");
-        m_playback.m_ktvMixer.loaded();
         m_playback.m_failure->sourceAdopted();
         m_playback.m_audioControls.setTrackLoudness(m_playback.m_pendingLoudness);
         m_playback.m_loading = false;
@@ -247,6 +251,8 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.m_climax.load(m_playback.m_track, m_playback.m_duration);
         m_playback.m_lyricSource.setDuration(m_playback.m_duration);
         m_playback.m_listenTogether->nativeTrackReady();
+        if (m_playback.m_seekCheckpoint < 0)
+            m_playback.m_ktvMixer.originalReady();
         emit m_playback.changed();
     } else if (kind == "duration-change") {
         m_playback.m_climax.setDuration(m_playback.m_duration);
@@ -278,6 +284,7 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             m_playback.schedulePositionSave();
             emit m_playback.timelineReset();
             emit m_playback.seekCompleted();
+            m_playback.m_ktvMixer.originalReady();
         }
         emit m_playback.positionChanged();
     } else if (kind == "state-change") {
@@ -389,8 +396,14 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             emit m_playback.changed();
             return;
         }
-        if (m_playback.m_ktvMixer.recover())
-            return;
+
+        // The original owns transport failures. Drop its stems before retrying
+        // a backup URL so that the ordinary catalog recovery path remains usable.
+        if (m_playback.m_ktvMixer.active() || m_playback.m_ktvMixer.pending() ||
+            m_playback.m_ktvMixer.warm()) {
+            m_playback.m_transition->clear();
+            m_playback.m_ktvMixer.reset();
+        }
         const bool mediaFailure =
             !m_playback.multiSource() && PlaybackSourceRequest::mediaError(event);
         if (mediaFailure && !m_playback.m_urls.isEmpty() &&

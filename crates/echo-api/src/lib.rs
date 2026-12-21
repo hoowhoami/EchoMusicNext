@@ -580,6 +580,8 @@ pub enum Request {
     },
     SongExponentTrend {
         id: u64,
+        #[serde(default)]
+        days: Option<u16>,
         identity: Identity,
     },
     ArtistDetail {
@@ -1118,8 +1120,8 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         Request::SongExponentRank { id, identity } => {
             module::song_exponent_rank::execute(client, &identity, id).await
         }
-        Request::SongExponentTrend { id, identity } => {
-            module::song_exponent_trend::execute(client, &identity, id).await
+        Request::SongExponentTrend { id, days, identity } => {
+            module::song_exponent_trend::execute(client, &identity, id, days.unwrap_or(30)).await
         }
         Request::ArtistDetail { id, identity } => {
             module::artist_detail::execute(client, &identity, id).await

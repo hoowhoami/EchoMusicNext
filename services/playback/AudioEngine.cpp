@@ -175,6 +175,28 @@ void AudioEngine::loadLanes(const QStringList &sources, quint64 sequence, const 
                         {"message", "多路音频加载请求未被接受，请检查音源及本地输出"}});
     });
 }
+void AudioEngine::attachStems(const QByteArray &stems, quint64 sequence, quint64 revision,
+                              double balance)
+{
+    if (m_closing)
+        return;
+    QMetaObject::invokeMethod(m_worker, [sink = m_sink, stems, sequence, revision, balance] {
+        if (!echo_audio_attach_stems(sink->handle,
+                                     reinterpret_cast<const uint8_t *>(stems.constData()),
+                                     size_t(stems.size()), sequence, revision, balance))
+            sink->push({{"event", "stems-attached"},
+                        {"track_seq", qint64(sequence)},
+                        {"stem_revision", qint64(revision)},
+                        {"attached", false}});
+    });
+}
+void AudioEngine::cancelStems(quint64 sequence, bool release)
+{
+    if (!m_closing)
+        QMetaObject::invokeMethod(m_worker, [sink = m_sink, sequence, release] {
+            echo_audio_cancel_stems(sink->handle, sequence, release);
+        });
+}
 void AudioEngine::replaceLane(int slot, const QString &source)
 {
     if (m_closing)
@@ -287,15 +309,17 @@ void AudioEngine::pauseFaded(int durationMs, quint64 requestId)
     });
 }
 void AudioEngine::prepareNext(const QString &source, qint64 trackId, quint64 sequence,
-                              quint64 requestId, quint64 revision, double gain)
+                              quint64 requestId, quint64 revision, double gain,
+                              const QByteArray &stems)
 {
     if (m_closing)
         return;
     QMetaObject::invokeMethod(m_worker, [sink = m_sink, bytes = source.toUtf8(), trackId, sequence,
-                                         requestId, revision, gain] {
-        if (!echo_audio_prepare_next(
+                                         requestId, revision, gain, stems] {
+        if (!echo_audio_prepare_next_stems(
                 sink->handle, reinterpret_cast<const uint8_t *>(bytes.constData()),
-                size_t(bytes.size()), trackId, sequence, requestId, revision, gain))
+                size_t(bytes.size()), trackId, sequence, requestId, revision, gain,
+                reinterpret_cast<const uint8_t *>(stems.constData()), size_t(stems.size())))
             sink->push({{"event", "next-source-prepared"},
                         {"next_sequence", qint64(sequence)},
                         {"preparation_revision", qint64(revision)},

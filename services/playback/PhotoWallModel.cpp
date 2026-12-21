@@ -417,7 +417,8 @@ void PhotoWallModel::project()
                     break;
                 }
         }
-        tiles.append(QVariantMap{{"title", track.title},
+        tiles.append(QVariantMap{{"key", track.stableKey()},
+                                 {"title", track.title},
                                  {"artist", track.artist},
                                  {"cover", track.cover},
                                  {"photo", photo}});

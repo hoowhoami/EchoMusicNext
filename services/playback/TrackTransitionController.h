@@ -41,6 +41,10 @@ public:
     void queueChanged();
     bool handleEvent(const QJsonObject &event);
     bool commit(bool automatic);
+    bool committing() const
+    {
+        return m_committing;
+    }
     int nextIndex(bool automatic = true);
     void consumeNext(int index, bool automatic = true);
     int previousIndex();

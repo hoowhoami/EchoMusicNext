@@ -1797,7 +1797,7 @@ fn multi_source_transport_restarts_every_lane_and_retires_transitions() {
     set_lane_volume(1, 125.).unwrap();
     let prior = main.auxiliaries()[0].shared.current_decode_generation();
     set_speed(1.25).execute().unwrap();
-    for lane in main.auxiliaries() {
+    for lane in main.auxiliaries().iter() {
         assert!(lane.shared.current_decode_generation() > prior);
         assert_eq!(lane.shared.dsp_settings().speed, 1.25);
     }
@@ -1884,7 +1884,12 @@ fn multi_source_provider_instances_are_transactional_and_process_independently()
     .execute()
     .unwrap();
     for slot in 0..3 {
-        let lane = main.lanes.get().unwrap().lane(&main, slot).unwrap();
+        let group = main.auxiliaries();
+        let lane = if slot == 0 {
+            &main
+        } else {
+            &group[slot - 1].shared
+        };
         assert!((lane.normalization_gain() - 0.5011872).abs() < 1e-5);
     }
     let deadline = Instant::now() + Duration::from_secs(3);
@@ -1902,4 +1907,105 @@ fn multi_source_provider_instances_are_transactional_and_process_independently()
         thread::sleep(Duration::from_millis(2));
     }
     assert_eq!(metric(0), 0);
+}
+
+#[test]
+fn attached_triplet_prepares_another_triplet_and_releases_without_reloading() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    initialize(None).unwrap();
+    set_mode(TransitionMode::None, 0.);
+    let a = TestWav::new(5., 440., 120., 0., 0.);
+    let b = TestWav::new(5., 220., 120., 0., 0.);
+    let c = TestWav::new(5., 330., 120., 0., 0.);
+    let d = TestWav::new(5., 660., 120., 0., 0.);
+    load_file(a.url(), Some(51.)).execute().unwrap();
+    stop_output_for_test();
+    let main = current_shared().unwrap();
+    let generation = main.current_decode_generation();
+    let pair = || vec![b.url().into(), c.url().into()];
+    assert!(attach_lanes(pair(), 51, 0.4).execute().unwrap());
+    let epoch = begin_next_source_preparation().unwrap();
+    assert!(epoch > 0.);
+    assert!(
+        !prepare_next_source(d.url(), None, Some(52.), epoch, None)
+            .execute()
+            .unwrap()
+    );
+    let epoch = begin_next_source_preparation().unwrap();
+    assert!(
+        prepare_next_with_stems(d.url(), None, Some(52.), epoch, None, pair())
+            .execute()
+            .unwrap()
+    );
+    assert_eq!(main.auxiliaries().len(), 2);
+    assert_eq!(main.current_track_seq(), 51);
+    clear_prepared_next_source().unwrap();
+    assert!(!detach_lanes(52).unwrap());
+    assert!(detach_lanes(51).unwrap());
+    assert!(main.lanes.get().is_none());
+    assert!(attach_lanes(pair(), 51, -0.4).execute().unwrap());
+    assert_eq!(main.auxiliaries().len(), 2);
+    assert_eq!(main.current_decode_generation(), generation);
+    assert!(Arc::ptr_eq(&main, &current_shared().unwrap()));
+    destroy().unwrap();
+}
+
+#[test]
+fn fade_promotes_the_incoming_stems_with_the_audible_track() {
+    let _guard = TEST_SERIAL.lock().unwrap_or_else(|p| p.into_inner());
+    initialize(None).unwrap();
+    set_mode(TransitionMode::Fade, 3.);
+    let songs =
+        [440., 550., 660., 770., 880., 990.].map(|tone| TestWav::new(40., tone, 120., 0., 0.));
+    let pair = |index: usize| vec![songs[index + 1].url().into(), songs[index + 2].url().into()];
+    load_file(songs[0].url(), Some(1.)).execute().unwrap();
+    stop_output_for_test();
+    let main = current_shared().unwrap();
+    let generation = main.current_decode_generation();
+    assert!(attach_lanes(pair(0), 1, -1.).execute().unwrap());
+    let request = begin_next_source_preparation().unwrap();
+    assert!(
+        prepare_next_with_stems(songs[3].url(), None, Some(2.), request, Some(-3.), pair(3))
+            .execute()
+            .unwrap()
+    );
+    main.paused.store(false, Ordering::Release);
+    let mut pcm = [0.; 2048];
+    let mut scratch = Vec::new();
+    let mut overlap = false;
+    let deadline = Instant::now() + Duration::from_secs(15);
+    while Instant::now() < deadline {
+        if let Some(incoming) = main.transition_auxiliaries() {
+            assert_eq!(incoming.len(), 2);
+            overlap = true;
+        }
+        // The signal worker first retires the envelope, then swaps the groups
+        // under the output guard. Observe completion of both steps.
+        if main.current_track_seq() == 2
+            && !main.lane_transition_active()
+            && main.transition_auxiliaries().is_none()
+        {
+            break;
+        }
+        if main.buffered_output_samples() >= pcm.len() {
+            output::cpal_shared::fill_output_reusing(&mut pcm, 2, &main, &mut scratch);
+        } else {
+            thread::sleep(Duration::from_millis(1));
+        }
+    }
+    let urls = main.lanes.get().unwrap().sources();
+    let seq = main.current_track_seq();
+    let active = main.lane_transition_active();
+    let final_generation = main.current_decode_generation();
+    destroy().unwrap();
+    assert!(overlap);
+    assert_eq!(seq, 2);
+    assert!(!active);
+    assert_eq!(final_generation, generation);
+    assert!(
+        urls == pair(3),
+        "outgoing group retained: {}, count: {}",
+        urls == pair(0),
+        urls.len()
+    );
 }

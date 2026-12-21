@@ -109,7 +109,12 @@ fn apply_audio_graph_plan_parts(
     if !effects.changed {
         return Ok(());
     }
+    let gain_changed =
+        runtime.dsp_settings.normalization_gain_db != draft.dsp_settings.normalization_gain_db;
     runtime.dsp_settings = draft.dsp_settings;
+    if gain_changed {
+        super::dsp::sync_normalization(runtime);
+    }
     runtime.spatial_file_path = draft.spatial_file_path;
     if effects.spatial_resource_changed {
         runtime.spatial_request_seq = runtime.spatial_request_seq.wrapping_add(1);

@@ -286,12 +286,13 @@ quint64 ApiClient::CatalogClient::songExponentRank(quint64 id)
     return api.submit({{"operation", "song_exponent_rank"}, {"id", qint64(id)}}, true,
                       {AuthenticationMode::CurrentAccount, false});
 }
-quint64 ApiClient::CatalogClient::songExponentTrend(quint64 id)
+quint64 ApiClient::CatalogClient::songExponentTrend(quint64 id, int days)
 {
-    if (!id || id > quint64(std::numeric_limits<qint64>::max()))
+    if ((days != 30 && days != 90 && days != 366) || !id ||
+        id > quint64(std::numeric_limits<qint64>::max()))
         return 0;
-    return api.submit({{"operation", "song_exponent_trend"}, {"id", qint64(id)}}, true,
-                      {AuthenticationMode::CurrentAccount, false});
+    return api.submit({{"operation", "song_exponent_trend"}, {"days", days}, {"id", qint64(id)}},
+                      true, {AuthenticationMode::CurrentAccount, false});
 }
 quint64 ApiClient::CatalogClient::artistDetail(quint64 artistId, RequestOptions options)
 {

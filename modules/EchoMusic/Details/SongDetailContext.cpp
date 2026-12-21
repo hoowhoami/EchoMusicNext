@@ -43,6 +43,7 @@ SongDetailContext::SongDetailContext(ApiClient &a, PlaybackService &p, RouteCont
         m_ranking = {};
         m_rankingDetails = {};
         m_index.clear();
+        m_trends.clear();
         m_listening.clear();
         emit listeningChanged();
         emit rankingsChanged();
@@ -293,6 +294,7 @@ void SongDetailContext::cancel()
             metadata->cancel(m_metadataTicket);
         m_metadataTicket = 0;
     }
+    m_index.remove("trendLoading");
     auto ids = m_pending.keys();
     m_pending.clear();
     for (auto id : ids)
@@ -327,6 +329,8 @@ void SongDetailContext::activate()
     else {
         if (!m_index.contains("error"))
             retryIndex();
+        else if (!m_index.contains("trendError"))
+            retryTrend();
         if (m_listening.isEmpty())
             retryListening();
     }
@@ -491,8 +495,43 @@ void SongDetailContext::retryIndex()
             m_index["error"] = tr("音乐指数请求未能启动");
     };
     read(IndexSummary, "summary", &ApiClient::songExponent);
-    read(IndexTrend, "points", &ApiClient::songExponentTrend);
+    if (!m_index.contains("trendError"))
+        retryTrend();
     read(IndexCharts, "charts", &ApiClient::songExponentRank);
+    emit indexChanged();
+}
+void SongDetailContext::selectTrendDays(int days)
+{
+    if ((days != 30 && days != 90 && days != 366) || days == m_days || m_closed || !active())
+        return;
+    m_days = days;
+    for (auto i = m_pending.begin(); i != m_pending.end(); ++i) {
+        if (i->kind != IndexTrend)
+            continue;
+        const auto id = i.key();
+        m_pending.erase(i);
+        m_api.cancel(id);
+        break;
+    }
+    m_index.remove("points");
+    m_index.remove("trendError");
+    m_index.remove("trendLoading");
+    retryTrend();
+}
+void SongDetailContext::retryTrend()
+{
+    if (m_closed || !m_network || !active() || !m_mix || commentsPage() ||
+        query().value("type", "music").toString() != "music" || m_index.contains("trendLoading") ||
+        m_index.contains("points"))
+        return;
+    m_index.remove("trendError");
+    if (m_trends.contains(m_days))
+        m_index["points"] = m_trends.value(m_days);
+    else if (const auto id = m_api.songExponentTrend(m_mix, m_days)) {
+        m_pending.insert(id, {IndexTrend, m_api.sessionRevision(), m_epoch, m_days});
+        m_index["trendLoading"] = true;
+    } else
+        m_index["trendError"] = tr("音乐指数趋势请求未能启动");
     emit indexChanged();
 }
 void SongDetailContext::requestAlbumPublisher()
@@ -644,7 +683,11 @@ void SongDetailContext::accept(quint64 id, const QByteArray &bytes)
         return;
     }
     case IndexTrend:
-        m_index["points"] = doc.object()["points"].toArray().toVariantList();
+        if (p.days != m_days)
+            return;
+        m_index.remove("trendLoading");
+        m_trends.insert(p.days, doc.object()["points"].toArray().toVariantList());
+        m_index["points"] = m_trends.value(p.days);
         emit indexChanged();
         return;
     case IndexCharts:
@@ -737,7 +780,15 @@ void SongDetailContext::fail(quint64 id, const QByteArray &bytes)
         emit listeningChanged();
         return;
     }
-    if (p.kind == IndexSummary || p.kind == IndexTrend || p.kind == IndexCharts) {
+    if (p.kind == IndexTrend) {
+        if (p.days != m_days)
+            return;
+        m_index.remove("trendLoading");
+        m_index["trendError"] = ApiClient::errorMessage(bytes, tr("音乐指数趋势加载失败"));
+        emit indexChanged();
+        return;
+    }
+    if (p.kind == IndexSummary || p.kind == IndexCharts) {
         m_index["error"] = ApiClient::errorMessage(bytes, tr("音乐指数加载失败"));
         emit indexChanged();
         return;

@@ -31,6 +31,13 @@ Item {
         const page = Math.floor((song - 1) / pictures.capacity);
         return page === pictures.page ? pictures : pictures.neighbors[page] ?? null;
     }
+    property int trackRevision: 0
+    function trackKey(song: int): string {
+        if (!song)
+            return playback.hasTrack ? "current:" + trackRevision : "";
+        const key = block(song)?.tiles[(song - 1) % pictures.capacity]?.key;
+        return key ? appearance.wallSource + ":" + key : "";
+    }
     function play(song: int): void {
         if (!song) {
             if (!playback.playing)
@@ -58,8 +65,11 @@ Item {
         objectName: "photoWallModel"
         playback: wall.playback
         capacity: grid.visible ? 48 : 0
-        onTrackChanged: if (layout.compact)
-            camera.moveTo(0, 0, 1, 360)
+        onTrackChanged: {
+            ++wall.trackRevision;
+            if (layout.compact)
+                camera.moveTo(0, 0, 1, 360);
+        }
         onChanged: Qt.callLater(wall.updatePages)
     }
     PhotoWallLayout {
@@ -96,6 +106,7 @@ Item {
             objectName: "photoWallCanvas"
             anchors.fill: parent
             scene: layout
+            resolveTrackKey: wall.trackKey
             interactive: !wall.wallpaper && (wall.playback.hasTrack || pictures.total > 0)
             topInset: wall.topInset
             controlsInset: wall.controlsInset
@@ -130,6 +141,9 @@ Item {
                                 readonly property PhotoWallModel block: slot.song > 0 ? wall.block(slot.song) : null
                                 readonly property var entry: block?.tiles[(slot.song - 1) % pictures.capacity]
                                 objectName: enlarged && !slot.song ? "photoWallCurrent" : "photoWallTile-" + slot.address.x + "-" + slot.address.y
+                                canvas: camera
+                                song: slot.song
+                                address: slot.address
                                 enlarged: slot.selectedCard
                                 hovered: slot.pointerInside
                                 reading: enlarged && wall.reading

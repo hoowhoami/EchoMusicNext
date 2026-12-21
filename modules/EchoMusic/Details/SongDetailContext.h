@@ -13,6 +13,7 @@ class SongDetailContext final : public QObject
     Q_PROPERTY(QVariantMap detail READ detail NOTIFY changed)
     Q_PROPERTY(QVariantMap information READ information NOTIFY changed)
     Q_PROPERTY(QVariantMap listening READ listening NOTIFY listeningChanged)
+    Q_PROPERTY(int trendDays READ trendDays NOTIFY indexChanged)
     Q_PROPERTY(QVariantMap musicIndex READ musicIndex NOTIFY indexChanged)
     Q_PROPERTY(QVariantList rankings READ rankings NOTIFY rankingsChanged)
     Q_PROPERTY(QStringList qualities READ qualities NOTIFY changed)
@@ -45,6 +46,12 @@ public:
         return m_listening;
     }
     Q_INVOKABLE void retryListening();
+    int trendDays() const
+    {
+        return m_days;
+    }
+    Q_INVOKABLE void selectTrendDays(int days);
+    Q_INVOKABLE void retryTrend();
     Q_INVOKABLE void retryIndex();
     QVariantList rankings() const;
     QStringList qualities() const
@@ -116,6 +123,7 @@ private:
     {
         Kind kind;
         quint64 session, epoch;
+        int days = 0;
     };
     void activate();
     void cancel();
@@ -140,6 +148,8 @@ private:
     SongCatalogActions m_actions;
     CommentsController m_comments;
     QJsonObject m_detail, m_track, m_ranking, m_rankingDetails;
+    QHash<int, QVariantList> m_trends;
+    int m_days = 30;
     QVariantMap m_index, m_listening;
     QHash<quint64, Pending> m_pending;
     quint64 m_metadataTicket = 0;

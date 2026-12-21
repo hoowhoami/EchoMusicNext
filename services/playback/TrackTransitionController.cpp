@@ -25,6 +25,8 @@ QString queueTrackId(const PlaybackTrack &track)
 {
     return track.id.isEmpty() ? track.key() : track.id;
 }
+const QStringList qualities{"standard",   "higher",      "flac",       "hi_res",
+                            "viper_tape", "viper_clear", "viper_atmos"};
 const QStringList modes{"automix-pro", "automix-basic", "fade", "gapless", "none"};
 
 } // namespace
@@ -330,6 +332,9 @@ void TrackTransitionController::queueChanged()
 void TrackTransitionController::clear(bool allowRetry)
 {
     ++m_revision;
+    m_playback.m_ktvMixer.cancelNext();
+    if (m_probe)
+        m_playback.m_native.cancel(m_probe);
     m_timeout.stop();
     m_source.cancel();
     if (!m_context.isEmpty()) {
@@ -364,10 +369,13 @@ void TrackTransitionController::failAttempt()
 void TrackTransitionController::tick()
 {
     auto &p = m_playback;
-    if (p.multiSource() || p.live() || p.m_cast->remoteMedia() || !p.m_ready || !p.m_playing ||
-        p.m_pauseFadePending || p.m_loading || !p.m_loaded || !p.m_error.isEmpty() ||
-        p.m_position <= 0 || p.m_duration <= 0 || p.m_enginePreferences.gaplessAudio() == "no" ||
-        p.m_sleepTimer.active() || p.m_sleepTimer.waiting())
+    if ((p.multiSource() && (!p.m_ktvMixer.active() || p.m_personalFm->active() ||
+                             p.m_mode == PlaybackService::SingleLoop)) ||
+        p.m_ktvMixer.pending() || p.live() || p.m_cast->remoteMedia() || !p.m_ready ||
+        !p.m_playing || p.m_pauseFadePending || p.m_loading || !p.m_loaded ||
+        !p.m_error.isEmpty() || p.m_position <= 0 || p.m_duration <= 0 ||
+        p.m_enginePreferences.gaplessAudio() == "no" || p.m_sleepTimer.active() ||
+        p.m_sleepTimer.waiting())
         return;
     const auto remaining = double(p.m_duration - p.m_position) / 1000.;
     const auto lead = m_mode.startsWith("automix") ? 75.
@@ -396,6 +404,7 @@ void TrackTransitionController::tick()
     m_sequence = ++p.m_audioSerial;
     ++m_revision;
     m_timeout.start(int(timeout * 1000));
+    p.m_ktvMixer.releaseIdle();
     p.m_engine.beginNext(m_revision);
 }
 void TrackTransitionController::prepareSource()
@@ -405,6 +414,27 @@ void TrackTransitionController::prepareSource()
         return;
     }
     m_preparedGain = m_playback.m_audioControls.gainForSource(m_resolved);
+    if (m_playback.m_ktvMixer.active()) {
+        if (m_resolved.value("source_kind").toString("catalog") != "catalog" ||
+            m_resolved.value("effect").toString("none") != "none") {
+            failAttempt();
+            return;
+        }
+        m_playback.m_ktvMixer.prepareNext(
+            m_target, ApiClient::PlaybackQuality(qualities.indexOf(m_nextQuality)), m_privileges,
+            m_urls.first(), [this, revision = m_revision](const QByteArray &stems) {
+                if (revision != m_revision || !stillValid())
+                    return;
+                if (stems.isEmpty()) {
+                    failAttempt();
+                    return;
+                }
+                m_playback.m_engine.prepareNext(m_urls.first(), m_urlAudioTracks.value(0),
+                                                m_sequence, m_requestId, revision, m_preparedGain,
+                                                stems);
+            });
+        return;
+    }
     m_playback.m_engine.prepareNext(m_urls.first(), m_urlAudioTracks.value(0), m_sequence,
                                     m_requestId, m_revision, m_preparedGain);
 }
@@ -468,6 +498,8 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     auto track = m_target;
     p.completePresentation(track);
     const auto privileges = m_privileges, source = m_resolved;
+    const auto urls = m_urls;
+    const auto audioTracks = m_urlAudioTracks;
     const auto fallback = m_fallback;
     const auto index = m_targetIndex;
     // Release host preparation bookkeeping without disarming the audible mix.
@@ -509,9 +541,9 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     p.m_engine.adoptSequence(sequence);
     p.m_trackProbe = 0;
     p.m_probedSource.clear();
-    p.m_urls.clear();
-    p.m_urlAudioTracks.clear();
-    p.m_urlIndex = 0;
+    p.m_urls = urls;
+    p.m_urlAudioTracks = audioTracks;
+    p.m_urlIndex = urls.isEmpty() ? 0 : 1;
     if (index >= 0) {
         p.queue()->setCurrent(index);
     }
@@ -549,6 +581,7 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     p.publishMedia();
     p.m_climax.load(track, p.m_duration);
     p.listenTogether()->nativeTrackReady();
+    p.m_ktvMixer.adopted(sequence);
     emit p.changed();
     emit p.timelineReset();
     emit p.positionChanged();
@@ -586,8 +619,6 @@ bool TrackTransitionController::handleEvent(const QJsonObject &event)
                 const auto resolve = [this, revision] {
                     if (revision != m_revision || !stillValid())
                         return;
-                    const QStringList qualities{"standard",   "higher",      "flac",       "hi_res",
-                                                "viper_tape", "viper_clear", "viper_atmos"};
                     m_nextQuality = m_targetKey == m_playback.m_track.stableKey()
                                         ? m_playback.m_quality
                                         : m_playback.m_preferences.defaultQuality();

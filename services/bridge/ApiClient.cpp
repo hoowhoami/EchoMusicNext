@@ -677,9 +677,9 @@ quint64 ApiClient::songExponentRank(quint64 id)
 {
     return m_catalog->songExponentRank(id);
 }
-quint64 ApiClient::songExponentTrend(quint64 id)
+quint64 ApiClient::songExponentTrend(quint64 id, int days)
 {
-    return m_catalog->songExponentTrend(id);
+    return m_catalog->songExponentTrend(id, days);
 }
 quint64 ApiClient::artistDetail(quint64 artistId, RequestOptions options)
 {

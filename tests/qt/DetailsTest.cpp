@@ -223,6 +223,9 @@ public:
             QVariantMap{{"name", "酷狗TOP500"}, {"history", days}, {"appearances", 1330}},
             QVariantMap{{"name", "酷狗飙升榜"}, {"history", days}},
             QVariantMap{{"name", "百万收藏榜"}, {"appearances", 298}, {"best", 6}}};
+        c.m_index["points"] = QVariantList{QVariantMap{{"timestamp", 1795190400}, {"index", 23.}},
+                                           QVariantMap{{"timestamp", 1795276800}, {"index", 18.}},
+                                           QVariantMap{{"timestamp", 1797696000}, {"index", 19.}}};
         c.m_index["summary"] = QVariantMap{{"index", 25454.05}, {"rank", 156}, {"listeners", 99}};
         emit c.indexChanged();
         emit c.rankingsChanged();
@@ -1882,6 +1885,15 @@ Window {
         DetailsTestAccess::indexHistory(*song);
         QCOMPARE(song->rankings().size(), 1);
         QTRY_VERIFY(visual(scene, "songIndexMetric-2"));
+        QTRY_VERIFY(visual(scene, "songIndexWindows"));
+        auto *plot = visual(scene, "songIndexPlot");
+        QVERIFY(plot);
+        QTRY_VERIFY(plot->width() > 0 &&
+                    qAbs(plot->property("step").toDouble() * 30 - plot->width()) < 0.01);
+        int nearest = -1;
+        QVERIFY(QMetaObject::invokeMethod(plot, "nearest", Q_RETURN_ARG(int, nearest),
+                                          Q_ARG(double, plot->width() * 0.3)));
+        QCOMPARE(nearest, 1);
         QPointer<QQuickItem> number = visual(scene, "songIndexMetric-2");
         QTRY_VERIFY(visual(number, "rollingDigitValue"));
         QTRY_VERIFY(visual(number, "rollingDigitValue")->property("text").toInt() > 0);
@@ -1953,9 +1965,12 @@ Window {
         QVERIFY(api.setAccount(42, "fixture-only-never-sent"));
         QStringList calls;
         ApiInterceptDone related;
+        QHash<int, ApiInterceptDone> trends;
         const auto interceptor = api.addInterceptor(
             100, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
                 calls.append(request.value("operation").toString());
+                if (calls.last() == "song_exponent_trend")
+                    trends.insert(request["query"].toObject()["days"].toInt(), std::move(done));
                 if (calls.last() == "play_page_related")
                     related = std::move(done);
                 return std::function<void()>([] {});
@@ -1990,7 +2005,32 @@ Window {
         QTRY_COMPARE(detail->listening().value("listeners").toInt(), 120);
         QCOMPARE(detail->listening().value("artist_id").toString(), QString("3520"));
         QVERIFY(!detail->listening().contains("provider_extension"));
+        QTRY_VERIFY(trends.contains(30));
+        detail->selectTrendDays(90);
+        QTRY_VERIFY(trends.contains(90));
+        trends.take(30)({0, R"({"points":[{"timestamp":123,"index":99}]})"});
+        QVERIFY(!detail->musicIndex().contains("points"));
+        trends.take(90)(
+            {0,
+             R"({"points":[{"timestamp":1795190400,"index":0},{"timestamp":1797696000,"index":23.1}]})"});
+        QTRY_COMPARE(detail->musicIndex().value("points").toList().size(), 2);
+        detail->selectTrendDays(365);
+        QCOMPARE(detail->trendDays(), 90);
+        detail->selectTrendDays(366);
+        QTRY_VERIFY(trends.contains(366));
+        trends.take(366)({1, R"({"message":"unavailable"})"});
+        QTRY_VERIFY(detail->musicIndex().contains("trendError"));
+        detail->retryTrend();
+        QTRY_VERIFY(trends.contains(366));
+        trends.take(366)({0, R"({"points":[]})"});
+        QTRY_VERIFY(detail->musicIndex().contains("points"));
+        detail->selectTrendDays(90);
+        QCOMPARE(detail->musicIndex().value("points").toList().size(), 2);
+        detail->selectTrendDays(366);
+        QVERIFY(detail->musicIndex().value("points").toList().isEmpty());
         detail->retryIndex();
+        QCOMPARE(calls.count("song_exponent_trend"), 4);
+        QCOMPARE(calls.count("song_exponent_rank"), 1);
         QCOMPARE(calls.count("song_exponent"), 1);
         DetailsTestAccess::finishDetailReads(*detail);
         QTRY_VERIFY(calls.contains("favorite_count") && calls.contains("comment_count"));

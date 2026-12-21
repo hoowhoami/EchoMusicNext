@@ -1,5 +1,9 @@
 #pragma once
 #include "PlaybackSourceRequest.h"
+#include <QCache>
+#include <QDeadlineTimer>
+#include <QTimer>
+#include <functional>
 namespace EchoMusic
 {
 class PlaybackService;
@@ -34,8 +38,21 @@ public:
     Q_INVOKABLE void setEnabled(bool enabled);
     Q_INVOKABLE void selectPreset(int balance);
     void reset();
-    void loaded();
-    bool recover();
+    void originalReady();
+    void seeking();
+    void attached(const QJsonObject &event);
+    void releaseIdle();
+    void disablePreference();
+    void prepareNext(const PlaybackTrack &track, ApiClient::PlaybackQuality quality,
+                     const QJsonObject &privileges, const QString &original,
+                     std::function<void(QByteArray)> done);
+    void cancelNext();
+    void adopted(quint64 sequence);
+    bool warm() const
+    {
+        return m_idle.isActive();
+    }
+
 signals:
     void changed();
     void balanceChanged();
@@ -45,9 +62,30 @@ private:
     void fail(const QString &message);
     void prepareOriginal();
     void resolve(bool vocal);
+    void fetch(const PlaybackTrack &track, ApiClient::PlaybackQuality quality,
+               const QJsonObject &privileges, const QString &original);
+    void cancelFetch();
+    void unavailable(const QString &message);
+    void submit(const QByteArray &pair);
+    bool eligible() const;
+    struct Entry
+    {
+        QByteArray pair;
+        QDeadlineTimer expiry;
+    };
+    QCache<QString, Entry> m_cache{16};
+    QTimer m_idle, m_deadline, m_save;
+    PlaybackTrack m_target;
+    ApiClient::PlaybackQuality m_quality{};
+    QJsonObject m_privileges;
+    QString m_original, m_key;
+    std::function<void(QByteArray)> m_next;
+    quint64 m_revision = 0, m_session = 0;
+    bool m_enabled = false, m_attaching = false;
     void start(const QString &vocal, int accompanimentTrack, int vocalTrack);
     bool current() const;
     void apply();
+    void activate();
     PlaybackService &m_player;
     PlaybackSourceRequest m_request;
     quint64 m_sequence = 0, m_probe = 0;

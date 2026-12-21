@@ -212,6 +212,24 @@ bool echo_audio_load_lanes(struct EchoAudio *audio,
                            uint64_t sequence);
 
 /**
+ * Two UTF-8 JSON lane descriptors in vocal, accompaniment order.
+ * Registration is ordered on the host worker. Decoder I/O runs on the
+ * preparation worker and never occupies the transport queue.
+ */
+bool echo_audio_attach_stems(struct EchoAudio *audio,
+                             const uint8_t *data,
+                             size_t length,
+                             uint64_t sequence,
+                             uint64_t revision,
+                             double balance);
+
+/**
+ * Immediate, sequence-scoped cancellation. Release also retires already
+ * attached stems, leaving the original and the output session untouched.
+ */
+bool echo_audio_cancel_stems(struct EchoAudio *audio, uint64_t sequence, bool release);
+
+/**
  * Replace a single slot within the current sequence. UTF-8 source is copied.
  */
 bool echo_audio_replace_lane(struct EchoAudio *audio,
@@ -266,6 +284,21 @@ bool echo_audio_prepare_next(struct EchoAudio *audio,
                              uint64_t request_id,
                              uint64_t revision,
                              double normalization_gain_db);
+
+/**
+ * Like prepare_next, with two optional JSON stem descriptors. Either both
+ * sides of a transition have stems or neither does.
+ */
+bool echo_audio_prepare_next_stems(struct EchoAudio *audio,
+                                   const uint8_t *source,
+                                   size_t length,
+                                   int64_t track_id,
+                                   uint64_t sequence,
+                                   uint64_t request_id,
+                                   uint64_t revision,
+                                   double normalization_gain_db,
+                                   const uint8_t *stems,
+                                   size_t stems_length);
 
 bool echo_audio_commit_next(struct EchoAudio *audio, uint64_t revision);
 

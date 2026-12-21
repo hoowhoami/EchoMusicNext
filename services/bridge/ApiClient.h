@@ -252,7 +252,7 @@ public:
     quint64 playPageRelated(quint64 song, quint64 artist);
     quint64 songExponent(quint64 id);
     quint64 songExponentRank(quint64 id);
-    quint64 songExponentTrend(quint64 id);
+    quint64 songExponentTrend(quint64 id, int days = 30);
     quint64 artistDetail(quint64 artistId,
                          RequestOptions options = {AuthenticationMode::CurrentAccount, false});
     quint64 artistSongs(quint64 artistId, quint32 page = 1, quint32 pageSize = 100,

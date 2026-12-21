@@ -282,6 +282,11 @@ fn prepare_and_commit(plan: &mut RateSwitchPlan, interrupt: Arc<AtomicBool>) -> 
         },
     )
     .map_err(crate::EngineError::from_reason)?;
+    if plan.shared.lanes.get().is_some_and(|bus| bus.is_attached())
+        && let Some(bus) = prepared.session.shared.lanes.get()
+    {
+        bus.mark_attached(0);
+    }
     let mut candidate = Candidate(Some(prepared));
     let plan = plan.clone();
     call_core_command_blocking("commit-output-rate-switch", move |runtime| {

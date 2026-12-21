@@ -6,6 +6,9 @@ import EchoMusic.Theme
 
 Item {
     id: tile
+    required property PhotoWallCanvas canvas
+    required property int song
+    required property point address
     required property string songTitle
     required property string artist
     required property string cover
@@ -148,6 +151,67 @@ Item {
                     text: tile.artist
                     color: "#9effffff"
                     font: Theme.font(tile.enlarged ? Math.max(8, tile.width * .0269) : Math.min(16, Math.max(11, tile.width * .04)), Font.Normal)
+                }
+            }
+            Loader {
+                active: tile.raised
+                anchors.right: parent.right
+                anchors.bottom: parent.bottom
+                anchors.rightMargin: Math.min(36, Math.max(12, tile.width * .092))
+                anchors.bottomMargin: Math.min(38, Math.max(12, tile.width * .1))
+                width: Math.min(56, Math.max(28, tile.width * .15))
+                height: width
+                sourceComponent: EchoIconButton {
+                    id: playButton
+                    objectName: "photoWallPlay"
+                    property string pressedKey: ""
+                    property point pressedAddress
+                    property int pressedSong: -1
+                    enabled: tile.canvas.interactive && tile.canvas.trackKey(tile.song).length > 0
+                    glyph: "play"
+                    text: qsTr("播放") + " " + tile.songTitle
+                    padding: width * .26
+                    leftPadding: width * .285
+                    rightPadding: width * .235
+                    foreground: "#161922"
+                    opacity: enabled ? 1 : .45
+                    scale: !tile.canvas.motion ? 1 : down ? .94 : hovered ? 1.06 : 1
+                    Behavior on scale {
+                        enabled: tile.canvas.motion
+                        NumberAnimation {
+                            duration: 180
+                            easing.type: Easing.OutCubic
+                        }
+                    }
+                    background: Rectangle {
+                        radius: width / 2
+                        color: playButton.hovered ? "white" : "#ebffffff"
+                        border.color: "#59ffffff"
+                        Rectangle {
+                            visible: playButton.visualFocus
+                            anchors.fill: parent
+                            anchors.margins: -5
+                            radius: width / 2
+                            color: "transparent"
+                            border.width: 2
+                            border.color: "white"
+                        }
+                    }
+                    Binding {
+                        target: tile.canvas
+                        property: "playButtonDown"
+                        when: playButton.pressed
+                        value: true
+                    }
+                    onPressed: {
+                        pressedKey = tile.canvas.trackKey(tile.song);
+                        pressedAddress = tile.address;
+                        pressedSong = tile.song;
+                    }
+                    onClicked: {
+                        if (pressedSong === tile.song && pressedAddress === tile.address && pressedKey === tile.canvas.trackKey(tile.song))
+                            tile.canvas.queuePlay(pressedAddress, pressedSong, pressedKey);
+                    }
                 }
             }
             Component.onCompleted: if (tile.motion)

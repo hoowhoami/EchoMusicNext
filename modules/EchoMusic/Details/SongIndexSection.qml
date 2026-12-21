@@ -12,7 +12,8 @@ ColumnLayout {
     readonly property var summary: detail.musicIndex.summary || ({})
     readonly property var points: detail.musicIndex.points || []
     readonly property bool hasSummary: summary.index != null || summary.listeners != null || summary.rank != null
-    visible: hasSummary || points.length > 0 || !!detail.musicIndex.error
+    readonly property bool showTrend: detail.musicIndex.points !== undefined || !!detail.musicIndex.trendLoading || !!detail.musicIndex.trendError
+    visible: hasSummary || showTrend || !!detail.musicIndex.error
     objectName: "songIndexSection"
     spacing: 12
     function number(value: var): string {
@@ -45,7 +46,7 @@ ColumnLayout {
     }
     Rectangle {
         Layout.fillWidth: true
-        visible: root.hasSummary || root.points.length > 0
+        visible: root.hasSummary || root.showTrend
         implicitHeight: content.implicitHeight + 32
         color: root.colors.mutedSurface
         radius: Theme.cardRadius
@@ -101,12 +102,22 @@ ColumnLayout {
             }
             ColumnLayout {
                 Layout.fillWidth: true
-                visible: root.points.length > 0
+                visible: root.showTrend
+                EchoTabBar {
+                    id: windows
+                    objectName: "songIndexWindows"
+                    Layout.fillWidth: true
+                    compact: true
+                    colors: root.colors
+                    labels: [qsTr("30 天"), qsTr("90 天"), qsTr("近一年")]
+                    currentIndex: [30, 90, 366].indexOf(root.detail.trendDays)
+                    onPicked: index => root.detail.selectTrendDays([30, 90, 366][index])
+                }
                 spacing: 6
                 RowLayout {
                     Layout.fillWidth: true
                     EchoTextLine {
-                        text: qsTr("近 30 天指数")
+                        text: qsTr("指数趋势")
                         color: root.colors.secondaryText
                         font: Theme.font(12, Theme.mediumWeight)
                     }
@@ -123,12 +134,32 @@ ColumnLayout {
                     objectName: "songIndexPlot"
                     Layout.fillWidth: true
                     implicitHeight: 72
+                    visible: root.points.length > 0
                     activeFocusOnTab: true
+                    readonly property real first: Number(root.points[0]?.timestamp || 0)
+                    readonly property real last: Number(root.points[root.points.length - 1]?.timestamp || 0)
+                    readonly property real step: width / Math.max(1, (last - first) / 86400 + 1)
+                    function nearest(x: real): int {
+                        if (!root.points.length)
+                            return -1;
+                        const time = first + (x / Math.max(step, 0.001) - 0.5) * 86400;
+                        let low = 0;
+                        let high = root.points.length - 1;
+                        while (low < high) {
+                            const mid = Math.floor((low + high) / 2);
+                            if (time < (root.points[mid].timestamp + root.points[mid + 1].timestamp) / 2)
+                                high = mid;
+                            else
+                                low = mid + 1;
+                        }
+                        return low;
+                    }
+                    onFirstChanged: cursor = -1
                     readonly property real peak: root.points.reduce((max, item) => Math.max(max, Number(item.index) || 0), 1)
                     property int cursor: -1
-                    readonly property int selected: hover.hovered ? Math.min(root.points.length - 1, Math.floor(hover.point.position.x / Math.max(1, width) * root.points.length)) : activeFocus ? Math.max(0, Math.min(root.points.length - 1, cursor)) : -1
+                    readonly property int selected: hover.hovered ? nearest(hover.point.position.x) : activeFocus ? Math.max(0, Math.min(root.points.length - 1, cursor)) : -1
                     Accessible.role: Accessible.Graphic
-                    Accessible.name: qsTr("近 30 天音乐指数")
+                    Accessible.name: qsTr("%1音乐指数").arg(windows.labels[windows.currentIndex])
                     Accessible.description: selected >= 0 ? root.day(root.points[selected]) + " " + root.number(root.points[selected]?.index) : ""
                     Keys.onLeftPressed: cursor = Math.max(0, selected - 1)
                     Keys.onRightPressed: cursor = Math.min(root.points.length - 1, selected + 1)
@@ -140,9 +171,8 @@ ColumnLayout {
                         delegate: Rectangle {
                             required property var modelData
                             required property int index
-                            readonly property real step: plot.width / Math.max(1, root.points.length)
-                            x: index * step + step * .14
-                            width: step * .72
+                            x: ((Number(modelData.timestamp) - plot.first) / 86400 + .14) * plot.step
+                            width: plot.step * .72
                             anchors.bottom: parent.bottom
                             height: Math.max(0, Number(modelData.index) || 0) / plot.peak * plot.height
                             radius: Math.min(3, width / 2)
@@ -150,8 +180,27 @@ ColumnLayout {
                         }
                     }
                 }
+                EchoTextLine {
+                    Layout.fillWidth: true
+                    Layout.preferredHeight: 72
+                    visible: !plot.visible && !root.detail.musicIndex.trendError
+                    text: root.detail.musicIndex.trendLoading ? qsTr("正在加载趋势…") : qsTr("该时段暂无指数")
+                    color: root.colors.secondaryText
+                    horizontalAlignment: Text.AlignHCenter
+                    font: Theme.font(12, Theme.regularWeight)
+                }
+                Loader {
+                    Layout.fillWidth: true
+                    visible: active
+                    active: !!root.detail.musicIndex.trendError
+                    sourceComponent: EchoLoadError {
+                        message: root.detail.musicIndex.trendError || ""
+                        onRetryRequested: root.detail.retryTrend()
+                    }
+                }
                 RowLayout {
                     Layout.fillWidth: true
+                    visible: plot.visible
                     EchoTextLine {
                         Layout.fillWidth: true
                         text: root.day(root.points[0])

@@ -273,6 +273,81 @@ pub unsafe extern "C" fn echo_audio_load_lanes(
     .unwrap_or(false)
 }
 
+/// Two UTF-8 JSON lane descriptors in vocal, accompaniment order.
+/// Registration is ordered on the host worker. Decoder I/O runs on the
+/// preparation worker and never occupies the transport queue.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_audio_attach_stems(
+    audio: *mut EchoAudio,
+    data: *const u8,
+    length: usize,
+    sequence: u64,
+    revision: u64,
+    balance: f64,
+) -> bool {
+    catch_unwind(AssertUnwindSafe(|| {
+        if audio.is_null()
+            || data.is_null()
+            || !(1..=200_000).contains(&length)
+            || !(-1.0..=1.0).contains(&balance)
+        {
+            return false;
+        }
+        let audio = unsafe { &*audio };
+        if audio.closing.load(Ordering::Acquire) {
+            return false;
+        }
+        let bytes = unsafe { slice::from_raw_parts(data, length) };
+        let Ok(stems) = serde_json::from_slice::<[echo_audio::LaneSource; 2]>(bytes) else {
+            return false;
+        };
+        if stems.iter().any(|s| s.url.len() > 16_384) {
+            return false;
+        }
+        let work = echo_audio::attach_lanes(Vec::from(stems), sequence, balance);
+        let sink = audio.sink;
+        let job: Action = Box::new(move || {
+            let attached = catch_unwind(AssertUnwindSafe(|| work.execute()))
+                .is_ok_and(|result| result.unwrap_or(false));
+            let event = serde_json::json!({
+                "event": "stems-attached",
+                "track_seq": sequence,
+                "stem_revision": revision,
+                "attached": attached,
+            });
+            let payload = serde_json::to_vec(&event).unwrap_or_default();
+            sink.emit(EchoStatus::Success, &payload);
+            Ok(())
+        });
+        if audio.preparation_sender.try_send(job).is_err() {
+            let _ = echo_audio::cancel_lane_attachment(Some(sequence));
+            return false;
+        }
+        true
+    }))
+    .unwrap_or(false)
+}
+
+/// Immediate, sequence-scoped cancellation. Release also retires already
+/// attached stems, leaving the original and the output session untouched.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_audio_cancel_stems(
+    audio: *mut EchoAudio,
+    sequence: u64,
+    release: bool,
+) -> bool {
+    if audio.is_null() || unsafe { &*audio }.closing.load(Ordering::Acquire) {
+        return false;
+    }
+    catch_unwind(AssertUnwindSafe(|| {
+        if echo_audio::cancel_lane_attachment(Some(sequence)).is_err() {
+            return false;
+        }
+        !release || echo_audio::detach_lanes(sequence).unwrap_or(false)
+    }))
+    .unwrap_or(false)
+}
+
 /// Replace a single slot within the current sequence. UTF-8 source is copied.
 #[unsafe(no_mangle)]
 pub unsafe extern "C" fn echo_audio_replace_lane(
@@ -405,6 +480,36 @@ pub unsafe extern "C" fn echo_audio_prepare_next(
     revision: u64,
     normalization_gain_db: f64,
 ) -> bool {
+    unsafe {
+        echo_audio_prepare_next_stems(
+            audio,
+            source,
+            length,
+            track_id,
+            sequence,
+            request_id,
+            revision,
+            normalization_gain_db,
+            std::ptr::null(),
+            0,
+        )
+    }
+}
+/// Like prepare_next, with two optional JSON stem descriptors. Either both
+/// sides of a transition have stems or neither does.
+#[unsafe(no_mangle)]
+pub unsafe extern "C" fn echo_audio_prepare_next_stems(
+    audio: *mut EchoAudio,
+    source: *const u8,
+    length: usize,
+    track_id: i64,
+    sequence: u64,
+    request_id: u64,
+    revision: u64,
+    normalization_gain_db: f64,
+    stems: *const u8,
+    stems_length: usize,
+) -> bool {
     catch_unwind(AssertUnwindSafe(|| {
         if audio.is_null()
             || source.is_null()
@@ -413,7 +518,8 @@ pub unsafe extern "C" fn echo_audio_prepare_next(
             || !(0..=256).contains(&track_id)
             || sequence > (1u64 << 53)
             || request_id == 0
-            || echo_audio::lane_state(0).is_some()
+            || stems_length > 200000
+            || (stems_length != 0 && stems.is_null())
             || !normalization_gain_db.is_finite()
             || !(-40.0..=24.0).contains(&normalization_gain_db)
         {
@@ -426,12 +532,29 @@ pub unsafe extern "C" fn echo_audio_prepare_next(
         let Ok(url) = std::str::from_utf8(unsafe { slice::from_raw_parts(source, length) }) else {
             return false;
         };
-        let work = echo_audio::prepare_next_source(
+        let stems = if stems_length == 0 {
+            Vec::new()
+        } else {
+            let Ok(pair) = serde_json::from_slice::<[echo_audio::LaneSource; 2]>(unsafe {
+                slice::from_raw_parts(stems, stems_length)
+            }) else {
+                return false;
+            };
+            if pair.iter().any(|s| s.url.len() > 16384) {
+                return false;
+            }
+            Vec::from(pair)
+        };
+        if echo_audio::lane_state(0).is_some() == stems.is_empty() {
+            return false;
+        }
+        let work = echo_audio::prepare_next_with_stems(
             url.to_owned(),
             if track_id == 0 { None } else { Some(track_id) },
             Some(sequence as f64),
             request_id as f64,
             Some(normalization_gain_db),
+            stems,
         );
         let sink = audio.sink;
         let action: Action = Box::new(move || {

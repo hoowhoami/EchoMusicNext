@@ -134,6 +134,7 @@ EchoActionButton {
                 active: card && card.entryKey === "photoWall"
                 sourceComponent: Item {
                     id: sample
+                    objectName: "photoWallSkinPreview"
                     clip: true
                     readonly property list<color> swatches: ["#493d58", "#506a83", "#397d87", "#ab605e", "#aa9562", "#6a769a", "#706485", "#a75542", "#eabb80", "#21617c", "#945956", "#688471", "#c19f81"]
                     PhotoWallLayout {
@@ -148,10 +149,13 @@ EchoActionButton {
                         Rectangle {
                             required property int song
                             required property rect bounds
-                            width: Math.max(0, bounds.width * sample.width / 1200 - 1)
-                            height: Math.max(0, bounds.height * sample.height / 800 - 1)
-                            x: bounds.x * sample.width / 1200
-                            y: bounds.y * sample.height / 800
+                            // The model publishes card-local bounds. Map them back to
+                            // the preview viewport before fitting its aspect ratio.
+                            readonly property rect frame: mini.cardTransform.mapRect(bounds)
+                            width: Math.max(0, frame.width * sample.width / mini.viewport.width - 1)
+                            height: Math.max(0, frame.height * sample.height / mini.viewport.height - 1)
+                            x: frame.x * sample.width / mini.viewport.width
+                            y: frame.y * sample.height / mini.viewport.height
                             radius: Theme.microRadius
                             color: sample.swatches[song]
                         }

@@ -15,7 +15,7 @@ ColumnLayout {
     readonly property bool canSelect: playback.hasTrack && !playback.loading && !mixer.pending && (ready || playback.sourceKind !== "local" && !playback.live)
     readonly property string applied: playback.appliedSongEffect
     readonly property bool single: !ready && (applied === "vocal" || applied === "accompaniment")
-    readonly property real position: ready ? mixer.balance : applied === "vocal" ? -1 : applied === "accompaniment" ? 1 : 0
+    readonly property real position: ready || mixer.pending ? mixer.balance : applied === "vocal" ? -1 : applied === "accompaniment" ? 1 : 0
     // Only round the readout. Keep the complementary gains at a displayed
     // total of 100 without quantizing the engine's continuous balance.
     readonly property int sidePercent: Math.round(Math.abs(position) * 100)
@@ -40,7 +40,7 @@ ColumnLayout {
             Accessible.name: qsTr("伴唱")
             compact: true
             colors: Theme.floating
-            enabled: !panel.mixer.pending && (panel.mixer.active || (panel.playback.hasTrack && !panel.playback.loading))
+            enabled: panel.mixer.pending || panel.mixer.active || (panel.playback.hasTrack && !panel.playback.loading)
             checked: panel.mixer.active || panel.mixer.pending
             onToggled: {
                 panel.mixer.setEnabled(checked);
@@ -69,7 +69,7 @@ ColumnLayout {
         objectName: "ktvBalance"
         Accessible.name: qsTr("人声、原声与伴奏平衡")
         Accessible.description: panel.ready ? panel.levels : ""
-        enabled: panel.ready
+        enabled: panel.ready || panel.mixer.pending
         opacity: enabled ? 1 : .5
         colors: Theme.floating
         from: -1

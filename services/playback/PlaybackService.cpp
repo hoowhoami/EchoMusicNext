@@ -1497,6 +1497,7 @@ void PlaybackService::seek(qint64 position)
     schedulePositionSave();
     m_clockSeeking = true;
     syncClock(false, "seek");
+    m_ktvMixer.seeking();
     m_listenTogether->localSeekRequested(position);
     m_transition->clear();
     m_cast->seek(qBound<qint64>(0, position, m_duration));
@@ -1701,10 +1702,7 @@ void PlaybackService::cancelTrackProbe()
 }
 void PlaybackService::refreshCurrentSource()
 {
-    if (m_ktvMixer.active()) {
-        m_ktvMixer.setEnabled(false);
-        return;
-    }
+    const bool hadStems = m_ktvMixer.active() || m_ktvMixer.warm();
     m_ktvMixer.reset();
     if (!hasTrack() || m_closing || multiSource())
         return;
@@ -1731,7 +1729,8 @@ void PlaybackService::refreshCurrentSource()
     // An MV edition may have a different timeline/codec. Load a normal source
     // through the regular transport, then restore position; a same-song PCM
     // replacement can retain the MV when its hand-off buffer is unavailable.
-    m_seamless = !live() && m_loaded && m_playing && !m_cast->remoteMedia() && m_sourceKind != "mv";
+    m_seamless = !hadStems && !live() && m_loaded && m_playing && !m_cast->remoteMedia() &&
+                 m_sourceKind != "mv";
     m_loading = true;
     m_startPending = false;
     if (!m_seamless) {
@@ -1759,6 +1758,8 @@ void PlaybackService::setSongEffect(const QString &effect)
                      "dj"}
              .contains(effect))
         return;
+    if (effect != "none")
+        m_ktvMixer.disablePreference();
     m_songEffect = effect;
     m_settings.setValue(EchoMusic::SettingsKeys::Playback::SongEffect, effect);
     if (hasTrack() && m_track.localPath.isEmpty()) {
@@ -1899,6 +1900,7 @@ void PlaybackService::clearHistory()
 }
 void PlaybackService::shutdown()
 {
+    m_ktvMixer.reset();
     m_favoriteExtensions.shutdown();
     if (m_localFileDialog) {
         m_localFileDialog->disconnect(this);

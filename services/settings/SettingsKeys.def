@@ -237,6 +237,8 @@ ECHO_SETTING(Playback, MvAudioFallbackEnabled, "playback/mvAudioFallbackEnabled"
 ECHO_PREFIX(Playback, Prefix, "playback/", Portable)
 ECHO_SETTING(Playback, PreventSleep, "playback/preventSleep", Portable)
 ECHO_SETTING(Playback, QueueMode, "playback/queueMode", Portable)
+ECHO_SETTING(Playback, StemMixEnabled, "playback/stemMixEnabled", Portable)
+ECHO_SETTING(Playback, StemBalance, "playback/stemBalance", Portable)
 ECHO_SETTING(Playback, SongEffect, "playback/songEffect", Portable)
 ECHO_SETTING(Playback, Speed, "playback/speed", Portable)
 ECHO_SETTING(Playback, TransitionMode, "playback/transitionMode", Portable)

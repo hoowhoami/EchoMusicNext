@@ -9,6 +9,10 @@ FocusScope {
     required property real topInset
     required property real controlsInset
     required property bool interactive
+    property bool playButtonDown: false
+    onPlayButtonDownChanged: if (playButtonDown && pending.hit.key === undefined)
+        pending.stop()
+    property var resolveTrackKey
     property real panX: 0
     property real panY: 0
     property real zoom: 1
@@ -38,6 +42,18 @@ FocusScope {
         pending.stop();
         scene.home();
         moveTo(0, 0, 1, 360);
+    }
+    function trackKey(song: int): string {
+        return resolveTrackKey ? resolveTrackKey(song) : "";
+    }
+    function queuePlay(address: point, song: int, key: string): void {
+        pending.hit = {
+            address,
+            song,
+            key
+        };
+        pending.timestamp = 0;
+        pending.restart();
     }
     function selectCard(hit: var): void {
         if (hit.song === undefined)
@@ -155,7 +171,21 @@ FocusScope {
         property var hit: ({})
         property double timestamp: 0
         interval: 100
-        onTriggered: canvas.selectCard(hit)
+        onTriggered: {
+            const pick = hit;
+            if (pick.key === undefined) {
+                canvas.selectCard(pick);
+                return;
+            }
+            // The queue or the displayed source can change during the click delay.
+            hit = ({});
+            if (!canvas.interactive || canvas.trackKey(pick.song) !== pick.key)
+                return;
+            canvas.selectCard(pick);
+            canvas.scene.advance(0);
+            if (canvas.scene.selection === pick.song)
+                canvas.playRequested(pick.song);
+        }
     }
     Timer {
         id: scrolling
@@ -231,7 +261,7 @@ FocusScope {
     DragHandler {
         id: drag
         target: null
-        enabled: canvas.interactive && !pinch.active && (canvas.Window.window?.active ?? false)
+        enabled: canvas.interactive && !canvas.playButtonDown && !pinch.active && (canvas.Window.window?.active ?? false)
         cursorShape: Qt.ClosedHandCursor
         property point start
         property point anchor
