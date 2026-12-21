@@ -23,8 +23,7 @@ ApplicationWindow {
         y: window.height - 80
         width: 56
         height: 56
-        // This source sits outside the scaled page in the harness.
-        minimumDecodeSize: PlaybackCoverLayout.decodeSize(window.width / window.surfaceScale, window.height / window.surfaceScale) * window.surfaceScale
+        fixedDecodeSize: PlaybackCoverLayout.barCoverPixels
         source: window.playback.cover
         opacity: playbackPage.coverMoving ? 0 : 1
     }

@@ -31,6 +31,7 @@ private slots:
     void lyricPreviewUsesTimedPresentation();
     void progressReleaseWaitsForSeekConfirmation_data();
     void progressReleaseWaitsForSeekConfirmation();
+    void photoWallResizeKeepsCardGeometry();
     void photoWallWindowAndLifetime();
     void photoWallPlaybackAndHistory();
     void portraitGalleryCancelsCachesAndUsesPreferredCategory();
@@ -87,6 +88,9 @@ private slots:
     void lateRubyLayoutKeepsRowsSeparated();
     void lyricRowBoxClearsRightSideTools();
     void classicCoverLayout();
+    void currentArtworkKeepsPhysicalSize();
+    void responsiveLyricsReuseMasksUntilSettled();
+    void ktvResizeKeepsBothRowsAligned();
     void lyricViewportClearsAboveControlsSurfaces();
     void presentationScheduleMatchesUnmodifiedAmll();
     void scaleSpringMatchesUnmodifiedAmll();

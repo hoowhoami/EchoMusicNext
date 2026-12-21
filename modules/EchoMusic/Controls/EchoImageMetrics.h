@@ -24,6 +24,8 @@ class EchoImageMetrics : public QObject, public QQmlParserStatus
     Q_PROPERTY(bool active READ active WRITE setActive NOTIFY activeChanged)
     Q_PROPERTY(QUrl source READ source WRITE setSource NOTIFY sourceChanged)
     Q_PROPERTY(QSizeF minimumSize READ minimumSize WRITE setMinimumSize NOTIFY minimumSizeChanged)
+    Q_PROPERTY(int fixedDecodeSize READ fixedDecodeSize WRITE setFixedDecodeSize NOTIFY
+                   fixedDecodeSizeChanged)
     Q_PROPERTY(int maximumDecodeSize READ maximumDecodeSize WRITE setMaximumDecodeSize NOTIFY
                    maximumDecodeSizeChanged)
     Q_PROPERTY(
@@ -77,6 +79,10 @@ public:
     {
         return m_requestSource;
     }
+    int fixedDecodeSize() const
+    {
+        return m_fixedDecodeSize;
+    }
     int maximumDecodeSize() const
     {
         return m_maximumDecodeSize;
@@ -85,6 +91,7 @@ public:
     {
         return m_deferRequests;
     }
+    void setFixedDecodeSize(int size);
     void setMaximumDecodeSize(int size);
     void setDeferRequests(bool defer);
     void setItem(QQuickItem *item);
@@ -100,6 +107,7 @@ signals:
     void metricsChanged();
     void requestChanged();
     void decodeSizeChanged();
+    void fixedDecodeSizeChanged();
     void maximumDecodeSizeChanged();
     void deferRequestsChanged();
 
@@ -115,6 +123,7 @@ private:
     QUrl m_source, m_requestSource, m_resolved;
     QTimer m_requestTimer;
     QSize m_pendingDecode;
+    int m_fixedDecodeSize = 0;
     int m_maximumDecodeSize = 1600;
     bool m_deferRequests = false, m_complete = true, m_resetDecode = true;
     QSize m_pixels, m_decodePixels, m_deviceSize;

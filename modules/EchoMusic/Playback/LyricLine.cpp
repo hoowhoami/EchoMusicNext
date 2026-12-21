@@ -333,8 +333,8 @@ QVariantList LyricLine::glyphs() const
 }
 void LyricLine::layout(bool widthOnly)
 {
-    // A wider left-aligned line often has exactly the same shaped text. Let Qt
-    // determine wrapping and compare the actual ranges and origins, including ruby.
+    // Width changes can shift a centered line without changing any of its ink.
+    // Compare Qt's actual line breaks and positions, including ruby.
     using LineGeometry = QVarLengthArray<QPair<int, QRectF>, 4>;
     const auto lineGeometry = [](const QTextLayout &layout) {
         LineGeometry result;
@@ -344,7 +344,8 @@ void LyricLine::layout(bool widthOnly)
         }
         return result;
     };
-    const bool reuse = widthOnly && !m_masksDirty && m_alignment == Qt::AlignLeft;
+    const bool reuse = widthOnly && !m_masksDirty &&
+                       (m_alignment == Qt::AlignLeft || m_alignment == Qt::AlignHCenter);
     const auto previous = reuse ? lineGeometry(m_layout) : LineGeometry{};
     const auto previousRuby = reuse ? lineGeometry(m_rubyLayout) : LineGeometry{};
 
@@ -404,8 +405,30 @@ void LyricLine::layout(bool widthOnly)
     m_layout.endLayout();
     m_textHeight = y - m_paintPadding;
     setImplicitHeight(m_textHeight + 2 * m_paintPadding);
-    if (!reuse || previous != lineGeometry(m_layout) || previousRuby != lineGeometry(m_rubyLayout))
+    // Only a uniform translation preserves every fragment's word-relative
+    // sweep origin. A rewrap or a different annotation offset needs new masks.
+    const qreal shift = reuse && !previous.isEmpty() && m_layout.lineCount()
+                            ? m_layout.lineAt(0).naturalTextRect().x() - previous.first().second.x()
+                            : 0;
+    const auto translated = [shift](const LineGeometry &before, const QTextLayout &after) {
+        if (before.size() != after.lineCount())
+            return false;
+        for (int i = 0; i < after.lineCount(); ++i) {
+            const auto line = after.lineAt(i);
+            if (before[i].first != line.textLength() ||
+                before[i].second.translated(shift, 0) != line.naturalTextRect())
+                return false;
+        }
+        return true;
+    };
+    if (!reuse || !translated(previous, m_layout) || !translated(previousRuby, m_rubyLayout)) {
         invalidateMasks();
+    } else if (shift != 0) {
+        for (auto &fragment : m_fragments)
+            fragment.rect.translate(shift, 0);
+        m_publicGlyphsValid = false;
+        update();
+    }
     emit layoutChanged();
 }
 void LyricLine::invalidateMasks()

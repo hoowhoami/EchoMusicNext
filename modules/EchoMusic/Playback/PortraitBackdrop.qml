@@ -54,7 +54,8 @@ Item {
             return;
         }
         incomingImage = imageRecipe.createObject(surface, {
-            requestedUrl: requestedSource
+            requestedUrl: requestedSource,
+            albumCover: playback.portraits.source.toString().length === 0
         });
     }
     onRequestedSourceChanged: replace()
@@ -76,6 +77,7 @@ Item {
             id: image
             objectName: "portraitImageTexture"
             required property url requestedUrl
+            required property bool albumCover
             width: surface.width
             height: surface.height
             visible: GraphicsInfo.api === GraphicsInfo.Software && surface.currentImage === image
@@ -92,6 +94,7 @@ Item {
                 item: surface
                 active: surface.available
                 source: image.requestedUrl
+                fixedDecodeSize: image.albumCover ? PlaybackCoverLayout.pageCoverPixels : 0
             }
             onStatusChanged: {
                 if (surface.incomingImage !== image)

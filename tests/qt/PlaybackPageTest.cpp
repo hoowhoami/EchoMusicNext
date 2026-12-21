@@ -2,11 +2,13 @@
 #include "WallpaperController.h"
 #include "PlaybackPageTest.h"
 #include <QtQuick/private/qquickimagebase_p_p.h>
+#include <QQuickTextureFactory>
 #include "FloatingPlayerController.h"
 #include "RenderedInk.h"
 #include "EchoBackdropRoot.h"
 #include "PlaybackService.h"
 #include "PhotoWallModel.h"
+#include "PhotoWallLayout.h"
 #include "PlaybackRepository.h"
 #include "LyricLine.h"
 #include "LyricAppearance.h"
@@ -2602,7 +2604,7 @@ void PlaybackPageTest::pageArtworkTransitionPreservesGeometryAndReverses()
         auto *sourceImage = findVisual(source, "coverImage");
         QVERIFY(sourceImage);
         const auto decoded = sourceImage->property("sourceSize").toSize();
-        QVERIFY(decoded.width() >= 380 * scale * session.window->effectiveDevicePixelRatio());
+        QCOMPARE(decoded, QSize(800, 800));
         QVERIFY(QMetaObject::invokeMethod(session.page(), "open"));
         QTRY_VERIFY(session.page()->property("coverMoving").toBool());
         auto *motion = session.item("playbackPageMotion");
@@ -4683,8 +4685,19 @@ void PlaybackPageTest::lyricResizeBatchesMasksAndKeepsMetricsLive()
     const auto centered = line.glyphs();
     line.setWidth(700);
     line.ensurePolished();
+    QCOMPARE(line.maskRevision(), initial + 3);
+    const auto firstInk = [](const QVariantList &glyphs) {
+        return glyphs.first().toMap().value("inkRect").toRectF();
+    };
+    QCOMPARE(firstInk(line.glyphs()), firstInk(centered).translated(5, 0));
+    line.setWidth(690);
+    line.ensurePolished();
+    QCOMPARE(line.glyphs(), centered);
+    QCOMPARE(line.maskRevision(), initial + 3);
+    line.setWidth(190);
+    line.ensurePolished();
     QCOMPARE(line.maskRevision(), initial + 4);
-    QVERIFY(line.glyphs() != centered);
+    line.setWidth(690);
 
     // The base text still fits when only the reading wraps.
     line.setText(QStringLiteral("歌"));
@@ -6246,6 +6259,183 @@ void PlaybackPageTest::pageSkinLifecycleAndBoundedDelegates()
     QTRY_VERIFY(!session.page()->property("visible").toBool());
     QVERIFY(warnings.isEmpty());
 }
+void PlaybackPageTest::currentArtworkKeepsPhysicalSize()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    session.playback.lyricAppearance()->setBackgroundStyle("solid");
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)}, {"opacity", .01}}));
+    QImage poster(1600, 1600, QImage::Format_RGB32);
+    poster.fill(Qt::red);
+    const auto path = session.directory.filePath("physical-cover.png");
+    QVERIFY(poster.save(path));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    auto *cover = session.item("playbackPageCover");
+    auto *bar = session.item("transitionSourceCover");
+    QVERIFY(cover && bar);
+    auto *large = findVisual(cover, "coverImage");
+    auto *small = findVisual(bar, "coverImage");
+    QVERIFY(large && small);
+    QTRY_COMPARE(cover->property("status").toInt(), 1);
+    QTRY_COMPARE(bar->property("status").toInt(), 1);
+    const auto textureSize = [](QQuickItem *item) {
+        auto *image = qobject_cast<QQuickImageBase *>(item);
+        auto *pixels = QQuickImageBasePrivate::get(image)->currentPix;
+        return pixels->textureFactory() ? pixels->textureFactory()->textureSize() : QSize{};
+    };
+    QCOMPARE(textureSize(large), QSize(1600, 1600));
+    QCOMPARE(textureSize(small), QSize(800, 800));
+    QSignalSpy pageChanges(cover, SIGNAL(statusChanged()));
+    QSignalSpy barChanges(bar, SIGNAL(statusChanged()));
+    for (qreal zoom : {1., 1.25, .8}) {
+        session.root->setProperty("surfaceScale", zoom);
+        for (const QSize size : {QSize(1000, 650), QSize(1550, 980), QSize(960, 680)}) {
+            session.window->resize(size);
+            QTRY_COMPARE(session.window->size(), size);
+            QVERIFY(Test::settleNativeItem(cover));
+            QCOMPARE(large->property("sourceSize").toSize(), QSize(1600, 1600));
+            QCOMPARE(small->property("sourceSize").toSize(), QSize(800, 800));
+        }
+    }
+    QCOMPARE(pageChanges.size(), 0);
+    QCOMPARE(barChanges.size(), 0);
+    session.root->setProperty("surfaceScale", 1.);
+    QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+    QTRY_VERIFY(session.item("playbackBackgroundCover"));
+    QTRY_COMPARE(session.item("playbackBackgroundCover")->property("sourceSize").toSize(),
+                 QSize(1600, 1600));
+    session.playback.lyricAppearance()->portrait()->setFallbackCover(true);
+    QVERIFY(session.theme.extensions()->chooseSkin("portrait"));
+    QTRY_VERIFY(session.item("portraitImageTexture"));
+    QTRY_COMPARE(session.item("portraitImageTexture")->property("sourceSize").toSize(),
+                 QSize(1600, 1600));
+    session.playback.lyricAppearance()->setKtvVideoEnabled(false);
+    QVERIFY(session.theme.extensions()->chooseSkin("ktv"));
+    QTRY_VERIFY(session.item("ktvPlayback"));
+    auto *ktv = findVisual(session.item("ktvPlayback"), "coverImage");
+    QVERIFY(ktv);
+    QTRY_COMPARE(ktv->property("status").toInt(), 1);
+    QCOMPARE(ktv->property("sourceSize").toSize(), QSize(1600, 1600));
+}
+
+void PlaybackPageTest::responsiveLyricsReuseMasksUntilSettled()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    session.playback.lyricAppearance()->setBackgroundStyle("solid");
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)}, {"opacity", .01}}));
+    QImage poster(1024, 1024, QImage::Format_RGB32);
+    poster.fill(Qt::red);
+    const auto path = session.directory.filePath("resize.png");
+    QVERIFY(poster.save(path));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    QTRY_COMPARE(session.item("playbackPageCover")->property("status").toInt(), 1);
+    PlaybackServiceTestAccess::localTrack(session.playback, session.directory.filePath("test.wav"));
+    session.playback.lyricAppearance()->setWallSpeed(0);
+    session.playback.lyricText()->setWantTranslation(true);
+    for (const auto &[skin, name, width] : {std::tuple{"cover", "playbackLyricViewport", 1200},
+                                            std::tuple{"lyric", "simpleLyricViewport", 1200},
+                                            std::tuple{"fullCover", "playbackLyricViewport", 1200},
+                                            // Portrait clamps its font at 32 px on wide windows.
+                                            std::tuple{"portrait", "portraitLyricViewport", 900},
+                                            std::tuple{"photoWall", "photoWallLyrics", 900}}) {
+        session.window->resize(width, 800);
+        QVERIFY(session.theme.extensions()->chooseSkin(skin));
+        QTRY_VERIFY(session.item(name));
+        auto *view = session.item(name);
+        auto *list = findVisual(view, "playbackLyricList");
+        QVERIFY(list);
+        QTRY_VERIFY(findVisual(list, "lyricTextRow10"));
+        QTRY_COMPARE(list->scale(), 1.);
+        QVERIFY(Test::settleNativeItem(list));
+        QPointer<LyricLine> line = findVisual(list, "lyricTextRow10")->findChild<LyricLine *>();
+        QVERIFY(line);
+        line->ensurePolished();
+        const auto revision = line->maskRevision();
+        const auto size = view->property("fontSize").toReal();
+        const auto secondary = view->property("secondaryFontSize").toReal();
+        for (int step = 1; step <= 8; ++step) {
+            session.window->resize(width + 4 * step, 800 + 2 * step);
+            QCoreApplication::processEvents();
+            QVERIFY(line);
+            line->ensurePolished();
+            QCOMPARE(line->maskRevision(), revision);
+        }
+        QVERIFY(list->scale() > 1.);
+        QCOMPARE(view->property("layoutFontSize").toReal(), size);
+        QCOMPARE(view->property("secondaryFontSize").toReal(), secondary);
+        QCOMPARE(list->width() * list->scale(), view->width());
+        QCOMPARE(list->height() * list->scale(), view->height());
+        QTRY_COMPARE(list->scale(), 1.);
+        QCOMPARE(view->property("layoutFontSize").toReal(), view->property("fontSize").toReal());
+        QVERIFY(line);
+        line->ensurePolished();
+        QCOMPARE(line->maskRevision(), revision + 1);
+        session.window->resize(width, 800);
+        QTRY_COMPARE(view->property("layoutFontSize").toReal(), size);
+    }
+}
+
+void PlaybackPageTest::ktvResizeKeepsBothRowsAligned()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    auto *appearance = session.playback.lyricAppearance();
+    appearance->setKtvVideoEnabled(false);
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)}, {"opacity", .01}}));
+    session.playback.lyricText()->setWantTranslation(true);
+    QVERIFY(session.theme.extensions()->chooseSkin("ktv"));
+    QTRY_VERIFY(session.item("ktvCurrentLine") && session.item("ktvNextLine"));
+    auto *current = session.item("ktvCurrentLine");
+    auto *next = session.item("ktvNextLine");
+    auto *stack = session.item("ktvCurrentStack");
+    QVERIFY(stack && Test::settleNativeItem(stack));
+    QTRY_COMPARE(current->property("resizeScale").toReal(), 1.);
+    auto *mainInk = current->findChild<LyricLine *>();
+    auto *nextInk = next->findChild<LyricLine *>();
+    QVERIFY(mainInk && nextInk);
+    mainInk->ensurePolished();
+    nextInk->ensurePolished();
+    const auto mainRevision = mainInk->maskRevision();
+    const auto nextRevision = nextInk->maskRevision();
+    for (int step = 1; step <= 8; ++step) {
+        session.window->resize(1200 + 4 * step, 800 + 2 * step);
+        QCoreApplication::processEvents();
+        for (auto *line : {mainInk, nextInk}) {
+            line->ensurePolished();
+            auto *box = line->parentItem();
+            auto *row = box->parentItem();
+            QVERIFY(box->x() >= -1);
+            QVERIFY(box->x() + box->width() * box->scale() <= row->width() + 1);
+            QCOMPARE(row->height(), std::ceil(box->height() * box->scale()));
+        }
+        QCOMPARE(mainInk->maskRevision(), mainRevision);
+        QCOMPARE(nextInk->maskRevision(), nextRevision);
+        QCOMPARE(current->property("resizeScale"), next->property("resizeScale"));
+    }
+    QVERIFY(current->property("resizeScale").toReal() > 1.);
+    QVERIFY(Test::settleNativeItem(stack));
+    QVERIFY(stack->y() + stack->height() <= next->y());
+    QTRY_COMPARE(current->property("resizeScale").toReal(), 1.);
+    mainInk->ensurePolished();
+    nextInk->ensurePolished();
+    QCOMPARE(mainInk->maskRevision(), mainRevision + 1);
+    QCOMPARE(nextInk->maskRevision(), nextRevision + 1);
+    const auto settled = current->property("size").toReal();
+    appearance->ktv()->setFontScale(1.1);
+    QCOMPARE(current->property("size").toReal(), settled * 1.1);
+    QCOMPARE(current->property("resizeScale").toReal(), 1.);
+}
+
 void PlaybackPageTest::classicCoverLayout()
 {
     Session session;
@@ -6293,7 +6483,8 @@ void PlaybackPageTest::classicCoverLayout()
             QVERIFY(qAbs((bounds(title).left() - bounds(cover).left()) / scale - 8) <= 1);
             QCOMPARE(bounds(artist).left(), bounds(title).left());
             QVERIFY(bounds(artist).bottom() < bounds(transport).top());
-            QVERIFY(source->property("minimumDecodeSize").toReal() >= bounds(cover).width() - .5);
+            QCOMPARE(source->property("fixedDecodeSize").toInt(), 800);
+            QCOMPARE(cover->property("fixedDecodeSize").toInt(), 1600);
             if (!capture.isEmpty()) {
                 QTest::qWait(100);
                 QVERIFY(session.window->grabWindow().save(
@@ -8057,6 +8248,92 @@ void PlaybackPageTest::photoWallPlaybackAndHistory()
     QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
     session.playback.pause();
 }
+void PlaybackPageTest::photoWallResizeKeepsCardGeometry()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"width", 900},
+                            {"height", 760},
+                            {"flags", QVariant::fromValue(flags)},
+                            {"opacity", .01}}));
+    PlaybackServiceTestAccess::localTrack(session.playback, session.directory.filePath("song.wav"));
+    QImage poster(1600, 1600, QImage::Format_RGB32);
+    poster.fill(QColor("#356690"));
+    const auto path = session.directory.filePath("poster.jpg");
+    QVERIFY(poster.save(path));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    QVERIFY(session.theme.extensions()->chooseSkin("photoWall"));
+    QTRY_VERIFY(session.item("photoWallCurrent") && session.item("photoWallTile-1-0"));
+    auto *canvas = session.item("photoWallCanvas");
+    auto *layout = session.item("photoWallPlayback")->findChild<PhotoWallLayout *>();
+    QPointer<QQuickItem> hero = session.item("photoWallCurrent");
+    QPointer<QQuickItem> side = session.item("photoWallTile-1-0");
+    QVERIFY(layout && canvas && hero && side);
+    QTRY_VERIFY(findVisual(hero, "coverMaskEffect") && findVisual(side, "coverMaskEffect"));
+    QTRY_COMPARE(hero->width(), 560. * 900 / 1450);
+    auto *image = findVisual(hero, "coverImage");
+    QVERIFY(image);
+    const auto original = image->property("sourceSize").toSize();
+    QSignalSpy changed(hero, &QQuickItem::widthChanged);
+    QSignalSpy resized(side, &QQuickItem::widthChanged);
+    const auto checkHit = [&](QQuickItem *card, QPoint address) {
+        const auto point = card->mapToItem(canvas, card->boundingRect().center());
+        const auto hit = layout->hit(point);
+        QVERIFY(hit.contains("address"));
+        QCOMPARE(hit.value("address").toPoint(), address);
+    };
+    // The wall merges viewport and camera input with Qt.callLater.
+    const auto flushLayout = [] {
+        QCoreApplication::processEvents();
+        QCoreApplication::sendPostedEvents(nullptr, QEvent::MetaCall);
+    };
+    for (int i = 1; i <= 8; ++i) {
+        session.window->resize(900 + 14 * i, 760 + 7 * i);
+        flushLayout();
+        QVERIFY(hero && side);
+        const auto rect = hero->mapRectToItem(canvas, hero->boundingRect());
+        QVERIFY(QLineF(rect.center(), layout->focusRect().center()).length() < .01);
+        QVERIFY2(qAbs(rect.width() - canvas->width() * 560 / 1450) < .01,
+                 qPrintable(QString("step %1 width %2 expected %3")
+                                .arg(i)
+                                .arg(rect.width())
+                                .arg(canvas->width() * 560 / 1450)));
+        checkHit(hero, {0, 0});
+        checkHit(side, {1, 0});
+        QCOMPARE(image->property("sourceSize").toSize(), original);
+    }
+    QCOMPARE(changed.size(), 0);
+    QCOMPARE(resized.size(), 0);
+    QVERIFY(layout->cardTransform()(0, 0) > 1);
+    QTRY_COMPARE(layout->cardTransform()(0, 0), 1.f);
+    QCOMPARE(changed.size(), 1);
+    QCOMPARE(resized.size(), 1);
+    QCOMPARE(hero->width(), 560. * 1012 / 1450);
+    QTRY_VERIFY(image->property("sourceSize").toSize().width() > original.width());
+    QTRY_VERIFY(findVisual(hero, "coverMaskEffect"));
+    // Switch modes before a pending resize settles, then test the projected
+    // center after both a resize and a pan in roaming mode.
+    session.window->resize(950, 760);
+    flushLayout();
+    layout->toggleMode();
+    QTRY_VERIFY(!layout->compact() && !layout->busy());
+    QTRY_VERIFY(session.item("photoWallTile-0-0"));
+    QPointer<QQuickItem> roaming = session.item("photoWallTile-0-0");
+    QSignalSpy roamChanges(roaming, &QQuickItem::widthChanged);
+    QVERIFY(canvas->setProperty("panX", 80));
+    session.window->resize(880, 760);
+    flushLayout();
+    QVERIFY(roaming);
+    checkHit(roaming, {0, 0});
+    QCOMPARE(roamChanges.size(), 0);
+    QTRY_COMPARE(layout->cardTransform()(0, 0), 1.f);
+    QCOMPARE(roamChanges.size(), 1);
+    checkHit(roaming, {0, 0});
+}
+
 void PlaybackPageTest::photoWallWindowAndLifetime()
 {
     Session session;

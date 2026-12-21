@@ -672,6 +672,39 @@ void ControlsUiTest::imageRequestsCoalesceLayoutAndRetireSynchronously()
     metrics.setActive(true);
     QTRY_COMPARE(metrics.requestSource(), second);
     QCOMPARE(metrics.decodeSize(), QSize(32, 32));
+    // The CDN bucket and physical decode key must agree even when the
+    // display size crosses both thresholds or an ancestor changes its zoom.
+    EchoImageMetrics artwork;
+    artwork.setDeferRequests(true);
+    artwork.setFixedDecodeSize(800);
+    item.setSize({56, 56});
+    artwork.setItem(&item);
+    artwork.setSource(first);
+    QTRY_COMPARE(artwork.requestSource(), first);
+    for (int pixels : {800, 1600, 800}) {
+        artwork.setFixedDecodeSize(pixels);
+        QTRY_COMPARE(artwork.decodeSize(), QSize(pixels, pixels));
+        QCOMPARE(artwork.resolvedSource().path(),
+                 QString("/stdmusic/%1/date/first.jpg").arg(pixels));
+        QSignalSpy changes(&artwork, &EchoImageMetrics::requestChanged);
+        for (int edge : {410, 815, 1700, 56}) {
+            item.setSize(QSizeF(edge, edge));
+            item.setScale(edge > 800 ? 1.25 : .75);
+            QCoreApplication::processEvents();
+            QCOMPARE(changes.size(), 0);
+        }
+    }
+    artwork.setSource(second);
+    QTRY_COMPARE(artwork.requestSource(), second);
+    QCOMPARE(artwork.resolvedSource().path(), QString("/stdmusic/800/date/second.jpg"));
+    artwork.setActive(false);
+    QVERIFY(artwork.resolvedSource().isEmpty());
+    QVERIFY(artwork.decodeSize().isEmpty());
+    artwork.setActive(true);
+    QTRY_COMPARE(artwork.decodeSize(), QSize(800, 800));
+    artwork.setFixedDecodeSize(0);
+    QTRY_COMPARE(artwork.decodeSize(), QSize(64, 64));
+
     auto pending = std::make_unique<EchoImageMetrics>();
     pending->setDeferRequests(true);
     pending->setItem(&item);
@@ -737,12 +770,43 @@ Item {
     root->setProperty("edge", 48);
     QCoreApplication::processEvents();
     QCOMPARE(provider->calls.load(), 1);
+    // Switch consumers only after the old one has released its source.
+    cover->setProperty("resourceActive", false);
+    QVERIFY(cover->setProperty("fixedDecodeSize", 800));
     cover->setProperty("source", QUrl("image://request-budget/second"));
+    cover->setProperty("resourceActive", true);
     QTRY_COMPARE(provider->calls.load(), 2);
+    QTRY_COMPARE(cover->property("status").toInt(), 1);
+    // Unlike file/HTTP images, Qt scales image:// provider arguments by
+    // the screen DPR. Check the actual decode key independently.
+    auto *image = cover->findChild<QObject *>("coverImage");
+    QVERIFY(image);
+    QCOMPARE(image->property("sourceSize").toSize(), QSize(800, 800));
+    QCOMPARE(provider->largest.load(), qRound(800 * density));
+    QTRY_COMPARE(cover->property("revealOpacity").toReal(), 1.);
+    QSignalSpy artwork(cover, SIGNAL(hasArtworkChanged()));
+    QSignalSpy reveal(cover, SIGNAL(revealOpacityChanged()));
+    for (int edge : {128, 840, 1600, 420}) {
+        root->setProperty("edge", edge);
+        QCoreApplication::processEvents();
+    }
+    QTest::qWait(160);
+    QCOMPARE(provider->calls.load(), 2);
+    QCOMPARE(artwork.size(), 0);
+    QCOMPARE(reveal.size(), 0);
+    QVERIFY(cover->setProperty("fixedDecodeSize", 1600));
+    QTRY_COMPARE(provider->calls.load(), 3);
+    QTRY_COMPARE(cover->property("status").toInt(), 1);
+    QCOMPARE(image->property("sourceSize").toSize(), QSize(1600, 1600));
+    QCOMPARE(provider->largest.load(), qRound(1600 * density));
+    cover->setProperty("source", QUrl("image://request-budget/third"));
+    QTRY_COMPARE(provider->calls.load(), 4);
+    QTRY_COMPARE(cover->property("status").toInt(), 1);
     cover->setProperty("resourceActive", false);
     QCoreApplication::processEvents();
     QCOMPARE(provider->unbounded.load(), 0);
-    QCOMPARE(provider->calls.load(), 2);
+    QCOMPARE(provider->calls.load(), 4);
+    QVERIFY(!cover->property("hasArtwork").toBool());
     QCOMPARE(warnings.size(), 0);
 }
 

@@ -27,6 +27,16 @@ void EchoImageMetrics::setDeferRequests(bool defer)
     scheduleRequest();
     emit deferRequestsChanged();
 }
+void EchoImageMetrics::setFixedDecodeSize(int size)
+{
+    size = qBound(0, size, 1600);
+    if (m_fixedDecodeSize == size)
+        return;
+    m_fixedDecodeSize = size;
+    m_resetDecode = true;
+    updateSize();
+    emit fixedDecodeSizeChanged();
+}
 void EchoImageMetrics::setMaximumDecodeSize(int size)
 {
     size = qBound(32, size, 1600);
@@ -207,9 +217,12 @@ void EchoImageMetrics::updateSize()
     };
     const QSize display(bucket(m_item->width() * std::hypot(x.x(), x.y()) * dpr),
                         bucket(m_item->height() * std::hypot(y.x(), y.y()) * dpr));
-    const QSize requested(
-        bucket(qMax(m_item->width(), m_minimumSize.width()) * std::hypot(x.x(), x.y()) * dpr),
-        bucket(qMax(m_item->height(), m_minimumSize.height()) * std::hypot(y.x(), y.y()) * dpr));
+    const QSize requested = m_fixedDecodeSize > 0
+                                ? QSize(m_fixedDecodeSize, m_fixedDecodeSize)
+                                : QSize(bucket(qMax(m_item->width(), m_minimumSize.width()) *
+                                               std::hypot(x.x(), x.y()) * dpr),
+                                        bucket(qMax(m_item->height(), m_minimumSize.height()) *
+                                               std::hypot(y.x(), y.y()) * dpr));
     // Glyph rasters need the un-bucketed device-pixel size: the artwork bucket
     // floor (32px) makes a small icon rasterize at ~2x its display size, and
     // the bilinear downscale then aliases line-art strokes.
@@ -227,6 +240,9 @@ void EchoImageMetrics::updateSize()
         m_deviceSize = device;
         emit metricsChanged();
     }
-    scheduleRequest();
+    // A fixed physical decode key is independent of geometry, zoom and DPR.
+    // Continue publishing display metrics without scheduling another image request.
+    if (!m_fixedDecodeSize || m_resetDecode || m_pendingDecode != m_decodePixels)
+        scheduleRequest();
 }
 } // namespace EchoMusic

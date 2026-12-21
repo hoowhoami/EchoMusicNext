@@ -223,6 +223,7 @@ Item {
             id: viewport
             objectName: "portraitLyricViewport"
             skinStyle: portrait.settings
+            scaleDuringResize: true
             anchors.horizontalCenter: parent.horizontalCenter
             y: portrait.height - portrait.expandedBottomInset - height - lyricStage.y
             transform: Translate {
@@ -238,8 +239,8 @@ Item {
             pageHeight: portrait.height
             fontSize: Math.max(22, Math.min(32, portrait.width * .03)) * portrait.settings.fontScale
             horizontalAlignment: Qt.AlignHCenter
-            secondaryFontSize: Math.max(12, fontSize * .55)
-            baseSecondaryGap: fontSize * .22
+            secondaryFontSize: Math.max(12, layoutFontSize * .55)
+            baseSecondaryGap: layoutFontSize * .22
             softFocus: portrait.settings.enableBlur
             staggerEnabled: portrait.settings.enableSpring
             compact: portrait.collapsed

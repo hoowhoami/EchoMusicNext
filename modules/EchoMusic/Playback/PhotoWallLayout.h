@@ -3,6 +3,7 @@
 #include <QHash>
 #include <QMatrix4x4>
 #include <QRectF>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 #include <array>
 
@@ -31,6 +32,8 @@ class PhotoWallLayout : public QAbstractListModel
     Q_PROPERTY(QRectF focusRect READ focusRect NOTIFY focusRectChanged FINAL)
     Q_PROPERTY(int selection READ selection NOTIFY selectionChanged FINAL)
     Q_PROPERTY(QMatrix4x4 projection READ projection NOTIFY projectionChanged FINAL)
+    Q_PROPERTY(QMatrix4x4 cardTransform READ cardTransform NOTIFY cardTransformChanged FINAL)
+    Q_PROPERTY(qreal cardUnit READ cardUnit NOTIFY cardUnitChanged FINAL)
     Q_PROPERTY(QList<int> pages READ pages NOTIFY pagesChanged FINAL)
 public:
     explicit PhotoWallLayout(QObject *parent = nullptr);
@@ -58,6 +61,14 @@ public:
     {
         return m_projection;
     }
+    QMatrix4x4 cardTransform() const
+    {
+        return m_cardTransform;
+    }
+    qreal cardUnit() const
+    {
+        return m_cardUnit;
+    }
     QList<int> pages() const
     {
         return m_pages;
@@ -75,6 +86,8 @@ signals:
     void selectionChanged();
     void focusRectChanged();
     void projectionChanged();
+    void cardTransformChanged();
+    void cardUnitChanged();
     void busyChanged();
     void pagesChanged();
 
@@ -86,6 +99,7 @@ private:
         int song = -1;
         bool selected = false;
         bool hovered = false;
+        QRectF bounds; // Delegate coordinates before the shared card transform.
     };
     enum Role
     {
@@ -97,6 +111,7 @@ private:
     };
     void changeMode(QPoint anchor, bool compact, bool inPlace);
     void publish(QList<Tile> &tiles);
+    qreal updateCardTransform(QPointF center, qreal extent, qreal unit);
     int songAt(QPoint address) const;
     static constexpr int Columns = 36;
     QSizeF m_viewport;
@@ -112,7 +127,9 @@ private:
     QPointF m_displacement, m_lastPan, m_prefetch;
     std::array<qreal, Columns> m_phase{};
     QRectF m_focusRect;
-    QMatrix4x4 m_projection;
+    QMatrix4x4 m_projection, m_cardTransform;
+    QTimer m_settleCards;
+    qreal m_referenceExtent = 0, m_lastExtent = 0, m_cardUnit = 1, m_lastCardScale = 0;
     QList<Tile> m_tiles;
     QHash<QPoint, QRectF> m_previous;
     QList<int> m_pages;

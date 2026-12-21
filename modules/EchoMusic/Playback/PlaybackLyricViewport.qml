@@ -65,17 +65,27 @@ EchoUiPartHost {
     readonly property LyricAppearance appearance: playback.lyricAppearance
     property real fontSize: defaultFontSize
     readonly property real defaultFontSize: (pageWidth <= 768 ? Math.max(12, pageWidth * .08) : Math.max(12, pageHeight * .05, pageWidth * .025)) * effectiveStyle.fontScale
+    // Keep the existing glyph atlases during small continuous size changes.
+    // ListView still measures wrapping against the live width in local units.
+    property bool scaleDuringResize: false
+    readonly property real layoutFontSize: resizeSettle.layoutSize
+    LyricResize {
+        id: resizeSettle
+        active: viewport.scaleDuringResize && viewport.resourceActive
+        targetSize: viewport.fontSize
+        style: viewport.effectiveStyle
+    }
     readonly property color coverAccent: Theme.store.lyricAccent(playback.coverColor)
     property color textColor: LyricColors.skinPlayed(appearance, effectiveStyle, coverAccent)
     property color secondaryColor: LyricColors.pageSecondary(appearance, effectiveStyle, coverAccent, Theme.withAlpha(textColor, .3))
     property color unplayedColor: LyricColors.skinUnplayed(appearance, effectiveStyle, coverAccent)
     property int horizontalAlignment: Qt.AlignLeft
-    property real secondaryFontSize: Math.max(10, fontSize * .5)
+    property real secondaryFontSize: Math.max(10, layoutFontSize * .5)
     // Mini and the standalone wallpaper keep their own spacing defaults.
     property LyricSkinStyle skinStyle: null
     readonly property LyricSkinStyle effectiveStyle: skinStyle ?? appearance
-    readonly property real linePadding: fontSize * .4 * (skinStyle ? skinStyle.lineSpacingScale : 1)
-    property real baseSecondaryGap: fontSize * .3
+    readonly property real linePadding: layoutFontSize * .4 * (skinStyle ? skinStyle.lineSpacingScale : 1)
+    property real baseSecondaryGap: layoutFontSize * .3
     property real secondaryGap: baseSecondaryGap * (skinStyle ? skinStyle.secondarySpacingScale : 1)
     property bool softFocus: true
     property bool blurEnabled: effectiveStyle.enableBlur
@@ -88,7 +98,7 @@ EchoUiPartHost {
     // Alternate built-in layouts share shaping, timeline and native virtual rows.
     property bool compact: false
     readonly property bool browsing: !lines.following
-    readonly property real focusBlockHeight: lines.focusBlockHeight
+    readonly property real focusBlockHeight: lines.focusBlockHeight * lines.scale
     property bool staggerEnabled: true
     property real edgeFade: 0
     property bool rowBackgroundEnabled: true
@@ -121,7 +131,7 @@ EchoUiPartHost {
     readonly property real nextStart: timeline.gapEnd
     readonly property bool waiting: timeline.gapStart >= 0
     readonly property bool interlude: waiting && interludeAnimation.available
-    readonly property real interludeRowHeight: Math.max(fontSize * .5, Math.min(pageHeight * .01, fontSize * 3)) + fontSize * 1.6
+    readonly property real interludeRowHeight: Math.max(layoutFontSize * .5, Math.min(pageHeight * .01 / lines.scale, layoutFontSize * 3)) + layoutFontSize * 1.6
     LyricInterlude {
         id: interludeAnimation
         timeMs: viewport.waiting && viewport.resourceActive ? viewport.renderTime : 0
@@ -255,6 +265,7 @@ EchoUiPartHost {
     onHeightChanged: scheduleUpdate(false, false, true)
     onWidthChanged: scheduleUpdate(false, false, true)
     onFontSizeChanged: scheduleUpdate(false, false, true)
+    onLayoutFontSizeChanged: scheduleUpdate(false, false, true)
     onBaseFontChanged: scheduleUpdate(false, false, true)
     onTextWeightChanged: scheduleUpdate(false, false, true)
     onSecondaryFontSizeChanged: scheduleUpdate(false, false, true)
@@ -274,7 +285,10 @@ EchoUiPartHost {
         EchoWheelScroll.enabled: viewport.resourceActive
         EchoWheelScroll.motionEnabled: Theme.store.motionEnabled
         objectName: "playbackLyricList"
-        anchors.fill: parent
+        transformOrigin: Item.TopLeft
+        scale: resizeSettle.factor
+        width: viewport.width / scale
+        height: viewport.height / scale
         clip: true
         reuseItems: true
         EchoViewPoolGuard {
@@ -479,7 +493,7 @@ EchoUiPartHost {
                 return 1;
             const top = y + headerHeight + viewport.linePadding - (lines.following ? scrollY : lines.contentY);
             const bottom = top + textRowHeight - 2 * viewport.linePadding;
-            return Math.max(0, Math.min(1, top / viewport.edgeFade, (viewport.height - bottom) / viewport.edgeFade));
+            return Math.max(0, Math.min(1, top * lines.scale / viewport.edgeFade, (lines.height - bottom) * lines.scale / viewport.edgeFade));
         }
         width: lines.width
         height: viewport.filterLyrics && filtered ? 0 : textRowHeight + headerHeight
@@ -515,11 +529,11 @@ EchoUiPartHost {
                     InterludeDots {
                         objectName: "lyricInterludeDots"
                         x: viewport.horizontalAlignment === Qt.AlignHCenter ? (parent.width - width) / 2 : viewport.horizontalAlignment === Qt.AlignRight ? parent.width - width : 0
-                        y: viewport.fontSize * .4
+                        y: viewport.layoutFontSize * .4
                         width: implicitWidth
                         height: implicitHeight
-                        fontSize: viewport.fontSize
-                        pageHeight: viewport.pageHeight
+                        fontSize: viewport.layoutFontSize
+                        pageHeight: viewport.pageHeight / lines.scale
                         animation: interludeAnimation
                         color: viewport.textColor
                         motionEnabled: Theme.store.motionEnabled
@@ -540,16 +554,16 @@ EchoUiPartHost {
                 objectName: "lyricRowBackground"
                 visible: viewport.rowBackgroundEnabled && (!viewport.compact || line.index === viewport.focusLine)
                 anchors.fill: parent
-                anchors.leftMargin: viewport.rowBackgroundInset
-                anchors.rightMargin: viewport.overlayRightReserve + viewport.rowBackgroundInset
-                radius: viewport.fontSize * .25
+                anchors.leftMargin: viewport.rowBackgroundInset / lines.scale
+                anchors.rightMargin: (viewport.overlayRightReserve + viewport.rowBackgroundInset) / lines.scale
+                radius: viewport.layoutFontSize * .25
                 color: Theme.withAlpha(viewport.textColor, tap.pressed ? .03 : hover.hovered ? .07 : 0)
             }
             Item {
                 id: visual
-                x: viewport.fontSize + lyricPart.value("translateX", 0)
+                x: viewport.layoutFontSize + lyricPart.value("translateX", 0)
                 y: viewport.linePadding + lyricPart.value("translateY", 0)
-                width: parent.width - viewport.fontSize * 2
+                width: parent.width - viewport.layoutFontSize * 2
                 height: parent.height - 2 * viewport.linePadding
                 opacity: lineMotion.opacity
                 scale: lyricPart.value("scale", lineMotion.scale)
@@ -587,7 +601,7 @@ EchoUiPartHost {
                         baseValues: observed ? ({
                                 foreground: viewport.textColor,
                                 secondaryForeground: viewport.unplayedColor,
-                                font: Theme.store.styledFont(viewport.baseFont, viewport.fontSize, viewport.textWeight, 0, false, false),
+                                font: Theme.store.styledFont(viewport.baseFont, viewport.layoutFontSize, viewport.textWeight, 0, false, false),
                                 opacity: line.lineOpacity,
                                 scale: lineMotion.scale,
                                 translateX: 0,
@@ -616,7 +630,7 @@ EchoUiPartHost {
                     }
                     x: -paintPadding
                     y: -paintPadding
-                    width: parent.width + 2 * viewport.fontSize
+                    width: parent.width + 2 * viewport.layoutFontSize
                     height: implicitHeight
                     visible: !line.ruby
                     alignment: viewport.horizontalAlignment
@@ -629,7 +643,7 @@ EchoUiPartHost {
                     highlightAmount: lineMotion.highlight
                     current: line.active || highlightAmount > .001
                     timeMs: (line.active || highlightAmount > .001) && line.inViewport && viewport.resourceActive ? viewport.renderTime - viewport.playback.lyrics.offsetMs : -1
-                    font: lyricPart.styledFont(Theme.store.styledFont(viewport.baseFont, viewport.fontSize, viewport.textWeight, 0, false, false))
+                    font: lyricPart.styledFont(Theme.store.styledFont(viewport.baseFont, viewport.layoutFontSize, viewport.textWeight, 0, false, false))
                     playedColor: lyricPart.value("foreground", viewport.textColor)
                     unplayedColor: lyricPart.value("secondaryForeground", viewport.unplayedColor)
                     fadeWidth: viewport.wordFade
@@ -643,7 +657,7 @@ EchoUiPartHost {
                         effectSurface: "playback"
                         alignment: viewport.horizontalAlignment
                         units: line.rubyUnits
-                        font: lyricPart.styledFont(Theme.store.styledFont(viewport.baseFont, viewport.fontSize, viewport.textWeight, 0, false, false))
+                        font: lyricPart.styledFont(Theme.store.styledFont(viewport.baseFont, viewport.layoutFontSize, viewport.textWeight, 0, false, false))
                         timeMs: line.inViewport ? viewport.renderTime - viewport.playback.lyrics.offsetMs : -1
                         current: line.active || lineMotion.highlight > .001
                         highlightAmount: lineMotion.highlight

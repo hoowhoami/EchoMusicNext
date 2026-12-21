@@ -53,6 +53,8 @@ Item {
     // An existing visible image may also supply a larger compositor transition.
     // Reserve only that bounded destination, without creating another surface.
     property real minimumDecodeSize: 0
+    // Physical pixels. Zero keeps ordinary artwork on the display-sized path.
+    property alias fixedDecodeSize: metrics.fixedDecodeSize
     property ThemeColors colors: Theme.colors
     property color placeholderColor: colors.hover
     implicitWidth: 48
@@ -65,7 +67,7 @@ Item {
         context: ({
                 scope: control.coverScope,
                 alt: control.coverAlt,
-                size: Math.ceil(Math.max(control.width, control.height) / 32) * 32,
+                size: control.fixedDecodeSize || Math.ceil(Math.max(control.width, control.height) / 32) * 32,
                 accentColor: control.colors.accent.toString(),
                 accentColorRgb: [Math.round(control.colors.accent.r * 255), Math.round(control.colors.accent.g * 255), Math.round(control.colors.accent.b * 255)]
             })

@@ -89,7 +89,6 @@ Item {
         objectName: "photoWallGrid"
         anchors.fill: parent
         color: "#14151a"
-        readonly property real cardUnit: layout.cardScale * Math.max(.42, Math.min(1, width / 1450, (height - 218) / 560))
         visible: width > 0 && height > 0
         clip: true
         PhotoWallCanvas {
@@ -106,43 +105,48 @@ Item {
                 transform: Matrix4x4 {
                     matrix: layout.projection
                 }
-                Repeater {
-                    model: layout
-                    delegate: Loader {
-                        id: slot
-                        required property rect bounds
-                        required property point address
-                        required property int song
-                        required property bool selectedCard
-                        required property bool pointerInside
-                        active: song >= 0
-                        width: bounds.width
-                        height: bounds.height
-                        transform: Translate {
-                            x: slot.bounds.x
-                            y: slot.bounds.y
-                        }
-                        z: selectedCard ? 2 : pointerInside ? 1 : 0
-                        sourceComponent: PhotoWallTile {
-                            readonly property PhotoWallModel block: slot.song > 0 ? wall.block(slot.song) : null
-                            readonly property var entry: block?.tiles[(slot.song - 1) % pictures.capacity]
-                            objectName: enlarged && !slot.song ? "photoWallCurrent" : "photoWallTile-" + slot.address.x + "-" + slot.address.y
-                            enlarged: slot.selectedCard
-                            hovered: slot.pointerInside
-                            reading: enlarged && wall.reading
-                            songTitle: !slot.song ? wall.playback.title : entry?.title ?? ""
-                            artist: !slot.song ? wall.playback.artist : entry?.artist ?? ""
-                            cover: !slot.song ? wall.playback.cover : entry?.cover ?? ""
-                            photo: !slot.song && (wall.appearance.wallImages === "portraits" || (enlarged && wall.usePortrait)) ? wall.playback.portraits.source : entry?.photo ?? ""
-                            onPhotoFailed: url => {
-                                if (!slot.song)
-                                    wall.playback.portraits.imageFailed(url);
+                Item {
+                    transform: Matrix4x4 {
+                        matrix: layout.cardTransform
+                    }
+                    Repeater {
+                        model: layout
+                        delegate: Loader {
+                            id: slot
+                            required property rect bounds
+                            required property point address
+                            required property int song
+                            required property bool selectedCard
+                            required property bool pointerInside
+                            active: song >= 0
+                            width: bounds.width
+                            height: bounds.height
+                            transform: Translate {
+                                x: slot.bounds.x
+                                y: slot.bounds.y
                             }
-                            decodeSize: layout.compact ? (enlarged || width > grid.cardUnit * 300 ? 560 : 340) * grid.cardUnit : width
-                            motion: camera.motion
-                            quality: layout.quality
-                            lift: wall.appearance.wallLift * Math.max(0, layout.quality - 1) / 3
-                            radius: 14 * (layout.compact ? grid.cardUnit : layout.cardScale * 1.18)
+                            z: selectedCard ? 2 : pointerInside ? 1 : 0
+                            sourceComponent: PhotoWallTile {
+                                readonly property PhotoWallModel block: slot.song > 0 ? wall.block(slot.song) : null
+                                readonly property var entry: block?.tiles[(slot.song - 1) % pictures.capacity]
+                                objectName: enlarged && !slot.song ? "photoWallCurrent" : "photoWallTile-" + slot.address.x + "-" + slot.address.y
+                                enlarged: slot.selectedCard
+                                hovered: slot.pointerInside
+                                reading: enlarged && wall.reading
+                                songTitle: !slot.song ? wall.playback.title : entry?.title ?? ""
+                                artist: !slot.song ? wall.playback.artist : entry?.artist ?? ""
+                                cover: !slot.song ? wall.playback.cover : entry?.cover ?? ""
+                                photo: !slot.song && (wall.appearance.wallImages === "portraits" || (enlarged && wall.usePortrait)) ? wall.playback.portraits.source : entry?.photo ?? ""
+                                onPhotoFailed: url => {
+                                    if (!slot.song)
+                                        wall.playback.portraits.imageFailed(url);
+                                }
+                                decodeSize: layout.compact ? (enlarged || width > layout.cardUnit * 300 ? 560 : 340) * layout.cardUnit : width
+                                motion: camera.motion
+                                quality: layout.quality
+                                lift: wall.appearance.wallLift * Math.max(0, layout.quality - 1) / 3
+                                radius: 14 * layout.cardUnit
+                            }
                         }
                     }
                 }
@@ -170,6 +174,7 @@ Item {
                         restoreMode: Binding.RestoreNone
                     }
                     skinStyle: appearance.wallStyle
+                    scaleDuringResize: true
                     fontSize: Math.max(12, face.width * .0538) * appearance.wallStyle.fontScale
                     horizontalAlignment: Qt.AlignLeft
                     edgeFade: Math.min(34, height * .12)

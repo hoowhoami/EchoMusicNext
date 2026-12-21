@@ -12,7 +12,7 @@ EchoCover {
     property bool allowVideo: true
     readonly property alias videoSurface: video.item
     source: playback.cover
-    // Match the playerbar's current-track cache key before the flight starts.
+    // Album headers use their own display budget unless the host fixes the decode size.
     minimumDecodeSize: 380
     placeholderColor: colors.mutedSurface
     Rectangle {

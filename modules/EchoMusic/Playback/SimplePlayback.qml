@@ -17,6 +17,7 @@ Item {
     readonly property LyricSkinStyle settings: playback.lyricAppearance.simple
     PlaybackLyricViewport {
         objectName: "simpleLyricViewport"
+        scaleDuringResize: true
         skinStyle: body.settings
         anchors.fill: parent
         anchors.leftMargin: 32

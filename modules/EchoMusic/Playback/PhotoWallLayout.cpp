@@ -42,6 +42,12 @@ PhotoWallLayout::PhotoWallLayout(QObject *parent) : QAbstractListModel(parent)
     for (int i = 0; i < Columns; ++i)
         m_phase[i] = (std::fmod(i * .37, 1.) - .5) * pitch * 1.6;
     m_phase[0] = 0;
+    m_settleCards.setInterval(120);
+    m_settleCards.setSingleShot(true);
+    connect(&m_settleCards, &QTimer::timeout, this, [this] {
+        m_referenceExtent = 0;
+        emit inputChanged();
+    });
 }
 int PhotoWallLayout::autoQuality() const
 {
@@ -67,7 +73,7 @@ QVariant PhotoWallLayout::data(const QModelIndex &index, int role) const
     const auto &tile = m_tiles.at(index.row());
     switch (role) {
     case Box:
-        return tile.box;
+        return tile.bounds;
     case Address:
         return tile.address;
     case Song:
@@ -110,6 +116,8 @@ void PhotoWallLayout::changeMode(QPoint anchor, bool compact, bool inPlace)
     m_fromFlat = m_flat;
     m_anchor = anchor;
     m_anchorPhase = m_phase[wrap(anchor.x(), Columns)];
+    if (m_compact != compact)
+        m_referenceExtent = 0;
     m_compact = compact;
     emit modeChanged();
     emit inputChanged();
@@ -156,6 +164,38 @@ QVariantMap PhotoWallLayout::hit(QPointF point) const
         if (tile.song >= 0 && tile.box.contains(local))
             return {{"address", tile.address}, {"song", tile.song}};
     return {};
+}
+// Only the poster layer uses this coordinate system. Hit tests, transitions,
+// culling and the lyric viewport continue to use the exact current boxes.
+qreal PhotoWallLayout::updateCardTransform(QPointF center, qreal extent, qreal unit)
+{
+    // Avoid resizing every texture consumer for small consecutive changes.
+    // Reset at mode/setting changes and bound the temporary magnification.
+    if (m_referenceExtent <= 0 || m_lastCardScale != m_cardScale ||
+        std::abs(extent - m_referenceExtent) > m_referenceExtent * .2) {
+        m_settleCards.stop();
+        m_referenceExtent = extent;
+        m_lastCardScale = m_cardScale;
+        if (m_cardUnit != unit) {
+            m_cardUnit = unit;
+            emit cardUnitChanged();
+        }
+    } else if (extent == m_referenceExtent) {
+        m_settleCards.stop();
+    } else if (extent != m_lastExtent) {
+        // Panning and column drift must not postpone the final layout.
+        m_settleCards.start();
+    }
+    m_lastExtent = extent;
+    const qreal factor = extent / m_referenceExtent;
+    QMatrix4x4 transform;
+    transform.translate(center.x(), center.y());
+    transform.scale(factor, factor, 1);
+    if (transform != m_cardTransform) {
+        m_cardTransform = transform;
+        emit cardTransformChanged();
+    }
+    return factor;
 }
 void PhotoWallLayout::advance(qreal seconds)
 {
@@ -308,7 +348,7 @@ void PhotoWallLayout::advance(qreal seconds)
             const bool hover = pointing && box.contains(mouse) && m_transition >= 1;
             if (hover)
                 hovered = lane;
-            candidates.append({address, box, songAt(address), selected, hover});
+            candidates.append({address, box, songAt(address), selected, hover, {}});
         }
     }
     m_hoverLane = hovered;
@@ -330,6 +370,10 @@ void PhotoWallLayout::advance(qreal seconds)
     candidates.resize(qMin<int>(candidates.size(), qMin(336, qMax(limit, visible + 8))));
     if (m_songs < 1)
         candidates.clear();
+    const qreal factor =
+        updateCardTransform(center, (m_compact ? expanded : square) * scale, scale);
+    for (auto &tile : candidates)
+        tile.bounds = QRectF((tile.box.topLeft() - center) / factor, tile.box.size() / factor);
     publish(candidates);
 }
 void PhotoWallLayout::publish(QList<Tile> &tiles)
@@ -381,18 +425,27 @@ void PhotoWallLayout::publish(QList<Tile> &tiles)
     const auto old = std::exchange(m_tiles, std::move(next));
     if (m_tiles.size() > previous)
         endInsertRows();
+    // Drifting columns and the fixed gap in roaming mode can still move
+    // many adjacent slots together. Only recycled slots need a full rebind.
+    int firstMoved = -1;
     for (int i = 0; i < previous; ++i) {
         const auto &before = old.at(i);
         const auto &after = m_tiles.at(i);
-        if (before.address != after.address || before.song != after.song)
-            emit dataChanged(index(i), index(i));
-        else {
-            if (before.box != after.box)
-                emit dataChanged(index(i), index(i), {Box});
-            if (before.selected != after.selected || before.hovered != after.hovered)
-                emit dataChanged(index(i), index(i), {Selected, Hovered});
+        const bool recycled = before.address != after.address || before.song != after.song;
+        if (!recycled && before.bounds != after.bounds) {
+            if (firstMoved < 0)
+                firstMoved = i;
+        } else if (firstMoved >= 0) {
+            emit dataChanged(index(firstMoved), index(i - 1), {Box});
+            firstMoved = -1;
         }
+        if (recycled)
+            emit dataChanged(index(i), index(i));
+        else if (before.selected != after.selected || before.hovered != after.hovered)
+            emit dataChanged(index(i), index(i), {Selected, Hovered});
     }
+    if (firstMoved >= 0)
+        emit dataChanged(index(firstMoved), index(previous - 1), {Box});
     if (m_focusRect != focus) {
         m_focusRect = focus;
         emit focusRectChanged();

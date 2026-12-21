@@ -12,6 +12,7 @@ Item {
     required property bool singing
     required property real clockMs
     required property real size
+    required property real resizeScale
     required property int weight
     required property real fadeWidth
     required property color played
@@ -21,7 +22,7 @@ Item {
     readonly property real start: (lineData?.startMs || 0) - offset
     readonly property real duration: lineData?.durationMs || 0
     readonly property font typeface: Theme.store.styledFont(Theme.store.lyricBaseFont, size, weight, 0, false, false)
-    readonly property real fit: Math.min(1, width / Math.max(1, measure.advanceWidth))
+    readonly property real fit: Math.min(resizeScale, width / Math.max(1, measure.advanceWidth))
     implicitHeight: Math.ceil(ink.textHeight * fit)
     Accessible.role: Accessible.StaticText
     Accessible.name: label

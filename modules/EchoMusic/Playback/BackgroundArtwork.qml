@@ -38,7 +38,8 @@ Item {
         id: metrics
         item: cover
         source: artwork.coverSource
-        maximumDecodeSize: artwork.fullCover ? 1600 : artwork.resolution
+        fixedDecodeSize: artwork.fullCover ? PlaybackCoverLayout.pageCoverPixels : 0
+        maximumDecodeSize: artwork.fullCover ? PlaybackCoverLayout.pageCoverPixels : artwork.resolution
         deferRequests: true
     }
     Image {

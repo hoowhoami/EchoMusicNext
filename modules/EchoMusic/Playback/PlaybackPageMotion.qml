@@ -20,6 +20,7 @@ Item {
     property real toBlend: 1
     property bool coverFlight: false
     property bool entering: true
+    signal previewAvailable(url artwork, size pixels)
     property rect fromRect
     property rect toRect
     property rect largeRect
@@ -45,6 +46,13 @@ Item {
         const previous = currentRect;
         const blend = cornerBlend;
         entering = forward;
+        // The bar and playback page use different physical decode keys. Pass
+        // the ready key before the shell retires its image, even without motion.
+        if (forward && sourceCover && targetCover && sourceCover.status === Image.Ready && targetCover.status !== Image.Ready && sourceCover.source.toString().length > 0 && sourceCover.source.toString() === targetCover.source.toString()) {
+            const image = sourceCover.transitionArtwork as Image;
+            if (image)
+                previewAvailable(image.source, image.sourceSize);
+        }
         // Popup has assigned its final size. Flush its native layout once,
         // never read layout geometry on an animation frame.
         if (targetSlot) {

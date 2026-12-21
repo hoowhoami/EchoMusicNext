@@ -89,7 +89,7 @@ EchoUiGrid {
                     objectName: "playbackPageCover"
                     anchors.fill: parent
                     allowVideo: Theme.store.extensions.selectedSkin !== "fullCover"
-                    minimumDecodeSize: PlaybackCoverLayout.decodeSize(body.pageWidth, body.pageHeight)
+                    fixedDecodeSize: PlaybackCoverLayout.pageCoverPixels
                     artworkOpacity: body.pageMotion.coverFlight ? 0 : 1
                     playback: body.playback
                     colors: body.colors
@@ -97,6 +97,49 @@ EchoUiGrid {
                     resourceActive: body.resourceActive && !body.fullCover
                     layer.enabled: pressure.highlighted
                     layer.effect: pressure.highlightEffect
+                    // Reuse the decoded bar image while the larger artwork is
+                    // in flight. The preview belongs only to this page entry.
+                    onSourceChanged: preview.active = false
+                    onStatusChanged: if (status === Image.Error)
+                        preview.active = false
+                    onResourceActiveChanged: if (!resourceActive)
+                        preview.active = false
+                    Loader {
+                        id: preview
+                        anchors.fill: parent
+                        active: false
+                        visible: !body.pageMotion.coverFlight && !(albumCover.videoSurface as Item)?.visible
+                        opacity: albumCover.hasArtwork ? 1 - albumCover.revealOpacity : 1
+                        property url artwork
+                        property size pixels
+                        Connections {
+                            target: body.pageMotion
+                            function onPreviewAvailable(artwork: url, pixels: size): void {
+                                preview.artwork = artwork;
+                                preview.pixels = pixels;
+                                preview.active = true;
+                            }
+                        }
+                        sourceComponent: EchoRoundedImage {
+                            objectName: "playbackCoverPreview"
+                            image: cached
+                            cornerRadius: albumCover.cornerRadius
+                            Image {
+                                id: cached
+                                visible: false
+                                asynchronous: true
+                                source: preview.artwork
+                                sourceSize: preview.pixels
+                                fillMode: Image.PreserveAspectCrop
+                            }
+                            // Let Image.Ready start any reveal before retiring.
+                            Timer {
+                                interval: 0
+                                running: albumCover.status === Image.Ready && albumCover.revealOpacity === 1
+                                onTriggered: preview.active = false
+                            }
+                        }
+                    }
                 }
                 EchoSurfaceShadow {
                     objectName: "playbackCoverShadow"
@@ -231,6 +274,7 @@ EchoUiGrid {
             active: body.resourceActive && !body.centered
             sourceComponent: PlaybackLyricViewport {
                 objectName: "playbackLyricViewport"
+                scaleDuringResize: true
                 skinStyle: body.lyricStyle
                 edgeFade: body.fullCover ? 36 : 0
                 fontSize: body.fullCover ? lyricSide.textInset : defaultFontSize

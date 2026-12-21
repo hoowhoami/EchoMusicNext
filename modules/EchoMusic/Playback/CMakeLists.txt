@@ -57,6 +57,7 @@ qt_add_qml_module(
     PlaybackAlbumCover.qml
     AlbumVideo.qml
     PlaybackLyricViewport.qml
+    LyricResize.qml
     LyricSecondaryColorControl.qml
     LyricColors.qml
     FloatingLyricViewport.qml

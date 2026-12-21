@@ -129,9 +129,7 @@ EchoUiPartHost {
                 Layout.preferredWidth: bar.compactBar && bar.compactLeft < 120 ? 40 : 56
                 Layout.preferredHeight: Layout.preferredWidth
                 source: bar.playback ? bar.playback.cover : ""
-                // The destination is sized in logical page units, independent
-                // of the width allocated to this bar by the shell.
-                minimumDecodeSize: PlaybackCoverLayout.decodeSize((bar.Window.window?.width ?? 0) / bar.uiScale, (bar.Window.window?.height ?? 0) / bar.uiScale)
+                fixedDecodeSize: PlaybackCoverLayout.barCoverPixels
                 colors: bar.colors
                 placeholderColor: bar.colors.mutedSurface
                 resourceActive: bar.visible

@@ -21,9 +21,10 @@ Item {
     EchoCover {
         anchors.fill: parent
         source: stage.playback.cover
+        fixedDecodeSize: PlaybackCoverLayout.pageCoverPixels
         cornerRadius: 0
-        opacity: .42
-        visible: !video.ready && hasArtwork
+        opacity: hasArtwork ? .42 : 0
+        visible: !video.ready
         resourceActive: stage.resourceActive && !video.ready && source.toString().length > 0
     }
     // Sample only the picture, excluding the fitted output's empty margins.
@@ -129,6 +130,12 @@ Item {
         readonly property bool waiting: nextIndex >= 0 && upcoming.startMs - finish >= 7000 && stage.renderTime >= finish
         readonly property bool alignRight: (waiting ? nextIndex : index) >= 0 && ((waiting ? nextIndex : index) % 2 === 1)
         readonly property real size: Math.max(20, Math.min(84, stage.width * .04, height * .068)) * stage.settings.fontScale
+        LyricResize {
+            id: resize
+            active: stage.resourceActive
+            targetSize: lines.size
+            style: stage.settings
+        }
         readonly property real inset: Math.max(24, Math.min(width * .06, 140), stage.toolsInset)
         readonly property color played: LyricColors.ktvPlayed(appearance, accent)
         readonly property color unplayed: LyricColors.ktvUnplayed(appearance, accent)
@@ -154,24 +161,32 @@ Item {
                 singing: lines.lyrics.scrollable
                 clockMs: stage.renderTime - lines.lyrics.offsetMs
                 offset: lines.lyrics.offsetMs
-                size: lines.size
+                size: resize.layoutSize
+                resizeScale: resize.factor
                 weight: stage.settings.fontWeight
                 fadeWidth: stage.settings.wordFadeWidth
                 played: lines.played
                 unplayed: lines.unplayed
             }
-            Text {
+            Item {
                 visible: !lines.waiting && lines.subtext.length > 0
                 width: parent.width
-                font: Theme.store.styledFont(Theme.store.lyricBaseFont, Math.max(12, lines.size * .43), Theme.mediumWeight, 0, false, false)
-                text: lines.subtext
-                textFormat: Text.PlainText
-                color: LyricColors.pageSecondary(lines.appearance, stage.settings, lines.accent, "#f0ffffff")
-                horizontalAlignment: lines.alignRight ? Text.AlignRight : Text.AlignLeft
-                style: Text.Outline
-                styleColor: "#88000000"
-                maximumLineCount: 2
-                elide: Text.ElideRight
+                implicitHeight: translation.implicitHeight * translation.scale
+                Text {
+                    id: translation
+                    scale: Math.max(12, lines.size * .43) / Math.max(12, resize.layoutSize * .43)
+                    transformOrigin: Item.TopLeft
+                    width: parent.width / scale
+                    font: Theme.store.styledFont(Theme.store.lyricBaseFont, Math.max(12, resize.layoutSize * .43), Theme.mediumWeight, 0, false, false)
+                    text: lines.subtext
+                    textFormat: Text.PlainText
+                    color: LyricColors.pageSecondary(lines.appearance, stage.settings, lines.accent, "#f0ffffff")
+                    horizontalAlignment: lines.alignRight ? Text.AlignRight : Text.AlignLeft
+                    style: Text.Outline
+                    styleColor: "#88000000"
+                    maximumLineCount: 2
+                    elide: Text.ElideRight
+                }
             }
             Row {
                 visible: lines.waiting || (!lines.lyrics.count && stage.playback.lyricState === "loading")
@@ -202,7 +217,8 @@ Item {
             rightSide: lines.nextIndex % 2 === 1
             singing: false
             clockMs: -1
-            size: lines.size * .8
+            size: resize.layoutSize * .8
+            resizeScale: resize.factor
             weight: stage.settings.fontWeight
             fadeWidth: stage.settings.wordFadeWidth
             played: lines.played
