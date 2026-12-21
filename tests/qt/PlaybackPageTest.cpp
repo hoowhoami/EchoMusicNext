@@ -172,7 +172,7 @@ public:
             line.m_sweep.append({{0, 1, start, w.value("endTime").toInteger() - start},
                                  w.value("width").toDouble()});
         }
-        return line.revealDistance(fade);
+        return line.revealDistance(fade, time);
     }
     static QVector4D motion(const LyricLine &line, int character)
     {
@@ -2563,6 +2563,30 @@ void PlaybackPageTest::desktopSubtitlesUseRestingColorInBothLayouts()
     QCOMPARE(warnings.size(), 0);
     root.reset();
     floating.shutdown();
+}
+void PlaybackPageTest::playerBarSweepAdaptsToMotion()
+{
+    LyricLine line;
+    auto font = QGuiApplication::font();
+    font.setPixelSize(14);
+    line.setFont(font);
+    line.setWidth(200);
+    line.setWrap(false);
+    line.setText(QStringLiteral("清风吹过"));
+    line.setWords({QVariantMap{{"text", "清"}, {"start_ms", 0}, {"duration_ms", 500}},
+                   QVariantMap{{"text", "风"}, {"start_ms", 500}, {"duration_ms", 700}},
+                   QVariantMap{{"text", "吹"}, {"start_ms", 1200}, {"duration_ms", 100}},
+                   QVariantMap{{"text", "过"}, {"start_ms", 1500}, {"duration_ms", 900}}});
+    QVERIFY(!line.slowSweep(200, 1, 200)); // leading fade
+    QVERIFY(line.slowSweep(800, 1, 200));
+    QVERIFY(!line.slowSweep(800, 2, 200));
+    QVERIFY(!line.slowSweep(800, 1, 20));   // viewport is panning
+    QVERIFY(!line.slowSweep(1190, 1, 200)); // anticipate fast onset
+    QVERIFY(!line.slowSweep(1220, 1, 200));
+    QCOMPARE(line.sweepDelay(1350, true, false), 150.);
+    QCOMPARE(line.sweepDelay(1500, true, true), 0.);
+    QCOMPARE(line.sweepDelay(2400, true, true), -1.);
+    QVERIFY(line.slowSweep(1900, 1, 20)); // pan is clamped at the end
 }
 void PlaybackPageTest::desktopUnwrappedReadingUsesNativeCursorPositions()
 {

@@ -87,6 +87,51 @@ void LyricLine::setWrap(bool value)
     m_wrap = value;
     layout();
 }
+// A 30 Hz sample may advance the gradient by at most one logical pixel.
+// Look ahead across word boundaries, including overlapping words and the
+// leading/trailing fade. Moving glyphs always get the full 60 Hz cadence.
+bool LyricLine::slowSweep(qreal timeMs, qreal speed, qreal viewportWidth) const
+{
+    if (m_masksDirty || !m_hasWordTiming)
+        return false;
+    const qreal next = timeMs + speed * (1000. / 30);
+    if (textWidth() > viewportWidth) {
+        const auto offset = [&](qreal t) {
+            return std::clamp(readingPosition(t) - m_paintPadding - viewportWidth * .6, 0.,
+                              textWidth() - viewportWidth);
+        };
+        if (offset(timeMs) != offset(next))
+            return false;
+    }
+    const qreal fade = std::max(1., QFontInfo(m_font).pixelSize() * 1.2 * m_fadeWidth);
+    return revealDistance(fade, next) - revealDistance(fade, timeMs) <= 1.;
+}
+
+// The bar has no syllable animations. Between sweeps it can sleep until
+// the next onset. Shaped clusters may span several source word intervals.
+qreal LyricLine::sweepDelay(qreal timeMs, bool highlight, bool scroll) const
+{
+    qreal next = -1;
+    const auto consider = [&](const Word &word) {
+        if (word.time > timeMs) {
+            if (next < 0 || word.time < next)
+                next = word.time;
+        } else if (timeMs < word.time + word.duration) {
+            next = 0;
+        }
+    };
+    if (highlight && m_hasWordTiming) {
+        if (m_masksDirty)
+            return 0;
+        for (const auto &entry : m_sweep)
+            consider(entry.word);
+    }
+    if (scroll)
+        for (const auto &word : m_timeline)
+            consider(word);
+    return next > 0 ? next - timeMs : next;
+}
+
 qreal LyricLine::readingPosition(qreal timeMs) const
 {
     if (m_timeline.isEmpty())
@@ -692,7 +737,7 @@ void LyricLine::rebuildMasks()
     ++m_maskRevision;
     update();
 }
-qreal LyricLine::revealDistance(qreal fade) const
+qreal LyricLine::revealDistance(qreal fade, qreal timeMs) const
 {
     // One continuous brightness frontier follows native typographic advances.
     // It rests during timing gaps; a word boundary never restarts its gradient.
@@ -701,8 +746,8 @@ qreal LyricLine::revealDistance(qreal fade) const
         const auto &entry = m_sweep[i];
         const qreal progress =
             entry.word.duration > 0
-                ? std::clamp((m_time - entry.word.time) / entry.word.duration, 0., 1.)
-                : (m_time >= entry.word.time ? 1. : 0.);
+                ? std::clamp((timeMs - entry.word.time) / entry.word.duration, 0., 1.)
+                : (timeMs >= entry.word.time ? 1. : 0.);
         const qreal travel =
             entry.width + (i == 0 ? 1.5 * fade : 0) + (i + 1 == m_sweep.size() ? .5 * fade : 0);
         position += travel * progress;
@@ -718,7 +763,12 @@ LyricLine::Pose LyricLine::pose(const Fragment &f) const
     const qreal fade = std::max(1., em * 1.2 * m_fadeWidth);
     // Rescale the source advance, not the physical gradient width: a long
     // reading above one short glyph must not turn the entire reading into haze.
-    Pose p{revealDistance(fade / f.sweepScale) * f.sweepScale - f.readingOrigin, fade, 0, 1, 0, 0};
+    Pose p{revealDistance(fade / f.sweepScale, m_time) * f.sweepScale - f.readingOrigin,
+           fade,
+           0,
+           1,
+           0,
+           0};
     if (!m_current || m_highlightAmount <= 0) {
         p.edge = -2 * p.fade;
         return p;
@@ -834,8 +884,15 @@ QSGNode *LyricLine::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         material->bright = rgba(bright);
         material->dim = rgba(dim);
     }
+    // Plain karaoke uses one gradient for the entire line. Evaluate the
+    // timeline once per frame instead of scanning all words for each glyph.
+    const bool sharedSweep = !m_animateWords && m_hasWordTiming && m_current &&
+                             m_highlightAmount > 0 && m_rubyText.isEmpty();
+    const auto sweep = sharedSweep ? pose(Fragment{}) : Pose{};
     for (const auto &f : m_fragments) {
-        const auto p = pose(f);
+        auto p = sharedSweep ? sweep : pose(f);
+        if (sharedSweep)
+            p.edge -= f.readingOrigin;
         QRectF rect = f.rect;
         rect.setSize(rect.size() * p.scale);
         rect.moveCenter(f.rect.center() + QPointF(p.push, p.lift));

@@ -76,6 +76,8 @@ public:
         return m_textWidth;
     }
     Q_INVOKABLE qreal readingPosition(qreal timeMs) const;
+    Q_INVOKABLE bool slowSweep(qreal timeMs, qreal speed, qreal viewportWidth) const;
+    Q_INVOKABLE qreal sweepDelay(qreal timeMs, bool highlight, bool scroll) const;
     QString text() const
     {
         return m_text;
@@ -193,7 +195,7 @@ private:
         Word word;
         qreal width;
     };
-    qreal revealDistance(qreal fade) const;
+    qreal revealDistance(qreal fade, qreal timeMs) const;
     QList<SweepWord> m_sweep;
     std::atomic<quint64> m_textureUploads{0};
     std::atomic<int> m_renderBatches{0};

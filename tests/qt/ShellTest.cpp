@@ -1893,6 +1893,106 @@ Window {
         QTRY_VERIFY(presentation.ready());
         QTRY_COMPARE(body->property("contentY").toDouble(), cached ? 413. : 0.);
     }
+    void frameActivityObservesOnlySustainedPresentations()
+    {
+        QQuickWindow window;
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import EchoMusic.Shell
+            EchoFrameActivity {}
+        )",
+                          QUrl());
+        QScopedPointer<QObject> observer(component.create());
+        QVERIFY2(observer, qPrintable(component.errorString()));
+        const auto active = [&] { return observer->property("active").toBool(); };
+        QSignalSpy changes(observer.data(), SIGNAL(activeChanged()));
+        QVERIFY(observer->setProperty("sourceWindow", QVariant::fromValue(&window)));
+        // The hidden window never draws. Drive only the notification used
+        // by the observer, independent of the selected graphics backend.
+        for (int i = 0; i < 4; ++i) {
+            emit window.frameSwapped();
+            QTest::qWait(90);
+        }
+        QCOMPARE(changes.size(), 0);
+        QTimer frames;
+        connect(&frames, &QTimer::timeout, &window, &QQuickWindow::frameSwapped);
+        frames.start(20);
+        QTRY_VERIFY_WITH_TIMEOUT(active(), 1200);
+        QCOMPARE(changes.size(), 1);
+        frames.stop();
+        QTRY_VERIFY_WITH_TIMEOUT(!active(), 1200);
+        QCOMPARE(changes.size(), 2);
+        frames.start(20);
+        QTRY_VERIFY_WITH_TIMEOUT(active(), 1200);
+        QVERIFY(
+            observer->setProperty("sourceWindow", QVariant::fromValue<QQuickWindow *>(nullptr)));
+        QVERIFY(!active());
+        QTest::qWait(250);
+        QCOMPARE(changes.size(), 4);
+    }
+    void renderBoundaryTracksItsOwnViewport()
+    {
+        QQmlEngine engine;
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import EchoMusic.Shell
+            Window {
+                width: 240; height: 160
+                flags: Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput | Qt.FramelessWindowHint
+                opacity: 0.03
+                readonly property bool layered: root.layer.enabled
+                readonly property bool hardware: root.GraphicsInfo.shaderType === GraphicsInfo.RhiShader && root.GraphicsInfo.api !== GraphicsInfo.Null
+                property alias offset: viewport.contentY
+                property alias budget: boundary.maxPixels
+                Rectangle {
+                    id: root
+                    anchors.fill: parent
+                    layer.enabled: boundary.active
+                    layer.textureSize: boundary.textureSize
+                    EchoRenderBoundary {
+                        id: boundary
+                        target: root
+                        view: viewport
+                        uiScale: 1
+                    }
+                    Flickable {
+                        id: viewport
+                        anchors.fill: parent
+                        contentHeight: 800
+                        Text { text: "Static" }
+                    }
+                }
+            }
+        )",
+                          QUrl());
+        QScopedPointer<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        QTimer pulse;
+        connect(&pulse, &QTimer::timeout, window, &QQuickWindow::update);
+        pulse.start(25);
+        auto layered = [&] { return window->property("layered").toBool(); };
+        if (!window->property("hardware").toBool()) {
+            QTest::qWait(350);
+            QVERIFY(!layered());
+            return;
+        }
+        QTRY_VERIFY(layered());
+        QVERIFY(window->setProperty("offset", 30));
+        QVERIFY(!layered());
+        QTRY_VERIFY(layered());
+        QVERIFY(window->setProperty("budget", 1));
+        QVERIFY(!layered());
+        QVERIFY(window->setProperty("budget", 1024 * 1024));
+        QTRY_VERIFY(layered());
+        window->hide();
+        QTRY_VERIFY(!layered());
+    }
     void restoredRouteWaitsForLayoutBeforeEntry()
     {
         QTemporaryDir temp;
@@ -1937,6 +2037,9 @@ Window {
         QVERIFY(entry);
         QTRY_COMPARE(firstLoader->opacity(), 1.);
         QTRY_VERIFY(!entry->property("running").toBool());
+        auto *activePage = firstLoader->property("presentation").value<EchoPagePresentation *>();
+        QVERIFY(activePage);
+        QTRY_VERIFY(activePage->property("scrollView").value<QQuickItem *>());
         first->setProperty("visualScroll", 413.);
         QTRY_COMPARE(context->viewState()->load("scroll:page-scroll").value("independent").toInt(),
                      413);
@@ -4112,6 +4215,71 @@ Window {
         }
         QCOMPARE(warnings.size(), 0);
     }
+    void playerBarSleepsBetweenWords()
+    {
+        QTemporaryDir temp;
+        SettingsStore preferences(temp.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, preferences, nullptr, temp.filePath("queue.sqlite"));
+        ThemeStore theme(preferences);
+        theme.setMotionEnabled(true);
+        QTRY_VERIFY(!PlaybackServiceTestAccess::restoring(playback));
+        PlaybackServiceTestAccess::seedPlayerBar(playback);
+        const QString first = QStringLiteral("沿着海岸听风吹过");
+        const QString last = QStringLiteral("遥远的灯火慢慢亮起来");
+        const QJsonArray words{
+            QJsonObject{{"text", first}, {"start_ms", 40000}, {"duration_ms", 1500}},
+            QJsonObject{{"text", last}, {"start_ms", 42500}, {"duration_ms", 1200}}};
+        const QJsonArray lines{QJsonObject{
+            {"text", first + last}, {"start_ms", 40000}, {"duration_ms", 5000}, {"words", words}}};
+        QVERIFY(playback.lyricText()->replace({{"lines", lines}}, playback.trackId()));
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import EchoMusic.Shell
+            import EchoMusic.Theme
+            PlayerBarLyric {
+                width: 100; height: 24
+                colors: Theme.colors
+            }
+        )",
+                          QUrl());
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"playback", QVariant::fromValue(&playback)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *ink = root->findChild<QQuickItem *>("playerBarLyricInk");
+        QVERIFY(ink);
+        auto time = [&] { return ink->property("timeMs").toDouble(); };
+        auto scroll = [&] { return ink->property("scrollOffset").toDouble(); };
+        QVERIFY(ink->property("overflow").toDouble() > 0);
+        playback.lyricText()->setGlobalOffsetMs(-300);
+        PlaybackServiceTestAccess::setBarTimeline(playback, 42300, true);
+        QVERIFY(root->property("wakeDelay").toDouble() > 0);
+        const auto resting = time();
+        QVERIFY(qAbs(resting - 42000) < 20);
+        const auto position = scroll();
+        QTest::qWait(100);
+        QCOMPARE(time(), resting);
+        QCOMPARE(scroll(), position);
+        // No new telemetry. Wake on the next onset and keep moving smoothly.
+        QTRY_VERIFY_WITH_TIMEOUT(time() > 42550 && scroll() > position, 1000);
+        const auto moving = time();
+        QTRY_VERIFY(time() > moving + 30);
+        PlaybackServiceTestAccess::setBarTimeline(playback, 44200, true);
+        const auto end = time();
+        QTest::qWait(100);
+        QCOMPARE(time(), end);
+        PlaybackServiceTestAccess::setBarTimeline(playback, 41000, true);
+        QTRY_VERIFY(time() > 40730 && time() < 41500);
+        theme.setMotionEnabled(false);
+        QVERIFY(root->property("wakeDelay").toDouble() < 0);
+        const auto reduced = time();
+        QTest::qWait(80);
+        QCOMPARE(time(), reduced);
+        QCOMPARE(scroll(), 0.);
+    }
     void playerBarGroupsCenter_data()
     {
         QTest::addColumn<bool>("dark");
@@ -4191,6 +4359,19 @@ Window {
         auto *progress = find("playerbarProgressRow");
         QVERIFY(bar && leading && center && trailing && song && title && left && transport &&
                 progress);
+        auto *edge = find("playerbarEdgeProgress");
+        QVERIFY(edge && edge != progress && edge->property("edgeToEdge").toBool());
+        for (int width : {500, 1100}) {
+            window->setWidth(width);
+            auto *active = width == 500 ? edge : progress;
+            auto *hidden = width == 500 ? progress : edge;
+            QTRY_VERIFY(active->isVisible() && !hidden->isVisible());
+            QTRY_COMPARE(active->property("playback").value<PlaybackService *>(), &playback);
+            QVERIFY(!hidden->property("playback").value<PlaybackService *>());
+            auto *slider = findVisual(active, "playbackSeekSlider");
+            QVERIFY(slider);
+            QTRY_COMPARE(slider->property("value").toDouble(), playback.positionMs());
+        }
         auto centerY = [&](QQuickItem *item) {
             return item->mapToItem(bar, {0, item->height() / 2}).y();
         };
@@ -4341,6 +4522,8 @@ Window {
         QTRY_COMPARE(left->y(), 28.);
         QTRY_COMPARE(transport->y(), 0.);
         QVERIFY(!progress->isVisible());
+        QVERIFY(!progress->property("playback").value<PlaybackService *>());
+        QCOMPARE(edge->property("playback").value<PlaybackService *>(), &playback);
         QVERIFY(routes.registerPage({"artist-detail", "/main/artist/:id",
                                      QUrl("qrc:/qt/qml/EchoMusic/ShellTests/ProbePage.qml")}));
         QSignalSpy metadataOpened(bar, SIGNAL(metadataPageOpened()));

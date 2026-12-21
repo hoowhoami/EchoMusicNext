@@ -72,6 +72,8 @@ qt_add_qml_module(
     PluginSurfaceModel.cpp
     ShellController.h
     ShellController.cpp
+    EchoFrameActivity.h
+    PlayerBarTimer.h
     PlayerVolumeWheelArea.h
     PlayerVolumeWheelArea.cpp
     ToastService.h
@@ -99,6 +101,7 @@ qt_add_qml_module(
     MiniLyricBackdrop.qml
     MiniVolumePopup.qml
     MiniPlayerWindow.qml
+    EchoRenderBoundary.qml
     RouteHost.qml
     RoutePage.qml
     ScrollEdge.qml

@@ -68,6 +68,15 @@ Item {
                     when: pageLoader.pageContext.active && pageLoader.presentation.ready
                     value: pageLoader.presentation.playerView
                 }
+                EchoRenderBoundary {
+                    id: pageBoundary
+                    target: pageLoader
+                    view: pageLoader.presentation.scrollView
+                    uiScale: host.settings.uiScale
+                    enabled: host.presentationLive && pageLoader.pageContext.active && !pageLoader.pageContext.pluginOwned && pageLoader.presentation.ready && host.finishedEntry === pageLoader.pageContext.instanceId && host.outgoingCount === 0 && view !== null && view.height > 0 && view.contentHeight > view.height
+                }
+                layer.enabled: pageBoundary.active
+                layer.textureSize: pageBoundary.textureSize
                 property bool hasLoadedBefore: false
                 property bool skipEntry: false
                 // The context and domain models stay in the bounded router cache.

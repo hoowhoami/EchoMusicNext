@@ -13,6 +13,8 @@ Item {
     property ThemeColors colors: Theme.colors
     property bool lyricStyle: false
     property bool resourceActive: true
+    readonly property bool presented: visible && resourceActive && Window.visibility !== Window.Hidden && Window.visibility !== Window.Minimized
+    onPresentedChanged: restartTimer.restart()
     readonly property bool showingLyric: (lyricLoader.item as PlayerBarLyric)?.hasLine ?? false
     onShowingLyricChanged: restartTimer.restart()
     signal artistRequested(string id)
@@ -20,7 +22,7 @@ Item {
     signal copyRequested
     clip: true
     readonly property real travel: Math.min(180, Math.max(0, textRow.implicitWidth - width))
-    property real offset: 0
+    readonly property real offset: travel * marquee.progress
     property bool marqueeRestartPending: false
     readonly property bool hasTrack: playback !== null && playback.hasTrack
     readonly property string songTitle: playback ? playback.title : qsTr("未在播放")
@@ -54,8 +56,7 @@ Item {
         }
         marqueeRestartPending = false;
         marquee.stop();
-        offset = 0;
-        if (visible && !lyricStyle && !showingLyric && motionEnabled && travel > 0)
+        if (presented && !lyricStyle && !showingLyric && motionEnabled && travel > 0)
             marquee.start();
     }
     function synchronizeMarqueePause(): void {
@@ -64,14 +65,13 @@ Item {
         if (artistLine.overflowVisible) {
             if (marquee.running && !marquee.paused)
                 marquee.pause();
-        } else if (marqueeRestartPending || !visible || lyricStyle || !motionEnabled || travel <= 0) {
+        } else if (marqueeRestartPending || !presented || lyricStyle || !motionEnabled || travel <= 0) {
             restartTimer.restart();
         } else if (marquee.paused) {
             marquee.resume();
         }
     }
     onWidthChanged: restartTimer.restart()
-    onVisibleChanged: restartTimer.restart()
     onLyricStyleChanged: restartTimer.restart()
     onIdentityChanged: restartTimer.restart()
     onTravelChanged: if (restartTimer)
@@ -91,9 +91,9 @@ Item {
         id: lyricLoader
         anchors.fill: parent
         active: {
-            if (song.lyricStyle || !song.resourceActive || !song.visible || !song.hasTrack || !song.playback.lyricText.playerBarLyrics)
+            if (song.lyricStyle || !song.presented || !song.hasTrack || !song.playback.lyricText.playerBarLyrics)
                 return false;
-            if (hover.hovered || artistLine.overflowVisible || details.activeFocus || song.Window.visibility === Window.Hidden || song.Window.visibility === Window.Minimized)
+            if (hover.hovered || artistLine.overflowVisible || details.activeFocus)
                 return false;
             const player = song.playback;
             return player.playing && !player.loading && !player.live && player.lyrics.scrollable && player.lyrics.count > 0;
@@ -154,29 +154,38 @@ Item {
         interval: 0
         onTriggered: song.restartMarquee()
     }
-    SequentialAnimation {
+    // The two 10 s cycles keep their original wall time even after a late
+    // frame. Do not run Qt's display-rate animation driver for this one row.
+    PlayerBarTimer {
         id: marquee
-        loops: 2
-        PropertyAction {
-            target: song
-            property: "offset"
-            value: 0
+        property real startedAt: 0
+        property real elapsed: -1
+        property bool paused: false
+        readonly property bool running: elapsed >= 0
+        readonly property real phase: elapsed % 10000
+        readonly property real progress: Math.max(0, Math.min(1, (phase - 1200) / 7600))
+        readonly property bool moving: running && !paused && phase >= 1200 && phase < 8800
+        delayMs: !running || paused ? -1 : phase < 1200 ? 1200 - phase : moving ? 0 : 10000 - phase
+        function start(): void {
+            startedAt = nowMs();
+            elapsed = 0;
         }
-        PauseAnimation {
-            duration: 1200
+        function stop(): void {
+            elapsed = -1;
+            paused = false;
         }
-        NumberAnimation {
-            target: song
-            property: "offset"
-            from: 0
-            to: song.travel
-            duration: 7600
-            easing.type: Easing.Linear
+        function pause(): void {
+            paused = true;
+            elapsed = nowMs() - startedAt;
         }
-        PauseAnimation {
-            duration: 1200
+        function resume(): void {
+            startedAt = nowMs() - elapsed;
+            paused = false;
         }
-        onStopped: song.offset = 0
+        onTick: {
+            const time = nowMs() - startedAt;
+            elapsed = time < 20000 ? time : -1;
+        }
     }
     Component.onCompleted: restartTimer.restart()
 }

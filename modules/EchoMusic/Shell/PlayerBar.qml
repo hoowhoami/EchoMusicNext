@@ -92,13 +92,14 @@ EchoUiPartHost {
         visible: bar.lyricStyle
     }
     PlaybackProgress {
+        objectName: "playerbarEdgeProgress"
         visible: bar.lyricStyle || bar.compactBar
         anchors.top: parent.top
         width: parent.width
         height: 16
         edgeToEdge: true
         colors: bar.colors
-        playback: bar.playback
+        playback: visible ? bar.playback : null
     }
     EchoUiRow {
         partRole: "layout.playerbar"
@@ -222,7 +223,7 @@ EchoUiPartHost {
                     width: Math.max(0, Math.min(center.width, 480) - 8)
                     height: implicitHeight
                     colors: bar.colors
-                    playback: bar.playback
+                    playback: visible ? bar.playback : null
                 }
             }
         }

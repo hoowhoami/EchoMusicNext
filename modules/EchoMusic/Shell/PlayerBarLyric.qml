@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import EchoMusic.Playback
+import EchoMusic.Shell
 import EchoMusic.Theme
 
 Item {
@@ -10,7 +11,11 @@ Item {
     readonly property font lyricFont: Theme.font(14, Theme.mediumWeight)
     readonly property bool software: GraphicsInfo.api === GraphicsInfo.Software
     readonly property real speed: playback.speed
-    onSpeedChanged: clock.setPlaybackState(playback.playing, speed)
+    onSpeedChanged: {
+        clock.setPlaybackState(playback.playing, speed);
+        renderTime = clock.sample();
+    }
+    property bool stalled: false
     property real renderTime: 0
     property int row: -1
     property var line: ({})
@@ -29,7 +34,11 @@ Item {
     onRenderTimeChanged: refresh(false)
     function observe(reset: bool): void {
         clock.observe(playback.positionMs, playback.playing, speed, reset);
-        renderTime = clock.sample();
+        // During a sweep the next frame samples the corrected clock. A second
+        // write from telemetry would insert a short, off-cadence frame.
+        if (reset || stalled || wakeDelay !== 0)
+            renderTime = clock.sample();
+        stalled = false;
     }
     Component.onCompleted: {
         observe(true);
@@ -54,10 +63,33 @@ Item {
     LyricClock {
         id: clock
     }
-    PlaybackFrameClock {
-        fps: 60
-        running: strip.visible && strip.hasLine && Theme.store.motionEnabled && (!strip.software && strip.line.wordTimed || ink.textWidth > strip.width)
-        onTick: strip.renderTime = clock.sample()
+    readonly property real wakeDelay: {
+        if (!strip.visible || !strip.hasLine || !Theme.store.motionEnabled || strip.stalled)
+            return -1;
+        const highlight = !strip.software && strip.line.wordTimed;
+        const scroll = ink.overflow > 0;
+        if (!highlight && !scroll)
+            return -1;
+        const now = strip.renderTime;
+        const delay = ink.sweepDelay(ink.timeMs, highlight, scroll);
+        if (delay === 0)
+            return 0;
+        let next = delay > 0 ? now + delay : Infinity;
+        if (strip.endMs > now)
+            next = Math.min(next, strip.endMs);
+        if (strip.nextMs > now)
+            next = Math.min(next, strip.nextMs);
+        // LyricClock stops projecting after one second without telemetry.
+        return isFinite(next) ? Math.min(1000, (next - now) / strip.speed) : -1;
+    }
+    PlayerBarTimer {
+        id: frames
+        delayMs: strip.wakeDelay === 0 && ink.slowSweep(ink.timeMs, strip.speed, strip.width) ? 1000 / 30 : strip.wakeDelay
+        onTick: {
+            const now = clock.sample();
+            strip.stalled = now === strip.renderTime;
+            strip.renderTime = now;
+        }
     }
     LyricLine {
         id: ink

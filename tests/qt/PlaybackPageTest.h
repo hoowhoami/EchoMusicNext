@@ -43,6 +43,7 @@ private slots:
     void queueDrawerClipsScrolledRowsInsideItsBorder();
     void popupFrostSamplesTheVisiblePageAndReleases();
     void untimedLyricsUseFullInkAndKeepRomanizationOnEverySurface();
+    void playerBarSweepAdaptsToMotion();
     void desktopUnwrappedReadingUsesNativeCursorPositions();
     void desktopLyricHandoffTracksSourceTime();
     void desktopSubtitlesUseRestingColorInBothLayouts();
