@@ -136,16 +136,6 @@ EchoUiPartHost {
         partRole: "layout.sidebar"
         partKey: "content"
         objectName: "sidebarContent"
-        EchoRenderBoundary {
-            id: sidebarBoundary
-            target: content
-            view: sidebarScroll
-            uiScale: sidebar.uiScale
-            enabled: !sidebar.resizing
-            maxPixels: 1024 * 1024
-        }
-        layer.enabled: sidebarBoundary.active
-        layer.textureSize: sidebarBoundary.textureSize
         anchors.fill: parent
         spacing: 0
         Item {

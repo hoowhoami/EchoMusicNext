@@ -230,6 +230,10 @@ QQuickItem *findVisibleVisual(QQuickItem *root, const QString &name)
             return found;
     return nullptr;
 }
+bool isToolTip(const QObject *object)
+{
+    return object->inherits("QQuickToolTip") || object->inherits("EchoMusic::EchoHintPopup");
+}
 QObject *probe(QObject *root, RouteContext *context)
 {
     auto *item = qobject_cast<QQuickItem *>(root);
@@ -1186,7 +1190,7 @@ QtObject {
                 if (!object || visited.contains(object))
                     return;
                 visited.insert(object);
-                count += object->inherits("QQuickToolTip");
+                count += isToolTip(object);
                 for (auto *child : object->children())
                     self(self, child);
                 if (auto *item = qobject_cast<QQuickItem *>(object))
@@ -1203,7 +1207,7 @@ QtObject {
                 if (!object || visited.contains(object))
                     return;
                 visited.insert(object);
-                if (object->inherits("QQuickPopup") && !object->inherits("QQuickToolTip"))
+                if (object->inherits("QQuickPopup") && !isToolTip(object))
                     found.append(object);
                 for (auto *child : object->children())
                     self(self, child);
@@ -1893,106 +1897,6 @@ Window {
         QTRY_VERIFY(presentation.ready());
         QTRY_COMPARE(body->property("contentY").toDouble(), cached ? 413. : 0.);
     }
-    void frameActivityObservesOnlySustainedPresentations()
-    {
-        QQuickWindow window;
-        QQmlEngine engine;
-        QQmlComponent component(&engine);
-        component.setData(R"(
-            import EchoMusic.Shell
-            EchoFrameActivity {}
-        )",
-                          QUrl());
-        QScopedPointer<QObject> observer(component.create());
-        QVERIFY2(observer, qPrintable(component.errorString()));
-        const auto active = [&] { return observer->property("active").toBool(); };
-        QSignalSpy changes(observer.data(), SIGNAL(activeChanged()));
-        QVERIFY(observer->setProperty("sourceWindow", QVariant::fromValue(&window)));
-        // The hidden window never draws. Drive only the notification used
-        // by the observer, independent of the selected graphics backend.
-        for (int i = 0; i < 4; ++i) {
-            emit window.frameSwapped();
-            QTest::qWait(90);
-        }
-        QCOMPARE(changes.size(), 0);
-        QTimer frames;
-        connect(&frames, &QTimer::timeout, &window, &QQuickWindow::frameSwapped);
-        frames.start(20);
-        QTRY_VERIFY_WITH_TIMEOUT(active(), 1200);
-        QCOMPARE(changes.size(), 1);
-        frames.stop();
-        QTRY_VERIFY_WITH_TIMEOUT(!active(), 1200);
-        QCOMPARE(changes.size(), 2);
-        frames.start(20);
-        QTRY_VERIFY_WITH_TIMEOUT(active(), 1200);
-        QVERIFY(
-            observer->setProperty("sourceWindow", QVariant::fromValue<QQuickWindow *>(nullptr)));
-        QVERIFY(!active());
-        QTest::qWait(250);
-        QCOMPARE(changes.size(), 4);
-    }
-    void renderBoundaryTracksItsOwnViewport()
-    {
-        QQmlEngine engine;
-        QQmlComponent component(&engine);
-        component.setData(R"(
-            import QtQuick
-            import EchoMusic.Shell
-            Window {
-                width: 240; height: 160
-                flags: Qt.Tool | Qt.WindowDoesNotAcceptFocus | Qt.WindowTransparentForInput | Qt.FramelessWindowHint
-                opacity: 0.03
-                readonly property bool layered: root.layer.enabled
-                readonly property bool hardware: root.GraphicsInfo.shaderType === GraphicsInfo.RhiShader && root.GraphicsInfo.api !== GraphicsInfo.Null
-                property alias offset: viewport.contentY
-                property alias budget: boundary.maxPixels
-                Rectangle {
-                    id: root
-                    anchors.fill: parent
-                    layer.enabled: boundary.active
-                    layer.textureSize: boundary.textureSize
-                    EchoRenderBoundary {
-                        id: boundary
-                        target: root
-                        view: viewport
-                        uiScale: 1
-                    }
-                    Flickable {
-                        id: viewport
-                        anchors.fill: parent
-                        contentHeight: 800
-                        Text { text: "Static" }
-                    }
-                }
-            }
-        )",
-                          QUrl());
-        QScopedPointer<QObject> root(component.create());
-        QVERIFY2(root, qPrintable(component.errorString()));
-        auto *window = qobject_cast<QQuickWindow *>(root.data());
-        QVERIFY(window);
-        window->show();
-        QVERIFY(QTest::qWaitForWindowExposed(window));
-        QTimer pulse;
-        connect(&pulse, &QTimer::timeout, window, &QQuickWindow::update);
-        pulse.start(25);
-        auto layered = [&] { return window->property("layered").toBool(); };
-        if (!window->property("hardware").toBool()) {
-            QTest::qWait(350);
-            QVERIFY(!layered());
-            return;
-        }
-        QTRY_VERIFY(layered());
-        QVERIFY(window->setProperty("offset", 30));
-        QVERIFY(!layered());
-        QTRY_VERIFY(layered());
-        QVERIFY(window->setProperty("budget", 1));
-        QVERIFY(!layered());
-        QVERIFY(window->setProperty("budget", 1024 * 1024));
-        QTRY_VERIFY(layered());
-        window->hide();
-        QTRY_VERIFY(!layered());
-    }
     void restoredRouteWaitsForLayoutBeforeEntry()
     {
         QTemporaryDir temp;
@@ -2037,9 +1941,6 @@ Window {
         QVERIFY(entry);
         QTRY_COMPARE(firstLoader->opacity(), 1.);
         QTRY_VERIFY(!entry->property("running").toBool());
-        auto *activePage = firstLoader->property("presentation").value<EchoPagePresentation *>();
-        QVERIFY(activePage);
-        QTRY_VERIFY(activePage->property("scrollView").value<QQuickItem *>());
         first->setProperty("visualScroll", 413.);
         QTRY_COMPARE(context->viewState()->load("scroll:page-scroll").value("independent").toInt(),
                      413);
@@ -5669,8 +5570,7 @@ Window {
                 if (!object || visited.contains(object))
                     return;
                 visited.insert(object);
-                if (object->inherits("QQuickPopup") &&
-                    (includeHints || !object->inherits("QQuickToolTip")))
+                if (object->inherits("QQuickPopup") && (includeHints || !isToolTip(object)))
                     found.append(object);
                 for (auto *child : object->children())
                     self(self, child);

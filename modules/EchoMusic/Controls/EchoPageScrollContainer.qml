@@ -400,12 +400,6 @@ EchoWheelForwarder {
         },
         Binding {
             target: state.route
-            property: "scrollView"
-            when: state.route !== null && page.viewportActive && page.scrollView !== null && page.scrollView.visible
-            value: page.scrollView
-        },
-        Binding {
-            target: state.route
             property: "playerView"
             when: page.playerUnderlap > 0
             value: page.scrollView
