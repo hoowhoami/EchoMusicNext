@@ -31,7 +31,8 @@ public:
         Seek,
         Volume,
         Speed,
-        LoopFile
+        LoopFile,
+        OutputGainDb // Local PCM only, 0 to +6 dB. Matches EchoAudioCommand.
     };
     explicit AudioEngine(QObject *parent = nullptr, const QJsonObject &options = {});
     void stallTimeout(double seconds);

@@ -277,7 +277,6 @@ impl AttachLanesTask {
             shared.set_track_seq(request.sequence);
             shared.set_lane_position(position);
             shared.set_lane_duration(data.duration_secs());
-            shared.set_normalization_gain_db(20. * main.normalization_gain().max(0.000001).log10());
             shared.bind_interrupt(data.decoder_interrupt());
             let graph = audio_graph::AudioFilterGraph::new(main.mix_format, &settings)?;
             let filter = filter::spawn_filter_thread_with_graph(shared.clone(), Some(graph))?;
@@ -363,6 +362,16 @@ impl Command for AttachLanesTask {
             .unwrap_or(false));
         }
         let candidate = self.prepare_attachment(&request);
+        self.commit_attachment(request, candidate)
+    }
+}
+
+impl AttachLanesTask {
+    fn commit_attachment(
+        &self,
+        request: Arc<LaneAttachmentRequest>,
+        candidate: Result<Vec<Auxiliary>, String>,
+    ) -> crate::Result<bool> {
         let balance = self.balance;
         let current = request.clone();
         let result = call_core_command("commit-lane-attachment", move |runtime| {
@@ -392,6 +401,12 @@ impl Command for AttachLanesTask {
             }) {
                 runtime.cancel_pending_lane_attachment();
                 return Ok(false);
+            }
+            // Preparing readers can span multiple loudness changes. Publish both stems
+            // with one current gain on the same dispatcher that handles subsequent changes.
+            let gain_db = 20. * main.normalization_gain().max(0.000001).log10();
+            for lane in &lanes {
+                lane.shared.set_normalization_gain_db(gain_db);
             }
             let installed = main.lanes.set(MultiBus::new_attached(lanes, start)).is_ok();
             runtime.lane_attachment = None;
@@ -1046,7 +1061,7 @@ mod transition_lane_tests {
         ));
         main.set_track_seq(71);
         main.paused.store(false, Ordering::Release);
-        main.push_samples(&vec![0.1; 24000]);
+        main.push_samples(&vec![0.1; 40000]);
         main.mark_eof();
         let shared = main.clone();
         call_core_command("test-attach-session", move |runtime| {
@@ -1115,6 +1130,75 @@ mod transition_lane_tests {
             std::env::temp_dir().join(format!("echo-attach-{}-{rate}.wav", std::process::id()));
         std::fs::write(&path, bytes).unwrap();
         path
+    }
+
+    #[test]
+    fn attachment_uses_the_last_gain_changed_during_preparation() {
+        let _lock = crate::transition_tests::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        let vocal = test_wav(44100);
+        let backing = test_wav(32000);
+        for rate in [48000, 44100] {
+            let main = test_main();
+            main.set_volume(1.);
+            assert!(set_output_gain_db(3.));
+            let task = test_task(
+                &main,
+                vec![
+                    vocal.to_string_lossy().into(),
+                    backing.to_string_lossy().into(),
+                ],
+            );
+            let request = task.request.clone().unwrap();
+            let candidate = task.prepare_attachment(&request).unwrap();
+            // Reproduce the exact window after both readers are ready, before publication.
+            set_normalization_gain(2.).execute().unwrap();
+            set_normalization_gain(-6.).execute().unwrap();
+            assert!(task.commit_attachment(request, Ok(candidate)).unwrap());
+
+            let mut converter =
+                output::cpal_shared::OutputResampler::new(48000, rate, 2, 2).unwrap();
+            converter.reserve_for_session(256, &main).unwrap();
+            let mut scratch = Vec::new();
+            let mut pcm = [0.; 512];
+            for (gain_db, expected) in [(-6., 0.070795), (0., 0.141254)] {
+                if gain_db == 0. {
+                    set_normalization_gain(0.).execute().unwrap();
+                }
+                for lane in main.auxiliaries().iter() {
+                    assert!(
+                        (lane.shared.normalization_gain() - main.normalization_gain()).abs() < 1e-6
+                    );
+                }
+                // All inputs are 0.1. After attachment and smoothing, each position
+                // must have the same net -3 dB (then +3 dB with leveling disabled).
+                for balance in [-1., -0.5, 0., 0.5, 1.] {
+                    set_stem_balance(balance).unwrap();
+                    for _ in 0..if balance == -1. { 18 } else { 2 } {
+                        if rate == 48000 {
+                            output::cpal_shared::fill_output_reusing(
+                                &mut pcm,
+                                2,
+                                &main,
+                                &mut scratch,
+                            );
+                        } else {
+                            converter.fill_output(&mut pcm, 2, &main);
+                        }
+                    }
+                    assert!(
+                        pcm.iter().all(|sample| (sample - expected).abs() < 0.0001),
+                        "rate={rate} gain={gain_db} balance={balance} sample={}",
+                        pcm[0]
+                    );
+                }
+            }
+            assert!(set_output_gain_db(0.));
+            destroy().unwrap();
+        }
+        std::fs::remove_file(vocal).unwrap();
+        std::fs::remove_file(backing).unwrap();
     }
 
     #[test]

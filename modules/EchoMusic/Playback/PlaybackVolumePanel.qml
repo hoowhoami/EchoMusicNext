@@ -14,6 +14,8 @@ Item {
     property ThemeColors colors: Theme.floating
     property bool explanationExpanded: false
     readonly property real maximumVolume: playback.cast.remote ? 100 : 150
+    readonly property real compensationDb: playback.cast.remote ? 0 : playback.audioControls.outputGainDb
+    readonly property string compensationText: qsTr("输出增益补偿 +%1 dB").arg(compensationDb.toFixed(1))
     readonly property bool boosted: maximumVolume > 100 && playback.volume > 100
     readonly property color gainColor: Qt.rgba(colors.warning.r * .72 + colors.text.r * .28, colors.warning.g * .72 + colors.text.g * .28, colors.warning.b * .72 + colors.text.b * .28, 1)
     implicitWidth: 280
@@ -62,7 +64,7 @@ Item {
             value: panel.playback.volume
             onMoved: panel.playback.setVolume(value)
             Accessible.name: qsTr("音量")
-            Accessible.description: panel.boosted ? qsTr("已启用软件增益，可能影响音质") : qsTr("100% 为原始增益参考点")
+            Accessible.description: panel.boosted ? qsTr("已启用软件增益，可能影响音质") : panel.compensationDb > 0 ? panel.compensationText : qsTr("100% 为原始增益参考点")
         }
         Item {
             Layout.fillWidth: true
@@ -128,7 +130,7 @@ Item {
                 objectName: "playbackVolumeStatus"
                 Layout.fillWidth: true
                 fillTextWidth: true
-                text: panel.boosted ? qsTr("增益可能影响音质") : panel.playback.cast.remote ? qsTr("投屏设备音量") : qsTr("标准音量")
+                text: panel.boosted ? qsTr("增益可能影响音质") : panel.playback.cast.remote ? qsTr("投屏设备音量") : panel.compensationDb > 0 ? panel.compensationText : qsTr("标准音量")
                 font: Theme.font(11, Theme.regularWeight)
                 color: panel.colors.secondaryText
             }
@@ -140,7 +142,7 @@ Item {
                 implicitWidth: contentItem.implicitWidth + 8
                 implicitHeight: 28
                 text: qsTr("调回 100%")
-                Accessible.name: qsTr("将音量调回 100%，关闭额外增益")
+                Accessible.name: qsTr("将音量调回 100%")
                 onClicked: panel.playback.setVolume(100)
                 contentItem: EchoTextLine {
                     fillTextWidth: true
@@ -188,7 +190,7 @@ Item {
                     wrap: true
                     font: Theme.font(11, Theme.regularWeight)
                     color: panel.colors.secondaryText
-                    text: panel.playback.cast.remote ? qsTr("当前控制投屏设备的音量，最高为 100%。") : qsTr("100% 为原始增益。更高音量通过软件放大，可能影响音质；出现破音时请调低。")
+                    text: panel.playback.cast.remote ? qsTr("当前控制投屏设备的音量，最高为 100%。") : panel.compensationDb > 0 ? qsTr("输出增益补偿会与音量叠加。调回 100% 仍保留补偿，可在「播放体验」中调低。") : qsTr("100% 为原始增益。更高音量通过软件放大，可能影响音质；出现破音时请调低。")
                     lineHeight: 18
                 }
                 EchoTextLine {
@@ -197,7 +199,14 @@ Item {
                     fillTextWidth: true
                     font: Theme.font(11, Theme.regularWeight)
                     color: panel.colors.secondaryText
-                    text: panel.boosted ? qsTr("当前额外增益 +%1 dB").arg((20 * Math.log10(panel.playback.volume / 100)).toFixed(1)) : panel.playback.cast.remote ? qsTr("最高音量 100%") : qsTr("原始增益参考 100%")
+                    text: {
+                        if (panel.playback.cast.remote)
+                            return qsTr("最高音量 100%");
+                        if (!panel.boosted)
+                            return panel.compensationDb > 0 ? qsTr("音量参考点 100%") : qsTr("原始增益参考 100%");
+                        const volumeDb = (20 * Math.log10(panel.playback.volume / 100)).toFixed(1);
+                        return panel.compensationDb > 0 ? qsTr("音量 +%1 dB · 补偿 +%2 dB").arg(volumeDb).arg(panel.compensationDb.toFixed(1)) : qsTr("当前额外增益 +%1 dB").arg(volumeDb);
+                    }
                     lineHeight: 18
                 }
             }

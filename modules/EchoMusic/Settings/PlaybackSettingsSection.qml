@@ -254,6 +254,25 @@ SettingsSection {
     }
     SettingsDivider {}
     SettingsRow {
+        id: outputGainRow
+        heading: qsTr("输出增益补偿")
+        description: qsTr("提高本机音量，增益过高可能失真")
+        EchoSlider {
+            objectName: "playbackOutputGainSlider"
+            implicitWidth: 192
+            showValue: true
+            valueSuffix: " dB"
+            from: 0
+            to: 6
+            stepSize: 0.1
+            snapMode: Slider.SnapAlways
+            value: section.audio.outputGainDb
+            onMoved: section.audio.outputGainDb = value
+            Accessible.name: outputGainRow.heading
+        }
+    }
+    SettingsDivider {}
+    SettingsRow {
         heading: qsTr("默认 MV 画质")
         description: qsTr("MV 默认使用此画质，当前 MV 单独选择的画质保持不变")
         EchoSelect {

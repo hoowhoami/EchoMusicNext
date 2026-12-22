@@ -3050,6 +3050,45 @@ private slots:
         playback.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
     }
+    void outputGainPersistsIndependentlyOfVolumeAndNormalization()
+    {
+        QTemporaryDir directory;
+        const auto file = directory.filePath("gain.ini");
+        ApiClient api(DeviceIdentity::temporary());
+        for (bool reopen : {false, true}) {
+            SettingsStore settings(file);
+            PlaybackService playback(api, settings);
+            auto *controls = playback.audioControls();
+            QCOMPARE(controls->outputGainDb(), reopen ? 3.7 : 0.);
+            QTRY_VERIFY_WITH_TIMEOUT(playback.engineReady(), 15000);
+            QSignalSpy changes(controls, &PlaybackAudioControls::outputGainDbChanged);
+            controls->setOutputGainDb(3.71);
+            controls->setOutputGainDb(qQNaN());
+            QCOMPARE(controls->outputGainDb(), 3.7);
+            QCOMPARE(changes.size(), reopen ? 0 : 1);
+            controls->setVolumeNormalization(true);
+            controls->setTrackLoudness({{"loudness", -10.}, {"peak", -2.}, {"gain", 0.}});
+            QCOMPARE(controls->normalizationGainDb(), -4.);
+            playback.toggleMute();
+            QCOMPARE(playback.volume(), 0.);
+            controls->setOutputGainDb(7.);
+            QCOMPARE(controls->outputGainDb(), 6.);
+            QCOMPARE(playback.volume(), 0.);
+            controls->setOutputGainDb(-1.);
+            QCOMPARE(controls->outputGainDb(), 0.);
+            QCOMPARE(controls->normalizationGainDb(), -4.);
+            playback.toggleMute();
+            QCOMPARE(playback.volume(), 50.);
+            controls->setVolumeNormalization(false);
+            controls->setOutputGainDb(3.7);
+            QCOMPARE(controls->normalizationGainDb(), 0.);
+            QCOMPARE(settings.value("audio/outputGainDb").toDouble(), 3.7);
+            settings.sync();
+            QSignalSpy closed(&playback, &PlaybackService::closed);
+            playback.shutdown();
+            QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        }
+    }
     void loudnessCeilingAndOutputAcknowledgementsPreserveAppliedState()
     {
         QTemporaryDir directory;

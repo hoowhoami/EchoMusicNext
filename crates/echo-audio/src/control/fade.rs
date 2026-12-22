@@ -164,7 +164,7 @@ impl Command for PlayWithFadeTask {
                 session.shared.set_volume((from / 100.0) as f32);
                 session
                     .shared
-                    .store_applied_output_gain((from / 100.0) as f32);
+                    .store_applied_output_gain(OUTPUT_GAIN.apply((from / 100.0) as f32));
             }
             USER_VOLUME_BITS.store(
                 ((target_volume / 100.0).clamp(0.0, 1.5) as f32).to_bits(),

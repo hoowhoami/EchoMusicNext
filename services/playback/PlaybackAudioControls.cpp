@@ -16,6 +16,10 @@ namespace EchoMusic
 {
 namespace
 {
+double boundedOutputGainDb(double db)
+{
+    return std::round(qBound(0., db, 6.) * 10.) / 10.;
+}
 QString effectDisplayName(QString name)
 {
     static const QRegularExpression extension(
@@ -156,6 +160,9 @@ PlaybackAudioControls::PlaybackAudioControls(AudioEngine &engine, NativeBridge &
     m_pauseOnDisconnect =
         settings.value(EchoMusic::SettingsKeys::Audio::PauseOnDisconnect, true).toBool();
     m_normalization = settings.value(EchoMusic::SettingsKeys::Audio::Normalization, false).toBool();
+    const auto gain = settings.value(SettingsKeys::Audio::OutputGainDb, 0.).toDouble();
+    if (std::isfinite(gain))
+        m_outputGainDb = boundedOutputGainDb(gain);
     const auto lufs = settings.value(EchoMusic::SettingsKeys::Audio::ReferenceLufs, -14).toDouble();
     m_referenceLufs = std::isfinite(lufs) ? qBound(-20., lufs, -8.) : -14.;
     connect(&native, &NativeBridge::completed, this,
@@ -287,6 +294,7 @@ QString PlaybackAudioControls::downloadedImpulseResponse(const QString &identity
 void PlaybackAudioControls::initialize()
 {
     m_ready = true;
+    m_engine.command(AudioEngine::OutputGainDb, m_outputGainDb);
     m_engine.equalizer(m_gains);
     m_engine.disconnectPolicy(m_pauseOnDisconnect);
     applyNormalization();
@@ -354,6 +362,19 @@ void PlaybackAudioControls::setVolumeNormalization(bool enabled)
     m_normalization = enabled;
     m_settings.setValue(EchoMusic::SettingsKeys::Audio::Normalization, enabled);
     applyNormalization();
+}
+void PlaybackAudioControls::setOutputGainDb(double db)
+{
+    if (!std::isfinite(db))
+        return;
+    const double gain = boundedOutputGainDb(db);
+    if (m_outputGainDb == gain)
+        return;
+    m_outputGainDb = gain;
+    m_settings.setValue(SettingsKeys::Audio::OutputGainDb, gain);
+    if (m_ready)
+        m_engine.command(AudioEngine::OutputGainDb, gain);
+    emit outputGainDbChanged();
 }
 void PlaybackAudioControls::setReferenceLufs(double lufs)
 {

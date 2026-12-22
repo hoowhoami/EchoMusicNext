@@ -1,5 +1,6 @@
 //! The main decoder owns transport and timestamps. Secondary pipelines never
 //! own a device, dispatch track events, or advance the primary track independently.
+use super::normalization::NormalizationRamp;
 use super::*;
 use crate::decoder::{DecodeCommand, DecoderData};
 use std::thread::JoinHandle;
@@ -427,6 +428,8 @@ pub(crate) struct PrimaryLanePull {
     pub frames: usize,
     /// 若本块跨过过渡边界：边界后第一个帧在本块中的帧偏移（0..=frames）。
     pub boundary_frame: Option<usize>,
+    // Same-song stems follow the ramp already rendered by the original.
+    normalization: Option<NormalizationRamp>,
 }
 
 impl SharedAudio {
@@ -467,14 +470,20 @@ impl SharedAudio {
         }
     }
 
-    pub(crate) fn pull_attached_aux(&self, output: &mut [f32], frame: u64) {
+    pub(crate) fn pull_attached_aux(
+        &self,
+        output: &mut [f32],
+        frame: u64,
+        pull: &PrimaryLanePull,
+        offset: usize,
+    ) {
         self.discard_lane_before(frame);
         if self.lane_input_frame() < frame {
             // 解码尚未追上时只输出静音，不重放过期辅助 PCM。
             output.fill(0.);
             return;
         }
-        self.pull_aux_lane(output);
+        self.pull_aux_lane_inner(output, pull.normalization, offset);
     }
 
     pub(crate) fn is_secondary(&self) -> bool {
@@ -601,7 +610,15 @@ impl SharedAudio {
     fn pull_primary_lane_inner(&self, output: &mut [f32], deferred: bool) -> PrimaryLanePull {
         if self.lanes.get().is_some_and(|bus| bus.is_attached()) && !self.lane_transition_active() {
             // 同曲接入沿用单流消费契约，不能凭空引入 lanes 欠载时钟或再做一次 preroll。
+            // Use the applied values, not a second read of the control target. A change
+            // between the primary pull and either stem belongs to the next block.
+            let previous = self.applied_normalization();
             let frames = self.pop_into(output);
+            let ramp = NormalizationRamp::new(
+                previous,
+                self.applied_normalization(),
+                frames.min(self.output_pop_chunk_samples() / self.mix_format.channels),
+            );
             if deferred {
                 self.lane
                     .resampler_backlog
@@ -613,6 +630,7 @@ impl SharedAudio {
             return PrimaryLanePull {
                 frames,
                 boundary_frame: None,
+                normalization: Some(ramp),
             };
         }
         self.lane.deferred_output.store(deferred, Ordering::Release);
@@ -628,6 +646,7 @@ impl SharedAudio {
                 return PrimaryLanePull {
                     frames: 0,
                     boundary_frame: None,
+                    normalization: None,
                 };
             }
             self.lane.started.store(true, Ordering::Release);
@@ -637,6 +656,7 @@ impl SharedAudio {
             return PrimaryLanePull {
                 frames: 0,
                 boundary_frame: None,
+                normalization: None,
             };
         };
         let late = self.lane.late_samples.load(Ordering::Relaxed);
@@ -717,11 +737,21 @@ impl SharedAudio {
         PrimaryLanePull {
             frames: (read + missing) / channels,
             boundary_frame,
+            normalization: None,
         }
     }
 
     /// 拉取辅助分轨输出（不做主轨的播放时钟推进）。
     pub(crate) fn pull_aux_lane(&self, output: &mut [f32]) -> usize {
+        self.pull_aux_lane_inner(output, None, 0)
+    }
+
+    fn pull_aux_lane_inner(
+        &self,
+        output: &mut [f32],
+        normalization: Option<NormalizationRamp>,
+        offset: usize,
+    ) -> usize {
         output.fill(0.);
         let channels = self.mix_format.channels;
         let ring = &self.realtime_output;
@@ -735,7 +765,12 @@ impl SharedAudio {
         if skipped + read > 0 {
             self.wake_output_producer();
         }
-        self.normalize_output(&mut output[..read], None, None);
+        if let Some(ramp) = normalization {
+            self.normalize_stem(&mut output[..read], ramp, offset);
+        } else {
+            // During a transition the two songs retain their individual gains.
+            self.normalize_output(&mut output[..read], None, None);
+        }
         let mut missing = output.len() - read;
         if missing != 0 {
             if self.eof.load(Ordering::Acquire) && ring.is_empty() {
@@ -941,8 +976,12 @@ impl SharedAudio {
                     if prefix < out.len() / channels {
                         let frame = cursor
                             + ((offset + prefix) as f64 * f64::from(self.speed())).round() as u64;
-                        aux.shared
-                            .pull_attached_aux(&mut input[prefix * channels..], frame);
+                        aux.shared.pull_attached_aux(
+                            &mut input[prefix * channels..],
+                            frame,
+                            &pull,
+                            offset + prefix,
+                        );
                     }
                 } else {
                     aux.shared.pull_aux_lane(input);
@@ -1224,6 +1263,33 @@ mod tests {
         assert_eq!(main.current_track_seq(), 71);
         assert_eq!(main.current_decode_generation(), generation);
         assert_eq!(main.played_sample_count(), 2600);
+        reset_volumes();
+    }
+
+    #[test]
+    fn attached_stems_follow_the_original_gain_ramp_across_scratch_chunks() {
+        let _lock = crate::transition_tests::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        reset_volumes();
+        let main = single_fixture();
+        main.push_samples(&vec![0.1; 20000]);
+        main.mark_eof();
+        let stems = vec![aux_with_samples(-0.1, 10000), aux_with_samples(-0.1, 10000)];
+        assert!(main.lanes.set(MultiBus::new_attached(stems, 0)).is_ok());
+        main.prepare_attached_lane_clock();
+        for (balance, gain) in [(-0.5, -6.), (0.5, 0.)] {
+            set_stem_balance(balance).unwrap();
+            render(&main, 1600);
+            main.set_normalization_gain_db(gain);
+            for lane in main.auxiliaries().iter() {
+                lane.shared.set_normalization_gain_db(gain);
+            }
+            // Inverted stems must cancel the original on every frame, including
+            // after the 1024-frame scratch buffer rolls over.
+            let pcm = render(&main, 2400);
+            assert!(pcm.iter().all(|sample| sample.abs() < 1e-6));
+        }
         reset_volumes();
     }
 

@@ -34,6 +34,8 @@ class PlaybackAudioControls final : public QObject
     Q_PROPERTY(bool volumeNormalization READ volumeNormalization WRITE setVolumeNormalization NOTIFY
                    changed)
     Q_PROPERTY(double referenceLufs READ referenceLufs WRITE setReferenceLufs NOTIFY changed)
+    Q_PROPERTY(
+        double outputGainDb READ outputGainDb WRITE setOutputGainDb NOTIFY outputGainDbChanged)
     Q_PROPERTY(double normalizationGainDb READ normalizationGainDb NOTIFY changed)
     Q_PROPERTY(QString normalizationStatus READ normalizationStatus NOTIFY changed)
     Q_PROPERTY(EchoMusic::DspProviderRegistry *providers READ providers CONSTANT)
@@ -116,6 +118,11 @@ public:
     {
         return m_referenceLufs;
     }
+    double outputGainDb() const
+    {
+        return m_outputGainDb;
+    }
+    void setOutputGainDb(double db);
     double normalizationGainDb() const;
     QString normalizationStatus() const;
     double gainForSource(const QJsonObject &source) const;
@@ -202,6 +209,7 @@ public:
     Q_INVOKABLE void resetProviderControls();
 signals:
     void changed();
+    void outputGainDbChanged();
     void impulseFilesImported();
     void fileNotice(const QString &message, bool success);
     void importsClosed();
@@ -235,6 +243,7 @@ private:
     quint64 m_outputRevision = 0;
     bool m_outputPending = false;
     bool m_normalization = false, m_hasLoudness = false;
+    double m_outputGainDb = 0;
     double m_referenceLufs = -14, m_trackLufs = 0, m_trackPeak = 0;
     QTimer m_equalizerCommit;
     QStringList m_irsPaths, m_importBatchPaths;

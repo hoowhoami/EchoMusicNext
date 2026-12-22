@@ -629,7 +629,14 @@ fn forward_or_silence(
         output.fill(0.0);
         return;
     }
-    process_output_signal(output, channels, sample_rate, volume, shared);
+    // Only local PCM gets the combined gain, once after deck mixing and conversion.
+    process_output_signal(
+        output,
+        channels,
+        sample_rate,
+        crate::OUTPUT_GAIN.apply(volume),
+        shared,
+    );
 }
 
 fn pull_output(shared: &SharedAudio, output: &mut [f32]) {
@@ -1225,6 +1232,8 @@ impl OutputResampler {
                             lane.shared.pull_attached_aux(
                                 &mut converter.input_scratch[attach_offset * self.input_channels..],
                                 frame,
+                                &pull,
+                                attach_offset,
                             );
                         }
                     } else {
@@ -1421,14 +1430,11 @@ fn process_output_signal(
     output: &mut [f32],
     channels: usize,
     sample_rate: u32,
-    volume: f32,
+    target_gain: f32,
     shared: &SharedAudio,
 ) {
     let channels = channels.max(1);
     // Track normalization was applied at exact PCM boundaries by SharedAudio::pop_into.
-    // Apply the normalized user volume as linear gain once at the local PCM
-    // boundary; AirPlay's tap bypasses this gain stage.
-    let target_gain = volume;
     // Ramp from the gain applied at the end of the previous buffer to the current
     // target across this buffer, so fades and volume changes stay zipper-free even
     // though the control side only updates the target every ~16 ms.
@@ -1881,6 +1887,43 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn output_signal_compensation_is_independent_of_volume_and_track_gain() {
+        let shared = SharedAudio::new(
+            MixFormat::stereo_f32(48_000),
+            0.2,
+            8.0,
+            &DspSettings::default(),
+        );
+        let gain = crate::OutputGain::unity();
+        let render = |volume, mut pcm: [f32; 4]| {
+            process_output_signal(&mut pcm, 2, 48_000, gain.apply(volume), &shared);
+            pcm
+        };
+        let quiet = [0.25, -0.25, 0.25, -0.25];
+        assert_eq!(render(0.5, quiet), [0.125, -0.125, 0.125, -0.125]);
+        assert!(gain.set_db(3.7));
+        let boosted = render(0.5, quiet);
+        assert!(boosted[0] > 0.125 && boosted[0] < boosted[2]);
+        assert!((boosted[2] - 0.191386).abs() < 1e-5);
+        assert_eq!(boosted[3], -boosted[2]);
+        for invalid in [f64::NAN, f64::INFINITY, -1.0, 6.1] {
+            assert!(!gain.set_db(invalid));
+        }
+        assert_eq!(render(0.5, quiet)[2], boosted[2]);
+        shared.set_normalization_gain_db(-3.7);
+        assert!(shared.push_samples(&quiet));
+        let mut normalized = [0.; 4];
+        assert_eq!(shared.pop_into(&mut normalized), 2);
+        assert!((render(0.5, normalized)[2] - 0.125).abs() < 1e-5);
+        assert!(gain.set_db(6.0));
+        let loud = render(1.5, [1., -1., 1., -1.]);
+        assert!(loud.iter().all(|s| s.abs() <= 1. && s.abs() > 0.95));
+        assert_eq!(render(0., quiet)[2], 0.);
+        assert!(gain.set_db(0.));
+        assert_eq!(render(1., quiet)[2], 0.25);
     }
 
     #[test]

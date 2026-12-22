@@ -52,6 +52,7 @@ pub enum EchoAudioCommand {
     Volume = 4,
     Speed = 5,
     LoopFile = 6,
+    OutputGainDb = 7,
 }
 #[derive(Clone, Copy)]
 struct Sink {
@@ -739,6 +740,11 @@ pub unsafe extern "C" fn echo_audio_command(
         }
         let audio = unsafe { &*audio };
         let sequence = Some(audio.sequence.load(Ordering::Acquire));
+        // This process-wide scalar is independent of transport sequence. Apply immediately
+        // so dragging cannot fill the job queue or wait behind an in-flight source load.
+        if command == EchoAudioCommand::OutputGainDb as u32 {
+            return !audio.closing.load(Ordering::Acquire) && echo_audio::set_output_gain_db(value);
+        }
         if command == EchoAudioCommand::Stop as u32 {
             let _ = echo_audio::begin_source_change();
         }

@@ -30,7 +30,8 @@ SettingsCatalog::SettingsCatalog(QObject *parent) : QAbstractListModel(parent)
         {"playback",
          tr("播放体验"),
          "player-play",
-         tr("音质 MV 画质 清晰度 播放 音量 倍速 歌曲 收藏 过渡 淡入 淡出 音量均衡 LUFS "
+         tr("音质 MV 画质 清晰度 播放 音量 倍速 歌曲 收藏 过渡 淡入 淡出 音量均衡 参考响度 LUFS "
+            "输出增益补偿 dB "
             "自动跳过错误 "
             "失败后切换延迟 "
             "最大自动切换次数 防止系统休眠 MV 音频兜底 记住播放进度 续播卡 续播提示 定位后自动续播 "

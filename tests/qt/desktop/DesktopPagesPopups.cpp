@@ -554,6 +554,58 @@ void DesktopPagesTest::productionVolumeGainSurfaces()
         }
         return nullptr;
     };
+    auto settings = session.openOwnedPopup("settingsDialogOwner", {{"initialSection", "playback"}});
+    QVERIFY(settings && session.settingsSectionReady());
+    auto *gain = visual(session.window->contentItem(), "playbackOutputGainSlider");
+    QVERIFY(gain && gain->isVisible());
+    QVERIFY(gain->property("showValue").toBool());
+    QCOMPARE(gain->property("valueLabel").toString(), QStringLiteral("0 dB"));
+    QVERIFY(!playback.audioControls()->volumeNormalization());
+    QCOMPARE(gain->property("value").toReal(), 0.);
+    const auto captureGain = [&](const QString &state) {
+        if (captures.isEmpty())
+            return;
+        QVERIFY(session.revealItem(gain));
+        QVERIFY(session.window->grabWindow().save(captures + QString("/settings-%1-%2-%3.png")
+                                                                 .arg(state)
+                                                                 .arg(dark ? "dark" : "light")
+                                                                 .arg(zoom ? 125 : 100)));
+    };
+    captureGain("default");
+    QVERIFY(session.clickItem(gain));
+    QTRY_COMPARE(playback.audioControls()->outputGainDb(), 3.);
+    const auto trackY =
+        gain->property("topPadding").toReal() + gain->property("availableHeight").toReal() / 2;
+    const auto at = [&](qreal x) { return gain->mapToScene({x, trackY}).toPoint(); };
+    QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, at(gain->width() / 2));
+    QTest::mouseMove(session.window, at(gain->width() - 1));
+    QTRY_COMPARE(gain->property("valueLabel").toString(), QStringLiteral("6 dB"));
+    QTest::mouseMove(session.window, at(1));
+    QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, at(1));
+    QTRY_COMPARE(playback.audioControls()->outputGainDb(), 0.);
+    gain->forceActiveFocus();
+    QTest::keyClick(session.window, Qt::Key_Right);
+    QTRY_COMPARE(playback.audioControls()->outputGainDb(), .1);
+    QCOMPARE(gain->property("valueLabel").toString(), QStringLiteral("0.1 dB"));
+    playback.audioControls()->setOutputGainDb(3.7);
+    QTRY_COMPARE(gain->property("valueLabel").toString(), QStringLiteral("3.7 dB"));
+    QCOMPARE(session.preferences.value("audio/outputGainDb").toDouble(), 3.7);
+    playback.audioControls()->setVolumeNormalization(true);
+    auto *referenceLufs = visual(session.window->contentItem(), "normalizationReferenceLufs");
+    QVERIFY(referenceLufs && referenceLufs->isVisible());
+    QVERIFY(session.revealItem(gain));
+    QVERIFY(referenceLufs->mapToScene({0, referenceLufs->height()}).y() <
+            gain->mapToScene({0, 0}).y());
+    QCOMPARE(playback.audioControls()->outputGainDb(), 3.7);
+    captureGain("custom");
+    playback.audioControls()->setVolumeNormalization(false);
+    auto *catalog = settings->property("catalog").value<SettingsCatalog *>();
+    QVERIFY(catalog);
+    catalog->setFilter(QStringLiteral("输出增益补偿"));
+    QCOMPARE(catalog->current(), QStringLiteral("playback"));
+    QVERIFY(session.settingsSectionReady());
+    QVERIFY(QMetaObject::invokeMethod(settings, "close"));
+    QTRY_VERIFY(settings.isNull());
     for (const auto &surface : {QString("playerbar"), QString("playback-page"), QString("mini")}) {
         QPointer<QObject> page;
         auto *host = session.window;
@@ -602,6 +654,8 @@ void DesktopPagesTest::productionVolumeGainSurfaces()
         QPointer<QQuickItem> panel = visual(content, "playbackVolumePanel");
         QVERIFY(panel);
         auto *slider = visual(panel, "playbackVolumeSlider");
+        auto *status = visual(panel, "playbackVolumeStatus");
+        QVERIFY(status);
         auto *restore = visual(panel, "playbackVolumeRestore");
         auto *info = visual(panel, "playbackVolumeInfo");
         auto *mute = visual(panel, "playbackVolumeMute");
@@ -639,6 +693,7 @@ void DesktopPagesTest::productionVolumeGainSurfaces()
                 playback.restoreLocalVolume();
             });
             QTRY_COMPARE(slider->property("to").toReal(), 100.);
+            QTRY_COMPARE(status->property("text").toString(), QStringLiteral("投屏设备音量"));
             QTRY_VERIFY(!reference->isVisible());
             QTRY_VERIFY(!restore->isVisible());
             QTRY_VERIFY(!mark->isVisible());
@@ -667,7 +722,11 @@ void DesktopPagesTest::productionVolumeGainSurfaces()
         QTRY_COMPARE(playback.volume(), 100.);
         QTRY_VERIFY(!mark->isVisible());
         QTRY_VERIFY(!restore->isVisible());
+        QTRY_VERIFY(status->property("text").toString().contains("3.7 dB"));
+        playback.audioControls()->setOutputGainDb(0.);
+        QTRY_COMPARE(status->property("text").toString(), QStringLiteral("标准音量"));
         save("standard");
+        playback.audioControls()->setOutputGainDb(3.7);
         click(info);
         QTRY_VERIFY(visual(panel, "playbackVolumeExplanation"));
         QTRY_VERIFY(panel->implicitHeight() > height);
