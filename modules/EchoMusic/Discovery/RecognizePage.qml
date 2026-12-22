@@ -281,21 +281,44 @@ RoutePage {
     Component {
         id: result
         ColumnLayout {
+            id: results
             spacing: 0
-            Label {
+            RowLayout {
                 Layout.alignment: Qt.AlignHCenter
+                Layout.fillWidth: false
+                Layout.fillHeight: false
+                Layout.preferredWidth: candidates.rowWidth
+                Layout.leftMargin: candidates.leftMargin
+                Layout.rightMargin: candidates.rightMargin
                 Layout.topMargin: 20
                 Layout.bottomMargin: 16
-                text: qsTr("识别结果 · 共 %1 个匹配").arg(page.service.matches.count)
-                font: Theme.spacedFont(12, Theme.semiboldWeight, 1.2)
-                color: Theme.withAlpha(Theme.accentText, 0.7)
+                spacing: 12
+                EchoTextLine {
+                    objectName: "recognitionSummary"
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    Layout.minimumWidth: 0
+                    text: qsTr("识别结果 · 共 %1 个匹配").arg(page.service.matches.count)
+                    font: Theme.spacedFont(12, Theme.semiboldWeight, 1.2)
+                    color: Theme.withAlpha(Theme.accentText, 0.7)
+                }
+                EchoSoftButton {
+                    objectName: "recognitionReset"
+                    text: qsTr("重新识别")
+                    glyph: "microphone"
+                    glyphSize: 15
+                    font: Theme.font(13, Theme.semiboldWeight)
+                    onClicked: page.service.reset()
+                }
             }
             ListView {
                 id: candidates
                 objectName: "recognitionMatches"
+                readonly property real listWidth: Math.min(640, results.width)
+                readonly property real rowWidth: Math.max(0, listWidth - leftMargin - rightMargin)
                 Layout.alignment: Qt.AlignHCenter
                 Layout.fillHeight: true
-                Layout.preferredWidth: Math.min(640, parent.width)
+                Layout.preferredWidth: listWidth
                 clip: true
                 spacing: 8
                 reuseItems: true
@@ -320,7 +343,7 @@ RoutePage {
                     required property string artistText
                     required property string albumText
                     required property string coverUrl
-                    width: candidates.width - 10
+                    width: candidates.rowWidth
                     songId: resourceId
                     artist: artistText
                     album: albumText
@@ -330,15 +353,6 @@ RoutePage {
                     onAddSongRequested: songId => page.service.addSong(songId)
                     resourceActive: page.resourceActive && page.service.state === RecognitionService.Success
                 }
-            }
-            EchoSoftButton {
-                Layout.alignment: Qt.AlignHCenter
-                Layout.topMargin: 20
-                text: qsTr("重新识别")
-                glyph: "microphone"
-                glyphSize: 15
-                font: Theme.font(13, Theme.semiboldWeight)
-                onClicked: page.service.reset()
             }
         }
     }

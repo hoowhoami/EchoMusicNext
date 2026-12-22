@@ -345,7 +345,33 @@ private slots:
         RecognitionServiceTestAccess::complete(s.service, QJsonDocument(displayRows).toJson());
         QCOMPARE(s.service.matches()->count(), 5);
         QVERIFY(capture("result"));
-        QVERIFY(visual(page, "recognitionMatches"));
+        auto *matches = visual(page, "recognitionMatches");
+        auto *summary = visual(page, "recognitionSummary");
+        auto *reset = visual(page, "recognitionReset");
+        QVERIFY(matches && summary && reset);
+        QCOMPARE(summary->property("text").toString(), QStringLiteral("识别结果 · 共 5 个匹配"));
+        const auto bounds = [](QQuickItem *item) {
+            return item->mapRectToScene(item->boundingRect());
+        };
+        const auto checkHeader = [&] {
+            auto *row = matches->property("currentItem").value<QQuickItem *>();
+            QVERIFY(row);
+            QCOMPARE(bounds(summary).left(), bounds(row).left());
+            QCOMPARE(bounds(reset).right(), bounds(row).right());
+            QCOMPARE(bounds(summary).center().y(), bounds(reset).center().y());
+            QVERIFY(bounds(summary).right() < bounds(reset).left());
+            QVERIFY(bounds(reset).bottom() < bounds(matches).top());
+        };
+        checkHeader();
+        window.resize(660, 620);
+        page->setWidth(window.width() / s.settings.uiScale());
+        s.theme.setGlobalFontSizeScale(120);
+        QVERIFY(capture("result-narrow"));
+        checkHeader();
+        QTest::mouseClick(&window, Qt::LeftButton, Qt::NoModifier,
+                          bounds(reset).center().toPoint());
+        QCOMPARE(s.service.state(), RecognitionService::Idle);
+        QVERIFY(visual(page, "recognitionMainButton"));
         s.service.setAvailable(false);
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         window.close();
