@@ -23,6 +23,8 @@ add_library(
     DspProviderRegistry_p.h
     DspProviderRegistry.h
     DspProviderRegistry.cpp
+    PlaybackAbLoop.h
+    PlaybackAbLoop.cpp
     SleepTimer.h
     SleepTimer.cpp
     EqualizerPresets.h

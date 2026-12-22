@@ -2,6 +2,7 @@
 #include "PluginRuntimeTestFixture.h"
 #include "AppIconService.h"
 #include "AppIconShortcuts_p.h"
+#include "EchoPluginViewContext.h"
 #include "PlaybackClock.h"
 #include "PlaybackOutputController.h"
 #include <QImage>
@@ -114,8 +115,9 @@ EchoPluginContext *installPresentationServices(Host &host, const QString &id)
         {{"capabilities", QJsonArray{"appearance", "appIcons", "localFiles"}},
          {"requires", QJsonObject{{"hostVersion", ">=0.1.0"},
                                   {"sdkVersion", ">=1.0.0 <2.0.0"},
-                                  {"features", QJsonArray{"playback.clock", "appearance.overrides",
-                                                          "app.icons", "files.audioMetadata"}}}}});
+                                  {"features", QJsonArray{"playback.clock", "playback.abLoop",
+                                                          "appearance.overrides", "app.icons",
+                                                          "files.audioMetadata"}}}}});
     QImage image(24, 24, QImage::Format_ARGB32);
     image.fill(id.endsWith('b') ? Qt::blue : Qt::red);
     if (!image.save(source + "/icon.png"))
@@ -153,6 +155,28 @@ struct Calls
         return qobject_cast<EchoPluginRegistration *>(success(op).value<QObject *>());
     }
 };
+PlaybackTrack clockTrack(Host &host)
+{
+    QByteArray pcm(8000 * 2 * 15, '\0'), bytes;
+    QDataStream stream(&bytes, QIODevice::WriteOnly);
+    stream.setByteOrder(QDataStream::LittleEndian);
+    stream.writeRawData("RIFF", 4);
+    stream << quint32(pcm.size() + 36);
+    stream.writeRawData("WAVEfmt ", 8);
+    stream << quint32(16) << quint16(1) << quint16(1) << quint32(8000) << quint32(16000)
+           << quint16(2) << quint16(16);
+    stream.writeRawData("data", 4);
+    stream << quint32(pcm.size());
+    stream.writeRawData(pcm.constData(), pcm.size());
+    const auto path = host.temporary.path() + "/clock.wav";
+    write(path, bytes);
+    PlaybackTrack track;
+    track.id = "clock";
+    track.title = "Clock";
+    track.localPath = path;
+    track.durationMs = 15000;
+    return track;
+}
 void approve(Host &host)
 {
     QObject::connect(host.runtime.permissions(), &PluginPermissionStore::confirmationRequested,
@@ -274,6 +298,90 @@ export function activate(c) {
     QCOMPARE(scope->ui()->state().value("deliveries"), deliveries);
     QCOMPARE(host.engine.globalObject().property("disposedClimaxDeliveries").toInt(), 0);
 }
+void PluginRuntimeTest::abLoopNativePlaybackAndPluginLifetime()
+{
+    Host host;
+    approve(host);
+    Calls calls{host};
+    auto *scope = installPresentationServices(host, "presentation-a");
+    QVERIFY(scope);
+    auto *player = scope->player();
+    const auto track = clockTrack(host);
+    auto other = track;
+    other.id = "other";
+    other.localPath = host.temporary.path() + "/other.wav";
+    QVERIFY(QFile::copy(track.localPath, other.localPath));
+    const auto range = [](int a, int b, bool enabled) {
+        return QVariantMap{{"startMs", a}, {"endMs", b}, {"enabled", enabled}};
+    };
+    auto *unavailable = calls.keep(player->setAbLoop(range(0, 1000, true)));
+    QTRY_COMPARE(unavailable->errorCode(), QString("Unavailable"));
+    host.playback.playTracks({track, other}, 0, "Clock", "clock");
+    QTRY_VERIFY_WITH_TIMEOUT(host.playback.playing() && host.playback.abLoop()->available(), 15000);
+    host.playback.pause();
+    QTRY_COMPARE(player->clock().value("displayState").toString(), "paused");
+    QSignalSpy updates(player, &EchoPluginPlayer::abLoopChanged);
+    host.engine.globalObject().setProperty("loops", 0);
+    auto *lease =
+        player->on("ab-loop", "abloopchange",
+                   host.engine.evaluate("(function(state){ if (state.abLoop.enabled) ++loops; })"));
+    QVERIFY(lease);
+    auto *bad = calls.keep(player->setAbLoop(range(1000, 1000, true)));
+    QTRY_COMPARE(bad->errorCode(), QString("InvalidArgument"));
+    QCOMPARE(player->setAbLoop({{"startMs", "0"}, {"endMs", 3000}, {"enabled", true}})->errorCode(),
+             QString("InvalidArgument"));
+    QCOMPARE(player->setAbLoop({{"revision", "expired"}})->errorCode(), QString("Unavailable"));
+    QCOMPARE(updates.count(), 0);
+    const auto request = range(2000, 2800, true);
+    calls.success(player->setAbLoop(request));
+    QTRY_VERIFY(qAbs(host.playback.positionMs() - 2000) < 120);
+    QVERIFY(!host.playback.playing());
+    QCOMPARE(player->snapshot().value("abLoop").toMap(), player->abLoop());
+    QCOMPARE(updates.count(), 1);
+    QCOMPARE(host.engine.globalObject().property("loops").toInt(), 1);
+    QSignalSpy seeks(&host.playback, &PlaybackService::seekCompleted);
+    QSignalSpy ends(&host.playback, &PlaybackService::playbackEnded);
+    host.playback.setSpeed(1.5);
+    host.playback.play();
+    QTRY_VERIFY_WITH_TIMEOUT(seeks.count() >= 2, 6000);
+    QCOMPARE(updates.count(), 1);
+    QVERIFY(host.playback.playing());
+    QCOMPARE(host.playback.queue()->currentIndex(), 0);
+    QCOMPARE(ends.count(), 0);
+    lease->dispose();
+    calls.success(player->control("abLoop", range(2000, 2800, false)));
+    QCOMPARE(host.playback.abLoop()->startMs(), 2000);
+    QTRY_VERIFY(host.playback.positionMs() > 3000);
+    // B at the real EOF must not adopt an already prepared next song.
+    calls.success(player->setAbLoop(range(13900, 15000, true)));
+    QTRY_VERIFY(host.playback.positionMs() >= 13800);
+    const int previous = seeks.count();
+    QTRY_VERIFY_WITH_TIMEOUT(seeks.count() > previous, 5000);
+    QCOMPARE(ends.count(), 0);
+    QCOMPARE(host.engine.globalObject().property("loops").toInt(), 1);
+    QObject owner;
+    owner.setProperty("active", true);
+    EchoPluginViewContext view(*scope, "loop-test", &owner);
+    auto *pending = calls.keep(view.command("abLoop", request));
+    owner.setProperty("active", false);
+    QTRY_COMPARE(pending->state(), EchoPluginOperation::Canceled);
+    host.playback.playIndex(1);
+    QTRY_VERIFY(host.playback.queue()->currentIndex() == 1 && host.playback.playing());
+    QVERIFY(!host.playback.abLoop()->enabled());
+    QCOMPARE(host.playback.abLoop()->startMs(), -1);
+    // A cold queue row can hydrate after a queued command succeeds on the
+    // original song. Supply a loaded selection to change revision synchronously.
+    const auto previousRevision = host.playback.sourceRevision();
+    auto *late = calls.keep(player->setAbLoop(request));
+    host.playback.playTracks({track}, 0, "Replacement", "replacement");
+    QVERIFY(host.playback.sourceRevision() != previousRevision);
+    QTRY_COMPARE(late->state(), EchoPluginOperation::Canceled);
+    QTRY_VERIFY(host.playback.abLoop()->available() && host.playback.playing());
+    QVERIFY(!host.playback.abLoop()->enabled());
+    QCOMPARE(host.playback.abLoop()->startMs(), -1);
+    QCOMPARE(host.playback.abLoop()->endMs(), -1);
+    host.playback.stop();
+}
 void PluginRuntimeTest::playbackClockNativeSamplesAndPluginLifetime()
 {
     PlaybackClock anchor;
@@ -328,24 +436,7 @@ void PluginRuntimeTest::playbackClockNativeSamplesAndPluginLifetime()
     host.engine.globalObject().setProperty("trackEvents", 0);
     QVERIFY(scope->player()->on("track-probe", "trackchange",
                                 host.engine.evaluate("(function(){trackEvents++;})")));
-    QByteArray pcm(8000 * 2 * 15, '\0'), bytes;
-    QDataStream stream(&bytes, QIODevice::WriteOnly);
-    stream.setByteOrder(QDataStream::LittleEndian);
-    stream.writeRawData("RIFF", 4);
-    stream << quint32(pcm.size() + 36);
-    stream.writeRawData("WAVEfmt ", 8);
-    stream << quint32(16) << quint16(1) << quint16(1) << quint32(8000) << quint32(16000)
-           << quint16(2) << quint16(16);
-    stream.writeRawData("data", 4);
-    stream << quint32(pcm.size());
-    stream.writeRawData(pcm.constData(), pcm.size());
-    const auto path = host.temporary.path() + "/clock.wav";
-    write(path, bytes);
-    PlaybackTrack track;
-    track.id = "clock";
-    track.title = "Clock";
-    track.localPath = path;
-    track.durationMs = 15000;
+    const auto track = clockTrack(host);
     host.playback.playTracks({track}, 0, "Clock", "clock");
     QTRY_VERIFY_WITH_TIMEOUT(host.playback.playing() && !host.playback.loading() &&
                                  host.playback.positionMs() > 250,

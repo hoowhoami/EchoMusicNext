@@ -345,7 +345,7 @@ void KtvMixer::activate()
     m_pending = false;
     m_active = true;
     p.m_laneCount = 3;
-    p.m_engine.command(AudioEngine::LoopFile, p.m_mode == PlaybackService::SingleLoop);
+    p.syncFileLoop();
     p.m_settings.setValue(SettingsKeys::Playback::StemMixEnabled, true);
     apply();
     emit changed();

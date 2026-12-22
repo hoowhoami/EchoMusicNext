@@ -2671,7 +2671,7 @@ add_test(
     NAME plugin-runtime-presentation-services
     COMMAND
         echo-plugin-runtime-test playbackClockNativeSamplesAndPluginLifetime
-        temporaryAppearancePriorityLiveBaseAndRevocation
+        abLoopNativePlaybackAndPluginLifetime temporaryAppearancePriorityLiveBaseAndRevocation
         applicationIconsPriorityNativeOwnersAndCancellation
         completeAudioMetadataRealFilesAndCancellation shortcutIconTransactionPreservesCurrentFields
         shortcutIconRecoveryAcrossSessions applicationIconShutdownKeepsShortcutWinners

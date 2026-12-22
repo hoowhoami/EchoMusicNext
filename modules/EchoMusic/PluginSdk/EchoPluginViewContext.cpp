@@ -83,45 +83,32 @@ EchoPluginOperation *EchoPluginViewContext::command(const QString &action, const
     if (args.contains("revision") && args.value("revision").toString() !=
                                          QString::number(m_scope->host().playback.sourceRevision()))
         return m_scope->rejected("Unavailable", "Track generation has changed");
-    const auto actions = QStringList{"play",
-                                     "pause",
-                                     "toggle",
-                                     "stop",
-                                     "previous",
-                                     "next",
-                                     "seek",
-                                     "volume",
-                                     "speed",
-                                     "mode",
-                                     "quality",
-                                     "effect",
-                                     "favorite",
-                                     "dislikeFm",
-                                     "translation",
-                                     "romanization",
-                                     "conversion",
-                                     "offset",
-                                     "resetOffset",
-                                     "copyLyrics",
-                                     "themes",
-                                     "source",
-                                     "settings",
-                                     "skins",
-                                     "closePlayback",
-                                     "playback",
-                                     "comments",
-                                     "barrage",
-                                     "queue",
-                                     "addToPlaylist",
-                                     "share",
-                                     "fmPlay",
-                                     "fmMode",
-                                     "fmPool",
-                                     "globalOffset",
-                                     "offsetStep",
-                                     "closeSkinSettings"};
+    const auto actions =
+        QStringList{"play",          "pause",        "toggle",           "stop",     "previous",
+                    "next",          "seek",         "abLoop",           "volume",   "speed",
+                    "mode",          "quality",      "effect",           "favorite", "dislikeFm",
+                    "translation",   "romanization", "conversion",       "offset",   "resetOffset",
+                    "copyLyrics",    "themes",       "source",           "settings", "skins",
+                    "closePlayback", "playback",     "comments",         "barrage",  "queue",
+                    "addToPlaylist", "share",        "fmPlay",           "fmMode",   "fmPool",
+                    "globalOffset",  "offsetStep",   "closeSkinSettings"};
     if (!actions.contains(action))
         return m_scope->rejected("InvalidArgument", "Unknown presentation command");
+    if (action == "abLoop") {
+        const auto timestamp = [](const QVariant &input) {
+            const auto type = input.metaType().id();
+            if (type != QMetaType::Int && type != QMetaType::Double &&
+                type != QMetaType::LongLong && type != QMetaType::UInt &&
+                type != QMetaType::ULongLong)
+                return false;
+            const auto value = input.toDouble();
+            return value >= -1 && value <= 1e12 && std::floor(value) == value;
+        };
+        if (!timestamp(args.value("startMs")) || !timestamp(args.value("endMs")) ||
+            args.value("enabled").metaType().id() != QMetaType::Bool)
+            return m_scope->rejected("InvalidArgument",
+                                     "AB loop requires integer startMs, endMs and boolean enabled");
+    }
     const auto number = args.value("value").toDouble();
     const auto ranges = QHash<QString, QPair<double, double>>{
         {"seek", {0, 1e12}},    {"volume", {0, 150}},
@@ -145,8 +132,8 @@ EchoPluginOperation *EchoPluginViewContext::command(const QString &action, const
     const auto revision = m_scope->host().playback.sourceRevision();
     const bool trackScoped =
         args.contains("revision") ||
-        QStringList{"seek",   "favorite", "dislikeFm", "copyLyrics",    "offset", "resetOffset",
-                    "source", "comments", "barrage",   "addToPlaylist", "share"}
+        QStringList{"abLoop",      "seek",   "favorite", "dislikeFm", "copyLyrics",    "offset",
+                    "resetOffset", "source", "comments", "barrage",   "addToPlaylist", "share"}
             .contains(action);
     QTimer::singleShot(
         0, op, [view = QPointer(this), op, action, args, revision, number, trackScoped] {
@@ -173,7 +160,18 @@ EchoPluginOperation *EchoPluginViewContext::command(const QString &action, const
                 p.previous();
             else if (action == "seek")
                 p.seek(qint64(number));
-            else if (action == "volume")
+            else if (action == "abLoop") {
+                if (!p.abLoop()->available()) {
+                    op->fail("Unavailable", "AB loop is unavailable for this track");
+                    return;
+                }
+                if (!p.abLoop()->configure(args.value("startMs").toLongLong(),
+                                           args.value("endMs").toLongLong(),
+                                           args.value("enabled").toBool())) {
+                    op->fail("InvalidArgument", "Invalid AB loop range");
+                    return;
+                }
+            } else if (action == "volume")
                 p.setVolume(number);
             else if (action == "speed")
                 p.setSpeed(number);

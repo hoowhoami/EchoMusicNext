@@ -12,6 +12,7 @@
 #include "NetworkPreferences.h"
 #include "PlaybackArtwork.h"
 #include "SleepTimer.h"
+#include "PlaybackAbLoop.h"
 #include "SystemSleepInhibitor.h"
 #include "NativeBridge.h"
 #include "cast/CastService.h"
@@ -118,6 +119,7 @@ class PlaybackService final : public QObject
     Q_PROPERTY(QString appliedSongEffect READ appliedSongEffect NOTIFY changed)
     Q_PROPERTY(QString songEffectError READ songEffectError NOTIFY changed)
     Q_PROPERTY(QVariantList qualities READ qualities NOTIFY changed)
+    Q_PROPERTY(EchoMusic::PlaybackAbLoop *abLoop READ abLoop CONSTANT)
     Q_PROPERTY(EchoMusic::SleepTimer *sleepTimer READ sleepTimer CONSTANT)
     Q_PROPERTY(EchoMusic::PlaybackAudioControls *audioControls READ audioControls CONSTANT)
     Q_PROPERTY(EchoMusic::AudioEffectCatalog *effectCatalog READ effectCatalog CONSTANT)
@@ -447,6 +449,10 @@ public:
     Q_INVOKABLE void setSongEffect(const QString &effect);
     QVariantList qualities() const;
     Q_INVOKABLE void ensureQualities();
+    PlaybackAbLoop *abLoop()
+    {
+        return &m_abLoop;
+    }
     SleepTimer *sleepTimer()
     {
         return &m_sleepTimer;
@@ -601,7 +607,9 @@ signals:
     void listeningReportsDrained();
 
 private:
+    friend class PlaybackAbLoop;
     friend class KtvMixer;
+    void syncFileLoop();
     friend class PhotoWallModel;
     friend class PersonalFmController;
     friend class ListenTogetherController;
@@ -667,6 +675,7 @@ private:
     ApiClient::PlaybackQuality apiQuality() const;
     QTimer m_mediaTimer;
     SleepTimer m_sleepTimer;
+    PlaybackAbLoop m_abLoop{*this};
     SystemSleepInhibitor m_sleepInhibitor;
     QTemporaryDir m_embeddedDirectory;
     NativeBridge m_native;

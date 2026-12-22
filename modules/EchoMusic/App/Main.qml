@@ -818,6 +818,7 @@ ApplicationWindow {
             function onDismissOverlays(): void {
                 addToPlaylistLoader.close();
                 accompanimentOwner.close();
+                abLoopOwner.close();
             }
         }
         Connections {
@@ -852,6 +853,17 @@ ApplicationWindow {
                 playback: mainWindow.playbackService
                 anchorItem: playerBar.lastActionAnchor
                 uiScale: mainWindow.shellSettings.uiScale
+            }
+        }
+        EchoPopupLoader {
+            id: abLoopOwner
+            objectName: "playbackAbLoopPopupOwner"
+            hostItem: mainWindow.contentItem
+            sourceComponent: PlaybackAbLoopPopup {
+                playback: mainWindow.playbackService
+                uiScale: mainWindow.shellSettings.uiScale
+                anchorItem: playerBar.lastActionAnchor
+                closePolicy: Popup.CloseOnEscape | (anchorItem instanceof ShellActionButton ? Popup.CloseOnPressOutsideParent : Popup.CloseOnPressOutside)
             }
         }
         EchoPopupLoader {
@@ -973,6 +985,8 @@ ApplicationWindow {
                     playbackQueueLoader.open();
                 } else if (kind === "effect") {
                     effectLoader.toggle();
+                } else if (kind === "ab-loop") {
+                    abLoopOwner.toggle();
                 } else if (kind === "accompaniment") {
                     accompanimentOwner.toggle();
                 } else if (kind === "cast") {

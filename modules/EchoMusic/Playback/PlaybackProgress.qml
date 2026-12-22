@@ -15,8 +15,11 @@ RowLayout {
     property bool compact: true
     property ThemeColors colors: Theme.colors
     property bool edgeToEdge: false
+    property bool previewAbLoop: false
+    readonly property real displayedMs: slider.pressed ? seekTip.previewMs : slider.previewing ? slider.value : playback ? playback.positionMs : 0
     property bool liveAlignLeft: false
     property bool screenBoundedPreview: false
+    property Item seekTipAnchor: null
     readonly property bool live: playback !== null && playback.live
     implicitHeight: compact ? 16 : 24
     spacing: 12
@@ -27,7 +30,7 @@ RowLayout {
     Label {
         objectName: "playbackPositionText"
         visible: !root.edgeToEdge && !root.live
-        text: root.time(slider.pressed ? seekTip.previewMs : slider.previewing ? slider.value : root.playback ? root.playback.positionMs : 0)
+        text: root.time(root.displayedMs)
         color: root.colors.secondaryText
         font: Theme.font(root.compact ? 10 : 12, Theme.mediumWeight)
         Layout.preferredWidth: root.compact ? 36 : 46
@@ -146,6 +149,56 @@ RowLayout {
         onMoved: if (!pressed && root.playback)
             commitSeek(false)
         Accessible.name: !root.playback || root.playback.progressBusyReason === PlaybackService.ProgressReady ? qsTr("播放进度") : root.playback.progressBusyReason === PlaybackService.ProgressSeeking ? qsTr("播放进度，定位中") : qsTr("播放进度，缓冲中")
+        // The top four pixels of the existing seek area stay clear of the
+        // climax ticks and played fill. All pointer input stays with the slider.
+        Loader {
+            id: loopOverlay
+            readonly property PlaybackAbLoop loop: root.playback?.abLoop ?? null
+            active: slider.visible && width >= 6 && loop !== null && loop.available && (loop.enabled || root.previewAbLoop && (loop.startMs >= 0 || loop.endMs >= 0))
+            x: slider.leftPadding
+            width: slider.availableWidth
+            height: 4
+            anchors.bottom: parent.verticalCenter
+            anchors.bottomMargin: 4
+            sourceComponent: Item {
+                id: range
+                objectName: "progressAbLoop"
+                readonly property real start: loopOverlay.loop?.startMs ?? -1
+                readonly property real end: loopOverlay.loop?.endMs ?? -1
+                readonly property real leftPoint: Math.round(width * start / slider.to)
+                readonly property real rightPoint: Math.round(width * end / slider.to)
+                readonly property bool valid: start >= 0 && end > start
+                readonly property bool condensed: valid && rightPoint - leftPoint < 6
+                opacity: loopOverlay.loop?.enabled ? 1 : 0.55
+                Rectangle {
+                    objectName: "progressAbSpan"
+                    visible: range.valid
+                    x: range.condensed ? Math.max(0, Math.min(range.width - width, (range.leftPoint + range.rightPoint - width) / 2)) : range.leftPoint
+                    width: range.condensed ? 6 : Math.max(0, range.rightPoint - range.leftPoint)
+                    height: range.condensed ? 3 : 2
+                    radius: 1
+                    color: slider.colors.accent
+                }
+                Rectangle {
+                    objectName: "progressAbStart"
+                    visible: range.start >= 0 && !range.condensed
+                    x: Math.max(0, Math.min(range.width - width, range.leftPoint - width / 2))
+                    width: 2
+                    height: parent.height
+                    radius: 1
+                    color: slider.colors.accent
+                }
+                Rectangle {
+                    objectName: "progressAbEnd"
+                    visible: range.end >= 0 && !range.condensed
+                    x: Math.max(0, Math.min(range.width - width, range.rightPoint - width / 2))
+                    width: 2
+                    height: parent.height
+                    radius: 1
+                    color: slider.colors.accent
+                }
+            }
+        }
         HoverHandler {
             id: seekHover
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
@@ -154,7 +207,7 @@ RowLayout {
         EchoToolTip {
             id: seekTip
             objectName: "playbackSeekPreview"
-            parent: slider
+            parent: root.seekTipAnchor ?? slider
             delay: 0
             screenBounded: root.screenBoundedPreview
             dismissOnPress: false
@@ -183,7 +236,10 @@ RowLayout {
             onRawMsChanged: updateLyrics()
             onRequestedVisibleChanged: updateLyrics()
             text: qsTr("%1 / %2").arg(root.time(previewMs)).arg(root.time(root.playback ? root.playback.durationMs : 0)) + (lyricPreview.length ? "\n" + lyricPreview : "")
-            anchorPosition: slider.pressed ? slider.handlePosition : slider.previewHeld ? slider.releasedPreviewAnchor : pointerPosition
+            // A surrounding popup can supply the vertical bounds. Still follow
+            // the exact pointer or handle location along the narrower track.
+            readonly property real trackPosition: slider.pressed ? slider.handlePosition : slider.previewHeld ? slider.releasedPreviewAnchor : pointerPosition
+            anchorPosition: parent === slider || !parent ? trackPosition : slider.mapToItem(parent, trackPosition * slider.width, 0).x / Math.max(1, parent.width)
         }
         Connections {
             target: seekTip.requestedVisible && root.playback ? root.playback.lyrics : null

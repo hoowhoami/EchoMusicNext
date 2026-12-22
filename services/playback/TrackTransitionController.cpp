@@ -369,7 +369,8 @@ void TrackTransitionController::failAttempt()
 void TrackTransitionController::tick()
 {
     auto &p = m_playback;
-    if ((p.multiSource() && (!p.m_ktvMixer.active() || p.m_personalFm->active() ||
+    if (p.m_abLoop.enabled() ||
+        (p.multiSource() && (!p.m_ktvMixer.active() || p.m_personalFm->active() ||
                              p.m_mode == PlaybackService::SingleLoop)) ||
         p.m_ktvMixer.pending() || p.live() || p.m_cast->remoteMedia() || !p.m_ready ||
         !p.m_playing || p.m_pauseFadePending || p.m_loading || !p.m_loaded ||
@@ -516,6 +517,7 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     m_target = {};
     p.m_source.cancel();
     p.m_lyricSource.clear();
+    p.m_abLoop.reset();
     ++p.m_sequence;
     ++p.m_sourceRevision;
     if (p.m_personalFm->active())
@@ -682,6 +684,19 @@ bool TrackTransitionController::handleEvent(const QJsonObject &event)
             // Recover to the current Qt decision; never display that stale track.
             m_retired.removeAll(seq);
             if (!m_playback.m_loading && !m_playback.m_closing) {
+                auto &p = m_playback;
+                if (p.m_abLoop.enabled()) {
+                    // The engine had already promoted the incoming decoder
+                    // before clearNext arrived. A seek alone now targets the
+                    // wrong song. Reopen our selection without consuming next.
+                    p.m_engine.beginSourceChange();
+                    p.m_loaded = p.m_playing = false;
+                    p.m_position = p.m_abLoop.startMs();
+                    p.refreshCurrentSource();
+                    emit p.timelineReset();
+                    emit p.positionChanged();
+                    return true;
+                }
                 clear();
                 const int next = nextIndex();
                 if (next == -2)

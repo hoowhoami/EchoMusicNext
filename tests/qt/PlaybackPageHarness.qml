@@ -16,6 +16,31 @@ ApplicationWindow {
     property real surfaceScale: 1
     readonly property real uiScale: surfaceScale
     readonly property alias page: playbackPage
+    property bool ordinaryBar: false
+    Loader {
+        id: ordinary
+        active: window.ordinaryBar
+        width: window.width / window.uiScale
+        anchors.bottom: parent.bottom
+        scale: window.uiScale
+        transformOrigin: Item.BottomLeft
+        sourceComponent: PlayerBar {
+            controller: window.controller
+            router: window.router
+            uiScale: window.uiScale
+        }
+    }
+    readonly property PlayerBar currentBar: (ordinaryBar ? ordinary.item : playbackPage.controlsItem) as PlayerBar
+    EchoPopupLoader {
+        id: abOwner
+        hostItem: window.contentItem
+        sourceComponent: PlaybackAbLoopPopup {
+            playback: window.playback
+            uiScale: window.uiScale
+            anchorItem: window.currentBar?.lastActionAnchor ?? null
+            closePolicy: Popup.CloseOnEscape | (anchorItem instanceof ShellActionButton ? Popup.CloseOnPressOutsideParent : Popup.CloseOnPressOutside)
+        }
+    }
     EchoCover {
         id: smallCover
         objectName: "transitionSourceCover"
@@ -77,6 +102,8 @@ ApplicationWindow {
         function onPlaybackPopupRequested(kind) {
             if (kind === "lyric-skins")
                 playbackPage.openSkins();
+            else if (kind === "ab-loop")
+                abOwner.toggle();
             else if (kind === "accompaniment")
                 accompanimentOwner.toggle();
             else if (kind === "volume")
@@ -85,5 +112,6 @@ ApplicationWindow {
                 effectOwner.toggle();
         }
     }
-    Component.onCompleted: playbackPage.open()
+    Component.onCompleted: if (!ordinaryBar)
+        playbackPage.open()
 }

@@ -501,7 +501,7 @@ private slots:
         QVERIFY(!keys(right).contains(handle.key));
         QVERIFY(keys(more).contains(handle.key));
         QVERIFY(model->shiftInPlayerZone("host/quality", 1));
-        QStringList expected{"host/accompaniment", "host/wallpaper"};
+        QStringList expected{"host/ab-loop", "host/accompaniment", "host/wallpaper"};
 #ifdef Q_OS_WIN
         expected.append("host/taskbar-lyric");
 #endif

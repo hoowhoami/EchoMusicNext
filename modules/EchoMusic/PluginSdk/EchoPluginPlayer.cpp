@@ -97,11 +97,13 @@ EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &ho
             &EchoPluginPlayer::invalidateLyricDocument);
     connect(&scope, &EchoPluginContext::activeChanged, this, &EchoPluginPlayer::lyricChanged);
     connect(&scope, &EchoPluginContext::activeChanged, this, &EchoPluginPlayer::clockChanged);
+    connect(&scope, &EchoPluginContext::activeChanged, this, &EchoPluginPlayer::abLoopChanged);
     connect(&scope, &EchoPluginContext::activeChanged, this, &EchoPluginPlayer::snapshotChanged);
     m_previous = snapshot();
     publishStateEvents();
     connect(host.personalFm(), &PersonalFmController::changed, this,
             &EchoPluginPlayer::publishStateEvents);
+    connect(host.abLoop(), &PlaybackAbLoop::changed, this, &EchoPluginPlayer::publishStateEvents);
     connect(&host, &PlaybackService::changed, this, &EchoPluginPlayer::publishStateEvents);
     connect(host.lyrics(), &LyricModel::changed, this, [this] {
         invalidateLyricDocument();
@@ -210,6 +212,10 @@ EchoPluginOperation *EchoPluginPlayer::setVolume(double value)
     if (!std::isfinite(value) || value < 0 || value > 150)
         return m_scope.rejected("InvalidArgument", "Volume must be 0..150 percent");
     return command([this, value] { m_host.setVolume(value); });
+}
+EchoPluginOperation *EchoPluginPlayer::setAbLoop(const QVariantMap &range)
+{
+    return control("abLoop", range);
 }
 EchoPluginOperation *EchoPluginPlayer::setSpeed(double value)
 {
@@ -427,6 +433,10 @@ bool EchoPluginPlayer::favoriteBusy() const
     return m_host.libraryActions() &&
            (m_host.libraryActions()->favoriteLoading() || m_host.libraryActions()->favoriteBusy());
 }
+QVariantMap EchoPluginPlayer::abLoop() const
+{
+    return m_scope.active() ? m_host.abLoop()->snapshot() : QVariantMap();
+}
 QVariantMap EchoPluginPlayer::snapshot() const
 {
     const auto timing = clock();
@@ -451,6 +461,7 @@ QVariantMap EchoPluginPlayer::snapshot() const
         {"seekable", m_host.seekable()},
         {"volume", volume()},
         {"speed", speed()},
+        {"abLoop", abLoop()},
         {"playMode", playMode()},
         {"quality", m_host.quality()},
         {"effectiveQuality", m_host.effectiveQuality()},
@@ -520,6 +531,8 @@ void EchoPluginPlayer::publishStateEvents()
         emit durationMsChanged();
     if (differs("volume"))
         emit volumeChanged();
+    if (differs("abLoop"))
+        emit abLoopChanged();
     if (differs("speed"))
         emit speedChanged();
     if (differs("coverColor"))
@@ -538,6 +551,8 @@ void EchoPluginPlayer::publishStateEvents()
     for (const auto &field : {"favorite", "favoriteAvailable", "favoriteKnown", "favoriteLoading",
                               "favoriteBusy", "favoriteError"})
         favoriteStateChanged |= state.value(field) != previous.value(field);
+    if (differs("abLoop"))
+        dispatch("abloopchange", state);
     if (favoriteStateChanged)
         dispatch("favoritechange", state);
     if (state.value("revision") != previous.value("revision"))
@@ -573,7 +588,7 @@ EchoPluginRegistration *EchoPluginPlayer::on(const QString &id, const QString &e
 {
     if (!callback.isCallable() ||
         !QStringList{"trackchange", "statechange", "play", "pause", "ended", "seek", "error",
-                     "timeupdate", "clock", "favoritechange", "climaxchange"}
+                     "timeupdate", "clock", "favoritechange", "climaxchange", "abloopchange"}
              .contains(event))
         return nullptr;
     auto *lease = m_scope.registration("playbackEvent", id);

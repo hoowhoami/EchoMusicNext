@@ -97,6 +97,7 @@ qt_add_qml_module(
     PlaybackEffectPopup.qml
     PlaybackAccompanimentPanel.qml
     PlaybackAccompanimentPopup.qml
+    PlaybackAbLoopPopup.qml
     PlaybackEffectPresetButton.qml
     PlaybackEffectName.qml
     PlaybackSongEffectPane.qml

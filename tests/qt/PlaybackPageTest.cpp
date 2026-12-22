@@ -114,6 +114,12 @@ public:
 class PlaybackClimaxModelTestAccess
 {
 public:
+    static void seedInterval(PlaybackClimaxModel &model, qint64 duration, qint64 a, qint64 b)
+    {
+        model.m_duration = duration;
+        model.m_intervals = {{a, b}};
+        model.rebuild();
+    }
     static bool pending(const PlaybackClimaxModel &model)
     {
         return model.m_request != 0;
@@ -757,7 +763,23 @@ Window {
         QVERIFY(session.create(false, QUrl::fromLocalFile(qml).toString()));
         session.root->setProperty("surfaceScale", scale);
     }
+    // Switching from a finite track to radio must retire all loop decoration,
+    // including on Mini's narrower version of the shared seek bar.
+    PlaybackServiceTestAccess::inputFacts(session.playback, false);
+    auto *loop = session.playback.abLoop();
+    QVERIFY(loop->configure(0, 60000, true));
+    auto *content = session.window->contentItem();
+    QTRY_VERIFY(findVisibleVisual(content, "progressAbSpan"));
+    auto *span = findVisibleVisual(content, "progressAbSpan");
+    QCOMPARE(span->x(), 0.);
+    QCOMPARE(span->width(), findVisibleVisual(content, "playbackSeekSlider")->width());
+    QVERIFY(loop->configure(59900, 60000, true));
+    QTRY_COMPARE(span->width(), 6.);
+    QCOMPARE(span->x() + span->width(), span->parentItem()->width());
+    QVERIFY(!findVisibleVisual(content, "progressAbStart"));
     PlaybackServiceTestAccess::inputFacts(session.playback, true);
+    QTRY_VERIFY(!findVisibleVisual(content, "progressAbLoop"));
+    QVERIFY(!loop->enabled());
     PlaybackServiceTestAccess::position(session.playback, 32000);
     PlaybackServiceTestAccess::liveDisplay(session.playback, "playing");
     QQuickItem *badge = nullptr;
@@ -1685,6 +1707,31 @@ Window {
     QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
 }
 
+static void playSilentSeekTrack(Session &session)
+{
+    const auto path = session.directory.filePath("seek.wav");
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QDataStream data(&file);
+    data.setByteOrder(QDataStream::LittleEndian);
+    constexpr quint32 bytes = 16000 * 2 * 60;
+    data.writeRawData("RIFF", 4);
+    data << quint32(36 + bytes);
+    data.writeRawData("WAVEfmt ", 8);
+    data << quint32(16) << quint16(1) << quint16(1) << quint32(16000) << quint32(32000)
+         << quint16(2) << quint16(16);
+    data.writeRawData("data", 4);
+    data << bytes;
+    const QByteArray silence(bytes, '\0');
+    data.writeRawData(silence.constData(), silence.size());
+    file.close();
+    PlaybackTrack track;
+    track.id = "seek-release";
+    track.title = "Seek release";
+    track.localPath = path;
+    session.playback.playTracks({track}, 0, "Seek release", "seek-release");
+    QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
+}
 void PlaybackPageTest::progressReleaseWaitsForSeekConfirmation_data()
 {
     QTest::addColumn<int>("width");
@@ -1732,28 +1779,7 @@ Window {
     QVERIFY(session.create(false, QUrl::fromLocalFile(qml).toString()));
     QTRY_VERIFY_WITH_TIMEOUT(session.playback.engineReady(), 15000);
     QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
-    const auto path = session.directory.filePath("seek.wav");
-    QFile file(path);
-    QVERIFY(file.open(QIODevice::WriteOnly));
-    QDataStream data(&file);
-    data.setByteOrder(QDataStream::LittleEndian);
-    constexpr quint32 bytes = 16000 * 2 * 60;
-    data.writeRawData("RIFF", 4);
-    data << quint32(36 + bytes);
-    data.writeRawData("WAVEfmt ", 8);
-    data << quint32(16) << quint16(1) << quint16(1) << quint32(16000) << quint32(32000)
-         << quint16(2) << quint16(16);
-    data.writeRawData("data", 4);
-    data << bytes;
-    const QByteArray silence(bytes, '\0');
-    data.writeRawData(silence.constData(), silence.size());
-    file.close();
-    PlaybackTrack track;
-    track.id = "seek-release";
-    track.title = "Seek release";
-    track.localPath = path;
-    session.playback.playTracks({track}, 0, "Seek release", "seek-release");
-    QTRY_VERIFY(session.playback.playing() && !session.playback.loading());
+    playSilentSeekTrack(session);
     session.playback.pause();
     QTRY_VERIFY(!session.playback.playing());
     session.playback.seek(5000);
@@ -1900,6 +1926,7 @@ Window {
         slider->mapToScene({slider->width() * .65, slider->height() / 2}).toPoint();
     QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, cancelStart);
     QTest::mouseMove(session.window, cancelEnd, 20);
+    auto track = session.playback.currentTrack();
     track.id = "replacement";
     session.playback.playTracks({track}, 0, "Replacement", "replacement");
     QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, cancelEnd);
@@ -9273,6 +9300,222 @@ void PlaybackPageTest::portraitCollapseKeepsMotionAndAvoidsVisibleControls()
     QVERIFY(warnings.isEmpty());
 }
 
+void PlaybackPageTest::abLoopControls_data()
+{
+    QTest::addColumn<bool>("ordinary");
+    QTest::addColumn<bool>("playing");
+    QTest::newRow("bar") << true << false;
+    QTest::newRow("page") << false << false;
+    QTest::newRow("playing") << true << true;
+}
+void PlaybackPageTest::abLoopControls()
+{
+    QFETCH(bool, ordinary);
+    QFETCH(bool, playing);
+    Session session;
+    session.theme.setMotionEnabled(false);
+    session.theme.setMode(ordinary ? ThemeStore::Light : ThemeStore::Dark);
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"ordinaryBar", ordinary}, {"surfaceScale", ordinary ? 1. : 1.25}}));
+    auto &player = session.playback;
+    auto *loop = player.abLoop();
+    if (playing) {
+        player.setVolume(0);
+        QTRY_VERIFY_WITH_TIMEOUT(player.engineReady(), 15000);
+        playSilentSeekTrack(session);
+    } else {
+        PlaybackServiceTestAccess::albumScene(player, "ready");
+    }
+    QVERIFY(loop->available());
+    QVERIFY(!loop->configure(0, 0, true));
+    QVERIFY(!loop->configure(-2, 500, false));
+    QVERIFY(!loop->configure(0, player.durationMs() + 1, true));
+    QVERIFY(!session.item("abLoopSwitch"));
+    PlaybackClimaxModelTestAccess::seedInterval(*player.climax(), player.durationMs(), 28100,
+                                                35900);
+    auto *bar = findVisibleVisual(session.window->contentItem(), "playbackSeekSlider");
+    QVERIFY(bar && Test::settleNativeItem(bar));
+    const auto barWidth = bar->width();
+    const auto click = [&](const QString &name) {
+        QTRY_VERIFY(session.item(name) && session.item(name)->isVisible() &&
+                    session.item(name)->isEnabled());
+        auto *target = session.item(name);
+        QVERIFY(Test::settleNativeItem(target));
+        QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier,
+                          target->mapToScene(target->boundingRect().center()).toPoint());
+    };
+    const auto openMore = [&](const QString &state) {
+        click("playerbarMoreAction");
+        const auto name = QStringLiteral("playerbarMenuAction-host/ab-loop");
+        QTRY_VERIFY(session.item(name) && session.item(name)->isVisible());
+        QVERIFY(session.item(name)->property("badgeVisible").toBool());
+        QCOMPARE(session.item(name)->property("actionBadge").toString(), state);
+    };
+    openMore("OFF");
+    click("playerbarMenuAction-host/ab-loop");
+    QTRY_VERIFY(session.item("abLoopSwitch"));
+    QPointer<QQuickItem> toggle = session.item("abLoopSwitch");
+    QVERIFY(!toggle->isEnabled());
+    auto *slider = findVisual(session.item("abLoopProgress"), "playbackSeekSlider");
+    QVERIFY(slider);
+    QVERIFY(Test::settleNativeItem(slider));
+    const auto sliderPoint = [&](int ms) {
+        const auto handle = slider->property("handle").value<QQuickItem *>();
+        const auto x =
+            handle->width() / 2 + (slider->width() - handle->width()) * ms / player.durationMs();
+        return slider->mapToScene({x, slider->height() / 2}).toPoint();
+    };
+    const auto at = [&](int ms) {
+        QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, sliderPoint(ms));
+    };
+    const auto capture = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    auto *time = session.item("abPreviewTime");
+    QVERIFY(time);
+    if (playing) {
+        player.lyricText()->setSnapToLyric(false);
+        at(14000);
+        QTRY_VERIFY_WITH_TIMEOUT(player.positionMs() > 16000, 7000);
+        QVERIFY(player.playing());
+        QCOMPARE(loop->startMs(), -1);
+        const auto beforeMark = player.positionMs();
+        click("abMarkA");
+        QVERIFY(loop->startMs() >= beforeMark - 200);
+        QVERIFY(qAbs(loop->startMs() - player.positionMs()) < 500);
+        QTRY_VERIFY(player.positionMs() > loop->startMs() + 500);
+        click("abMarkB");
+        QVERIFY(loop->endMs() > loop->startMs());
+        QVERIFY(warnings.isEmpty());
+        player.stop();
+        return;
+    }
+    player.lyricText()->setSnapToLyric(true);
+    auto *tip = slider->findChild<QObject *>("playbackSeekPreview");
+    QVERIFY(tip);
+    const auto hint = [&] { return tip->property("popup").value<QObject *>(); };
+    const auto hoverLyric = [&](int ms, const QString &line) {
+        Test::moveNativePointer(session.window, sliderPoint(ms));
+        QTRY_VERIFY_WITH_TIMEOUT(hint() && hint()->property("visible").toBool(), 1500);
+        auto *content = hint()->property("contentItem").value<QQuickItem *>();
+        auto *text = findVisibleVisual(content, "toolTipText");
+        QVERIFY(text && Test::settleNativeItem(text));
+        QTRY_VERIFY(text->property("text").toString().contains(line));
+    };
+    const auto initial = player.positionMs();
+    hoverLyric(26000, QStringLiteral("看星光落进潮汐"));
+    QCOMPARE(player.positionMs(), initial);
+    at(26000);
+    QTRY_COMPARE(player.positionMs(), 28000);
+    QCOMPARE(time->property("text").toString(), QStringLiteral("00:28.0"));
+    QCOMPARE(loop->startMs(), -1);
+    // A completed seek must not prevent a subsequent hover preview. Neither
+    // hover nor click alone should create an A or B point.
+    hoverLyric(34000, QStringLiteral("寄往你住的岛屿"));
+    QPointer<QObject> preview = hint();
+    QVERIFY(preview);
+    hoverLyric(18000, QStringLiteral("你说再往前走一走"));
+    QTest::qWait(250);
+    QVERIFY(preview && preview == hint() && preview->property("visible").toBool());
+    QCOMPARE(player.positionMs(), 28000);
+    QCOMPARE(loop->startMs(), -1);
+    QCOMPARE(loop->endMs(), -1);
+    QCOMPARE(time->property("text").toString(), QStringLiteral("00:28.0"));
+    auto *hintContent = preview->property("contentItem").value<QQuickItem *>();
+    QVERIFY(hintContent && hintContent->mapRectToScene(hintContent->boundingRect()).bottom() <
+                               toggle->mapRectToScene(toggle->boundingRect()).top());
+    if (!capture.isEmpty())
+        QVERIFY(session.window->grabWindow().save(capture + "/ab-hover-" + QTest::currentDataTag() +
+                                                  ".png"));
+    Test::moveNativePointer(session.window,
+                            time->mapToScene(time->boundingRect().center()).toPoint());
+    QTRY_VERIFY(!preview && !hint());
+    click("abMarkA");
+    QCOMPARE(loop->startMs(), 28000);
+    QTRY_VERIFY(findVisibleVisual(slider, "progressAbStart"));
+    QVERIFY(!findVisibleVisual(slider, "progressAbEnd"));
+    QVERIFY(!findVisibleVisual(slider, "progressAbSpan"));
+    QVERIFY(!findVisual(bar, "progressAbLoop"));
+    at(42000);
+    PlaybackServiceTestAccess::position(player, 47500);
+    QCOMPARE(time->property("text").toString(), QStringLiteral("00:47.5"));
+    QCOMPARE(loop->endMs(), -1);
+    at(34000);
+    click("abMarkB");
+    QCOMPARE(loop->endMs(), 36000);
+    click("abEarlierB");
+    QCOMPARE(loop->endMs(), 35900);
+    click("abLaterA");
+    QCOMPARE(loop->startMs(), 28100);
+    QVERIFY(findVisibleVisual(slider, "progressAbSpan"));
+    QVERIFY(!findVisual(bar, "progressAbLoop"));
+    click("abLoopSwitch");
+    QVERIFY(loop->enabled());
+    QCOMPARE(player.positionMs(), 28100);
+    QVERIFY(!player.playing());
+    QCOMPARE(bar->width(), barWidth);
+    for (auto *track : {bar, slider}) {
+        QTRY_VERIFY(findVisibleVisual(track, "progressAbSpan"));
+        auto *start = findVisibleVisual(track, "progressAbStart");
+        auto *end = findVisibleVisual(track, "progressAbEnd");
+        auto *climax = findVisibleVisual(track, "progressClimaxStart-0");
+        QVERIFY(start && end && climax);
+        const auto a = start->mapRectToItem(track, start->boundingRect());
+        const auto tick = climax->mapRectToItem(track, climax->boundingRect());
+        QVERIFY(qAbs(a.center().x() - tick.center().x()) <= 0.51);
+        QVERIFY(a.top() >= 0 && a.bottom() < tick.top());
+    }
+    if (!capture.isEmpty()) {
+        QTest::qWait(100);
+        QVERIFY(
+            session.window->grabWindow().save(capture + "/ab-" + QTest::currentDataTag() + ".png"));
+    }
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(!toggle);
+    QVERIFY(loop->enabled());
+    openMore("ON");
+    if (!capture.isEmpty()) {
+        QVERIFY(Test::settleNativeItem(session.item("playerbarMenuAction-host/ab-loop")));
+        QVERIFY(session.window->grabWindow().save(capture + "/ab-menu-" + QTest::currentDataTag() +
+                                                  ".png"));
+    }
+    if (ordinary) {
+        click("playerbarMenuAction-host/ab-loop");
+    } else {
+        QTest::keyClick(session.window, Qt::Key_Escape);
+        QTRY_VERIFY(!session.item("playerbarMenuAction-host/ab-loop"));
+        QVERIFY(session.controller.playerbarActions()->moveInPlayerZone(
+            "host/ab-loop", ShellActionModel::Right, "host/effect", true));
+        click("playerbar-action-ab-loop");
+        QCOMPARE(session.item("playerbar-action-ab-loop")->property("actionBadge").toString(),
+                 "ON");
+    }
+    QTRY_VERIFY(session.item("abLoopSwitch"));
+    toggle = session.item("abLoopSwitch");
+    QVERIFY(toggle->property("checked").toBool());
+    click("abLoopSwitch");
+    QVERIFY(!loop->enabled());
+    QTRY_VERIFY(!findVisual(bar, "progressAbLoop"));
+    QVERIFY(findVisibleVisual(session.item("abLoopProgress"), "progressAbSpan"));
+    QCOMPARE(loop->endMs(), 35900);
+    click("abClearB");
+    QCOMPARE(loop->endMs(), -1);
+    QVERIFY(!toggle->isEnabled());
+    player.lyricText()->setSnapToLyric(false);
+    slider = findVisual(session.item("abLoopProgress"), "playbackSeekSlider");
+    QVERIFY(slider && Test::settleNativeItem(slider));
+    at(26000);
+    QVERIFY(qAbs(player.positionMs() - 26000) < 500);
+    QCOMPARE(loop->endMs(), -1);
+    click("abMarkB");
+    QVERIFY(!toggle->isEnabled());
+    QVERIFY(!findVisibleVisual(slider, "progressAbSpan"));
+    PlaybackServiceTestAccess::inputFacts(player, true);
+    QTRY_VERIFY(!toggle);
+    QVERIFY(!loop->available());
+    QCOMPARE(loop->startMs(), -1);
+    QVERIFY(!session.controller.playerbarActions()->activate("host/ab-loop"));
+    QVERIFY(warnings.isEmpty());
+}
 void PlaybackPageTest::ktvBalanceUsesOneClock()
 {
     Session session;

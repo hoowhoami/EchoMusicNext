@@ -186,6 +186,13 @@ struct LyricTextControllerRegistration
     QML_NAMED_ELEMENT(LyricTextController)
     QML_UNCREATABLE("Playback-owned lyric presentation")
 };
+struct PlaybackAbLoopRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(PlaybackAbLoop)
+    QML_NAMED_ELEMENT(PlaybackAbLoop)
+    QML_UNCREATABLE("Playback-owned AB loop")
+};
 struct SleepTimerRegistration
 {
     Q_GADGET

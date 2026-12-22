@@ -350,6 +350,10 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
             return;
         }
         m_playback.m_startPending = false;
+        // The engine queues a paused state before EOF. An AB endpoint at the
+        // physical end may win the race with the projected clock deadline.
+        if (m_playback.m_abLoop.restartAtEnd())
+            return;
         m_playback.completeTrack();
         m_playback.schedulePositionSave();
         emit m_playback.playbackEnded();

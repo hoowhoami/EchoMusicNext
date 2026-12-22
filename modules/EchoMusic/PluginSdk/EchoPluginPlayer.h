@@ -78,6 +78,7 @@ class EchoPluginPlayer final : public QObject
     Q_PROPERTY(qint64 positionMs READ positionMs NOTIFY positionChanged)
     Q_PROPERTY(qint64 durationMs READ durationMs NOTIFY durationMsChanged)
     Q_PROPERTY(double volume READ volume NOTIFY volumeChanged)
+    Q_PROPERTY(QVariantMap abLoop READ abLoop NOTIFY abLoopChanged)
     Q_PROPERTY(double speed READ speed NOTIFY speedChanged)
     Q_PROPERTY(EchoMusic::EchoPluginReadModel *queue READ queue CONSTANT)
     Q_PROPERTY(EchoMusic::EchoPluginLyricModel *lyrics READ lyrics CONSTANT)
@@ -124,6 +125,7 @@ public:
     qint64 positionMs() const;
     qint64 durationMs() const;
     double volume() const;
+    QVariantMap abLoop() const;
     double speed() const;
     EchoPluginReadModel *queue()
     {
@@ -146,6 +148,7 @@ public:
     Q_INVOKABLE EchoMusic::EchoPluginOperation *next();
     Q_INVOKABLE EchoMusic::EchoPluginOperation *seek(qint64 positionMs);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *setVolume(double volume);
+    Q_INVOKABLE EchoMusic::EchoPluginOperation *setAbLoop(const QVariantMap &range);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *setSpeed(double speed);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *playIndex(int row);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *remove(int row);
@@ -173,6 +176,7 @@ signals:
     void playingChanged();
     void durationMsChanged();
     void volumeChanged();
+    void abLoopChanged();
     void speedChanged();
 
 private:

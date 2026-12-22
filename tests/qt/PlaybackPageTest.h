@@ -19,6 +19,8 @@ private slots:
     void liveProgressCapabilities();
     void liveStatusProductionSurfaces_data();
     void liveStatusProductionSurfaces();
+    void abLoopControls_data();
+    void abLoopControls();
     void ktvBalanceUsesOneClock();
     void ktvSkinSyncAndSurfaceLifetime();
     void ktvVideoFit();

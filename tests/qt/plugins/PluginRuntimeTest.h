@@ -94,6 +94,7 @@ private slots:
     void pluginDialogReservedHeightLifecycle();
     void pluginDialogLoadingStates();
     void pluginTitlebarActionRapidActivationDialogRace();
+    void abLoopNativePlaybackAndPluginLifetime();
     void playbackClockNativeSamplesAndPluginLifetime();
     void playbackClimaxReadModelAndEvents();
     void temporaryAppearancePriorityLiveBaseAndRevocation();

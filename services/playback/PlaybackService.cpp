@@ -243,6 +243,8 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
     }
     connect(&m_membership, &MembershipService::changed, this, &PlaybackService::changed);
     m_transition = std::make_unique<TrackTransitionController>(*this, api, settings);
+    connect(this, &PlaybackService::changed, &m_abLoop, &PlaybackAbLoop::refresh);
+    connect(this, &PlaybackService::clockChanged, &m_abLoop, &PlaybackAbLoop::schedule);
     m_recovery = std::make_unique<PlaybackRecoveryController>(*this);
     m_failure = std::make_unique<PlaybackFailureController>(*this);
     m_personalFm = std::make_unique<PersonalFmController>(*this, api, settings);
@@ -793,6 +795,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         finishHistory();
         persist();
         m_saveTimer.stop();
+        m_abLoop.reset();
         invalidate();
         m_engine.command(AudioEngine::Stop);
         m_track = {};
@@ -1125,6 +1128,8 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     }
     const bool reuseMetadata = !m_loaded && m_sessionController->canReuseRestoredMetadata(resolved);
     m_startupAutoPlayPending = false;
+    if (m_loaded || resolved.stableKey() != m_track.stableKey())
+        m_abLoop.reset();
     invalidate(false, reuseMetadata);
     m_laneCount = int(lanes.size());
     // A manual skip retires the decoder, not the audio device. A full Stop here
@@ -1184,7 +1189,7 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     if (multiSource()) {
         beginStartupTiming();
         requestLyrics();
-        m_engine.command(AudioEngine::LoopFile, m_mode == SingleLoop);
+        syncFileLoop();
         m_engine.loadLanes(lanes, m_audioSequence);
     } else if (m_ready)
         resolve();
@@ -1461,6 +1466,7 @@ void PlaybackService::stop()
         m_cast->stopMedia();
     finishHistory();
     m_loaded = false;
+    m_abLoop.reset();
     invalidate(true);
     m_autoplay = false;
     m_playing = m_loading = false;
@@ -1680,14 +1686,18 @@ void PlaybackService::setSpeed(double value)
         m_engine.command(AudioEngine::Speed, value);
     emit changed();
 }
+void PlaybackService::syncFileLoop()
+{
+    if (multiSource())
+        m_engine.command(AudioEngine::LoopFile, m_mode == SingleLoop && !m_abLoop.enabled());
+}
 void PlaybackService::setPlayMode(PlayMode mode)
 {
     if (mode < ListLoop || mode > Sequential)
         return;
     m_transition->clear();
     m_mode = mode;
-    if (multiSource())
-        m_engine.command(AudioEngine::LoopFile, mode == SingleLoop);
+    syncFileLoop();
     m_settings.setValue(EchoMusic::SettingsKeys::Playback::Mode, int(mode));
     emit changed();
 }
@@ -1900,6 +1910,7 @@ void PlaybackService::clearHistory()
 }
 void PlaybackService::shutdown()
 {
+    m_abLoop.reset();
     m_ktvMixer.reset();
     m_favoriteExtensions.shutdown();
     if (m_localFileDialog) {

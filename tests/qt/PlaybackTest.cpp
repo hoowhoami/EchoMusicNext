@@ -510,7 +510,19 @@ private slots:
         QVERIFY(player.replaceLane(0, sources.last()));
         QTRY_COMPARE(player.durationMs(), 5000);
         QCOMPARE(player.laneVolume(2), 150.);
+        player.setPlayMode(PlaybackService::SingleLoop);
+        player.setSpeed(1.5);
+        QVERIFY(player.abLoop()->configure(1000, 2200, true));
+        QSignalSpy seeks(&player, &PlaybackService::seekCompleted);
+        player.play();
+        QVERIFY(player.setStemBalance(-0.5));
+        QTRY_VERIFY_WITH_TIMEOUT(seeks.size() >= 3, 8000);
+        QCOMPARE(player.laneVolume(1), 50.);
+        QCOMPARE(player.speed(), 1.5);
+        QCOMPARE(player.playMode(), PlaybackService::SingleLoop);
+        QVERIFY(player.abLoop()->enabled());
         player.stop();
+        QVERIFY(!player.abLoop()->enabled());
         QVERIFY(!player.multiSource());
         QVERIFY(!player.laneState(0));
         player.shutdown();
@@ -659,6 +671,75 @@ private slots:
         QCOMPARE(resume.start(search, a), -1);
         QCOMPARE(resume.start(album, a), 27000);
         QVERIFY(failures.isEmpty());
+    }
+    void abLoopOwnsAutomaticBoundary_data()
+    {
+        QTest::addColumn<QString>("mode");
+        for (const auto *mode : {"none", "gapless", "fade", "automix-basic", "automix-pro"})
+            QTest::newRow(mode) << QString(mode);
+    }
+    void abLoopOwnsAutomaticBoundary()
+    {
+        QFETCH(QString, mode);
+        using A = PlaybackServiceTestAccess;
+        using T = TrackTransitionControllerTestAccess;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+            return std::function<void()>([] {});
+        });
+        PlaybackService p(api, settings, nullptr, dir.filePath("queue.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(A::ready(p), 15000);
+        A::holdNativeEvents(p);
+        auto &transition = *p.transition();
+        transition.setMode(mode);
+        PlaybackTracks tracks;
+        for (int i = 1; i <= 2; ++i) {
+            auto t = track(i);
+            t.localPath.clear();
+            t.songId = quint64(i);
+            t.hash = QString(32, QChar('a' + i));
+            t.durationMs = 60000;
+            tracks.append(t);
+        }
+        p.playTracks(tracks, 0, "AB", "queue:ab");
+        A::loaded(p);
+        A::acknowledge(p, true);
+        A::outputEvent(p, {{"event", "time-update"}, {"time", 52.}});
+        transition.tick();
+        const auto seq = T::incomingSequence(transition);
+        QVERIFY(seq > 0);
+        const auto rev = T::revision(transition);
+        T::seedResolved(transition);
+        auto *loop = p.abLoop();
+        QVERIFY(loop->configure(51000, 60000, true));
+        QVERIFY(!T::prepared(transition));
+        QVERIFY(T::revision(transition) > rev);
+        A::outputEvent(p, {{"event", "seeked"}, {"time", 51.}});
+        transition.tick();
+        QCOMPARE(T::incomingSequence(transition), 0);
+        QVERIFY(!transition.commit(true));
+        QCOMPARE(transition.mode(), mode);
+        // Removing the override immediately permits normal preparation again.
+        QVERIFY(loop->configure(51000, 60000, false));
+        transition.tick();
+        QVERIFY(T::incomingSequence(transition) > seq);
+        QVERIFY(loop->configure(51000, 60000, true));
+        QSignalSpy ended(&p, &PlaybackService::playbackEnded);
+        QSignalSpy notices(&transition, &TrackTransitionController::notice);
+        A::outputEvent(p, {{"event", "file-loaded"}, {"seq", seq}, {"time", 3.6}});
+        QCOMPARE(p.currentTrack().id, tracks[0].id);
+        QCOMPARE(p.queue()->currentIndex(), 0);
+        QCOMPARE(p.positionMs(), 51000);
+        QVERIFY(loop->enabled());
+        QCOMPARE(notices.size(), 0);
+        QCOMPARE(ended.size(), 0);
+        QCOMPARE(transition.mode(), mode);
+        QSignalSpy closed(&p, &PlaybackService::closed);
+        p.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
     }
     void replayAfterQueueChange_data()
     {
@@ -2771,6 +2852,21 @@ private slots:
         // preparation before the next polling turn observes the intermediate state.
         QTRY_VERIFY_WITH_TIMEOUT(observedPreparation, 15000);
         QVERIFY(playback.positionMs() > 0);
+        if (overlap) {
+            // Start inside the five-second fade after native preparation.
+            // Neither the queue nor history may advance during repeated passes.
+            QSignalSpy seeks(&playback, &PlaybackService::seekCompleted);
+            QVERIFY(playback.abLoop()->configure(40500, 41800, true));
+            QTRY_VERIFY_WITH_TIMEOUT(seeks.size() >= 3, 8000);
+            QCOMPARE(playback.queue()->currentIndex(), 0);
+            QCOMPARE(history.size(), 1);
+            QCOMPARE(notices.size(), 0);
+            QCOMPARE(playback.transition()->mode(), mode);
+            QVERIFY(playback.abLoop()->configure(40500, 41800, false));
+            observedPreparation = false;
+            playback.seek(34000);
+            QTRY_VERIFY_WITH_TIMEOUT(observedPreparation, 10000);
+        }
         // Only the natural boundary waits for native adoption. Manual selection
         // can first hydrate a cold queue payload from the repository.
         QTRY_COMPARE_WITH_TIMEOUT(playback.currentTrack().key(), tracks[1].key(), 15000);

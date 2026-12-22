@@ -262,6 +262,7 @@ QStringList PluginPackage::supportedFeatures()
                          "playback.lyrics",
                          "playback.lyrics.snap",
                          "playback.climax",
+                         "playback.abLoop",
                          "playback.dynamicCover",
                          "appearance.read",
                          "commands",

@@ -134,6 +134,8 @@ EchoPluginDynamicCover {
 
 已有 `kugou.api` 和 `kugouApi` 的插件也可调用 `plugin.kugou.request("albumDynamicCover", { albumAudioId: track.songId, albumId: track.albumId })`，其中 `track` 取自 `page.player.snapshot.track`。无视频时操作成功，`result === null`。其他可空业务结果遵守相同约定，损坏的 JSON 仍返回 `InvalidResponse`。
 
+声明 `playback.abLoop` 后，可通过 `player.abLoop` 或 `player.snapshot.abLoop` 读取当前歌曲的 `available/enabled/startMs/endMs`。时间使用原曲整数毫秒，未设置为 `-1`。通过 `player.setAbLoop({ startMs: 72000, endMs: 88000, enabled: true, revision: player.revision })` 一次提交区间和开关，也可调用 `player.control("abLoop", range)` 或皮肤的 `view.command("abLoop", range)`。开启时要求 `0 <= startMs < endMs <= durationMs`。传原区间并关闭以保留打点，两点传 `-1` 并关闭以清空。当前歌曲、账号或呈现失效会取消待执行操作，壁纸只读。通过 `abLoopChanged` 或 `player.on(id, "abloopchange", callback)` 订阅，切歌清空。开启时从 A 点开始，暂停状态保持不变。循环期间暂停跨曲过渡，关闭后沿用用户的歌曲过渡设置。设置时间不做二次吸附，自绘进度条可复用 `playback.lyrics.snap` 的句首查询。
+
 `playback.climax` feature提供只读`player.climax`模型，`count`与`row(i)`直接读取宿主进度条使用的高潮标记。每行`start/end`为0–1比例，二者相等表示单点；无数据时count为0，越界row返回空对象。异步到达、真实时长变化导致重新归一化、切歌/账号/MV音源清空时，模型`changed`和`player.on(id, "climaxchange", callback, immediate)`通知更新；回调可读取模型和快照`durationMs`。模型转发原生增量通知，内容变化即使数量相同也通知；标记未变不重复通知。读取不需要`kugouApi`，不追加网络请求；事件租约随dispose/停用/账号作用域退休。
 
 共享`EchoPluginLyricsView.secondaryColor`默认读取全局歌词副行颜色；`player.lyricsInfo.secondaryColor`为空表示沿用视图默认，`secondaryFollowCoverColor`为true时使用当前封面取色。作者可显式绑定`secondaryColor`自定义共享视图的译文/音译颜色，主歌词`playedColor/unplayedColor`保持独立。

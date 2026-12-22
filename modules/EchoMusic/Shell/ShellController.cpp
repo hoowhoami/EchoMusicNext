@@ -64,9 +64,9 @@ ShellController::ShellController(EchoMusic::SettingsStore &settings, RouteContro
         contribution.defaultZone = zone;
         contribution.order = order;
         contribution.visible = visible;
-        contribution.supportsBadge = id == "quality" || id == "effect" || id == "accompaniment" ||
-                                     id == "desktop-lyric" || id == "wallpaper" ||
-                                     id == "taskbar-lyric" || id == "queue";
+        contribution.supportsBadge = id == "quality" || id == "effect" || id == "ab-loop" ||
+                                     id == "accompaniment" || id == "desktop-lyric" ||
+                                     id == "wallpaper" || id == "taskbar-lyric" || id == "queue";
         contribution.invoke = [] {};
         m_playerDefinitions.insert(command, contribution);
         m_playerHandles.insert(command, m_playerbar.registerAction(*this, std::move(contribution)));
@@ -86,6 +86,7 @@ ShellController::ShellController(EchoMusic::SettingsStore &settings, RouteContro
     playerbar(Share, "share", tr("分享"), "share", M::More, 40, false);
     playerbar(Quality, "quality", tr("音质"), "wave-sine", M::Right, 42);
     playerbar(Effect, "effect", tr("音效"), "adjustments-horizontal", M::Right, 44);
+    playerbar(AbLoop, "ab-loop", tr("AB 循环"), "repeat", M::More, 45);
     playerbar(Accompaniment, "accompaniment", tr("伴唱"), "microphone-2", M::More, 46);
     playerbar(DesktopLyric, "desktop-lyric", tr("桌面歌词"), "typography", M::Right, 50);
     playerbar(Wallpaper, "wallpaper", tr("动态歌词壁纸"), "photo", M::More, 51);
@@ -339,6 +340,15 @@ void ShellController::attachPlayback(PlaybackService &service)
         bindPlayerAction(service, pair.first,
                          [this, kind = pair.second] { emit playbackPopupRequested(kind); });
     auto *mixer = service.ktvMixer();
+    auto *loop = service.abLoop();
+    const auto ab =
+        bindPlayerAction(*loop, AbLoop, [this] { emit playbackPopupRequested("ab-loop"); });
+    const auto syncLoop = [this, loop, ab] {
+        m_playerbar.setState(ab, loop->available(), true, false, loop->enabled() ? "ON" : "OFF",
+                             loop->enabled());
+    };
+    connect(loop, &PlaybackAbLoop::changed, this, syncLoop);
+    syncLoop();
     const auto accompaniment = bindPlayerAction(
         *mixer, Accompaniment, [this] { emit playbackPopupRequested("accompaniment"); });
     const auto syncAccompaniment = [this, mixer, accompaniment] {
