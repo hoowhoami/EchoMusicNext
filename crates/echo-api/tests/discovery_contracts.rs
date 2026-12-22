@@ -728,3 +728,50 @@ fn concept_upgrade_live_captures_preserve_all_tabs_and_empty_end() {
     assert!(songs.songs[0].alg_path.is_some());
     assert!(songs.songs[0].song.metadata.resources.len() >= 4);
 }
+
+#[test]
+fn history_directory_previews_are_separate_from_the_selected_catalog() {
+    use echo_api::module::everyday_history::{History, Query, convert};
+    let capture = |mode: &str| {
+        let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../tests/fixtures/api/everyday_history")
+            .join(format!("{mode}-20261222.json"));
+        let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+        record["responses"][0]["payload"].clone()
+    };
+    let list = capture("list");
+    let History::Directory { days } = convert(&bytes(&list), &Query::List).unwrap() else {
+        panic!()
+    };
+    assert_eq!(days.len(), 5);
+    let first = &list["data"]["lists"][0];
+    assert_eq!(days[0].date, first["date"]);
+    assert_eq!(days[0].history_name, first["history_name"]);
+    assert_eq!(days[0].title, first["history_title"]);
+    assert_eq!(first["song_list"].as_array().unwrap().len(), 2);
+    let query = Query::Song {
+        history_name: days[0].history_name.clone(),
+        date: days[0].date.clone(),
+    };
+    let catalog = capture("song");
+    let History::Catalog { songs } = convert(&bytes(&catalog), &query).unwrap() else {
+        panic!()
+    };
+    let source = catalog["data"]["lists"][0]["song_list"].as_array().unwrap();
+    assert_eq!(songs.len(), source.len());
+    assert_eq!(songs.len(), 30);
+    for (song, raw) in songs.iter().zip(source) {
+        assert_eq!(song.id, raw["album_audio_id"]);
+        assert_eq!(song.title, raw["songname"]);
+        assert_eq!(song.hash, raw["hash"]);
+        assert_eq!(
+            song.duration_ms,
+            raw["time_length"].as_u64().map(|s| s * 1000)
+        );
+        assert_eq!(
+            song.artists.len(),
+            raw["singerinfo"].as_array().unwrap().len()
+        );
+        assert_eq!(song.privilege, raw["privilege"].as_u64().map(|v| v as u32));
+    }
+}

@@ -2998,6 +2998,220 @@ ApplicationWindow {
         QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
         api.shutdown();
     }
+    void dailyHistorySwitchesCatalogActionsAndRejectsLateReplies()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(false);
+        ShellSettings settings(prefs);
+        settings.acceptUserAgreement();
+        QList<QJsonObject> requests;
+        QList<ApiInterceptDone> replies;
+        ApiClient api(DeviceIdentity::temporary());
+        const auto interceptor = api.addInterceptor(
+            1, [&](const QJsonObject &request, ApiInterceptNext, ApiInterceptDone done) {
+                if (request["operation"] == "everyday_history" ||
+                    request["operation"] == "everyday_recommend") {
+                    requests.append(request);
+                    replies.append(std::move(done));
+                }
+                return std::function<void()>{};
+            });
+        AccountService account(api);
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(playback.engineReady(), 15000);
+        PlaybackServiceTestAccess::hold(playback);
+        SessionDatabase cache(dir.filePath("session"));
+        DiscoveryService service(api, playback, account);
+        auto *history = service.dailyHistorySongs();
+        history->enableSessionStorage(cache);
+        RouteController router;
+        DiscoveryRouteCoordinator routes(service, router, true);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import QtQuick.Controls.Basic
+            import EchoMusic.Shell
+            import EchoMusic.Theme
+            ApplicationWindow {
+                id: host; visible: true; width: 860; height: 650
+                color: Theme.main
+                required property RouteController router
+                required property ShellSettings settings
+                Item {
+                    width: parent.width / host.settings.uiScale
+                    height: parent.height / host.settings.uiScale
+                    scale: host.settings.uiScale
+                    transformOrigin: Item.TopLeft
+                    RouteHost { anchors.fill: parent; router: host.router; settings: host.settings }
+                }
+            })",
+                          QUrl("qrc:/daily-history-test.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"router", QVariant::fromValue(&router)},
+                                                   {"settings", QVariant::fromValue(&settings)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        const auto item = [&](const QString &name) {
+            return findVisual(window->contentItem(), name);
+        };
+        const auto click = [&](const QString &name) {
+            QQuickItem *target = nullptr;
+            QTRY_VERIFY((target = item(name)) && target->isVisible() && target->isEnabled() &&
+                        target->width() > 0);
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              target->mapToScene(target->boundingRect().center()).toPoint());
+        };
+        const auto reply = [&](int index, const QJsonObject &payload) {
+            auto done = replies.at(index);
+            done({0, QJsonDocument(payload).toJson()});
+        };
+        const auto artifacts = qEnvironmentVariable("ECHO_DISCOVERY_ARTIFACTS");
+        const auto capture = [&](const QString &name) {
+            if (!artifacts.isEmpty()) {
+                QVERIFY(QDir().mkpath(artifacts));
+                QTest::qWait(80);
+                QVERIFY(window->grabWindow().save(artifacts + "/" + name + ".png"));
+            }
+        };
+        QVERIFY(router.navigate("recommend-songs"));
+        QTRY_COMPARE(requests.size(), 1);
+        QCOMPARE(requests.first()["operation"].toString(), "everyday_recommend");
+        reply(0, {{"date", "20261222"},
+                  {"subtitle", "今天的推荐"},
+                  {"songs", QJsonArray{domainSong(1)}}});
+        QTRY_VERIFY(item("dailyHistorySelect"));
+        auto *select = item("dailyHistorySelect");
+        QTRY_COMPARE(select->property("displayText").toString(), "历史推荐");
+        QVERIFY(!select->property("popup").value<QObject *>());
+        click("dailyHistorySelect");
+        QTRY_COMPARE(requests.size(), 2);
+        QCOMPARE(requests.last()["query"].toObject()["mode"].toString(), "list");
+        replies.at(1)({5, R"({"kind":"network","message":"日期加载失败"})"});
+        QTRY_COMPARE(service.state(DiscoveryService::DailyHistoryDates),
+                     int(DiscoveryService::Error));
+        QCOMPARE(service.dailySongs()->totalCount(), 1);
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!select->property("popup").value<QObject *>());
+        click("dailyHistorySelect");
+        QTRY_COMPARE(requests.size(), 3);
+        reply(2, {{"days",
+                   QJsonArray{QJsonObject{{"date", "20261221"}, {"history_name", "first"}},
+                              QJsonObject{{"date", "20261220"}, {"history_name", "second"}}}}});
+        QTRY_COMPARE(service.dailyHistoryDates(), QStringList({"2026-12-21", "2026-12-20"}));
+        QTRY_VERIFY(item("selectOption-2"));
+        capture("history-options");
+        click("selectOption-1");
+        QTRY_COMPARE(requests.size(), 4);
+        const auto first = requests.last()["query"].toObject();
+        QCOMPARE(first["mode"].toString(), "song");
+        QCOMPARE(first["date"].toString(), "20261221");
+        QCOMPARE(first["history_name"].toString(), "first");
+        QTRY_VERIFY(!select->property("popup").value<QObject *>());
+        QVERIFY(!item("catalogPlayAll")->isEnabled());
+        QVERIFY(!item("catalogBatch")->isEnabled());
+        const auto stale =
+            DiscoveryServiceTestAccess::request(service, DiscoveryService::DailyHistorySongs);
+        click("dailyHistorySelect");
+        QTRY_VERIFY(item("selectOption-2"));
+        click("selectOption-2");
+        QTRY_COMPARE(requests.size(), 5);
+        QCOMPARE(requests.last()["query"].toObject()["history_name"].toString(), "second");
+        DiscoveryServiceTestAccess::retired(service, stale,
+                                            {{"songs", QJsonArray{domainSong(99)}}});
+        QCOMPARE(history->totalCount(), 0);
+        replies.at(4)({5, R"({"kind":"network","message":"歌曲加载失败"})"});
+        QTRY_VERIFY(item("loadErrorRetry"));
+        click("loadErrorRetry");
+        QTRY_COMPARE(requests.size(), 6);
+        QCOMPARE(requests.last()["query"], requests.at(4)["query"]);
+        reply(5, {{"songs", QJsonArray{domainSong(2, "往期歌曲 A"), domainSong(3, "往期歌曲 B")}}});
+        QTRY_COMPARE(history->totalCount(), 2);
+        QTRY_COMPARE(item("songDetailHeader")->property("day").toString(), "20");
+        QCOMPARE(item("discoveryDetailCount")->property("text").toString(), "2 首歌曲");
+        QCOMPARE(item("discoveryDetailMetadataField")->property("text").toString(),
+                 "2026-12-20 推荐");
+        QCOMPARE(select->property("displayText").toString(), "2026-12-20");
+        QCOMPARE(service.dailyDate(), "2026-12-22");
+        QCOMPARE(service.recommendationCard("daily")->collection()->totalCount(), 1);
+        capture("history-selected");
+        theme.setMode(ThemeStore::Dark);
+        for (int i = 0; i < 5; ++i)
+            settings.zoomIn();
+        window->resize(700, 760);
+        QTRY_VERIFY(select->mapRectToScene(select->boundingRect()).right() <= window->width());
+        capture("history-dark-125");
+        settings.resetZoom();
+        window->resize(860, 650);
+        click("catalogPlayAll");
+        QTRY_COMPARE(playback.sourceKey(), "queue:daily-recommend:2026-12-20");
+        QCOMPARE(playback.queue()->rowCount(), 2);
+        QCOMPARE(playback.queue()->at(0)->id, "2");
+        click("catalogBatch");
+        QTRY_VERIFY(item("batchPlay"));
+        history->toggleSelected("3");
+        click("batchPlay");
+        QTRY_COMPARE(playback.queue()->rowCount(), 1);
+        QCOMPARE(playback.queue()->at(0)->id, "3");
+        QTRY_VERIFY(!item("batchPlay"));
+        click("dailyHistorySelect");
+        QTRY_VERIFY(item("selectOption-0"));
+        QTest::keyClick(window, Qt::Key_Home);
+        QTest::keyClick(window, Qt::Key_Return);
+        QTRY_COMPARE(service.dailyHistoryDate(), QString{});
+        QCOMPARE(requests.size(), 6);
+        QCOMPARE(item("songDetailHeader")->property("day").toString(), "22");
+        QCOMPARE(item("dailyRecommendPage")->property("collection").value<SongCatalogModel *>(),
+                 service.dailySongs());
+        QCOMPARE(playback.queue()->at(0)->id, "3");
+        service.selectDailyDate("2026-12-21");
+        QTRY_COMPARE(requests.size(), 7);
+        reply(6, {{"songs", QJsonArray{}}});
+        QTRY_VERIFY(item("songCatalogEmptyText") && item("songCatalogEmptyText")->isVisible());
+        QCOMPARE(history->selectedCount(), 0);
+        service.selectDailyDate("2026-12-20");
+        QTRY_COMPARE(requests.size(), 8);
+        api.advanceSession();
+        QTRY_COMPARE(requests.size(), 9);
+        QCOMPARE(requests.last()["operation"].toString(), "everyday_recommend");
+        QVERIFY(service.dailyHistoryDate().isEmpty());
+        QVERIFY(service.dailyHistoryDates().isEmpty());
+        QCOMPARE(history->totalCount(), 0);
+        QCOMPARE(service.dailySongs()->totalCount(), 0);
+        QJsonArray rows;
+        for (int id = 10; id < 30; ++id)
+            rows.append(domainSong(id));
+        reply(8, {{"songs", rows}, {"date", "20261222"}});
+        QTRY_COMPARE(service.dailySongs()->totalCount(), 20);
+        auto *songs = item("discoverySongs");
+        QVERIFY(songs);
+        QTRY_VERIFY(songs->property("contentHeight").toReal() > 900);
+        songs->setProperty("contentY", 100.);
+        QTRY_VERIFY(item("songDetailHeader")->property("progress").toReal() >= .99);
+        click("dailyHistorySelect");
+        QTRY_COMPARE(requests.size(), 10);
+        reply(9, {{"days", QJsonArray{}}});
+        QTRY_VERIFY(item("selectOption-1"));
+        QTRY_COMPARE(item("selectOption-1")->property("text").toString(), "暂无历史推荐");
+        QVERIFY(!item("selectOption-1")->isEnabled());
+        capture("history-empty-dates");
+        QCOMPARE(service.dailySongs()->totalCount(), 20);
+        QTest::keyClick(window, Qt::Key_Escape);
+        root.reset();
+        QCOMPARE(warnings.size(), 0);
+        service.shutdown();
+        api.removeInterceptor(interceptor);
+        QSignalSpy drained(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(drained.size(), 1, 15000);
+        api.shutdown();
+    }
+
     void titlebarRefreshReloadsRecommendationSources_data()
     {
         QTest::addColumn<QString>("route");
@@ -3163,16 +3377,22 @@ ApplicationWindow { id:host; required property RouteController router; required 
             QTest::mouseClick(
                 window, Qt::LeftButton, Qt::NoModifier,
                 more->mapToScene(QPointF(more->width() / 2, more->height() / 2)).toPoint());
-            if (key == "new")
+            if (key == "daily")
+                QTRY_COMPARE(router.current()->name(), QString("recommend-songs"));
+            else if (key == "new")
                 QTRY_COMPARE(router.current()->name(), QString("new-song"));
             else
                 QTRY_COMPARE(router.current()->resourceId(), key);
             identities.insert(router.current()->key());
             QQuickItem *detail = nullptr;
-            QTRY_VERIFY((detail = findVisual(window->contentItem(), "freeListenPage")));
+            const auto detailName = key == "daily" ? "dailyRecommendPage" : "freeListenPage";
+            QTRY_VERIFY((detail = findVisual(window->contentItem(), detailName)));
             auto *expected = service.recommendationCards()->find(key);
             QCOMPARE(service.actions(expected->collection()), expected->actions());
-            QTRY_COMPARE(detail->property("card").value<RecommendationCard *>(), expected);
+            if (key == "daily")
+                QTRY_VERIFY(findVisual(detail, "dailyHistorySelect"));
+            else
+                QTRY_COMPARE(detail->property("card").value<RecommendationCard *>(), expected);
             QCOMPARE(detail->property("collection").value<SongCatalogModel *>(),
                      expected->collection());
             QTRY_COMPARE(expected->collection()
@@ -3218,7 +3438,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
                 }
                 if (!filtered) {
                     router.forward();
-                    QTRY_VERIFY(findVisual(window->contentItem(), "freeListenPage"));
+                    QTRY_VERIFY(findVisual(window->contentItem(), detailName));
                 }
             }
         }

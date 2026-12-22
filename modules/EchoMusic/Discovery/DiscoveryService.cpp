@@ -15,17 +15,21 @@ DiscoveryService::DiscoveryService(ApiClient &api, PlaybackService &playback,
                                    AccountService &account, QObject *parent)
     : QObject(parent), m_api(api), m_playback(playback), m_account(account),
       m_styleActions(m_styleSongs, playback, this), m_dailyActions(m_dailySongs, playback, this),
+      m_historyActions(m_dailyHistorySongs, playback, this),
       m_rankActions(m_rankSongs, playback, this), m_freeActions(m_freeListen, playback, this),
       m_discoverActions(m_discoverFlow, playback, this)
 {
     initializeCards();
     m_discoverFlow.enableSessionStorage();
-    for (auto *catalog : {&m_styleSongs, &m_dailySongs, &m_rankSongs, &m_freeListen})
+    for (auto *catalog :
+         {&m_styleSongs, &m_dailySongs, &m_dailyHistorySongs, &m_rankSongs, &m_freeListen})
         catalog->enableSessionStorage();
-    const QList<QPair<SongCatalogModel *, Part>> recoverable{{&m_styleSongs, Style},
-                                                             {&m_dailySongs, Daily},
-                                                             {&m_rankSongs, RankSongs},
-                                                             {&m_freeListen, FreeListen}};
+    const QList<QPair<SongCatalogModel *, Part>> recoverable{
+        {&m_styleSongs, Style},
+        {&m_dailySongs, Daily},
+        {&m_dailyHistorySongs, DailyHistorySongs},
+        {&m_rankSongs, RankSongs},
+        {&m_freeListen, FreeListen}};
     for (const auto &[catalog, part] : recoverable) {
         connect(catalog, &SongCatalogModel::cacheInvalidated, this, [this, catalog, part] {
             if (m_closed)
@@ -100,12 +104,13 @@ QStringList DiscoveryService::errors() const
 }
 SongCatalogActions *DiscoveryService::actions(SongCatalogModel *model)
 {
-    auto *result = model == &m_styleSongs     ? &m_styleActions
-                   : model == &m_dailySongs   ? &m_dailyActions
-                   : model == &m_rankSongs    ? &m_rankActions
-                   : model == &m_freeListen   ? &m_freeActions
-                   : model == &m_discoverFlow ? &m_discoverActions
-                                              : nullptr;
+    auto *result = model == &m_styleSongs          ? &m_styleActions
+                   : model == &m_dailySongs        ? &m_dailyActions
+                   : model == &m_dailyHistorySongs ? &m_historyActions
+                   : model == &m_rankSongs         ? &m_rankActions
+                   : model == &m_freeListen        ? &m_freeActions
+                   : model == &m_discoverFlow      ? &m_discoverActions
+                                                   : nullptr;
     if (!result)
         for (auto *card : m_recommendationCards.all())
             if (card->collection() == model)
@@ -197,7 +202,8 @@ void DiscoveryService::cancelAll()
 }
 void DiscoveryService::shutdown()
 {
-    for (auto *model : {&m_styleSongs, &m_dailySongs, &m_rankSongs, &m_freeListen, &m_discoverFlow})
+    for (auto *model : {&m_styleSongs, &m_dailySongs, &m_dailyHistorySongs, &m_rankSongs,
+                        &m_freeListen, &m_discoverFlow})
         model->setMetadataActive(false);
     if (m_closed)
         return;
@@ -214,7 +220,8 @@ void DiscoveryService::shutdown()
 }
 void DiscoveryService::reset()
 {
-    for (auto *catalog : {&m_styleSongs, &m_dailySongs, &m_rankSongs, &m_freeListen})
+    for (auto *catalog :
+         {&m_styleSongs, &m_dailySongs, &m_dailyHistorySongs, &m_rankSongs, &m_freeListen})
         catalog->finishCacheRecovery();
     if (m_closed)
         return;
@@ -242,6 +249,8 @@ void DiscoveryService::reset()
     m_playlists.clear();
     m_editors.clear();
     m_dailySongs.clear();
+    if (m_activePage != "recommend-songs")
+        resetDailyHistory();
     m_rankSongs.clear();
     m_freeListen.clear();
     m_discoverFlow.clear();
@@ -282,11 +291,11 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
         feed->setNetworkEnabled(networkEnabled);
     m_styleSongs.setMetadataActive(networkEnabled &&
                                    (name == "home" || name == "recommendation-detail"));
-    m_dailySongs.setMetadataActive(networkEnabled && name == "recommend-songs");
     m_rankSongs.setMetadataActive(networkEnabled && name == "ranking");
     m_freeListen.setMetadataActive(networkEnabled && name == "free-listen");
     m_discoverFlow.setMetadataActive(networkEnabled && name == "discover-flow");
-    if (!m_instances.contains(name) || m_instances.value(name) != instance) {
+    const bool firstVisit = !m_instances.contains(name);
+    if (firstVisit || m_instances.value(name) != instance) {
         m_instances.insert(name, instance);
         if (name == "home") {
             cancelCardRequests();
@@ -314,12 +323,16 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
             m_category = "0";
         }
         if (name == "recommend-songs") {
-            cancel(Daily);
-            m_states[Daily] = Idle;
-            m_dailySongs.clear();
-            m_dailySongs.setQuery({});
-            m_dailyDate.clear();
-            m_dailySubtitle.clear();
+            resetDailyHistory();
+            // The home card already owns today's source. A new instance after
+            // refresh or eviction must still read a fresh recommendation.
+            if (!firstVisit || m_states[Daily] != Ready) {
+                cancel(Daily);
+                m_states[Daily] = Idle;
+                m_dailySongs.clear();
+                m_dailyDate.clear();
+                m_dailySubtitle.clear();
+            }
         }
         if (name == "ranking") {
             for (auto p : {RankTop, RankCatalog, RankSongs}) {
@@ -360,14 +373,21 @@ void DiscoveryService::setPage(const QString &name, const QString &instance, boo
             }
         }
     }
+    m_dailySongs.setMetadataActive(networkEnabled && name == "recommend-songs" &&
+                                   m_historyDate.isEmpty());
+    m_dailyHistorySongs.setMetadataActive(networkEnabled && name == "recommend-songs" &&
+                                          !m_historyDate.isEmpty());
     if (networkEnabled) {
         if (name == "explore")
             for (auto p : {Playlists, Editors}) {
                 if (m_states[p] == Idle)
                     request(p);
             }
-        if (name == "recommend-songs" && m_states[Daily] == Idle)
-            request(Daily);
+        if (name == "recommend-songs") {
+            const auto part = m_historyDate.isEmpty() ? Daily : DailyHistorySongs;
+            if (m_states[part] == Idle)
+                request(part);
+        }
         if (name == "ranking") {
             for (auto part : {RankTop, RankCatalog})
                 if (m_states[part] == Idle)
@@ -405,6 +425,8 @@ SongCatalogModel *DiscoveryService::partModel(Part part)
         return &m_editors;
     case Daily:
         return &m_dailySongs;
+    case DailyHistorySongs:
+        return &m_dailyHistorySongs;
     case RankSongs:
         return &m_rankSongs;
     case FreeListen:
@@ -423,6 +445,8 @@ void DiscoveryService::beginSnapshot(Part part)
         scope += ":" + m_selectedTags.join(",");
     if (part == Playlists)
         scope += ":" + m_category;
+    if (part == DailyHistorySongs)
+        scope += ":" + m_historyDate;
     if (part == RankSongs)
         scope += ":" + QString::number(m_selectedRank);
     if (part == DiscoverFlow)
@@ -443,11 +467,14 @@ void DiscoveryService::request(Part part, bool append)
     const bool daily =
         part == Daily && (m_activePage == "recommend-songs" || m_activePage == "home" ||
                           m_activePage == "recommendation-detail");
+    const bool history =
+        m_activePage == "recommend-songs" &&
+        (part == DailyHistoryDates || (part == DailyHistorySongs && !m_historyDate.isEmpty()));
     const bool ranking = part >= RankTop && part <= RankSongs && m_activePage == "ranking";
     const bool freeListen = part == FreeListen && m_activePage == "free-listen";
     const bool discoverFlow =
         part == DiscoverFlow && (m_activePage == "discover-flow" || discoverFlowActive());
-    if (!home && !daily && !ranking && !freeListen && !discoverFlow)
+    if (!home && !daily && !history && !ranking && !freeListen && !discoverFlow)
         return;
     if (part == DiscoverFlow && m_listenMode == "standard" && !m_sceneId.isEmpty() &&
         !m_scenesLoaded) {
@@ -487,6 +514,13 @@ void DiscoveryService::request(Part part, bool append)
         break;
     case Daily:
         id = m_api.dailyRecommendations();
+        break;
+    case DailyHistoryDates:
+        id = m_api.dailyHistoryDates();
+        break;
+    case DailyHistorySongs:
+        id = m_api.dailyHistorySongs(m_historyNames.value(m_historyDate),
+                                     QString(m_historyDate).remove('-'));
         break;
     case RankTop:
         id = m_api.recommendedRanks();
@@ -712,6 +746,25 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
             m_dailyDate = QDate::fromString(o["date"].toString(), "yyyyMMdd").toString(Qt::ISODate);
             m_dailySubtitle = o["subtitle"].toString();
             break;
+        case DailyHistoryDates:
+            m_historyDates.clear();
+            m_historyNames.clear();
+            for (const auto &value : o["days"].toArray()) {
+                const auto day = value.toObject();
+                const auto date =
+                    QDate::fromString(day["date"].toString(), "yyyyMMdd").toString(Qt::ISODate);
+                const auto name = day["history_name"].toString();
+                if (date.isEmpty() || name.trimmed().isEmpty() || date == m_dailyDate ||
+                    m_historyNames.contains(date))
+                    continue;
+                m_historyDates.append(date);
+                m_historyNames.insert(date, name);
+            }
+            emit dailyHistoryChanged();
+            break;
+        case DailyHistorySongs:
+            m_dailyHistorySongs.replaceSongs(o["songs"].toArray(), true);
+            break;
         case RankTop:
             m_rankTop = document.array();
             mergeRanks();
@@ -844,6 +897,8 @@ void DiscoveryService::failed(quint64 id, const QString &error)
     }
     m_states[pending.part] = Error;
     m_errors[pending.part] = error;
+    if (pending.part == DailyHistoryDates)
+        emit notice(error, 2);
     if (pending.part == RankTop || pending.part == RankCatalog)
         mergeRanks();
     if (pending.part == DiscoverFlow && !pending.append && m_activePage == "discover-flow")
@@ -943,6 +998,47 @@ void DiscoveryService::retry(Part part)
         return;
     request(part);
 }
+void DiscoveryService::resetDailyHistory()
+{
+    for (auto part : {DailyHistoryDates, DailyHistorySongs}) {
+        cancel(part);
+        m_states[part] = Idle;
+        m_errors[part].clear();
+    }
+    m_historyDate.clear();
+    m_historyNames.clear();
+    m_historyDates.clear();
+    m_dailyHistorySongs.finishCacheRecovery();
+    m_dailyHistorySongs.clear();
+    emit dailyHistoryChanged();
+}
+void DiscoveryService::loadDailyHistory()
+{
+    if (m_states[DailyHistoryDates] == Idle || m_states[DailyHistoryDates] == Error)
+        request(DailyHistoryDates);
+}
+void DiscoveryService::selectDailyDate(const QString &date)
+{
+    if (m_closed || m_activePage != "recommend-songs" || date == m_historyDate ||
+        (!date.isEmpty() && !m_historyNames.contains(date)))
+        return;
+    cancel(DailyHistorySongs);
+    m_states[DailyHistorySongs] = Idle;
+    m_errors[DailyHistorySongs].clear();
+    m_dailyHistorySongs.finishCacheRecovery();
+    m_dailyHistorySongs.clear();
+    m_historyDate = date;
+    m_dailySongs.setMetadataActive(m_networkEnabled && date.isEmpty());
+    m_dailyHistorySongs.setMetadataActive(m_networkEnabled && !date.isEmpty());
+    if (!date.isEmpty())
+        m_historyActions.setQueueContext(queueTitle(&m_dailyHistorySongs),
+                                         queueKey(&m_dailyHistorySongs));
+    emit dailyHistoryChanged();
+    const auto part = date.isEmpty() ? Daily : DailyHistorySongs;
+    if (m_states[part] == Idle)
+        request(part);
+    emit changed();
+}
 void DiscoveryService::selectCategory(const QString &value)
 {
     if (m_activePage != "explore" || m_category == value || (value != "0" && value != "11292"))
@@ -993,6 +1089,8 @@ QString DiscoveryService::queueKey(const SongCatalogModel *m) const
                (m_selectedTags.isEmpty() ? "default" : m_selectedTags.join("-"));
     if (m == &m_dailySongs)
         return "queue:daily-recommend";
+    if (m == &m_dailyHistorySongs)
+        return "queue:daily-recommend:" + m_historyDate;
     if (m == &m_freeListen)
         return "queue:free-listen";
     if (m == &m_discoverFlow)
@@ -1001,11 +1099,12 @@ QString DiscoveryService::queueKey(const SongCatalogModel *m) const
 }
 QString DiscoveryService::queueTitle(const SongCatalogModel *m) const
 {
-    return m == &m_styleSongs     ? tr("风格推荐")
-           : m == &m_dailySongs   ? tr("每日推荐")
-           : m == &m_freeListen   ? tr("概念免费听")
-           : m == &m_discoverFlow ? tr("概念免费听")
-                                  : selectedRank()["title"].toString();
+    return m == &m_styleSongs          ? tr("风格推荐")
+           : m == &m_dailySongs        ? tr("每日推荐")
+           : m == &m_dailyHistorySongs ? tr("每日推荐 · %1").arg(m_historyDate)
+           : m == &m_freeListen        ? tr("概念免费听")
+           : m == &m_discoverFlow      ? tr("概念免费听")
+                                       : selectedRank()["title"].toString();
 }
 void DiscoveryService::play(SongCatalogModel *model, const QString &id, bool replaceContext,
                             bool selectedOnly)

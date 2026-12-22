@@ -447,6 +447,14 @@ quint64 ApiClient::dailyRecommendations()
 {
     return m_catalog->dailyRecommendations();
 }
+quint64 ApiClient::dailyHistoryDates()
+{
+    return m_catalog->dailyHistoryDates();
+}
+quint64 ApiClient::dailyHistorySongs(const QString &historyName, const QString &date)
+{
+    return m_catalog->dailyHistorySongs(historyName, date);
+}
 quint64 ApiClient::discoveryCard(quint32 cardId, const QString &sourceMixsong)
 {
     return m_catalog->discoveryCard(cardId, sourceMixsong);

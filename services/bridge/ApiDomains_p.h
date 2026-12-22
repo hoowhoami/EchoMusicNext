@@ -40,6 +40,9 @@ struct ApiClient::CatalogClient
     quint64 editorPlaylists();
     quint64 styleRecommendations(const QStringList &tagIds);
     quint64 dailyRecommendations();
+    /// Only the directory supplies the opaque key paired with a yyyyMMdd date.
+    quint64 dailyHistoryDates();
+    quint64 dailyHistorySongs(const QString &historyName, const QString &date);
     quint64 discoveryCard(quint32 cardId, const QString &sourceMixsong = {});
     quint64 recommendationFeed(quint32 cardId, const QString &tag, quint32 page, quint32 pageSize);
     quint64 freeListenSongs(quint32 page = 1);

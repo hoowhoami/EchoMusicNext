@@ -11,8 +11,10 @@ RoutePage {
     id: page
     required property DiscoveryService service
     property bool ranking: false
-    readonly property SongCatalogModel collection: ranking ? service.rankingSongs : service.dailySongs
-    readonly property int part: ranking ? (service.ranks.length > 0 ? DiscoveryService.RankSongs : service.states[DiscoveryService.RankCatalog] === DiscoveryService.Error ? DiscoveryService.RankCatalog : DiscoveryService.RankTop) : DiscoveryService.Daily
+    readonly property bool historical: !ranking && service.dailyHistoryDate.length > 0
+    readonly property string recommendationDate: historical ? service.dailyHistoryDate : service.dailyDate
+    readonly property SongCatalogModel collection: ranking ? service.rankingSongs : historical ? service.dailyHistorySongs : service.dailySongs
+    readonly property int part: ranking ? (service.ranks.length > 0 ? DiscoveryService.RankSongs : service.states[DiscoveryService.RankCatalog] === DiscoveryService.Error ? DiscoveryService.RankCatalog : DiscoveryService.RankTop) : historical ? DiscoveryService.DailyHistorySongs : DiscoveryService.Daily
     readonly property bool loading: service.states[part] === DiscoveryService.Loading || service.states[part] === DiscoveryService.Idle
     readonly property bool ranksLoading: ranking && service.ranks.length === 0 && [DiscoveryService.RankTop, DiscoveryService.RankCatalog].some(part => service.states[part] === DiscoveryService.Idle || service.states[part] === DiscoveryService.Loading)
     readonly property string rankDescription: String(service.selectedRank.description || "").split(/\r?\n/).map(line => line.trim()).filter(line => line.length && !/^更新频率\s*[:：]/.test(line)).join(" · ")
@@ -42,6 +44,7 @@ RoutePage {
         actions: page.service.actions(page.collection)
         resourceActive: page.pageActive && visible
         loading: page.loading
+        songTabBadgeCount: !page.ranking && page.loading && !page.collection.totalCount ? "…" : page.collection.totalCount
         expandedHeaderHeight: 176
         errorMessage: page.service.states[page.part] === DiscoveryService.Error ? page.service.errors[page.part] : ""
         menuSongId: page.menuSongId
@@ -52,7 +55,7 @@ RoutePage {
                 id: detail
                 heading: page.ranking ? qsTr("排行榜") : qsTr("每日推荐")
                 typeLabel: page.ranking ? "RANK" : "RECOMMEND"
-                subtitle: page.ranking ? "" : page.service.dailySubtitle || qsTr("为你量身定制的每日歌单")
+                subtitle: page.ranking ? "" : page.historical ? qsTr("历史推荐") : page.service.dailySubtitle || qsTr("为你量身定制的每日歌单")
                 detailsComponent: page.ranking && page.rankDescription.length > 0 ? rankIntroduction : null
                 secondaryDetailsComponent: Component {
                     Flow {
@@ -61,7 +64,7 @@ RoutePage {
                         // Reserve 4px after each field in addition to Flow's 8px gap.
                         EchoButtonContent {
                             objectName: "discoveryDetailCount"
-                            visible: !page.ranking || page.service.rankTotal > 0
+                            visible: page.ranking ? page.service.rankTotal > 0 : !page.loading || page.collection.totalCount > 0
                             width: Math.min(parent.width, implicitWidth + 4)
                             height: implicitHeight
                             horizontalAlignment: Qt.AlignLeft
@@ -74,7 +77,7 @@ RoutePage {
                             color: Theme.secondaryText
                         }
                         Repeater {
-                            model: page.ranking ? [page.service.rankTotal > page.collection.totalCount ? qsTr("已加载 %1 首").arg(page.collection.totalCount) : "", page.service.selectedRank.update_frequency ? qsTr("更新频率：%1").arg(page.service.selectedRank.update_frequency) : "", page.service.selectedRank.published_at ? page.service.selectedRank.published_at + qsTr(" 更新") : ""].filter(value => value.length > 0) : page.service.dailyDate.length ? [page.service.dailyDate + qsTr(" 推荐")] : []
+                            model: page.ranking ? [page.service.rankTotal > page.collection.totalCount ? qsTr("已加载 %1 首").arg(page.collection.totalCount) : "", page.service.selectedRank.update_frequency ? qsTr("更新频率：%1").arg(page.service.selectedRank.update_frequency) : "", page.service.selectedRank.published_at ? page.service.selectedRank.published_at + qsTr(" 更新") : ""].filter(value => value.length > 0) : page.recommendationDate.length ? [page.recommendationDate + qsTr(" 推荐")] : []
                             delegate: EchoTextTagRow {
                                 required property string modelData
                                 objectName: "discoveryDetailMetadataField"
@@ -88,13 +91,15 @@ RoutePage {
                         }
                     }
                 }
-                day: page.service.dailyDate.length ? String(Number(page.service.dailyDate.slice(-2))) : page.service.todayLabel
+                day: page.recommendationDate.length ? String(Number(page.recommendationDate.slice(-2))) : page.service.todayLabel
                 ranking: page.ranking
                 selectionExpanded: selectorOwner.visible
                 scrollTop: catalog.scrollTop
                 playable: page.collection.count > 0
                 resourceActive: catalog.resourceActive
                 leadingActions: page.ranking ? chooseRank : null
+                additionalActions: page.ranking ? null : chooseDate
+                collapsedActions: page.ranking ? null : chooseDate
                 coverComponent: Component {
                     DiscoveryThemedCover {
                         cornerRadius: Theme.mediaRadius / detail.coverScale
@@ -114,18 +119,16 @@ RoutePage {
     Loader {
         id: initialSkeleton
         anchors.fill: parent
-        active: page.ranking ? page.ranksLoading : page.loading && page.collection.totalCount === 0
+        active: page.ranksLoading
         sourceComponent: SongDetailSkeleton {
-            heading: page.ranking ? qsTr("排行榜") : qsTr("每日推荐")
-            subtitle: page.ranking ? "" : qsTr("为你量身定制的每日歌单")
+            heading: qsTr("排行榜")
             artworkComponent: Component {
                 DiscoveryThemedCover {
-                    ranking: page.ranking
-                    day: page.service.dailyDate.length ? String(Number(page.service.dailyDate.slice(-2))) : page.service.todayLabel
+                    ranking: true
                     resourceActive: page.pageActive
                 }
             }
-            typeLabel: page.ranking ? "RANK" : "RECOMMEND"
+            typeLabel: "RANK"
             resourceActive: page.pageActive
         }
     }
@@ -147,6 +150,46 @@ RoutePage {
                 fillTextWidth: true
             }
             onClicked: introOwner.open()
+        }
+    }
+    Component {
+        id: chooseDate
+        EchoSelect {
+            objectName: visible ? "dailyHistorySelect" : ""
+            Accessible.name: qsTr("历史推荐")
+            implicitWidth: 140
+            value: page.service.dailyHistoryDate
+            displayText: page.historical ? page.recommendationDate : qsTr("历史推荐")
+            readonly property int directoryState: page.service.states[DiscoveryService.DailyHistoryDates]
+            options: {
+                const days = [
+                    {
+                        label: qsTr("今天"),
+                        value: ""
+                    }
+                ];
+                for (const date of page.service.dailyHistoryDates)
+                    days.push({
+                        label: date,
+                        value: date
+                    });
+                if (days.length === 1) {
+                    const message = directoryState === DiscoveryService.Error ? qsTr("加载失败，重新展开以重试") : directoryState === DiscoveryService.Ready ? qsTr("暂无历史推荐") : qsTr("正在加载…");
+                    days.push({
+                        label: message,
+                        disabled: true
+                    });
+                }
+                return days;
+            }
+            onPopupActiveChanged: if (popupActive)
+                page.service.loadDailyHistory()
+            onValueEdited: date => {
+                if (date !== page.service.dailyHistoryDate) {
+                    catalog.pageContainer.returnToTop();
+                    page.service.selectDailyDate(date);
+                }
+            }
         }
     }
     Component {

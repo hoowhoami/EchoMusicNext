@@ -41,6 +41,7 @@ Item {
     readonly property bool uniformMetadataRows: ["PLAYLIST", "ALBUM", "ARTIST"].indexOf(typeLabel) >= 0
     property bool showColumnHeader: !cards && !textContent && !spinnerContent
     property bool rankPeriod: false
+    property Component additionalActions: secondaryActionText.length ? extraAction : null
     property string secondaryActionText: ""
     property string secondaryActionGlyph: ""
     property Component bodyComponent: null
@@ -89,7 +90,7 @@ Item {
                     coverRound: skeleton.coverRound
                     showPlaybackActions: skeleton.showPlaybackActions
                     playable: false
-                    additionalActions: skeleton.secondaryActionText.length ? extraAction : null
+                    additionalActions: skeleton.additionalActions
                     coverComponent: skeleton.artworkComponent ? skeleton.artworkComponent : skeleton.coverIconPath.length ? fixedArtwork : unknownArtwork
                     detailsComponent: skeleton.subtitle.length ? null : unknownDetails
                     uniformMetadataRows: skeleton.uniformMetadataRows

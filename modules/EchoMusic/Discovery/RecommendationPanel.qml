@@ -22,6 +22,8 @@ Item {
     function openDetail(): void {
         if (panel.card.key === "3107")
             panel.router.navigate("discover-flow");
+        else if (panel.daily)
+            panel.router.navigate("recommend-songs");
         else if (panel.card.key === "new")
             panel.router.navigate("new-song");
         else

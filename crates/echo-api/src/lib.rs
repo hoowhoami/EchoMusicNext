@@ -66,6 +66,10 @@ pub enum Request {
         query: module::everyday_style_recommend::Query,
         identity: Identity,
     },
+    EverydayHistory {
+        query: module::everyday_history::Query,
+        identity: Identity,
+    },
     EverydayRecommend {
         identity: Identity,
     },
@@ -1040,6 +1044,9 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         Request::TopIp { identity } => module::top_ip::execute(client, &identity).await,
         Request::EverydayStyleRecommend { query, identity } => {
             module::everyday_style_recommend::execute(client, query, &identity).await
+        }
+        Request::EverydayHistory { query, identity } => {
+            module::everyday_history::execute(client, query, &identity).await
         }
         Request::EverydayRecommend { identity } => {
             module::everyday_recommend::execute(client, &identity).await

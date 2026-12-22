@@ -49,6 +49,7 @@ pub(crate) fn sensitive(key: &str) -> bool {
         "mac",
         "u_info",
         "client_playlist",
+        "history_name",
     ]
     .iter()
     .any(|part| key.contains(part))
@@ -213,9 +214,10 @@ mod tests {
     }
     #[test]
     fn redacts_before_queue_and_keeps_non_secret_diagnostics() {
-        let logged = payload(br#"{"status":1,"nested":{"token":"do-not-store","t1":"refresh-secret","dfid":"device-secret","url":"https://signed.invalid/a?key=secret","name":"ordinary song"},"invalid":null}"#, 200, "/sample");
+        let logged = payload(br#"{"status":1,"nested":{"history_name":"account-history-id","token":"do-not-store","t1":"refresh-secret","dfid":"device-secret","url":"https://signed.invalid/a?key=secret","name":"ordinary song"},"invalid":null}"#, 200, "/sample");
         assert!(logged.contains("ordinary song"));
         for secret in [
+            "account-history-id",
             "do-not-store",
             "refresh-secret",
             "device-secret",

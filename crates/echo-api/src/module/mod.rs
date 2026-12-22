@@ -91,6 +91,7 @@ pub mod effects_match;
 pub mod get_model;
 
 pub mod artist_lists;
+pub mod everyday_history;
 pub mod everyday_recommend;
 pub mod everyday_style_recommend;
 pub mod krm_audio;

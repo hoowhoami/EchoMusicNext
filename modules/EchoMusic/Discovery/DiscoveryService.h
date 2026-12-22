@@ -57,6 +57,9 @@ class DiscoveryService final : public QObject
     Q_PROPERTY(QVariantList ranks READ ranks NOTIFY changed)
     Q_PROPERTY(QVariantList recommendedRanks READ recommendedRanks NOTIFY changed)
     Q_PROPERTY(QVariantMap selectedRank READ selectedRank NOTIFY changed)
+    Q_PROPERTY(EchoMusic::SongCatalogModel *dailyHistorySongs READ dailyHistorySongs CONSTANT)
+    Q_PROPERTY(QStringList dailyHistoryDates READ dailyHistoryDates NOTIFY dailyHistoryChanged)
+    Q_PROPERTY(QString dailyHistoryDate READ dailyHistoryDate NOTIFY dailyHistoryChanged)
     Q_PROPERTY(QString dailyDate READ dailyDate NOTIFY changed)
     Q_PROPERTY(QString dailySubtitle READ dailySubtitle NOTIFY changed)
     Q_PROPERTY(quint64 rankTotal READ rankTotal NOTIFY changed)
@@ -75,6 +78,8 @@ public:
         RankSongs,
         FreeListen,
         DiscoverFlow,
+        DailyHistoryDates,
+        DailyHistorySongs,
         PartCount
     };
     Q_ENUM(Part)
@@ -160,6 +165,21 @@ public:
     }
     QVariantList recommendedRanks() const;
     QVariantMap selectedRank() const;
+    SongCatalogModel *dailyHistorySongs()
+    {
+        return &m_dailyHistorySongs;
+    }
+    QStringList dailyHistoryDates() const
+    {
+        return m_historyDates;
+    }
+    QString dailyHistoryDate() const
+    {
+        return m_historyDate;
+    }
+    /// Empty selects today's shared home catalog. Dates use ISO format in the UI.
+    Q_INVOKABLE void selectDailyDate(const QString &date);
+    Q_INVOKABLE void loadDailyHistory();
     QString dailyDate() const
     {
         return m_dailyDate;
@@ -246,10 +266,12 @@ public:
 signals:
     void changed();
     void favoritesChanged();
+    void dailyHistoryChanged();
     /// tone follows EchoMusic::ToastService::Tone (0 Info, 1 Success, 2 Warning, 3 Danger).
     void notice(const QString &message, int tone);
 
 private:
+    void resetDailyHistory();
     void initializeCards();
     void syncFmPreview();
     void requestCard(RecommendationCard *, bool append = false);
@@ -311,9 +333,10 @@ private:
     ApiClient &m_api;
     PlaybackService &m_playback;
     AccountService &m_account;
-    SongCatalogModel m_styleSongs, m_playlists, m_editors, m_dailySongs, m_rankSongs;
+    SongCatalogModel m_styleSongs, m_playlists, m_editors, m_dailySongs, m_dailyHistorySongs,
+        m_rankSongs;
     SongCatalogModel m_freeListen, m_discoverFlow;
-    SongCatalogActions m_styleActions, m_dailyActions, m_rankActions;
+    SongCatalogActions m_styleActions, m_dailyActions, m_historyActions, m_rankActions;
     SongCatalogActions m_freeActions, m_discoverActions;
     QHash<quint64, Pending> m_pending;
     QHash<QString, QString> m_instances;
@@ -324,6 +347,9 @@ private:
     QVariantList m_styleGroups, m_ranks;
     QJsonArray m_rankTop, m_rankCatalog;
     QStringList m_selectedTags;
+    QStringList m_historyDates;
+    QHash<QString, QString> m_historyNames;
+    QString m_historyDate;
     /// Source keys already served by DiscoverFlow, so a later batch cannot add
     /// a row the user has already scrolled past (SongCatalogModel renames
     /// duplicate ids instead of dropping them).

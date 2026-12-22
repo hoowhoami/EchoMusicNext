@@ -184,15 +184,17 @@ private slots:
         QCOMPARE(replaced.size(), 1);
         QCOMPARE(replaced[0].toObject().value("f").toInt(), 0);
         QCOMPARE(replaced[0].toObject().value("C").toInt(), 1);
-        for (const auto &[key, bit] : QList<QPair<QString, quint32>>{{"search:0:query", 1},
-                                                                     {"queue:favorites", 16},
-                                                                     {"queue:playlist:liked", 2048},
-                                                                     {"fm/personal", 128},
-                                                                     {"queue:daily-recommend", 256},
-                                                                     {"queue:album:1", 512},
-                                                                     {"queue:home-discover", 4096},
-                                                                     {"queue:history", 8},
-                                                                     {"plugin:unknown", 0}})
+        for (const auto &[key, bit] :
+             QList<QPair<QString, quint32>>{{"search:0:query", 1},
+                                            {"queue:favorites", 16},
+                                            {"queue:playlist:liked", 2048},
+                                            {"fm/personal", 128},
+                                            {"queue:daily-recommend", 256},
+                                            {"queue:daily-recommend:2026-12-21", 256},
+                                            {"queue:album:1", 512},
+                                            {"queue:home-discover", 4096},
+                                            {"queue:history", 8},
+                                            {"plugin:unknown", 0}})
             QCOMPARE(PersonalFmClientPlaylist::historySource(key), bit);
     }
     void categoriesAndRecentFactsStayWithinProtocolLimits()

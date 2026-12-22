@@ -81,6 +81,19 @@ quint64 ApiClient::CatalogClient::dailyRecommendations()
     return api.submit({{"operation", "everyday_recommend"}});
 }
 
+quint64 ApiClient::CatalogClient::dailyHistoryDates()
+{
+    return api.submit(
+        {{"operation", "everyday_history"}, {"query", QJsonObject{{"mode", "list"}}}});
+}
+
+quint64 ApiClient::CatalogClient::dailyHistorySongs(const QString &historyName, const QString &date)
+{
+    return api.submit(
+        {{"operation", "everyday_history"},
+         {"query", QJsonObject{{"mode", "song"}, {"history_name", historyName}, {"date", date}}}});
+}
+
 quint64 ApiClient::CatalogClient::discoveryCard(quint32 cardId, const QString &sourceMixsong)
 {
     return api.submit(

@@ -64,7 +64,7 @@ quint32 historySource(const QString &key)
         return 8;
     if (key == "fm/personal")
         return 128;
-    if (key == "queue:daily-recommend")
+    if (key == "queue:daily-recommend" || key.startsWith("queue:daily-recommend:"))
         return 256;
     if (key.startsWith("queue:album:") || key.startsWith("queue:artist:") ||
         key.startsWith("queue:ranking:"))
