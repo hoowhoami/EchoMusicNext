@@ -188,7 +188,7 @@ python3.12 scripts/build.py --preset release --distribution
 - [KuGouMusicApi](https://github.com/MakcRe/KuGouMusicApi)：音乐平台请求协议参考。
 - [Apple Music like Lyrics](https://github.com/amll-dev/applemusic-like-lyrics)：歌词视觉参考。
 - [SPlayer-Next](https://github.com/SPlayer-Dev/SPlayer-Next)：播放页的部分视觉参考。
-- [Folia](https://github.com/chthollyphile/folia-major)：照片墙布局与交互参考，现版对照 [folia-style 的照片墙](https://github.com/EchoMusic-org/folia-style/tree/95f99ce544a296769af7fa2f5ce57b3c09368a67/folia/modes/wall)。
+- [Folia](https://github.com/chthollyphile/folia-major)：照片墙布局与交互参考。
 - [ffmpeg-audio](https://github.com/apoint123/ffmpeg-audio)：FFmpeg 音频解码。
 - [soundtouch-rs](https://github.com/apoint123/soundtouch-rs)：音频变速处理。
 - [Tabler Icons](https://github.com/tabler/tabler-icons)：界面图标。
@@ -216,3 +216,7 @@ EchoMusic 是基于公开 API 接口开发的第三方音乐客户端，非官�
 Copyright (c) 2026 hoowhoami。
 
 基于 **GPL-3.0-only** 协议发布，完整协议文本见 [LICENSE](LICENSE)。第三方组件、图标及其它资源保留各自的版权与许可。
+
+## 友情链接 
+
+[LINUX DO](https://linux.do) - 真诚、友善、团结、专业的开源与技术交流社区。
