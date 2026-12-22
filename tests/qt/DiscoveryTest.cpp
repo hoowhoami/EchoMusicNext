@@ -1822,7 +1822,9 @@ Window {
         component.setData(R"(import QtQuick
 import QtQuick.Controls.Basic
 import EchoMusic.Shell
+import EchoMusic.Theme
 ApplicationWindow {
+ color: Theme.main
  id: host
  required property RouteController router
  required property ShellSettings settings
@@ -1840,6 +1842,17 @@ ApplicationWindow {
         QTRY_COMPARE(pending["rank_list"].size(), 1);
         QTRY_COMPARE(pending["rank_top"].size(), 1);
         QCOMPARE(requests.size(), 2);
+        const auto followsBatch = [](QQuickItem *batch, QQuickItem *selector) {
+            if (!batch || !selector || !batch->isVisible() || !selector->isVisible())
+                return false;
+            const auto bounds = selector->mapRectToItem(batch, selector->boundingRect());
+            return bounds.left() >= batch->width() && bounds.left() <= batch->width() + 8 &&
+                   qAbs(bounds.center().y() - batch->height() / 2) <= .5;
+        };
+        QQuickItem *ranking = nullptr;
+        QTRY_VERIFY((ranking = findVisual(window->contentItem(), "rankingPage")));
+        QTRY_VERIFY(followsBatch(findVisual(ranking, "loading-catalogBatch"),
+                                 findVisual(ranking, "loading-discoveryChooseRank")));
         const auto deliver = [&](const QString &operation, const QJsonValue &data,
                                  bool failed = false) {
             auto done = pending[operation].takeFirst();
@@ -1906,7 +1919,10 @@ ApplicationWindow {
         QTRY_VERIFY(introDialog.isNull());
         auto *choose = findVisual(window->contentItem(), "discoveryChooseRank");
         QVERIFY(choose);
-        QVERIFY(QMetaObject::invokeMethod(choose, "clicked"));
+        QTRY_VERIFY(followsBatch(findVisual(header, "catalogBatch"), choose));
+        QCOMPARE(choose->property("text").toString(), QStringLiteral("完整目录榜单 17"));
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          choose->mapToScene(choose->boundingRect().center()).toPoint());
         QPointer<QObject> selector;
         QTRY_VERIFY(
             (selector = findVisualOwnerObject(window->contentItem(), "discoveryRankSelector")));
@@ -1998,7 +2014,12 @@ ApplicationWindow {
         QTRY_VERIFY(header->property("scrollTop").toReal() >= 120.);
         auto *compactFilter = findVisual(window->contentItem(), "catalogRankFilter");
         QTRY_VERIFY(compactFilter && compactFilter->isVisible());
-        QVERIFY(QMetaObject::invokeMethod(compactFilter, "clicked"));
+        QCOMPARE(compactFilter, choose);
+        QTRY_VERIFY(followsBatch(findVisual(header, "catalogBatchCollapsed"), compactFilter));
+        QCOMPARE(compactFilter->property("text").toString(), QStringLiteral("榜单"));
+        QTest::mouseClick(
+            window, Qt::LeftButton, Qt::NoModifier,
+            compactFilter->mapToScene(compactFilter->boundingRect().center()).toPoint());
         QTRY_VERIFY(
             (selector = findVisualOwnerObject(window->contentItem(), "discoveryRankSelector")));
         QTRY_VERIFY(selector->property("opened").toBool());
@@ -2006,7 +2027,16 @@ ApplicationWindow {
         QVERIFY(QMetaObject::invokeMethod(selector, "close"));
         QTRY_VERIFY(selector.isNull());
         QTRY_VERIFY(!compactFilter->property("expanded").toBool());
+        QTest::mouseMove(window, {12, 12});
+        auto *filterBackground = compactFilter->property("background").value<QQuickItem *>();
+        QVERIFY(filterBackground);
+        QTRY_VERIFY(!filterBackground->isVisible());
         capture("collapsed");
+        QVERIFY(QMetaObject::invokeMethod(container, "scrollTo", Q_ARG(double, 0.)));
+        QTRY_VERIFY(followsBatch(findVisual(header, "catalogBatch"), choose));
+        QTRY_COMPARE(choose->property("text").toString(), QStringLiteral("完整目录榜单 56"));
+        QTRY_VERIFY(filterBackground->isVisible());
+        capture("expanded");
 
         int directories = 0, recommendations = 0;
         for (const auto &request : requests) {
@@ -5369,6 +5399,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
                         artifacts + QString("/scene-%1-%2.png").arg(int(mode)).arg(zoom)));
                 QQuickItem *option = nullptr;
                 QTRY_VERIFY((option = findVisual(window->contentItem(), "option-focus")));
+                QVERIFY(Test::settleNativeItem(option));
                 click(option);
                 QTRY_COMPARE(service.sceneId(), QString("focus"));
                 QTRY_VERIFY(popup.isNull());
@@ -5668,7 +5699,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
         auto *underline = findVisual(freePage, "songCatalogTabUnderline");
         QVERIFY(countRow && countBadge);
         QVERIFY(underline && underline->isVisible());
-        QCOMPARE(underline->height(), 2.);
+        QCOMPARE(underline->height(), 3.);
+        QCOMPARE(underline->width(), 16.);
         QCOMPARE(countRow->property("text").toString(), QString("歌曲"));
         QVERIFY(countBadge->isVisible());
         QCOMPARE(countBadge->property("count").toInt(),
@@ -5696,8 +5728,11 @@ ApplicationWindow { id:host; required property RouteController router; required 
                 QVERIFY(countRow && countBadge && underline);
                 auto *textBox = countRow->property("textBox").value<QQuickItem *>();
                 QVERIFY(textBox);
-                QTRY_VERIFY(qAbs(textBox->mapToScene({0, textBox->height() / 2}).y() -
-                                 countBadge->mapToScene({0, countBadge->height() / 2}).y()) < zoom);
+                QTRY_VERIFY(
+                    qFuzzyCompare(underline->mapToItem(textBox, {underline->width() / 2, 0}).x(),
+                                  textBox->width() / 2));
+                QTRY_VERIFY(qAbs(textBox->mapToScene({0, textBox->height() / 2 - 1}).y() -
+                                 countBadge->mapToScene({0, countBadge->height() / 2}).y()) < .001);
                 const auto image = window->grabWindow();
                 QVERIFY(!image.isNull());
                 if (QGuiApplication::platformName() != "offscreen") {
@@ -5708,10 +5743,11 @@ ApplicationWindow { id:host; required property RouteController router; required 
                     QCOMPARE(pixel, theme.accent());
                     const auto titleInk =
                         Test::renderedInkCenter(image, window, textBox, theme.text());
-                    const auto badgeInk = Test::renderedInkCenter(image, window, countBadge,
-                                                                  theme.text(), {3, 3, 3, 3});
+                    const auto badgeInk =
+                        Test::renderedInkCenter(image, window, countBadge,
+                                                countBadge->property("foreground").value<QColor>());
                     QVERIFY(titleInk && badgeInk);
-                    QVERIFY(qAbs(*titleInk - *badgeInk) <= zoom);
+                    QVERIFY(qAbs(*titleInk - *badgeInk - zoom) <= zoom);
                 }
                 if (!tabArtifacts.isEmpty())
                     QVERIFY(image.save(tabArtifacts +

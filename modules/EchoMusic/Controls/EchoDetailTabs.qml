@@ -1,12 +1,11 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 
 // Detail-page underline tabs. Pages own routes and content; this control
 // renders labels, badges and native interaction. The 36px tab box is centered
-// in a 56px row; the 2px underline sits at the tab-box bottom.
+// in a 56px row; the short underline centers on the title.
 Flickable {
     id: root
     contentWidth: tabRow.implicitWidth
@@ -62,7 +61,6 @@ Flickable {
     // Numeric counts include zero. An empty string hides the badge.
     property list<var> counts: []
     property list<string> objectNames: []
-    property real spacing: 32
     property int currentIndex: 0
     property string accessibleName: qsTr("详情选项卡")
     // Detail pages share the same label typography, including single-song tabs.
@@ -79,12 +77,25 @@ Flickable {
     // Repeater.count can change before itemAt() returns the new delegate.
     // Track the actual delegate lifecycle so a route's initially selected tab
     // has an indicator without requiring a later user selection.
-    property Item activeTabItem: null
+    component DetailTab: EchoActionButton {
+        required property real titleCenter
+    }
+    property DetailTab activeTabItem: null
     onCurrentIndexChanged: {
         if (_echoUiModelAdapter)
             _echoUiModelAdapter.clearSelection();
     }
-    onShownIndexChanged: activeTabItem = tabs ? tabs.itemAt(shownIndex) : null
+    onShownIndexChanged: {
+        const next = tabs ? tabs.itemAt(shownIndex) : null;
+        if (next && activeTabItem && next !== activeTabItem && selectionMotion.allowed && activeTabItem.width > 0) {
+            // Preserve the current contour when a second selection interrupts a move.
+            const bounds = Qt.rect(indicator.x, 0, indicator.width, 0);
+            travel.stop();
+            indicator.origin = bounds;
+            travel.start();
+        }
+        activeTabItem = next;
+    }
     function countVisible(index: int): bool {
         index = nativeIndex(index);
         if (index < 0 || index >= root.counts.length)
@@ -95,34 +106,36 @@ Flickable {
     EchoMotionScope {
         id: selectionMotion
         target: root
-        animations: [slide, resize]
+        animations: [travel]
+    }
+    NumberAnimation {
+        id: travel
+        target: indicator
+        property: "progress"
+        from: 0
+        to: 1
+        duration: Theme.panelDuration
+        easing.type: Easing.BezierSpline
+        easing.bezierCurve: Theme.easeStandard
     }
     EchoDivider {
+        id: indicator
         objectName: root.objectNamePrefix + "detailTabIndicator"
-        y: root.tabBoxTop + root.tabBoxHeight - 2
-        thickness: 2
+        y: root.tabBoxTop + root.tabBoxHeight - thickness
+        thickness: Theme.detailTabIndicatorHeight
         rounded: true
         lineColor: Theme.accent
-        x: root.activeTabItem ? root.activeTabItem.x : 0
-        width: root.activeTabItem ? root.activeTabItem.width : 0
-        Behavior on x {
-            enabled: selectionMotion.allowed
-            NumberAnimation {
-                id: slide
-                duration: Theme.normalDuration
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.easeStandard
-            }
-        }
-        Behavior on width {
-            enabled: selectionMotion.allowed
-            NumberAnimation {
-                id: resize
-                duration: Theme.normalDuration
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.easeStandard
-            }
-        }
+        property real progress: 1
+        property rect origin
+        readonly property real targetX: root.activeTabItem ? root.activeTabItem.x + root.activeTabItem.titleCenter - targetWidth / 2 : 0
+        readonly property real targetWidth: root.activeTabItem ? Theme.detailTabIndicatorWidth : 0
+        readonly property real leftTravel: targetX - origin.x
+        readonly property real rightTravel: targetX + targetWidth - origin.x - origin.width
+        // Ease the leading edge ahead of the trailing edge. Limit each end
+        // to half a tab height even when jumping across the entire strip.
+        readonly property real stretch: progress * (1 - progress) * Math.min(2 * root.tabBoxHeight, Math.abs(leftTravel), Math.abs(rightTravel))
+        x: targetX - leftTravel * (1 - progress) - stretch
+        width: targetWidth + (origin.width - targetWidth) * (1 - progress) + 2 * stretch
     }
     RowLayout {
         id: tabRow
@@ -130,7 +143,7 @@ Flickable {
         anchors.top: parent.top
         anchors.bottom: parent.bottom
         width: implicitWidth
-        spacing: root.spacing
+        spacing: Theme.detailTabSpacing
         Repeater {
             id: tabs
             model: root.shownLabels
@@ -142,8 +155,9 @@ Flickable {
                 if (root.activeTabItem === item)
                     root.activeTabItem = null;
             }
-            delegate: EchoActionButton {
+            delegate: DetailTab {
                 id: tab
+                titleCenter: contentItem.x + label.x + label.titleCenter
                 required property int index
                 required property string modelData
                 readonly property string extensionGlyph: root.nativeIndex(index) < 0 ? (root.displayedEntries[index]?.glyph || "") : ""
@@ -151,6 +165,8 @@ Flickable {
                 enabled: root.available(tab.index)
                 flat: true
                 padding: 0
+                leftPadding: 0
+                rightPadding: 0
                 hoverEnabled: true
                 activeFocusOnTab: activeFocus || tab.index === root.shownIndex
                 background: null
@@ -219,7 +235,7 @@ Flickable {
                             color: label.color
                         }
                     }
-                    EchoTextTagRow {
+                    EchoDetailTabLabel {
                         id: label
                         objectName: root.objectNamePrefix + "detailTabLabel-" + tab.index
                         anchors.left: parent.left
@@ -231,23 +247,15 @@ Flickable {
                         // Active and hovered labels use the main text color; the underline carries the accent.
                         font: Theme.font(root.labelPixelSize, root.labelWeight)
                         color: tab.index === root.shownIndex || tab.hovered ? Theme.text : Theme.secondaryText
-                        // Keep a 4px label-to-badge gap.
-                        spacing: 4
-                        wrapTags: false
+                        badgeName: root.objectNamePrefix + "detailTabBadge-" + tab.index
+                        count: root.countVisible(tab.index) ? root.counts[root.nativeIndex(tab.index)] : undefined
                         Behavior on color {
-                            enabled: Theme.colorFeedbackDuration > 0
+                            enabled: selectionMotion.allowed && Theme.colorFeedbackDuration > 0
                             ColorAnimation {
                                 duration: Theme.colorFeedbackDuration
                                 easing.type: Easing.BezierSpline
                                 easing.bezierCurve: Theme.easeStandard
                             }
-                        }
-                        EchoBadge {
-                            objectName: root.objectNamePrefix + "detailTabBadge-" + tab.index
-                            visible: root.countVisible(tab.index)
-                            count: visible ? root.counts[root.nativeIndex(tab.index)] : undefined
-                            // Song-tab badges use the neutral tone.
-                            tone: EchoBadge.Neutral
                         }
                     }
                 }

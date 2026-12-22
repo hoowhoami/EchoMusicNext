@@ -16,9 +16,20 @@ FavoritesService::FavoritesService(ApiClient &api, PlaybackService &playback,
                                    SongMetadataService &metadata, RouteController &router,
                                    bool network, QObject *parent)
     : QObject(parent), m_api(api), m_playback(playback), m_library(library), m_order(order),
-      m_metadata(metadata), m_router(router), m_actions(m_songs, playback, this), m_singers(this),
-      m_users(this), m_network(network)
+      m_metadata(metadata), m_router(router),
+      m_classifications(api, *library.favoriteSongs(), this), m_actions(m_songs, playback, this),
+      m_singers(this), m_users(this), m_network(network)
 {
+    connect(&m_classifications, &FavoriteClassifications::applied, this, [this] {
+        projectSongs(false);
+        emit changed();
+    });
+    connect(&m_classifications, &FavoriteClassifications::selectionContentsChanged, this, [this] {
+        if (!m_closed && m_active && m_tab == 0) {
+            projectSongs(true);
+            emit changed();
+        }
+    });
     m_songs.attachMetadata(&metadata);
     if (auto *database = metadata.sessionDatabase()) {
         m_followStore = std::make_unique<JsonRecordStore>(*database, this);
@@ -192,9 +203,12 @@ void FavoritesService::activate(RouteContext *context)
     if (next >= 0 && next != m_tab)
         m_tab = next;
     projectAlbums();
-    if (replaced)
+    if (m_tab != 0)
+        m_classifications.close();
+    if (replaced) {
+        m_classifications.clearSelection();
         refresh();
-    else
+    } else
         loadTab();
     emit changed();
 }
@@ -277,29 +291,60 @@ void FavoritesService::syncLikedSongs()
     m_songHasMore = !favorites->complete() && favorites->loading();
     m_likedLoaded = favorites->complete();
     m_error = favorites->errorMessage();
+    projectSongs(true);
     if (m_metadata.sessionDatabase()) {
-        if (favorites->cached())
-            m_songs.replaceCachedRows(favorites->cachedRows(), true);
         if (m_likedLoaded || !m_error.isEmpty())
             m_songs.finishCacheRecovery();
-        if (m_likedLoaded)
-            publishCover();
-        emit changed();
+    } else
+        completeSongs(m_songRows);
+    if (m_likedLoaded)
+        publishCover();
+    if (m_active && !m_closed && m_tab == 0 && m_network && m_api.currentAccountUserId())
+        m_classifications.start();
+    emit changed();
+}
+
+void FavoritesService::projectSongs(bool preserveSelection)
+{
+    const auto key = m_classifications.selectedKey();
+    const auto filtered = !key.isEmpty();
+    m_actions.setQueueContext(
+        filtered ? tr("我最喜爱 · %1").arg(m_classifications.selectedName()) : tr("我最喜爱"),
+        filtered ? "queue:favorites:" + key : QStringLiteral("queue:favorites"));
+    const auto indices = filtered ? m_classifications.selectedIndices() : QList<qsizetype>{};
+    if (m_metadata.sessionDatabase()) {
+        auto *source = m_library.favoriteSongs();
+        if (!source->cached())
+            return;
+        const auto rows = source->cachedRows();
+        if (!filtered) {
+            m_songs.replaceCachedRows(rows, preserveSelection);
+            return;
+        }
+        QList<SongDatasetStore::CachedRow> subset;
+        subset.reserve(indices.size());
+        for (auto i : indices)
+            subset.append(rows.at(i));
+        m_songs.replaceCachedRows(subset, preserveSelection);
         return;
     }
     QJsonArray songs;
-    for (const auto &value : m_songRows) {
+    auto append = [&](const QJsonValue &value) {
         const auto row = value.toObject();
         auto song = row.value("song").toObject();
         song.insert("metadata", row.value("metadata"));
         songs.append(song);
+    };
+    if (filtered) {
+        for (auto i : indices)
+            append(m_songRows.at(i));
+    } else {
+        for (const auto &row : std::as_const(m_songRows))
+            append(row);
     }
-    m_songs.replaceSongs(songs, true);
-    completeSongs(m_songRows);
-    if (m_likedLoaded)
-        publishCover();
-    emit changed();
+    m_songs.replaceSongs(songs, preserveSelection);
 }
+
 void FavoritesService::requestVideos()
 {
     if (hasPending(PendingKind::Video))
@@ -861,6 +906,7 @@ void FavoritesService::publishCover()
 }
 void FavoritesService::cancelAll()
 {
+    m_classifications.close();
     cancelCategories();
     cancelMetadata();
     m_followRefresh.cancel();
@@ -871,6 +917,7 @@ void FavoritesService::cancelAll()
 }
 void FavoritesService::reset()
 {
+    m_classifications.reset();
     resetCards();
     m_userQuery.clear();
     m_sorts.clear();
@@ -1057,6 +1104,7 @@ void FavoritesService::shutdown()
     if (m_closed)
         return;
     m_closed = true;
+    m_classifications.reset();
     cancelAll();
     m_videoRefresh.cancel();
     emit changed();

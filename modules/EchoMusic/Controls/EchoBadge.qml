@@ -17,6 +17,7 @@ Item {
     }
     // EchoMusic accepts number|string and hides only an undefined count.
     property bool pill: false
+    property bool plain: false
     property string glyph: ""
     property font font: Theme.font(10, Theme.semiboldWeight)
     property alias foreground: surface.foreground
@@ -38,6 +39,7 @@ Item {
         partRole: "control.badge"
         anchors.fill: parent
         pill: badge.pill
+        variant: badge.plain ? "plain" : "soft"
         labelFont: badge.font
         text: badge.displayText
         tone: badge.tone === EchoBadge.Accent ? "accent" : badge.tone === EchoBadge.Muted ? "muted" : "neutral"

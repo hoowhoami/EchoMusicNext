@@ -177,6 +177,22 @@ pub enum Request {
     YouthListenRankTotal {
         identity: Identity,
     },
+    YouthClassifyVersion {
+        query: module::youth_classify_version::Query,
+        identity: Identity,
+    },
+    YouthClassifySongs {
+        query: module::youth_classify_songs::Query,
+        identity: Identity,
+    },
+    YouthAudioExtend {
+        query: module::youth_audio_extend::Query,
+        identity: Identity,
+    },
+    YouthAudioCover {
+        query: module::youth_audio_cover::Query,
+        identity: Identity,
+    },
     YouthPlayhistoryGet {
         query: module::youth_playhistory_get::Query,
         identity: Identity,
@@ -731,6 +747,10 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
                 "/user/listen/report",
                 "/youth/listen/rank",
                 "/youth/listen/rank/total",
+                "/youth/classify/version",
+                "/youth/classify/songs",
+                "/youth/audio/extend",
+                "/youth/audio/cover",
                 "/youth/playhistory/get",
                 "/youth/playhistory/upload",
                 "/search/suggest",
@@ -787,6 +807,18 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         }
         Request::YouthListenRankTotal { identity } => {
             module::youth_listen_rank_total::execute(client, &identity).await
+        }
+        Request::YouthClassifyVersion { query, identity } => {
+            module::youth_classify_version::execute(client, &identity, query).await
+        }
+        Request::YouthClassifySongs { query, identity } => {
+            module::youth_classify_songs::execute(client, &identity, query).await
+        }
+        Request::YouthAudioExtend { query, identity } => {
+            module::youth_audio_extend::execute(client, &identity, query).await
+        }
+        Request::YouthAudioCover { query, identity } => {
+            module::youth_audio_cover::execute(client, &identity, query).await
         }
         Request::YouthPlayhistoryGet { query, identity } => {
             module::youth_playhistory_get::execute(client, &identity, query).await

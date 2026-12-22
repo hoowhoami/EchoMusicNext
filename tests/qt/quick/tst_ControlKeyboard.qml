@@ -82,8 +82,8 @@ Item {
             const indicator = findChild(detailTabs, "detailTabIndicator");
             const albums = findChild(detailTabs, "detailTab-1");
             verify(indicator !== null && albums !== null);
-            tryVerify(() => detailTabs.activeTabItem === albums && indicator.width > 20);
-            tryCompare(indicator, "width", albums.width);
+            tryVerify(() => detailTabs.activeTabItem === albums && indicator.width === 16);
+            tryVerify(() => indicator.x + indicator.width / 2 === albums.x + albums.titleCenter);
             albums.forceActiveFocus();
             keyClick(Qt.Key_Right);
             compare(detailTabs.currentIndex, 2);

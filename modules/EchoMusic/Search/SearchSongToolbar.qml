@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
@@ -49,25 +48,12 @@ Rectangle {
                 counts: toolbar.service ? toolbar.kinds.map(kind => kind === toolbar.kind && (toolbar.service.count > 0 || toolbar.service.state === SearchModel.Ready) ? String(toolbar.service.count) : "") : []
                 currentIndex: toolbar.kinds.indexOf(toolbar.kind)
                 // Keep the full category set beside the actions at narrow desktop widths.
-                spacing: toolbar.width < 680 ? 16 : 32
                 accessibleName: qsTr("搜索类型")
                 onPicked: index => toolbar.kindPicked(toolbar.kinds[index])
             }
-            EchoSoftButton {
-                id: playButton
-                objectName: toolbar.objectNamePrefix + "searchPlayAll"
-                visible: toolbar.songs
-                display: toolbar.width < 460 ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                text: qsTr("播放")
-                glyph: "play"
-                accent: true
-                enabled: toolbar.service !== null && toolbar.service.results.count > 0
-                onClicked: if (toolbar.service)
-                    toolbar.service.playAll()
-            }
             EchoInputBackground {
                 visible: toolbar.songs
-                Layout.preferredWidth: Math.min(180, Math.max(112, toolbar.width - typeTabs.implicitWidth - playButton.implicitWidth - 36 - actionsRow.spacing * 4))
+                Layout.preferredWidth: Math.min(180, Math.max(112, toolbar.width - typeTabs.implicitWidth - 36 - actionsRow.spacing * 2))
                 Layout.minimumWidth: toolbar.width < 380 ? 80 : 112
                 Layout.preferredHeight: 36
                 radius: Theme.controlRadius

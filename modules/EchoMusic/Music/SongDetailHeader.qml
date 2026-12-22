@@ -21,8 +21,6 @@ Item {
     // Detail metadata and introductions share one font-size recipe.
     property font descriptionFont: Theme.font(uniformMetadataRows ? 11 : 12, Theme.regularWeight)
     property string day: ""
-    property bool ranking: false
-    property bool selectionExpanded: false
     property bool playable: false
     property bool resourceActive: true
     property bool coverRound: false
@@ -33,13 +31,18 @@ Item {
     // Optional count/metadata preceding the shared elided introduction.
     property Component descriptionLeadingComponent
     property Component collapsedActions
+    // Keep list commands mounted across the sliver transition, including
+    // the anchor of an open sort selector.
+    property Component listTools
     property Component additionalActions
     property bool showPlaybackActions: true
-    /// Pages control the visibility of the shared header actions.
-    property bool showBatchAction: true
+    // Card collections can offer batch actions without offering playback.
+    property bool showBatchAction: showPlaybackActions
+    property bool batchEnabled: playable
     property bool compactExpandedActions: width < 560
-    readonly property bool actionsBelowCover: width < 530
-    property Component leadingActions
+    property bool actionsBelowCover: width < 530
+    readonly property real actionSpacing: tightActions || width < 380 ? 4 : 8
+    readonly property bool tightActions: listTools !== null && width < 430
     property bool loading: false
     // Shared detail pages retain both metadata rows at the compact size,
     // independent of whether optional introduction text has arrived.
@@ -51,17 +54,34 @@ Item {
     readonly property real coverScale: (expandedCover * (1 - progress) + 32 * progress) / coverSize
     signal playRequested
     signal batchRequested
-    signal selectRequested
     signal introRequested
-    implicitHeight: expandedHeight - (expandedHeight - 56) * progress
+    readonly property bool pinnedActions: progress >= .72
+    readonly property real sliverHeight: expandedHeight - (expandedHeight - 56) * progress
+    // If the actions cannot fit beside the compact title, keep the whole
+    // group together below it. The scroll container observes this height.
+    readonly property bool wrapActions: pinnedActions && listTools !== null && width - Theme.pageHorizontalInset * 2 < 32 + 12 + 80 + 12 + collapsed.implicitWidth
+    implicitHeight: wrapActions ? Math.max(sliverHeight, 56 + collapsed.implicitHeight) : sliverHeight
+    Loader {
+        id: tools
+        objectName: header.objectNamePrefix + "songDetailListTools"
+        parent: header.pinnedActions ? pinnedSlot : expandedSlot
+        sourceComponent: header.listTools
+    }
+    component ToolSlot: Item {
+        visible: tools.implicitWidth > 0
+        implicitWidth: tools.implicitWidth
+        implicitHeight: tools.implicitHeight
+    }
     // Main owns the composited skin/material and atmosphere. EchoMusic's
     // final page-sticky-item rule makes the sliver transparent; painting
     // bg-main here would erase that material directly below the titlebar.
     RowLayout {
         id: headerRow
-        anchors.fill: parent
+        anchors.left: parent.left
+        anchors.right: parent.right
+        height: header.sliverHeight
         anchors.leftMargin: Theme.pageHorizontalInset
-        anchors.rightMargin: Theme.pageHorizontalInset
+        anchors.rightMargin: Theme.pageHorizontalInset + (header.pinnedActions && !header.wrapActions ? collapsed.implicitWidth + spacing : 0)
         spacing: 20 - header.progress * 8
         Item {
             id: coverSlot
@@ -131,7 +151,7 @@ Item {
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 0
-                visible: header.progress < .72
+                visible: !header.pinnedActions
                 opacity: Math.max(0, 1 - header.progress * 3.5)
                 spacing: 0
                 // All current EchoMusic detail pages opt into space-evenly.
@@ -287,21 +307,17 @@ Item {
                 Layout.minimumWidth: 0
                 Layout.preferredHeight: actions.implicitHeight
                 Layout.fillHeight: false
-                visible: header.progress < .72
+                visible: !header.pinnedActions
                 opacity: Math.max(0, 1 - header.progress * 3.5)
                 RowLayout {
                     id: actions
                     objectName: header.objectNamePrefix + "songDetailActions"
                     anchors.fill: parent
                     anchors.leftMargin: header.actionsBelowCover ? -coverSlot.width - headerRow.spacing : 0
-                    spacing: header.width < 380 ? 4 : 8
-                    Loader {
-                        visible: header.leadingActions !== null
-                        sourceComponent: header.leadingActions
-                        Layout.fillHeight: false
-                    }
+                    spacing: header.actionSpacing
                     EchoSoftButton {
                         objectName: header.objectNamePrefix + "catalogPlayAll"
+                        leftPadding: header.tightActions ? 5 : EchoControlSize.buttonPaddingFor(size)
                         display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                         visible: header.showPlaybackActions
                         text: qsTr("播放")
@@ -312,15 +328,20 @@ Item {
                     }
                     EchoSoftButton {
                         objectName: header.objectNamePrefix + "catalogBatch"
+                        leftPadding: header.tightActions ? 5 : EchoControlSize.buttonPaddingFor(size)
                         display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
-                        visible: header.showPlaybackActions && header.showBatchAction
+                        visible: header.showBatchAction
                         text: qsTr("批量")
                         glyph: "list"
-                        enabled: header.playable
+                        enabled: header.batchEnabled
                         onClicked: header.batchRequested()
                     }
                     Loader {
+                        visible: header.additionalActions !== null
                         sourceComponent: header.additionalActions
+                    }
+                    ToolSlot {
+                        id: expandedSlot
                     }
                     Item {
                         Layout.fillWidth: true
@@ -328,35 +349,39 @@ Item {
                 }
             }
         }
-        RowLayout {
-            visible: header.progress >= .72
-            spacing: 8
-            EchoFilterButton {
-                objectName: header.objectNamePrefix + "catalogRankFilter"
-                visible: header.ranking
-                expanded: header.selectionExpanded
-                text: qsTr("榜单")
-                Accessible.name: qsTr("选择排行榜")
-                onClicked: header.selectRequested()
-            }
-            EchoIconButton {
-                visible: header.showPlaybackActions
-                glyph: "play"
-                text: qsTr("播放")
-                foreground: Theme.accentText
-                enabled: header.playable
-                onClicked: header.playRequested()
-            }
-            EchoIconButton {
-                visible: header.showPlaybackActions && header.showBatchAction
-                glyph: "list"
-                text: qsTr("批量")
-                enabled: header.playable
-                onClicked: header.batchRequested()
-            }
-            Loader {
-                sourceComponent: header.collapsedActions
-            }
+    }
+    RowLayout {
+        id: collapsed
+        objectName: header.objectNamePrefix + "songDetailCollapsedActions"
+        anchors.right: parent.right
+        anchors.rightMargin: Theme.pageHorizontalInset
+        y: header.wrapActions ? header.height - height - 4 : (header.height - height) / 2
+        visible: header.pinnedActions
+        spacing: header.actionSpacing
+        EchoIconButton {
+            Layout.preferredWidth: header.tightActions ? 26 : implicitWidth
+            visible: header.showPlaybackActions
+            glyph: "play"
+            text: qsTr("播放")
+            foreground: Theme.accentText
+            enabled: header.playable
+            onClicked: header.playRequested()
+        }
+        EchoIconButton {
+            objectName: header.objectNamePrefix + "catalogBatchCollapsed"
+            Layout.preferredWidth: header.tightActions ? 26 : implicitWidth
+            visible: header.showBatchAction
+            glyph: "list"
+            text: qsTr("批量")
+            enabled: header.batchEnabled
+            onClicked: header.batchRequested()
+        }
+        Loader {
+            visible: header.collapsedActions !== null
+            sourceComponent: header.collapsedActions
+        }
+        ToolSlot {
+            id: pinnedSlot
         }
     }
     EchoSkeleton {

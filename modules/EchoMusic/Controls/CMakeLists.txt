@@ -226,6 +226,7 @@ qt_add_qml_module(
     EchoPopupSurface.qml
     EchoRoundedRect.qml
     EchoDialogCloseButton.qml
+    EchoDetailTabLabel.qml
     EchoDetailTabs.qml
     EchoEnter.qml
     EchoAppearanceSettingsDialog.qml
@@ -260,6 +261,7 @@ qt_add_resources(
     icons/arrows-maximize.svg
     icons/arrows-shuffle.svg
     icons/arrows-sort.svg
+    icons/filter.svg
     icons/broadcast.svg
     icons/door-exit.svg
     icons/send.svg

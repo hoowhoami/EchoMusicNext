@@ -35,12 +35,14 @@ Item {
     property int currentTab: Math.max(0, tabKeys.indexOf(String(routeQuery.tab || "songs")))
     property list<string> filterLabels: []
     property bool showPlaybackActions: !cards && !textContent && !spinnerContent
-    property bool showSearch: !cards && !textContent && !spinnerContent
+    property bool showBatchAction: showPlaybackActions
+    property bool showSearch: (!cards || typeLabel === "ARTIST") && !textContent && !spinnerContent
     property bool showLocate: showSearch && !cards
     property bool showAlbum: true
     readonly property bool uniformMetadataRows: ["PLAYLIST", "ALBUM", "ARTIST"].indexOf(typeLabel) >= 0
     property bool showColumnHeader: !cards && !textContent && !spinnerContent
     property bool rankPeriod: false
+    property Component listTools: rankPeriod ? rankSelector : typeLabel === "ARTIST" && currentTab !== 2 ? artistSelector : null
     property Component additionalActions: secondaryActionText.length ? extraAction : null
     property string secondaryActionText: ""
     property string secondaryActionGlyph: ""
@@ -89,12 +91,15 @@ Item {
                     resourceActive: skeleton.resourceActive
                     coverRound: skeleton.coverRound
                     showPlaybackActions: skeleton.showPlaybackActions
+                    showBatchAction: skeleton.showBatchAction
                     playable: false
                     additionalActions: skeleton.additionalActions
+                    listTools: skeleton.listTools
                     coverComponent: skeleton.artworkComponent ? skeleton.artworkComponent : skeleton.coverIconPath.length ? fixedArtwork : unknownArtwork
                     detailsComponent: skeleton.subtitle.length ? null : unknownDetails
                     uniformMetadataRows: skeleton.uniformMetadataRows
-                    compactExpandedActions: width < (["PLAYLIST", "ARTIST"].includes(skeleton.typeLabel) ? 680 : 560)
+                    actionsBelowCover: width < (skeleton.typeLabel === "ARTIST" && skeleton.currentTab === 0 ? 620 : 530)
+                    compactExpandedActions: width < (skeleton.typeLabel === "ARTIST" && skeleton.currentTab === 0 ? 900 : skeleton.typeLabel === "PLAYLIST" ? 680 : skeleton.typeLabel === "FAVORITES" ? 600 : 560)
                     secondaryDetailsComponent: skeleton.uniformMetadataRows ? null : unknownCount
                     descriptionLeadingComponent: skeleton.uniformMetadataRows ? unknownCount : null
                 }
@@ -148,12 +153,6 @@ Item {
                             Layout.preferredHeight: 56
                             labels: skeleton.tabLabels
                             currentIndex: skeleton.currentTab
-                        }
-                        EchoSelect {
-                            visible: skeleton.rankPeriod
-                            Layout.preferredWidth: 108
-                            model: [qsTr("最近7天"), qsTr("全部时间")]
-                            currentIndex: skeleton.routeQuery.period === "all" ? 1 : 0
                         }
                         EchoTextField {
                             objectName: "loadingCatalogFilter"
@@ -288,6 +287,33 @@ Item {
                         }
                     }
                 }
+            }
+        }
+    }
+    Component {
+        id: rankSelector
+        EchoSelect {
+            implicitWidth: 108
+            model: [qsTr("最近7天"), qsTr("全部时间")]
+            currentIndex: skeleton.routeQuery.period === "all" ? 1 : 0
+        }
+    }
+    Component {
+        id: artistSelector
+        RowLayout {
+            spacing: header.actionSpacing
+            EchoSoftButton {
+                objectName: "loading-artistMemoryButton"
+                visible: skeleton.currentTab === 0
+                text: qsTr("听歌足迹")
+                glyph: "clock"
+                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                leftPadding: header.tightActions ? 5 : EchoControlSize.buttonPaddingFor(size)
+            }
+            EchoSkeleton {
+                implicitWidth: skeleton.width < 740 ? 88 : 108
+                implicitHeight: EchoControlSize.heightFor(EchoControlSize.Standard)
+                animate: skeleton.resourceActive
             }
         }
     }

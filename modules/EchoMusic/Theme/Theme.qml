@@ -16,8 +16,23 @@ QtObject {
     readonly property int boldWeight: 700
     readonly property int extraBoldWeight: 800
     readonly property int blackWeight: 900
-    readonly property real detailTabPixelSize: 14
-    readonly property int detailTabWeight: semiboldWeight
+    readonly property real detailTabSpacing: 6
+    readonly property real detailTabPixelSize: 16
+    readonly property int detailTabWeight: boldWeight
+    readonly property FontMetrics detailTabCountMetrics: FontMetrics {
+        font: Theme.font(10, Theme.boldWeight)
+    }
+    // Capture font changes explicitly. FontMetrics.advanceWidth alone does
+    // not register a binding dependency on the font.
+    readonly property real detailTabCountWidth: measureTabCountWidth(detailTabCountMetrics.font)
+    function measureTabCountWidth(countFont: font): real {
+        let widest = 0;
+        for (let digit = 0; digit < 10; ++digit)
+            widest = Math.max(widest, detailTabCountMetrics.advanceWidth(String(digit)));
+        return Math.ceil(4 * widest);
+    }
+    readonly property real detailTabIndicatorWidth: 16
+    readonly property real detailTabIndicatorHeight: 3
     readonly property font bodyFont: store.applicationFont
     // 全局字号/字重：读取 store 属性使依赖注册进绑定，设置变更时全部
     // 字体绑定随 fontChanged 重新求值。

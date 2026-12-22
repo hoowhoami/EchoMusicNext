@@ -18,6 +18,7 @@ Control {
     property ThemeColors colors: Theme.colors
     property var options: undefined
     property var value: undefined
+    property bool plain: false
     property bool multiple: false
     property bool filterable: false
     property bool clearable: false
@@ -321,6 +322,7 @@ Control {
         }
     }
     background: EchoActionBackground {
+        visible: !control.plain || control.visualFocus || (control.enabled && control.hovered)
         publicPart: formPart
         colors: control.colors
         accent: control.popupActive && !control.filterable

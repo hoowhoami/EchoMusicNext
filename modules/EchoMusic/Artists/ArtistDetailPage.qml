@@ -144,31 +144,6 @@ RoutePage {
                 container: viewport
                 viewActive: page.activeTab === "albums" && page.pageActive
             }
-            header: Item {
-                width: albumGrid.width - 20
-                height: 52
-                RowLayout {
-                    anchors.fill: parent
-                    anchors.bottomMargin: 16
-                    spacing: 12
-                    EchoSelect {
-                        objectName: "artistAlbumSort"
-                        model: [qsTr("最热"), qsTr("最新")]
-                        currentIndex: page.detail.albumSort === "new" ? 1 : 0
-                        implicitWidth: 108
-                        onActivated: index => page.detail.setAlbumSort(index === 1 ? "new" : "hot")
-                    }
-                    Item {
-                        Layout.fillWidth: true
-                    }
-                    EchoTextTagRow {
-                        objectName: "artistAlbumTotal"
-                        text: qsTr("共 %1 张").arg(Number(page.detail.detail.album_count || 0) || page.detail.albums.totalCount)
-                        font: Theme.font(11, Theme.regularWeight)
-                        color: Theme.secondaryText
-                    }
-                }
-            }
             delegate: ContentCard {
                 id: albumCard
                 property bool pooled: false
@@ -244,6 +219,7 @@ RoutePage {
                 anchors.fill: parent
                 sourceComponent: Component {
                     ArtistDetailHeader {
+                        activeTab: page.activeTab
                         detailContext: page.detail
                         shareId: String(page.detail.detail.id || page.context.resourceId)
                         scrollTop: viewport.scrollTop
@@ -274,7 +250,6 @@ RoutePage {
             RowLayout {
                 id: tabTools
                 objectName: "artistTabToolbarRow"
-                readonly property real searchSpace: width - tabs.implicitWidth - locate.implicitWidth - 2 * spacing - (sortLoader.visible ? sortLoader.implicitWidth + spacing : 0)
                 anchors.fill: parent
                 anchors.leftMargin: Theme.pageHorizontalInset
                 anchors.rightMargin: Theme.pageHorizontalInset
@@ -284,7 +259,6 @@ RoutePage {
                     Layout.fillWidth: true
                     Layout.preferredWidth: 0
                     Layout.minimumWidth: 0
-                    spacing: page.feed && page.width < 360 ? 4 : page.compactToolbar ? 10 : 32
                     onReturnRequested: viewport.returnToTop()
                     Layout.preferredHeight: 56
                     labels: page.tabLabels
@@ -299,23 +273,10 @@ RoutePage {
                     currentIndex: page.tabIndex
                     onPicked: index => page.selectTab(page.tabKeys[index])
                 }
-                Loader {
-                    id: sortLoader
-                    visible: page.activeTab === "songs"
-                    sourceComponent: Component {
-                        EchoSelect {
-                            objectName: "artistSongSort"
-                            model: [qsTr("最新"), qsTr("最热")]
-                            currentIndex: page.detail.sort === "hot" ? 1 : 0
-                            implicitWidth: page.compactToolbar ? 88 : 108
-                            onActivated: index => page.detail.setSort(index === 1 ? "hot" : "new")
-                        }
-                    }
-                }
                 EchoTextField {
                     objectName: "artistSongFilter"
                     visible: page.songTab
-                    Layout.preferredWidth: Math.max(Layout.minimumWidth, Math.min(160, tabTools.searchSpace))
+                    Layout.preferredWidth: Math.max(Layout.minimumWidth, Math.min(160, tabTools.width - tabs.implicitWidth - locate.implicitWidth - 2 * tabTools.spacing))
                     Layout.minimumWidth: page.compactToolbar ? 64 : 80
                     placeholderText: page.compactToolbar || width < 120 ? qsTr("搜索") : qsTr("搜索歌曲...")
                     text: page.currentSongs.query

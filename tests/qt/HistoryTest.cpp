@@ -2142,8 +2142,8 @@ Window {
         auto *loadingTitle = historyVisual(construction, "loading-songDetailTitleText");
         auto *loadingTag = historyVisual(construction, "loading-songDetailTypeTag");
         QVERIFY(loadingTitle && loadingTag);
-        QCOMPARE(loadingTitle->property("text").toString(),
-                 recent ? QString("播放历史") : QString("听歌排行"));
+        QTRY_COMPARE(loadingTitle->property("text").toString(),
+                     recent ? QString("播放历史") : QString("听歌排行"));
         QCOMPARE(loadingTag->property("text").toString(), QString("HISTORY"));
         QVERIFY(historyVisual(construction, "loading-detailTabLabel-2"));
         for (int i = 0; i < 3; ++i) {
@@ -2566,8 +2566,9 @@ Window {
         auto *tabRow = historyVisual(window->contentItem(), "historyTabToolbarRow");
         auto *divider = historyVisual(window->contentItem(), "historyTabDivider");
         QVERIFY(initialTab && initialIndicator && tabRow && divider);
-        QTRY_VERIFY(initialIndicator->width() > 20);
-        QTRY_COMPARE(initialIndicator->width(), initialTab->width());
+        QTRY_COMPARE(initialIndicator->width(), 16.);
+        QTRY_COMPARE(initialIndicator->x() + initialIndicator->width() / 2,
+                     initialTab->x() + initialTab->property("titleCenter").toReal());
         QTRY_COMPARE(tabRow->height(), 56.);
         QCOMPARE(divider->mapToScene(QPointF()).y(), tabRow->mapToScene(QPointF(0, 55)).y());
         const auto artifacts = qEnvironmentVariable("ECHO_HISTORY_ARTIFACTS");
@@ -2643,12 +2644,10 @@ Window {
                 QVERIFY(sourceTabs->width() >= 108);
                 auto *filter = historyVisual(window->contentItem(), "historySongFilter");
                 QVERIFY(filter && filter->isVisible());
-                const auto switchOrigin = sourceTabs->mapToScene(QPointF());
-                const auto filterOrigin = filter->mapToScene(QPointF());
-                QVERIFY(switchOrigin.x() + sourceTabs->width() * shell.uiScale() <=
-                        filterOrigin.x() + 1);
-                QVERIFY(qAbs(sourceTabs->mapToScene(QPointF(0, sourceTabs->height() / 2)).y() -
-                             filter->mapToScene(QPointF(0, filter->height() / 2)).y()) < 1);
+                QCOMPARE(historyVisual(detailHeader, "historySourceFilter"), sourceTabs);
+                QCOMPARE(historyVisual(tabRow, "historySongFilter"), filter);
+                QVERIFY(historyVisual(tabRow, "historyLocate"));
+                QVERIFY(sourceTabs->mapToItem(tabRow, {0, sourceTabs->height()}).y() <= 0);
                 QVERIFY(sourceTabs->mapToScene(QPointF(sourceTabs->width(), 0)).x() <=
                         window->width());
                 if (!artifacts.isEmpty())
@@ -2689,7 +2688,7 @@ Window {
         router.replaceQuery({{"tab", "songs"}, {"source", "cloud"}});
         QVERIFY(!historyVisual(window->contentItem(), "historyCloudList"));
         QTRY_COMPARE(service.recent()->songs()->totalCount(), 3);
-        QVERIFY(!historyVisual(window->contentItem(), "historySourceFilter")->isVisible());
+        QTRY_VERIFY(!historyVisual(window->contentItem(), "historySourceFilter"));
         QVERIFY(!historyVisual(window->contentItem(), "historyClearAction"));
         QCOMPARE(service.songs()->totalCount(), 2);
         if (!artifacts.isEmpty()) {
@@ -2816,7 +2815,8 @@ Window {
         QVERIFY(!historyVisual(window->contentItem(), "historyClearAction"));
         auto *indicator = historyVisual(window->contentItem(), "detailTabIndicator");
         QVERIFY(indicator);
-        QTRY_COMPARE_WITH_TIMEOUT(indicator->property("x").toDouble(), statsTab->x(), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(indicator->x() + indicator->width() / 2,
+                                  statsTab->x() + statsTab->property("titleCenter").toReal(), 2000);
         QTRY_COMPARE(tabRow->height(), 56.);
         QCOMPARE(divider->mapToScene(QPointF()).y(), tabRow->mapToScene(QPointF(0, 55)).y());
         QVERIFY(indicator->mapToScene(QPointF(0, indicator->height())).y() <
@@ -2977,7 +2977,8 @@ Window {
         theme.setMotionEnabled(false);
         router.replaceQuery({{"tab", QString("stats")}});
         QTRY_COMPARE_WITH_TIMEOUT(statsView->property("opacity").toDouble(), 1., 2000);
-        QTRY_COMPARE_WITH_TIMEOUT(indicator->property("x").toDouble(), statsTab->x(), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(indicator->x() + indicator->width() / 2,
+                                  statsTab->x() + statsTab->property("titleCenter").toReal(), 2000);
         theme.setMotionEnabled(true);
         router.replaceQuery({{"tab", QString("songs")}});
         QTRY_COMPARE_WITH_TIMEOUT(songsView->property("opacity").toDouble(), 1., 2000);

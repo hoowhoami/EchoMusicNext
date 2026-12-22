@@ -264,8 +264,15 @@ Item {
                 required presentationReady
                 deferContentUntilReady: true
                 contentRequested: root.collection.count > 0 && (root.firstContentReady || row.index === root.firstVisibleRow)
-                onContentReadyChanged: if (contentReady && row.presentationReady && row.resourceActive && root.collection.count > 0)
-                    root.firstContentReady = true
+                // A header change can move the first visible row and complete
+                // its Loader synchronously inside the contentRequested binding.
+                // Release the remaining delegates after that binding returns.
+                onContentReadyChanged: if (contentReady && !root.firstContentReady)
+                    Qt.callLater(row.releaseFollowingRows)
+                function releaseFollowingRows(): void {
+                    if (row.contentReady && row.presentationReady && row.resourceActive && root.collection.count > 0)
+                        root.firstContentReady = true;
+                }
                 property bool pooled: false
                 width: songs.width
                 trailingText: root.listenCountColumn ? row.extraText : row.durationText

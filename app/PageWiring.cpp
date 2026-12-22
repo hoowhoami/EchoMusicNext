@@ -108,6 +108,9 @@ void AppContext::createPages()
         api, playback, userPlaylists, *libraryController.order(), songMetadata, router, !smoke);
     auto &favorites = *m_favorites;
     favorites.attachPlaylistMutations(playlistMutations);
+    if (!smoke)
+        favorites.classifications()->enableCache(
+            QStandardPaths::writableLocation(QStandardPaths::CacheLocation));
     bind(&favorites, &FavoritesService::notice, &shellController, showNotice);
     bind(libraryController.order(), &EchoMusic::PlaylistOrderModel::notice, &shellController,
          [&](const QString &message, bool warning) {

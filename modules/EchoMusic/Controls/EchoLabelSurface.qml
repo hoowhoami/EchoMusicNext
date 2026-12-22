@@ -40,7 +40,7 @@ Item {
     property font labelFont: Theme.font(small ? 11 : 10, Theme.semiboldWeight)
     property bool small: false
     property bool wrap: false
-    property real horizontalPadding: small ? 7 : 5
+    property real horizontalPadding: variant === "plain" ? 0 : small ? 7 : 5
     property color foreground: variant === "solid" ? "white" : tone === "muted" ? colors.secondaryText : tone === "accent" ? colors.accentText : tone === "custom" ? Qt.rgba(customTone.r * 0.68 + colors.text.r * 0.32, customTone.g * 0.68 + colors.text.g * 0.32, customTone.b * 0.68 + colors.text.b * 0.32, 1) : colors.text
     readonly property color fillColor: variant === "outline" ? "transparent" : variant === "solid" ? (tone === "custom" ? customTone : colors.accent) : tone === "accent" ? colors.selected : tone === "custom" ? Theme.withAlpha(customTone, 0.1) : colors.mutedSurface
     readonly property color ringColor: variant === "solid" ? "transparent" : tone === "accent" || tone === "custom" ? mixedRing(tone === "custom" ? customTone : colors.accent, colors.controlBorder) : colors.strongBorder
@@ -51,7 +51,8 @@ Item {
     // Requested content changes before Loader commits its new item. Size from
     // that committed item, so replacement cannot re-enter this width binding.
     implicitWidth: {
-        return Math.max(18, EchoControlContent.contentWidth(content.item as Item) + horizontalPadding * 2);
+        const natural = EchoControlContent.contentWidth(content.item as Item) + horizontalPadding * 2;
+        return variant === "plain" ? Math.ceil(natural) : Math.max(18, natural);
     }
     implicitHeight: {
         return EchoControlContent.contentHeight(content.item as Item, wrap, small);
@@ -59,6 +60,7 @@ Item {
     Rectangle {
         anchors.fill: parent
         radius: labelPart.value("radius", labelSurface.pill ? height / 2 : labelSurface.radius)
+        visible: labelSurface.variant !== "plain"
         color: labelPart.value("background", labelSurface.fillColor)
         Behavior on color {
             enabled: motion.allowed && Theme.colorFeedbackDuration > 0
@@ -74,7 +76,7 @@ Item {
         anchors.fill: parent
         radius: labelPart.value("radius", labelSurface.pill ? height / 2 : labelSurface.radius)
         color: "transparent"
-        visible: labelSurface.borderVisible
+        visible: labelSurface.borderVisible && labelSurface.variant !== "plain"
         border.width: labelPart.value("borderWidth", labelSurface.pill ? 0 : 1)
         border.color: labelPart.value("borderColor", labelSurface.ringColor)
         Behavior on border.color {

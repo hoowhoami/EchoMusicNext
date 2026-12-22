@@ -50,7 +50,7 @@ EchoPageScrollContainer {
     coordinatedViews: [songList, grid]
     resetViews: [staticScroll]
     stickyHeaders: [regularHeader, toolbar]
-    readonly property bool pinned: hasQuery && scrollTop >= headerHeight
+    readonly property bool pinned: hasQuery && scrollTop >= headerHeight - toolbar.stickyTop
     Timer {
         id: preloadTask
         interval: 0
@@ -283,14 +283,18 @@ EchoPageScrollContainer {
     EchoPageStickyHeader {
         id: regularHeader
         container: page
-        sticky: false
+        sticky: page.hasQuery && page.songs
         implicitHeight: inlineHeading.implicitHeight
-        height: implicitHeight
+        height: sticky ? Math.max(56, implicitHeight - page.scrollTop) : implicitHeight
         visible: true
         SearchHeader {
             id: inlineHeading
             anchors.fill: parent
             keyword: page.service.keyword
+            showPlay: regularHeader.sticky
+            pinned: page.pinned
+            playable: page.service.results.count > 0
+            onPlayRequested: page.service.playAll()
         }
     }
     EchoPageStickyHeader {
@@ -301,7 +305,7 @@ EchoPageScrollContainer {
         rightInset: Theme.pageHorizontalInset
         height: songToolbar.implicitHeight
         flowPosition: page.headerHeight
-        stickyTop: 0
+        stickyTop: regularHeader.sticky ? 56 : 0
         visible: page.hasQuery
         SearchSongToolbar {
             id: songToolbar

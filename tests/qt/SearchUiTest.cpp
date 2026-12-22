@@ -2026,7 +2026,7 @@ Window {
                                     continue;
                                 if (candidate->objectName() == "searchTypeTabs") {
                                     categories = candidate;
-                                    return findVisual(categories, "detailTabLabel-4") != nullptr;
+                                    return findVisual(categories, "detailTabLabel-5") != nullptr;
                                 }
                                 pending.append(candidate->childItems());
                             }
@@ -2034,8 +2034,8 @@ Window {
                         })());
                         auto *rule = findVisual(categories, "detailTabIndicator");
                         QVERIFY(rule);
-                        QTRY_VERIFY(rule->width() > 30);
-                        const int active = kind == SearchModel::Kind::Song ? 0 : 4;
+                        QTRY_COMPARE(rule->width(), 16.);
+                        const int active = kind == SearchModel::Kind::Song ? 0 : 5;
                         auto *label =
                             findVisual(categories, QString("detailTabLabel-%1").arg(active));
                         auto *badge =
@@ -2043,13 +2043,13 @@ Window {
                         QVERIFY(label && badge);
                         QTRY_VERIFY(badge->isVisible());
                         QCOMPARE(badge->property("count").toString(), QString("30"));
-                        for (int n = 0; n < 5; ++n) {
+                        for (int n = 0; n < 6; ++n) {
                             auto *caption =
                                 findVisual(categories, QString("detailTabLabel-%1").arg(n));
                             QVERIFY(caption);
-                            QCOMPARE(caption->property("font").value<QFont>().pixelSize(), 14);
+                            QCOMPARE(caption->property("font").value<QFont>().pixelSize(), 16);
                             QCOMPARE(caption->property("font").value<QFont>().weight(),
-                                     QFont::DemiBold);
+                                     QFont::Bold);
                         }
                         QVERIFY(!session.item("searchSongTabSlot"));
                         auto *actions = session.item("searchSongActionsRow");
@@ -2065,17 +2065,19 @@ Window {
                             continue;
                         }
                         QCOMPARE(play->property("text").toString(), QStringLiteral("播放"));
+                        QTRY_VERIFY(play->isVisible() &&
+                                    play->mapToItem(actions, {0, play->height()}).y() <= 0);
                         QTRY_VERIFY(categories->mapToScene({categories->width(), 0}).x() <=
-                                    play->mapToScene({0, 0}).x());
+                                    filter->mapToScene({0, 0}).x());
                         const auto rowCenter =
                             categories->mapToScene({0, categories->height() / 2}).y();
-                        for (auto *control : {play, filter->parentItem()->parentItem(), locate})
+                        for (auto *control : {filter->parentItem()->parentItem(), locate})
                             QVERIFY(qAbs(control->mapToScene({0, control->height() / 2}).y() -
                                          rowCenter) < .01);
                         QVERIFY(locate->mapToScene({locate->width(), 0}).x() <=
                                 actions->mapToScene({actions->width(), 0}).x() + .01);
-                        QVERIFY(play->mapToScene({play->width(), 0}).x() <
-                                filter->mapToScene({0, 0}).x());
+                        QCOMPARE(play->mapToScene({play->width(), 0}).x(),
+                                 locate->mapToScene({locate->width(), 0}).x());
                         QTest::qWait(100);
                         auto capture = session.window->grabWindow();
                         QVERIFY(!capture.isNull());
@@ -2084,17 +2086,17 @@ Window {
                             QVERIFY(textBox);
                             std::optional<qreal> titleInk, countInk;
                             // Theme foreground transitions finish on the render thread.
-                            // Wait for their actual pixels before measuring the shared baseline.
+                            // Wait for their actual pixels before measuring the inline count.
                             QTRY_VERIFY(([&] {
                                 capture = session.window->grabWindow();
                                 titleInk = Test::renderedInkCenter(capture, session.window, textBox,
                                                                    session.theme.text());
-                                countInk =
-                                    Test::renderedInkCenter(capture, session.window, badge,
-                                                            session.theme.text(), {3, 3, 3, 3});
+                                countInk = Test::renderedInkCenter(
+                                    capture, session.window, badge,
+                                    badge->property("foreground").value<QColor>());
                                 return titleInk && countInk;
                             })());
-                            QVERIFY(qAbs(*titleInk - *countInk) * capture.width() /
+                            QVERIFY(qAbs(*titleInk - *countInk - zoom) * capture.width() /
                                         session.window->width() <=
                                     1.);
                         }
@@ -2119,12 +2121,10 @@ Window {
         SearchModelTestAccess::populate(session.search, SearchModel::Kind::Song, 10000);
         QQuickItem *page = nullptr, *list = nullptr, *toolbar = nullptr;
         QTRY_VERIFY((page = session.item("searchPage")));
-        // The lower toolbar has not pinned yet. It must not clip the normal
-        // search heading which precedes it in the same scrolling page.
-        QTRY_COMPARE(page->property("pinnedOcclusionHeight").toReal(), 0.);
-        auto *flowClip = findVisual(page, "pageFlowHeaderClip");
-        QVERIFY(flowClip);
-        QCOMPARE(flowClip->y(), 0.);
+        auto *play = session.item("searchPlayAll");
+        QVERIFY(play && play->isVisible());
+        QTRY_COMPARE(page->property("pinnedOcclusionHeight").toReal(),
+                     page->property("headerHeight").toReal());
         QTRY_VERIFY((list = session.item("searchResults")));
         auto *songTitle = findVisual(list, "songTitleText");
         auto *songArtist = findVisual(list, "songArtistText");
@@ -2197,7 +2197,15 @@ Window {
         QTRY_VERIFY(qAbs(list->property("contentY").toReal() + margin) < 2);
         list->setProperty("contentY", 1000.0);
         QTRY_VERIFY(page->property("pinned").toBool());
-        QTRY_COMPARE(toolbar->y(), qreal(0));
+        QTRY_COMPARE(toolbar->y(), qreal(56));
+        QCOMPARE(session.item("searchPlayAll"), play);
+        auto *pinnedBackground = play->property("background").value<QQuickItem *>();
+        QVERIFY(pinnedBackground);
+        QTest::mouseMove(session.window, {12, 12});
+        QTRY_VERIFY(!pinnedBackground->isVisible());
+        QVERIFY(play->isVisible() && play->isEnabled());
+        QVERIFY(play->mapToItem(page, {0, 0}).y() >= 0);
+        QVERIFY(play->mapToItem(toolbar, {0, play->height()}).y() <= 0);
         QTRY_VERIFY(countVisual(list, "songDelegate") < 70);
         QCOMPARE(session.search.results()->indexOf(QStringLiteral("10000")), 9999);
         session.search.results()->setQuery(QStringLiteral("歌曲 9999："));

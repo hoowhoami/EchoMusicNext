@@ -121,6 +121,7 @@ pub enum Origin {
     DeviceLogout,
     RelationUser,
     Climax,
+    AudioExtend,
     ArtistImages,
     Lyrics,
     EffectsCatalog,
@@ -610,6 +611,7 @@ impl ApiClient {
                             Origin::Lyrics => "https://lyrics.kugou.com",
                             Origin::RelationUser => "https://relationuser.kugou.com",
                             Origin::Climax => "https://expendablekmrcdn.kugou.com",
+                            Origin::AudioExtend => "https://openapicdn.kugou.com",
                             Origin::ArtistImages => "https://expendablekmr.kugou.com",
                             // The reference public catalog uses HTTP; this CDN has no matching
                             // TLS certificate. clear_defaults excludes token/userid entirely.

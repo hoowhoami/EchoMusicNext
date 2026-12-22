@@ -46,7 +46,7 @@ EchoSoftButton {
     background: EchoActionBackground {
         scale: control.visualScale
         publicPart: control.publicPart
-        visible: !control.publicPart.replaced
+        visible: !control.publicPart.replaced && (!control.plain || control.visualFocus || control.hoverBackground && control.hovered)
         colors: control.colors
         accent: control.expanded
         highlighted: !control.expanded && control.enabled && (control.hovered || control.visualFocus)

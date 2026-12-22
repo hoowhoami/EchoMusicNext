@@ -92,25 +92,22 @@ RoutePage {
                     }
                 }
                 day: page.recommendationDate.length ? String(Number(page.recommendationDate.slice(-2))) : page.service.todayLabel
-                ranking: page.ranking
-                selectionExpanded: selectorOwner.visible
                 scrollTop: catalog.scrollTop
                 playable: page.collection.count > 0
                 resourceActive: catalog.resourceActive
-                leadingActions: page.ranking ? chooseRank : null
+                listTools: page.ranking ? chooseRank : null
                 additionalActions: page.ranking ? null : chooseDate
                 collapsedActions: page.ranking ? null : chooseDate
                 coverComponent: Component {
                     DiscoveryThemedCover {
                         cornerRadius: Theme.mediaRadius / detail.coverScale
                         day: detail.day
-                        ranking: detail.ranking
+                        ranking: page.ranking
                         resourceActive: detail.resourceActive
                     }
                 }
                 onPlayRequested: page.service.play(page.collection)
                 onBatchRequested: batchOwner.open()
-                onSelectRequested: selectorOwner.open()
                 onIntroRequested: if (page.rankDescription.length)
                     introOwner.open()
             }
@@ -120,14 +117,9 @@ RoutePage {
         id: initialSkeleton
         anchors.fill: parent
         active: page.ranksLoading
-        sourceComponent: SongDetailSkeleton {
+        sourceComponent: DiscoveryRouteLoading {
+            pageName: "ranking"
             heading: qsTr("排行榜")
-            artworkComponent: Component {
-                DiscoveryThemedCover {
-                    ranking: true
-                    resourceActive: page.pageActive
-                }
-            }
             typeLabel: "RANK"
             resourceActive: page.pageActive
         }
@@ -156,6 +148,7 @@ RoutePage {
         id: chooseDate
         EchoSelect {
             objectName: visible ? "dailyHistorySelect" : ""
+            plain: catalog.pinnedActions
             Accessible.name: qsTr("历史推荐")
             implicitWidth: 140
             value: page.service.dailyHistoryDate
@@ -195,8 +188,11 @@ RoutePage {
     Component {
         id: chooseRank
         EchoFilterButton {
-            objectName: "discoveryChooseRank"
-            text: page.service.selectedRank.title || qsTr("排行榜选择")
+            objectName: catalog.pinnedActions ? "catalogRankFilter" : "discoveryChooseRank"
+            plain: catalog.pinnedActions
+            hoverBackground: true
+            text: catalog.pinnedActions ? qsTr("榜单") : page.service.selectedRank.title || qsTr("排行榜选择")
+            Accessible.name: catalog.pinnedActions ? qsTr("选择排行榜") : text
             enabled: page.service.ranks.length > 0
             expanded: selectorOwner.item?.visible ?? false
             onClicked: selectorOwner.open()

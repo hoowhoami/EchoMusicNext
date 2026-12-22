@@ -11,9 +11,15 @@ qt_add_qml_module(
     EchoMusic.Shell
     EchoMusic.Theme
     SOURCES
+    FavoriteClassifications.h
+    FavoriteClassifications.cpp
+    FavoriteClassificationRules.cpp
+    FavoriteClassificationCache.h
+    FavoriteClassificationCache.cpp
     FavoritesService.h
     FavoritesService.cpp
     QML_FILES
+    FavoriteClassificationDialog.qml
     FavoritesPage.qml
     FavoritesRouteLoading.qml
     FavoriteUserCard.qml
@@ -35,6 +41,8 @@ target_link_libraries(
             echo_playback
             echo_playbackplugin
             Qt6::Quick
+            Qt6::Concurrent
+            Qt6::Sql
             Qt6::QuickControls2
 )
 target_include_directories(echo_favorites PUBLIC ${CMAKE_CURRENT_SOURCE_DIR})

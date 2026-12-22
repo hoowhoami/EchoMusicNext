@@ -24,6 +24,7 @@ RoutePage {
     readonly property var albumSource: audioTab ? service.audiobooks : service.albums
     readonly property list<int> tabOrder: [0, 1, 2, 3, 5, 4]
     readonly property bool videosTab: page.activeTab === 4
+    readonly property int cardCount: singersTab ? service.singers.count : usersTab ? service.users.count : albumsTab ? albumSource.count : videosTab ? service.videos.count : 0
     readonly property real expandedHeaderHeight: 176
     readonly property real toolbarRowHeight: 56
     readonly property real toolbarHeight: page.toolbarRowHeight + (page.songsTab ? 44 : 0)
@@ -37,13 +38,18 @@ RoutePage {
             y: sceneY
         });
     }
-    onActiveTabChanged: if (cardBatch)
-        cardBatch.close()
+    onActiveTabChanged: {
+        if (cardBatch)
+            cardBatch.close();
+        if (!songsTab)
+            classificationOwner.close();
+    }
     onPageActiveChanged: if (!pageActive) {
         cardBatch.close();
         batchOwner.close();
         songMenuOwner.close();
         orderDialogOwner.close();
+        classificationOwner.close();
     }
     function gridMargin(): real {
         return page.expandedHeaderHeight + page.toolbarRowHeight + 16;
@@ -68,11 +74,58 @@ RoutePage {
                 sourceComponent: Component {
                     SongDetailHeader {
                         id: favoritesHeader
+                        compactExpandedActions: width < 600
+                        listTools: Component {
+                            RowLayout {
+                                spacing: favoritesHeader.actionSpacing
+                                EchoSoftButton {
+                                    objectName: "favoritesClassification"
+                                    plain: favoritesHeader.pinnedActions
+                                    hoverBackground: true
+                                    visible: page.songsTab
+                                    readonly property string category: page.service.classifications.selectedName
+                                    accent: category.length > 0
+                                    text: category || qsTr("智能分类")
+                                    display: plain || favoritesHeader.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+                                    glyph: "filter"
+                                    glyphSize: plain ? 18 : 16
+                                    leftPadding: favoritesHeader.tightActions ? 5 : plain ? 9 : EchoControlSize.buttonPaddingFor(size)
+                                    Layout.maximumWidth: 132
+                                    onClicked: classificationOwner.open()
+                                }
+                                SongSortButton {
+                                    objectName: "favoritesSongSort"
+                                    detailHeader: favoritesHeader
+                                    // 排序要求已登录、拥有喜欢歌单且云端 listid 为正数。
+                                    visible: page.songsTab && page.service.canAdjustSongOrder
+                                    onClicked: {
+                                        page.orderTargetListId = page.service.likedListId;
+                                        orderDialogOwner.open({
+                                            tracksListId: page.orderTargetListId,
+                                            tracksTitle: page.service.likedTitle
+                                        });
+                                    }
+                                }
+                                EchoSelect {
+                                    objectName: "favoritesCardSort"
+                                    plain: favoritesHeader.pinnedActions
+                                    visible: !page.songsTab
+                                    Layout.preferredWidth: 110
+                                    Layout.minimumWidth: 84
+                                    model: page.albumsTab ? [qsTr("默认排序"), qsTr("名称升序"), qsTr("名称降序"), qsTr("最近更新"), qsTr("最早更新")] : [qsTr("默认排序"), qsTr("名称升序"), qsTr("名称降序")]
+                                    currentIndex: page.service.cardSort
+                                    Accessible.name: qsTr("排序")
+                                    onActivated: i => page.service.cardSort = i
+                                }
+                            }
+                        }
                         heading: qsTr("我最喜爱")
                         typeLabel: "FAVORITES"
                         subtitle: qsTr("集中管理收藏的歌曲、歌手、用户、专辑、有声与视频。")
                         playable: page.service.songs.count > 0
                         showPlaybackActions: page.songsTab
+                        showBatchAction: true
+                        batchEnabled: page.songsTab ? playable : page.cardCount > 0 && !page.service.cardBusy && !page.service.loading
                         resourceActive: page.pageActive
                         scrollTop: viewport.scrollTop
                         coverComponent: Component {
@@ -97,7 +150,7 @@ RoutePage {
                                     glyphSize: 12
                                     spacing: 6
                                     lineHeight: 16.5
-                                    text: qsTr("%1 首歌曲").arg(page.service.songs.totalCount)
+                                    text: qsTr("%1 首歌曲").arg(page.service.classifications.selectedKey.length ? page.service.favoriteCount : page.service.songs.totalCount)
                                     font: Theme.font(11, Theme.semiboldWeight)
                                     color: Theme.secondaryText
                                 }
@@ -117,7 +170,12 @@ RoutePage {
                             }
                         }
                         onPlayRequested: page.service.actions.play()
-                        onBatchRequested: batchOwner.open()
+                        onBatchRequested: {
+                            if (page.songsTab)
+                                batchOwner.open();
+                            else if (page.service.prepareCards())
+                                cardBatch.open();
+                        }
                     }
                 }
             }
@@ -160,18 +218,6 @@ RoutePage {
                         currentIndex: page.tabOrder.indexOf(page.activeTab)
                         onPicked: index => page.service.selectTab(page.tabOrder[index])
                     }
-                    SongSortButton {
-                        objectName: "favoritesSongSort"
-                        // 排序要求已登录、拥有喜欢歌单且云端 listid 为正数。
-                        visible: page.songsTab && page.service.canAdjustSongOrder
-                        onClicked: {
-                            page.orderTargetListId = page.service.likedListId;
-                            orderDialogOwner.open({
-                                tracksListId: page.orderTargetListId,
-                                tracksTitle: page.service.likedTitle
-                            });
-                        }
-                    }
                     EchoTextField {
                         objectName: "favoritesSongFilter"
                         visible: page.songsTab
@@ -190,26 +236,6 @@ RoutePage {
                             if (index >= 0)
                                 EchoListPositioning.positionIfNeeded(songList.listView, index, ListView.Center, songList.pageContainer);
                         }
-                    }
-                    EchoSelect {
-                        objectName: "favoritesCardSort"
-                        visible: !page.songsTab
-                        Layout.preferredWidth: 110
-                        Layout.minimumWidth: 84
-                        model: page.albumsTab ? [qsTr("默认排序"), qsTr("名称升序"), qsTr("名称降序"), qsTr("最近更新"), qsTr("最早更新")] : [qsTr("默认排序"), qsTr("名称升序"), qsTr("名称降序")]
-                        currentIndex: page.service.cardSort
-                        Accessible.name: qsTr("排序")
-                        onActivated: i => page.service.cardSort = i
-                    }
-                    EchoIconButton {
-                        visible: !page.songsTab
-                        objectName: "favoritesCardBatch"
-                        glyph: "list"
-                        text: qsTr("批量操作")
-                        tooltipText: text
-                        enabled: !page.service.cardBusy && !page.service.loading
-                        onClicked: if (page.service.prepareCards())
-                            cardBatch.open()
                     }
                     EchoTextField {
                         visible: page.usersTab || page.videosTab
@@ -250,8 +276,9 @@ RoutePage {
                         visible: !page.songsTab
                         onClicked: {
                             const row = page.service.playingCard();
-                            if (row >= 0)
-                                viewport.scrollView.positionViewAtIndex(row, GridView.Center);
+                            const grid = viewport.scrollView as GridView;
+                            if (row >= 0 && grid)
+                                grid.positionViewAtIndex(row, GridView.Center);
                         }
                     }
                 }
@@ -531,6 +558,26 @@ RoutePage {
                 return;
             page.service.songs.clearSort();
             page.service.songs.query = "";
+        }
+    }
+    EchoPopupLoader {
+        id: classificationOwner
+        objectName: "favoritesClassificationOwner"
+        hostItem: page
+        sourceComponent: FavoriteClassificationDialog {
+            categories: page.service.classifications
+            favoriteCount: page.service.favoriteCount
+            uiScale: page.settings.uiScale
+        }
+    }
+    Connections {
+        target: page.service.classifications
+        function onResetRequested(): void {
+            classificationOwner.close();
+        }
+        function onApplied(): void {
+            classificationOwner.close();
+            viewport.returnToTop();
         }
     }
     // 共享排序编辑器的 tracks 模式。

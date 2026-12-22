@@ -493,7 +493,7 @@ void ControlsUiTest::globalTypographyRetainsFallbackAndLocalStyles()
                                              {"typographyInput", 700},
                                              {"typographyButtonContent", 600},
                                              {"typographyDecoratedText", 600},
-                                             {"detailTabLabel-0", 600}};
+                                             {"detailTabLabel-0", 700}};
     // Changing preferences must update already-created controls, including
     // overrides on derived controls, without rebuilding the window.
     for (const auto &preference :
@@ -506,10 +506,9 @@ void ControlsUiTest::globalTypographyRetainsFallbackAndLocalStyles()
                          session.theme.applicationFont().families());
             const auto font = item->property("font").value<QFont>();
             QCOMPARE(font.weight(), weight);
-            if (name == "typographySoftButton" || name == "typographyInput" ||
-                name == "detailTabLabel-0")
+            if (name == "typographySoftButton" || name == "typographyInput")
                 QCOMPARE(font.pixelSize(), 14);
-            else if (name == "typographyFormButton")
+            else if (name == "typographyFormButton" || name == "detailTabLabel-0")
                 QCOMPARE(font.pixelSize(), 16);
             else if (name.startsWith("weight")) {
                 QCOMPARE(font.pixelSize(), 20);

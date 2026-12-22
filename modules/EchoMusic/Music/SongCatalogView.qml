@@ -10,6 +10,7 @@ Item {
     required property SongCatalogModel collection
     required property SongCatalogActions actions
     required property Component headerComponent
+    readonly property bool pinnedActions: (heading.item as SongDetailHeader)?.pinnedActions ?? false
     // Album/playlist comments share this sticky header and scroll coordinator.
     property Component secondaryBody
     property Flickable secondaryView: null
@@ -19,7 +20,6 @@ Item {
     signal tabPicked(int index)
     readonly property EchoPageScrollContainer pageContainer: viewport
     property Component extraTabs
-    property Component extraActions
     // The mounted header owns expanded geometry; scroll placeholders and
     // comment pages must use that same height, including when intro is absent.
     property real expandedHeaderHeight: (heading.item as SongDetailHeader)?.expandedHeight ?? 176
@@ -150,7 +150,7 @@ Item {
                         Layout.minimumWidth: implicitWidth
                         Layout.fillHeight: false
                         Layout.alignment: songTabSlot.exploreTab ? Qt.AlignTop : Qt.AlignVCenter
-                        EchoTextTagRow {
+                        EchoDetailTabLabel {
                             id: tab
                             objectName: "songCatalogCountRow"
                             anchors.left: parent.left
@@ -162,20 +162,15 @@ Item {
                             font: Theme.font(Theme.detailTabPixelSize, Theme.detailTabWeight)
                             // The song tab is the active tab on every page.
                             color: Theme.text
-                            spacing: 4
-                            wrapTags: false
-                            EchoBadge {
-                                objectName: "songCatalogCountBadge"
-                                count: page.songTabBadgeCount !== undefined ? page.songTabBadgeCount : page.collection.totalCount
-                                tone: EchoBadge.Neutral
-                            }
+                            badgeName: "songCatalogCountBadge"
+                            count: page.songTabBadgeCount !== undefined ? page.songTabBadgeCount : page.collection.totalCount
                         }
                         EchoDivider {
                             objectName: "songCatalogTabUnderline"
-                            anchors.left: parent.left
-                            anchors.right: parent.right
+                            x: tab.x + tab.titleCenter - width / 2
+                            width: Theme.detailTabIndicatorWidth
                             anchors.bottom: parent.bottom
-                            thickness: 2
+                            thickness: Theme.detailTabIndicatorHeight
                             rounded: true
                             // The compact toolbar uses a 70% accent underline.
                             lineColor: songTabSlot.exploreTab ? Theme.withAlpha(Theme.accent, 0.7) : Theme.accent
@@ -184,7 +179,6 @@ Item {
                     EchoDetailTabs {
                         onReturnRequested: viewport.returnToTop()
                         visible: page.secondaryBody !== null
-                        spacing: page.width < 460 ? 12 : 32
                         Layout.minimumWidth: 0
                         Layout.fillHeight: true
                         labels: [page.songTabLabel, page.secondaryTabLabel]
@@ -199,10 +193,6 @@ Item {
                     }
                     Item {
                         Layout.fillWidth: true
-                    }
-                    Loader {
-                        sourceComponent: page.extraActions
-                        visible: sourceComponent !== null && !page.secondaryActive
                     }
                     EchoTextField {
                         visible: !page.secondaryActive

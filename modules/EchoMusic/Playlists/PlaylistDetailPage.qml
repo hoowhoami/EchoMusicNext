@@ -68,9 +68,24 @@ RoutePage {
         menuSongId: page.menuSongId
         onRetryRequested: page.detail.reload()
         onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
-        extraActions: page.detail.orderListId > 0 ? orderAction : null
         headerComponent: Component {
             PlaylistDetailHeader {
+                id: playlistHeader
+                Component {
+                    id: orderAction
+                    SongSortButton {
+                        objectName: "playlistSongSort"
+                        detailHeader: playlistHeader
+                        onClicked: {
+                            page.orderTargetListId = page.detail.orderListId;
+                            orderDialogOwner.open({
+                                tracksListId: page.orderTargetListId,
+                                tracksTitle: page.detail.detail.title || ""
+                            });
+                        }
+                    }
+                }
+                listTools: !page.commentsActive && page.detail.orderListId > 0 ? orderAction : null
                 detailContext: page.detail
                 removalAvailable: page.service.libraryController !== null && page.detail.editListId > 0
                 removalBusy: page.service.libraryController !== null && page.service.libraryController.busy
@@ -108,19 +123,6 @@ RoutePage {
             typeLabel: "PLAYLIST"
             expandedHeight: catalog.expandedHeaderHeight
             resourceActive: page.pageActive
-        }
-    }
-    Component {
-        id: orderAction
-        SongSortButton {
-            objectName: "playlistSongSort"
-            onClicked: {
-                page.orderTargetListId = page.detail.orderListId;
-                orderDialogOwner.open({
-                    tracksListId: page.orderTargetListId,
-                    tracksTitle: page.detail.detail.title || ""
-                });
-            }
         }
     }
     EchoPopupLoader {

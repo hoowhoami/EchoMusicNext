@@ -15,8 +15,8 @@ SongDetailHeader {
     property bool removalBusy: false
     property string shareFallbackId: ""
     readonly property var info: detailContext.detail
-    // Five labeled actions need room beside the expanded artwork and metadata.
-    compactExpandedActions: width < 680
+    // An editable playlist can have six labeled actions alongside its cover.
+    compactExpandedActions: width < (removalAvailable && listTools !== null ? 710 : 680)
     additionalActions: Component {
         RowLayout {
             spacing: 8

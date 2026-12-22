@@ -54,3 +54,4 @@ pub mod youth_history;
 
 pub mod detail_protocol;
 pub mod search_text;
+pub mod youth_classify;

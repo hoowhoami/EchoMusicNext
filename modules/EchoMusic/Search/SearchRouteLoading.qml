@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
-import EchoMusic.Controls
 import EchoMusic.Music
 import EchoMusic.Theme
 import EchoMusic.Search
@@ -22,6 +21,8 @@ Item {
         SearchHeader {
             Layout.fillWidth: true
             Layout.preferredHeight: implicitHeight
+            objectNamePrefix: "loading-"
+            showPlay: loading.kind === SearchModel.Song || loading.kind === SearchModel.Lyric
             keyword: String(loading.routeQuery.q || "")
         }
         SearchSongToolbar {

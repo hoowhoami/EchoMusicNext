@@ -3121,7 +3121,7 @@ Window {
         const auto artifacts = qEnvironmentVariable("ECHO_PLAYLIST_ACTION_ARTIFACTS");
         for (const auto mode : {ThemeStore::Light, ThemeStore::Dark})
             for (const double scale : {1., 1.25})
-                for (const int width : {1000, 650}) {
+                for (const int width : {1000, 710, 650}) {
                     theme.setMode(mode);
                     shell.resetZoom();
                     if (scale > 1.)
@@ -3134,7 +3134,16 @@ Window {
                     const auto *content = remove->property("contentItem").value<QQuickItem *>();
                     QVERIFY(content);
                     QCOMPARE(content->property("text").toString(),
-                             page->width() < 680 ? QString() : QStringLiteral("删除"));
+                             page->width() < 710 ? QString() : QStringLiteral("删除"));
+                    auto *sort = playlistVisual(page, "playlistSongSort");
+                    QVERIFY(sort && sort->isVisible());
+                    auto *sortContent = sort->property("contentItem").value<QQuickItem *>();
+                    QVERIFY(sortContent);
+                    QCOMPARE(sortContent->property("text").toString(),
+                             page->width() < 710 ? QString() : QStringLiteral("排序"));
+                    QCOMPARE(sort->width(), remove->width());
+                    QVERIFY(sort->mapToItem(remove, QPointF()).x() >= remove->width());
+                    QVERIFY(sort->mapToScene({sort->width(), 0}).x() <= window->width());
                     QCOMPARE(remove->property("text").toString(), QStringLiteral("删除"));
                     QVERIFY2(
                         remove->mapToScene({remove->width(), 0}).x() <= window->width(),
@@ -3153,8 +3162,20 @@ Window {
         auto *header = playlistVisual(page, "songDetailHeader");
         QVERIFY(header);
         header->setProperty("scrollTop", header->property("expandedHeight").toReal());
+        auto *pinnedSort = playlistVisual(header, "playlistSongSort");
+        auto *tabRow = playlistVisual(page, "songCatalogToolbarRow");
+        QVERIFY(pinnedSort && tabRow && playlistVisual(tabRow, "discoverySongFilter") &&
+                playlistVisual(tabRow, "discoveryLocate"));
+        QTRY_VERIFY(pinnedSort->isVisible() && pinnedSort->isEnabled() &&
+                    pinnedSort->mapToItem(tabRow, {0, pinnedSort->height()}).y() <= 0);
+        auto *sortBackground = pinnedSort->property("background").value<QQuickItem *>();
+        QVERIFY(sortBackground);
+        QTest::mouseMove(window, {12, 12});
+        QTRY_VERIFY(!sortBackground->isVisible());
         auto *collapsedRemove = playlistVisual(header, "playlistRemoveCollapsed");
         QTRY_VERIFY(collapsedRemove && collapsedRemove->isVisible());
+        QTRY_VERIFY(pinnedSort->mapToItem(collapsedRemove, QPointF()).x() >=
+                    collapsedRemove->width());
         QTest::mouseClick(
             window, Qt::LeftButton, Qt::NoModifier,
             collapsedRemove->mapToScene(collapsedRemove->boundingRect().center()).toPoint());
@@ -3171,6 +3192,8 @@ Window {
         QVERIFY(!owner->property("item").value<QObject *>());
         auto *button = playlistVisual(page, "playlistSongSort");
         QTRY_VERIFY(button && button->isVisible());
+        QCOMPARE(button, pinnedSort);
+        QTRY_VERIFY(sortBackground->isVisible());
         for (int round = 0; round < 3; ++round) {
             QTest::mouseClick(
                 window, Qt::LeftButton, Qt::NoModifier,

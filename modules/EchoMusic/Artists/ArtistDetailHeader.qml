@@ -12,7 +12,10 @@ SongDetailHeader {
     id: header
     signal memoryRequested
     alwaysShowIntro: true
-    compactExpandedActions: width < 830
+    required property string activeTab
+    readonly property bool showArtistActions: activeTab === "songs"
+    actionsBelowCover: width < (showArtistActions ? 620 : 530)
+    compactExpandedActions: width < (showArtistActions ? 900 : 560)
     required property ArtistDetailContext detailContext
     property string shareId: ""
     readonly property var info: detailContext.detail
@@ -37,18 +40,49 @@ SongDetailHeader {
             parts.push("🎂 " + header.info.birthday);
         return parts.join("  ");
     }
-    additionalActions: Component {
+    component ArtistAction: EchoSoftButton {
+        leftPadding: header.tightActions ? 5 : EchoControlSize.buttonPaddingFor(size)
+        display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+    }
+    component PinnedAction: EchoIconButton {
+        Layout.preferredWidth: header.tightActions ? 26 : implicitWidth
+    }
+    listTools: Component {
         RowLayout {
-            spacing: 8
-            EchoSoftButton {
+            spacing: header.actionSpacing
+            EchoSelect {
+                objectName: "artistSongSort"
+                plain: header.pinnedActions
+                visible: header.activeTab === "songs"
+                model: [qsTr("最新"), qsTr("最热")]
+                currentIndex: header.detailContext.sort === "hot" ? 1 : 0
+                implicitWidth: header.width < 740 ? 88 : 108
+                onActivated: index => header.detailContext.setSort(index === 1 ? "hot" : "new")
+            }
+            EchoSelect {
+                objectName: "artistAlbumSort"
+                plain: header.pinnedActions
+                visible: header.activeTab === "albums"
+                model: [qsTr("最热"), qsTr("最新")]
+                currentIndex: header.detailContext.albumSort === "new" ? 1 : 0
+                implicitWidth: header.width < 740 ? 88 : 108
+                onActivated: index => header.detailContext.setAlbumSort(index === 1 ? "new" : "hot")
+            }
+        }
+    }
+    additionalActions: showArtistActions ? artistActions : null
+    collapsedActions: showArtistActions ? pinnedArtistActions : null
+    Component {
+        id: artistActions
+        RowLayout {
+            spacing: header.actionSpacing
+            ArtistAction {
                 objectName: "artistMemoryButton"
-                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
                 text: qsTr("听歌足迹")
                 glyph: "clock"
                 onClicked: header.memoryRequested()
             }
-            EchoSoftButton {
-                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+            ArtistAction {
                 objectName: "artistFollowButton"
                 visible: header.detailContext.interactionAvailable
                 text: header.detailContext.followPending ? (header.detailContext.followed ? qsTr("取消中...") : qsTr("关注中...")) : header.detailContext.followed ? qsTr("已关注") : qsTr("关注")
@@ -57,8 +91,7 @@ SongDetailHeader {
                 enabled: !header.detailContext.followBusy
                 onClicked: header.detailContext.toggleFollow()
             }
-            EchoSoftButton {
-                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+            ArtistAction {
                 objectName: "artistBlockButton"
                 visible: header.detailContext.interactionAvailable
                 text: header.detailContext.blockBusy ? (header.detailContext.blocked ? qsTr("取消中...") : qsTr("屏蔽中...")) : header.detailContext.blocked ? qsTr("取消屏蔽") : qsTr("屏蔽歌手")
@@ -67,8 +100,7 @@ SongDetailHeader {
                 enabled: !header.detailContext.blockBusy
                 onClicked: header.detailContext.toggleBlock()
             }
-            EchoSoftButton {
-                display: header.compactExpandedActions ? AbstractButton.IconOnly : AbstractButton.TextBesideIcon
+            ArtistAction {
                 objectName: "detailShareButton"
                 visible: !!header.detailContext.actions.sharing
                 text: qsTr("分享")
@@ -77,17 +109,18 @@ SongDetailHeader {
             }
         }
     }
-    collapsedActions: Component {
+    Component {
+        id: pinnedArtistActions
         RowLayout {
-            spacing: 8
-            EchoIconButton {
+            spacing: header.actionSpacing
+            PinnedAction {
                 objectName: "artistMemoryCollapsed"
                 text: qsTr("听歌足迹")
                 tooltipText: text
                 glyph: "clock"
                 onClicked: header.memoryRequested()
             }
-            EchoIconButton {
+            PinnedAction {
                 objectName: "artistFollowCollapsed"
                 visible: header.detailContext.interactionAvailable
                 text: header.detailContext.followed ? qsTr("取消关注") : qsTr("关注")
@@ -97,7 +130,7 @@ SongDetailHeader {
                 enabled: !header.detailContext.followBusy
                 onClicked: header.detailContext.toggleFollow()
             }
-            EchoIconButton {
+            PinnedAction {
                 objectName: "artistBlockCollapsed"
                 visible: header.detailContext.interactionAvailable
                 text: header.detailContext.blockBusy ? (header.detailContext.blocked ? qsTr("取消中...") : qsTr("屏蔽中...")) : header.detailContext.blocked ? qsTr("取消屏蔽") : qsTr("屏蔽歌手")
@@ -107,7 +140,7 @@ SongDetailHeader {
                 enabled: !header.detailContext.blockBusy
                 onClicked: header.detailContext.toggleBlock()
             }
-            EchoIconButton {
+            PinnedAction {
                 objectName: "detailShareCollapsed"
                 visible: !!header.detailContext.actions.sharing
                 text: qsTr("分享")

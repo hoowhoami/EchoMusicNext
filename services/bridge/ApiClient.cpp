@@ -834,6 +834,35 @@ quint64 ApiClient::youthListeningTotal()
         return 0;
     return submit({{"operation", "youth_listen_rank_total"}});
 }
+quint64 ApiClient::favoriteClassifications(qint64 version)
+{
+    if (!m_userId || version < 0)
+        return 0;
+    return submit(
+        {{"operation", "youth_classify_version"}, {"query", QJsonObject{{"version", version}}}});
+}
+quint64 ApiClient::favoriteClassSongs(int cid, const QString &name)
+{
+    if (!m_userId || cid <= 0 || name.isEmpty())
+        return 0;
+    return submit({{"operation", "youth_classify_songs"},
+                   {"query", QJsonObject{{"cid", cid}, {"name", name}}}});
+}
+quint64 ApiClient::favoriteAudioFacts(const QList<qint64> &ids)
+{
+    if (!m_userId || ids.isEmpty() || ids.size() > 50)
+        return 0;
+    QJsonArray values;
+    for (auto id : ids)
+        values.append(id);
+    return submit({{"operation", "youth_audio_extend"}, {"query", QJsonObject{{"ids", values}}}});
+}
+quint64 ApiClient::favoriteAudioCover(qint64 id)
+{
+    if (!m_userId || id <= 0)
+        return 0;
+    return submit({{"operation", "youth_audio_cover"}, {"query", QJsonObject{{"id", id}}}});
+}
 quint64 ApiClient::youthHistory(const QString &cursor)
 {
     if (!m_userId || cursor.toUtf8().size() > 4096)

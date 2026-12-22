@@ -341,6 +341,11 @@ public:
     /// Concept song ranks: 0=recent seven days, 1=all time.
     quint64 youthListeningRank(quint32 kind);
     quint64 youthListeningTotal();
+    /// Concept favorites. Card songs resolve all pages, extension batches contain at most 50 IDs.
+    quint64 favoriteClassifications(qint64 version);
+    quint64 favoriteClassSongs(int cid, const QString &name);
+    quint64 favoriteAudioFacts(const QList<qint64> &ids);
+    quint64 favoriteAudioCover(qint64 id);
     quint64 youthHistory(const QString &cursor = {});
     /// One occurrence, seconds timestamp. Writes never auto-verify or replay.
     quint64 uploadYouthHistory(quint64 songId, qint64 playedAt);

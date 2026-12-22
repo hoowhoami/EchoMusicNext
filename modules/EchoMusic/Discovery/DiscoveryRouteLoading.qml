@@ -7,7 +7,15 @@ import EchoMusic.Controls
 SongDetailSkeleton {
     id: loading
     property string pageName: ""
+    listTools: pageName === "ranking" ? rankAction : null
     additionalActions: pageName === "recommend-songs" ? historyAction : null
+    Component {
+        id: rankAction
+        EchoFilterButton {
+            objectName: "loading-discoveryChooseRank"
+            text: qsTr("排行榜选择")
+        }
+    }
     Component {
         id: historyAction
         EchoSelect {

@@ -1,5 +1,6 @@
 #pragma once
 #include "ApiClient.h"
+#include "FavoriteClassifications.h"
 #include "SnapshotRefresh.h"
 #include "RouteController.h"
 #include "SocialUserModel.h"
@@ -24,6 +25,8 @@ class FavoritesService final : public QObject
     Q_OBJECT
     QML_ELEMENT
     QML_UNCREATABLE("Owned by the application")
+    Q_PROPERTY(EchoMusic::FavoriteClassifications *classifications READ classifications CONSTANT)
+    Q_PROPERTY(int favoriteCount READ favoriteCount NOTIFY changed)
     Q_PROPERTY(EchoMusic::SongCatalogModel *songs READ songs CONSTANT)
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
     Q_PROPERTY(EchoMusic::SocialUserModel *singers READ singers CONSTANT)
@@ -66,6 +69,14 @@ public:
                      SongMetadataService &, RouteController &, bool networkEnabled,
                      QObject *parent = nullptr);
     ~FavoritesService() override;
+    FavoriteClassifications *classifications()
+    {
+        return &m_classifications;
+    }
+    int favoriteCount() const
+    {
+        return int(m_songTotal);
+    }
     SongCatalogModel *songs()
     {
         return &m_songs;
@@ -193,6 +204,7 @@ private:
     void requestFollow();
     void requestLikedSongs();
     void syncLikedSongs();
+    void projectSongs(bool preserveSelection);
     QMetaObject::Connection m_mutationStateConnection;
     QPointer<PlaylistMutationService> m_mutations;
     quint64 m_removeSession = 0;
@@ -231,6 +243,7 @@ private:
     QStringList m_categoryBatch;
     quint64 m_categoryRequest = 0;
     void cancelCategories();
+    FavoriteClassifications m_classifications;
     SongCatalogActions m_actions;
     std::unique_ptr<JsonRecordStore> m_followStore;
     JsonRecordStore::Snapshot m_followSource;

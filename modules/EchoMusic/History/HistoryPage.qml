@@ -217,6 +217,20 @@ RoutePage {
                 anchors.fill: parent
                 sourceComponent: Component {
                     HistoryHeader {
+                        id: historyHeader
+                        listTools: page.activeTab === "rank" ? rankSelector : null
+                        Component {
+                            id: rankSelector
+                            EchoSelect {
+                                objectName: "historySourceFilter"
+                                plain: historyHeader.pinnedActions
+                                implicitWidth: 108
+                                model: [qsTr("最近7天"), qsTr("全部时间")]
+                                currentIndex: page.allTimeSelected ? 1 : 0
+                                Accessible.name: qsTr("排行时间")
+                                onActivated: index => page.selectFilter(index === 0 ? "week" : "all")
+                            }
+                        }
                         service: page.service
                         scrollTop: viewport.scrollTop
                         resourceActive: page.pageActive
@@ -270,15 +284,6 @@ RoutePage {
                         objectNames: ["historyTabSongs", "historyTabRank", "historyTabStats", "historyTabAlbum", "historyTabAudiobook", "historyTabArtist", "historyTabPlaylist"]
                         currentIndex: page.tabKeys.indexOf(page.activeTab)
                         onPicked: index => page.selectTab(page.tabKeys[index])
-                    }
-                    EchoSelect {
-                        objectName: "historySourceFilter"
-                        visible: page.activeTab === "rank"
-                        Layout.preferredWidth: 108
-                        model: [qsTr("最近7天"), qsTr("全部时间")]
-                        currentIndex: page.allTimeSelected ? 1 : 0
-                        Accessible.name: qsTr("排行时间")
-                        onActivated: index => page.selectFilter(index === 0 ? "week" : "all")
                     }
                     EchoTextField {
                         objectName: "historySongFilter"

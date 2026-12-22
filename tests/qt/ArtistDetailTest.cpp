@@ -662,9 +662,14 @@ private slots:
         NetworkPreferences network(prefs, api);
         network.installApplicationTransport();
         PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"), &network);
+        AccountService account(api);
+        ProfileService profile(api, account);
+        SharingCommands sharing(account);
+        playback.songCommands()->attachSharing(sharing);
         RouteController router;
         ShellSettings shell(prefs);
         ArtistDetailService service(api, playback, router, shell, false);
+        service.attachProfile(profile);
         service.registerRoutes(router);
         ThemeStore theme(prefs);
         QQmlEngine engine;
@@ -729,6 +734,13 @@ Window {
         QVERIFY(coverSlot);
         QCOMPARE(coverSlot->mapToItem(pageItem, QPointF()).x(), 24.);
         QVERIFY(!detailViewport->isVisible());
+        for (const auto *tab : {"albums", "words", "songs"}) {
+            router.replaceQuery({{"tab", tab}});
+            QTRY_COMPARE(initialPage->property("currentTab").toInt(),
+                         pageItem->property("tabIndex").toInt());
+            auto *memory = artistVisual(initialPage, "loading-artistMemoryButton");
+            QCOMPARE(memory && memory->isVisible(), QString::fromLatin1(tab) == "songs");
+        }
         const auto skeletonArtifacts = qEnvironmentVariable("ECHO_ARTIST_ARTIFACTS");
         if (!skeletonArtifacts.isEmpty())
             QVERIFY(QDir().mkpath(skeletonArtifacts));
@@ -829,6 +841,40 @@ Window {
         QTRY_COMPARE(avatarCover->property("status").toInt(), 1);
         auto *sort = artistVisual(window->contentItem(), "artistSongSort");
         QVERIFY(sort);
+        const auto artistActionsAbsent = [header] {
+            for (const auto *name :
+                 {"artistMemory", "artistFollow", "artistBlock", "detailShare"}) {
+                for (const auto *suffix : {"Button", "Collapsed"}) {
+                    if (artistVisual(header, QString::fromLatin1(name) + suffix))
+                        return false;
+                }
+            }
+            return true;
+        };
+        const auto sortIsLast = [header](QQuickItem *selector, bool pinned) {
+            if (!selector->isVisible())
+                return false;
+            const auto right = selector->mapRectToItem(header, selector->boundingRect());
+            qreal previous = 0;
+            for (const auto *name :
+                 {"artistMemory", "artistFollow", "artistBlock", "detailShare"}) {
+                const auto id = QString::fromLatin1(name) + (pinned ? "Collapsed" : "Button");
+                auto *button = artistVisual(header, id);
+                if (!button || !button->isVisible())
+                    return false;
+                const auto rect = button->mapRectToItem(header, button->boundingRect());
+                if (rect.left() < previous || qAbs(rect.center().y() - right.center().y()) > .5)
+                    return false;
+                previous = rect.right();
+            }
+            return header->boundingRect().contains(right) && right.left() >= previous &&
+                   right.left() - previous <= 8;
+        };
+        QCOMPARE(artistVisual(header, "artistSongSort"), sort);
+        QTRY_VERIFY(sortIsLast(sort, false));
+        auto *tabTools = artistVisual(pageItem, "artistTabToolbarRow");
+        QVERIFY(tabTools && artistVisual(tabTools, "artistSongFilter") &&
+                artistVisual(tabTools, "artistLocate"));
         QCOMPARE(sort->property("currentIndex").toInt(), 0);
         QMetaObject::invokeMethod(sort, "activated", Q_ARG(int, 1));
         QTRY_COMPARE(context->sort(), QString("hot"));
@@ -843,6 +889,8 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(header->property("progress").toReal(), 0., 3000);
         list->setProperty("contentY", 500);
         QTRY_COMPARE(header->property("progress").toReal(), 1.);
+        QTRY_VERIFY(sortIsLast(sort, true));
+        QTRY_VERIFY(sort->isVisible() && sort->mapToItem(tabTools, {0, sort->height()}).y() <= 0);
         list->setProperty("contentY", -list->property("topMargin").toReal());
         QTRY_COMPARE(header->property("progress").toReal(), 0.);
         QVERIFY(QMetaObject::invokeMethod(introOwner, "open", Q_ARG(QVariant, QVariant())));
@@ -870,11 +918,12 @@ Window {
         QVERIFY(tabRow && divider);
         QTRY_COMPARE(tabRow->height(), 56.);
         QCOMPARE(divider->mapToScene(QPointF()).y(), tabRow->mapToScene(QPointF(0, 55)).y());
-        QTRY_COMPARE_WITH_TIMEOUT(tabIndicator->width(), albumsTab->width(), 2000);
-        QVERIFY(tabIndicator->width() > 20);
+        QTRY_COMPARE_WITH_TIMEOUT(tabIndicator->width(), 16., 2000);
         QVERIFY(tabIndicator->mapToScene(QPointF(0, tabIndicator->height())).y() <
                 divider->mapToScene(QPointF()).y());
-        QTRY_COMPARE_WITH_TIMEOUT(tabIndicator->property("x").toDouble(), albumsTab->x(), 2000);
+        QTRY_COMPARE_WITH_TIMEOUT(tabIndicator->x() + tabIndicator->width() / 2,
+                                  albumsTab->x() + albumsTab->property("titleCenter").toReal(),
+                                  2000);
         QVERIFY(!artistVisual(window->contentItem(), "discoverySongs")->isVisible());
         QVERIFY(!artistVisual(header, "catalogPlayAll")->isVisible());
         ArtistDetailContextTestAccess::albumPending(*context, 6001, 1);
@@ -889,6 +938,13 @@ Window {
         auto *albumFilter = artistVisual(window->contentItem(), "artistAlbumFilter");
         QVERIFY(albumSort && albumFilter && albumSort->isVisible() && albumFilter->isVisible());
         QVERIFY(!artistVisual(window->contentItem(), "artistSongSort")->isVisible());
+        QCOMPARE(artistVisual(header, "artistAlbumSort"), albumSort);
+        QCOMPARE(artistVisual(tabRow, "artistAlbumFilter"), albumFilter);
+        QTRY_VERIFY(artistActionsAbsent());
+        QVERIFY(!artistVisual(header, "catalogBatch")->isVisible());
+        QVERIFY(!albumGrid->property("headerItem").value<QQuickItem *>());
+        QVERIFY(!artistVisual(pageItem, "artistAlbumTotal"));
+        QVERIFY(albumSort->mapToItem(tabRow, {0, albumSort->height()}).y() <= 0);
         context->albums()->setQuery("魔杰");
         QTRY_COMPARE(context->albums()->count(), 1);
         context->albums()->setQuery(QString());
@@ -973,6 +1029,30 @@ Window {
         context->albums()->replaceCards(cards);
         QTRY_VERIFY(albumGrid->property("contentHeight").toReal() > albumGrid->height());
         QTest::qWait(40);
+        QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 300.)));
+        QTRY_COMPARE(header->property("progress").toReal(), 1.);
+        QCOMPARE(artistVisual(header, "artistAlbumSort"), albumSort);
+        QVERIFY(albumSort->isVisible() && albumSort->isEnabled());
+        QTRY_VERIFY(artistActionsAbsent());
+        QVERIFY(!artistVisual(header, "catalogBatchCollapsed")->isVisible());
+        auto *sortBackground = albumSort->property("background").value<QQuickItem *>();
+        QVERIFY(sortBackground);
+        QTest::mouseMove(window, {12, 12});
+        QTRY_VERIFY(!sortBackground->isVisible());
+        QTRY_VERIFY(albumSort->mapToItem(tabRow, {0, albumSort->height()}).y() <= 0);
+        QVERIFY(albumSort->mapToItem(header, {0, 0}).y() >= 0);
+        QVERIFY(!artistVisual(pageItem, "artistAlbumTotal"));
+        if (!albumsArtifacts.isEmpty()) {
+            QTest::qWait(100);
+            QVERIFY(window->grabWindow().save(albumsArtifacts + "/artist-albums-sticky.png"));
+        }
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                          albumSort->mapToScene(albumSort->boundingRect().center()).toPoint());
+        QTRY_VERIFY(albumSort->property("popupActive").toBool());
+        QTest::keyClick(window, Qt::Key_Escape);
+        QTRY_VERIFY(!albumSort->property("popupActive").toBool());
+        QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 0.)));
+        QTRY_COMPARE(header->property("progress").toReal(), 0.);
         router.replaceQuery({{"tab", "songs"}});
         QTRY_COMPARE(detailViewport->property("scrollTop").toReal(), 0.);
         context->songs()->toggleSelected("1");
@@ -990,12 +1070,15 @@ Window {
         // Returning from albums restores the action row on the next polish.
         // Capture geometry only after that layout is presented.
         QTRY_COMPARE(artistVisual(header, "songDetailActions")->height(), 36.);
+        QTRY_COMPARE(tabIndicator->x() + tabIndicator->width() / 2,
+                     songsTab->x() + songsTab->property("titleCenter").toReal());
+        QTRY_COMPARE(artistVisual(pageItem, "catalogSongList")->opacity(), 1.);
         QVERIFY(!window->grabWindow().isNull());
         const auto originalSize = window->size();
-        for (int width : {420, 320}) {
+        for (int width : {800, 420, 320}) {
             window->resize(qRound(width * shell.uiScale()), 500);
             QTRY_COMPARE(header->width(), qreal(width));
-            QTRY_VERIFY(header->property("actionsBelowCover").toBool());
+            QTRY_COMPARE(header->property("actionsBelowCover").toBool(), width < 620);
             auto *locate = artistVisual(pageItem, "artistLocate");
             QVERIFY(locate);
             QTRY_VERIFY(locate->mapToItem(pageItem, QPointF(locate->width(), 0)).x() <=
@@ -1003,16 +1086,27 @@ Window {
             auto *actions = artistVisual(header, "songDetailActions");
             auto *slot = artistVisual(header, "songDetailCoverSlot");
             QVERIFY(actions && slot);
-            QTRY_VERIFY(actions->mapToItem(header, QPointF()).y() >=
-                        slot->mapToItem(header, QPointF(0, slot->height())).y());
+            if (width < 620)
+                QTRY_VERIFY(actions->mapToItem(header, QPointF()).y() >=
+                            slot->mapToItem(header, QPointF(0, slot->height())).y());
             QTRY_VERIFY(actions->mapToItem(header, QPointF()).x() >= 0);
             QTRY_VERIFY(actions->mapToItem(header, QPointF(actions->width(), 0)).x() <=
                         header->width());
             QVERIFY(Test::settleNativeItem(actions));
+            QTRY_VERIFY(sortIsLast(sort, false));
             QVERIFY(!window->grabWindow().isNull());
             if (!skeletonArtifacts.isEmpty())
                 QVERIFY(window->grabWindow().save(skeletonArtifacts +
                                                   QString("/artist-%1.png").arg(width)));
+            QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 300.)));
+            QTRY_COMPARE(header->property("progress").toReal(), 1.);
+            QVERIFY(Test::settleNativeItem(sort));
+            QTRY_VERIFY(sortIsLast(sort, true));
+            if (!skeletonArtifacts.isEmpty())
+                QVERIFY(window->grabWindow().save(skeletonArtifacts +
+                                                  QString("/artist-sticky-%1.png").arg(width)));
+            QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 0.)));
+            QTRY_COMPARE(header->property("progress").toReal(), 0.);
         }
         window->resize(originalSize);
         QTRY_COMPARE(header->width(), originalSize.width() / shell.uiScale());
@@ -1051,6 +1145,10 @@ Window {
         auto *table = artistVisual(pageItem, "songListHeader");
         QVERIFY(cloud && table);
         QTRY_VERIFY(cloud->isVisible());
+        QTRY_VERIFY(artistActionsAbsent());
+        QVERIFY(artistVisual(header, "catalogPlayAll")->isVisible());
+        QVERIFY(artistVisual(header, "catalogBatch")->isVisible());
+        QVERIFY(!sort->isVisible() && !albumSort->isVisible());
         for (int width : {1060, 920, 640, 480, 320}) {
             window->resize(qRound(width * shell.uiScale()), 800);
             QTRY_COMPARE(header->width(), qreal(width));
@@ -1085,8 +1183,13 @@ Window {
             }
             QCOMPARE(wordBounds.top() - cardBounds.top(),
                      cardBounds.bottom() - wordBounds.bottom());
-            if (width == 1060)
+            if (width == 1060) {
                 QCOMPARE(wordBounds.top() - cardBounds.top(), 14.);
+                if (!artifacts.isEmpty()) {
+                    QTest::qWait(200);
+                    QVERIFY(window->grabWindow().save(artifacts + "/artist-words.png"));
+                }
+            }
         }
         QSignalSpy picked(cloud, SIGNAL(picked(int)));
         auto *second = artistVisual(cloud, "artistWord-1");
@@ -1095,7 +1198,20 @@ Window {
         QCOMPARE(picked.size(), 1);
         QCOMPARE(picked.first().first().toInt(), 1);
         QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 400.)));
+        // Only playback and batch remain, even on a narrow pinned word list.
+        QTRY_COMPARE(header->height(), 56.);
         QTRY_COMPARE(table->mapToItem(pageItem, QPointF()).y(), 112.);
+        QVERIFY(!header->property("wrapActions").toBool());
+        QVERIFY(artistActionsAbsent());
+        QVERIFY(artistVisual(header, "catalogBatchCollapsed")->isVisible());
+        window->resize(qRound(640 * shell.uiScale()), 800);
+        QTRY_COMPARE(header->width(), 640.);
+        QTRY_COMPARE(header->height(), 56.);
+        QTRY_COMPARE(table->mapToItem(pageItem, QPointF()).y(), 112.);
+        if (!artifacts.isEmpty()) {
+            QTest::qWait(100);
+            QVERIFY(window->grabWindow().save(artifacts + "/artist-words-sticky.png"));
+        }
         QVERIFY(QMetaObject::invokeMethod(detailViewport, "scrollTo", Q_ARG(double, 0.)));
         auto *filter = artistVisual(pageItem, "artistSongFilter");
         QVERIFY(filter && Test::settleNativeItem(filter));
@@ -1106,6 +1222,8 @@ Window {
         QTRY_COMPARE(words->songs()->count(), 1);
         QVERIFY(context->songs()->query().isEmpty());
         window->resize(originalSize);
+        router.replaceQuery({{"tab", "songs"}});
+        QTRY_VERIFY(sortIsLast(sort, false));
         auto *memoryOwner = artistObject(pageItem, "artistMemoryDialogOwner");
         QVERIFY(memoryOwner && !memoryOwner->property("item").value<QObject *>());
         auto *memoryButton = artistVisual(header, "artistMemoryButton");
@@ -1130,6 +1248,8 @@ Window {
         QCOMPARE(memory->songs()->count(), 30);
         QVERIFY(QMetaObject::invokeMethod(memoryOwner, "close"));
         QTRY_VERIFY(!memoryOwner->property("item").value<QObject *>());
+        router.replaceQuery({{"tab", "words"}});
+        QTRY_VERIFY(artistActionsAbsent());
         QTRY_COMPARE(filter->property("text").toString(), QString("27"));
         auto *clear = artistVisual(filter, "clearTextAction");
         QVERIFY(clear && Test::settleNativeItem(clear));
