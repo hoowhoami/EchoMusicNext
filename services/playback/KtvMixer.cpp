@@ -4,6 +4,8 @@
 #include "TrackTransitionController.h"
 #include <QCryptographicHash>
 #include <QJsonDocument>
+#include <QSet>
+#include <QUrl>
 #include <cmath>
 #include <utility>
 namespace EchoMusic
@@ -41,25 +43,25 @@ KtvMixer::KtvMixer(PlaybackService &p)
                     unavailable(tr("伴唱音源已变更"));
                     return;
                 }
-                const auto url = PlaybackSourceRequest::usableUrls(source).value(0);
+                auto urls = PlaybackSourceRequest::usableUrls(source);
+                urls.removeAll(m_original);
                 if (fallback || source.value("source_kind") != "catalog" ||
                     source.value("effect").toString() != (m_vocal ? "vocal" : "accompaniment") ||
-                    url.isEmpty() || url == m_original) {
+                    urls.isEmpty()) {
                     unavailable(tr("这首歌暂无完整的人声和伴奏"));
                     return;
                 }
                 if (m_vocal) {
-                    if (url == m_backing)
+                    for (const auto &backing : m_backing)
+                        urls.removeAll(backing);
+                    if (urls.isEmpty())
                         unavailable(tr("未找到独立的人声音轨"));
                     else
-                        start(url, 0, 0);
+                        start(urls, 0, 0);
                     return;
                 }
-                m_backing = url;
-                // An extensionless container may contain both stems.
-                m_probe = m_player.m_native.submit(NativeBridge::AudioTracks, url, m_revision);
-                if (!m_probe)
-                    unavailable(tr("无法读取伴唱音轨"));
+                m_backing = urls;
+                probeBacking();
             });
     // A failed secondary reader cannot report a transport error for the original.
     connect(&p, &PlaybackService::positionChanged, this, [this] {
@@ -82,6 +84,11 @@ KtvMixer::KtvMixer(PlaybackService &p)
                     return;
                 m_probe = 0;
                 const auto tracks = QJsonDocument::fromJson(bytes).array();
+                if (current() && (!ok || tracks.isEmpty()) && m_backing.size() > 1) {
+                    m_backing.removeFirst();
+                    probeBacking();
+                    return;
+                }
                 if (!current() || !ok || tracks.isEmpty()) {
                     unavailable(tr("无法读取伴唱音轨"));
                     return;
@@ -93,6 +100,20 @@ KtvMixer::KtvMixer(PlaybackService &p)
                 else
                     resolve(true);
             });
+}
+void KtvMixer::probeBacking()
+{
+    const auto &url = m_backing.first();
+    // The catalog's acappella MKV carries backing on track 1 and vocals on 2.
+    // Both ordinals are validated together by the decoder, with no probe GET.
+    if (QUrl(url).path().endsWith(".mkv", Qt::CaseInsensitive)) {
+        start(m_backing, 1, 2);
+        return;
+    }
+    // Extensionless containers can carry either a pair or only the backing.
+    m_probe = m_player.m_native.submit(NativeBridge::AudioTracks, url, m_revision);
+    if (!m_probe)
+        unavailable(tr("无法读取伴唱音轨"));
 }
 bool KtvMixer::eligible() const
 {
@@ -249,7 +270,7 @@ void KtvMixer::fetch(const PlaybackTrack &track, ApiClient::PlaybackQuality qual
             m_cache.remove(key);
     if (const auto *entry = m_cache.object(m_key)) {
         const auto pair = entry->pair;
-        submit(pair);
+        submit(pair, entry->timeoutMs);
     } else
         resolve(false);
 }
@@ -262,15 +283,38 @@ void KtvMixer::resolve(bool vocal)
                       m_privileges, p.m_preferences.compatibilityMode(),
                       p.m_preferences.viperQualityEnabled(), {}, "catalog");
 }
-void KtvMixer::start(const QString &vocal, int backingTrack, int vocalTrack)
+void KtvMixer::start(const QStringList &vocal, int backingTrack, int vocalTrack)
 {
-    const QJsonArray lanes{QJsonObject{{"url", vocal}, {"audio_track_id", vocalTrack}},
-                           QJsonObject{{"url", m_backing}, {"audio_track_id", backingTrack}}};
+    QSet<QString> downloads;
+    const auto lane = [&downloads](const QStringList &urls, int track) {
+        QJsonArray backups;
+        const auto primary = urls.first();
+        const auto network = [](const QString &url) {
+            return url.startsWith("https://") || url.startsWith("http://");
+        };
+        for (const auto &url : urls) {
+            if (network(url) != network(primary))
+                continue;
+            if (network(url))
+                downloads.insert(url);
+            if (url != primary)
+                backups.append(url);
+            // Keep the same 32-source bound as PlaybackSourceExtensions.
+            if (backups.size() == 31)
+                break;
+        }
+        return QJsonObject{
+            {"url", primary}, {"audio_track_id", track}, {"candidate_urls", backups}};
+    };
+    const QJsonArray lanes{lane(vocal, vocalTrack), lane(m_backing, backingTrack)};
     const auto pair = QJsonDocument(lanes).toJson(QJsonDocument::Compact);
-    m_cache.insert(m_key, new Entry{pair, QDeadlineTimer(120000)});
-    submit(pair);
+    // Allow a failed CDN attempt and alignment without extending the separate
+    // deadline for the upcoming track past its actual handoff.
+    const int timeoutMs = qBound(15000, int(downloads.size()) * 8000 + 10000, 60000);
+    m_cache.insert(m_key, new Entry{pair, QDeadlineTimer(120000), timeoutMs});
+    submit(pair, timeoutMs);
 }
-void KtvMixer::submit(const QByteArray &pair)
+void KtvMixer::submit(const QByteArray &pair, int timeoutMs)
 {
     if (m_next) {
         auto done = std::exchange(m_next, {});
@@ -278,6 +322,7 @@ void KtvMixer::submit(const QByteArray &pair)
         done(pair);
         return;
     }
+    m_deadline.start(timeoutMs);
     m_attaching = true;
     m_player.m_engine.attachStems(pair, m_sequence, m_revision, m_balance);
 }

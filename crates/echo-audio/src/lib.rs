@@ -1515,6 +1515,10 @@ pub(crate) fn activate_gapless_next_decoder(
             ),
         ),
     );
+    // A plain gapless handoff also retires the outgoing decoder. Route the
+    // next seek/stop to its successor before publishing the track boundary.
+    shared.bind_interrupt(next.decoder.decoder_interrupt());
+    shared.bind_secondary_interrupt(None);
     shared.set_source_sample_format(next.decoder.source_sample_format());
     shared.set_preferred_output_sample_format(next.preferred_output_sample_format);
     // Apply the target track's loudness before any predecoded samples cross the

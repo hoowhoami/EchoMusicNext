@@ -83,6 +83,7 @@
     "AirPlay PCM tap"
   ],
   "host_modifications": [
+    "Adapt xiaotian2333/EchoMusic bf994f5d, 7a921968 and a093445f for seek cancellation, stem readiness and shared container fallback. Retain the Next host ABI and spill large downloads to anonymous storage.",
     "Add mpv-style anonymous append-only packet payload/side-data caching; metadata budgets, file stats, failure fallback and OS-owned cleanup; host defaults enabled",
     "Implement mpv-style weak gapless output reuse by intended filter rate/channels; retain convertible PCM formats and keep yes as the host default",
     "Remove N-API task/event/log wrappers; plain Work/Result and serialized sink",

@@ -99,3 +99,10 @@ bytes) otherwise becomes a Mach-O common symbol with size-derived alignment,
 causing Apple's linker to reduce `__DATA,__common` alignment from 0x8000 to
 0x4000. BSS definitions retain the C type's actual alignment; explicitly aligned
 SIMD data and other platforms keep their existing requirements.
+
+## 2026-12-22 packet cache control
+
+Adopt the packet cache changes and race tests from
+[xiaotian2333/EchoMusic bf994f5d](https://github.com/xiaotian2333/EchoMusic/commit/bf994f5d4e3fcd7866a89f2a9b1c5946140c026a).
+A seek wakes waiting consumers without discarding valid read-ahead. Cancellation
+invalidates in-flight reads until a physical seek resets the demuxer.

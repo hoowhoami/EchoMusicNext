@@ -345,8 +345,8 @@ impl SharedAudio {
             if let Some(interrupt) = guard.as_ref() {
                 interrupt.cancel();
             }
-            self.interrupt_secondary();
         }
+        self.interrupt_secondary();
         self.wake_control_signal();
         self.wake_output_producer();
         self.decoded_queue_changed.notify_all();
@@ -452,8 +452,8 @@ impl SharedAudio {
             if let Some(interrupt) = guard.as_ref() {
                 interrupt.cancel();
             }
-            self.interrupt_secondary();
         }
+        self.interrupt_secondary();
         self.wake_output_producer();
         self.decoded_queue_changed.notify_all();
         self.gapless_prepare_changed.notify_all();

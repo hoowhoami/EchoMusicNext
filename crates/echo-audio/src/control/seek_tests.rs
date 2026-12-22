@@ -119,3 +119,48 @@ fn seek_acknowledged_before_sender_returns_keeps_decoder_reading() {
         "the real decoder must continue producing beyond its bounded queue: {produced:?}"
     );
 }
+
+#[test]
+fn full_seek_command_wakes_consumer_on_every_publish_attempt() {
+    let shared = SharedAudio::new(
+        MixFormat::stereo_f32(48_000),
+        0.05,
+        8.0,
+        &DspSettings::default(),
+    );
+    let file = seek_test_wave();
+    let mut decoder = decoder::DecoderData::open(
+        file.0.to_string_lossy().into_owned(),
+        None,
+        Arc::new(AtomicBool::new(false)),
+        PacketCacheOptions::default(),
+        &StreamOptions::default(),
+    )
+    .unwrap();
+    let interrupt = decoder.interrupt_handle();
+    shared.bind_interrupt(decoder.decoder_interrupt());
+    let (sender, _receiver) = sync_channel(1);
+    assert!(sender.try_send(decoder::DecodeCommand::Stop).is_ok());
+    for _ in 0..2 {
+        let (reply, _replied) = sync_channel(1);
+        assert!(matches!(
+            publish_seek_command(
+                &shared,
+                &sender,
+                decoder::DecodeCommand::Seek {
+                    position_secs: 0.0,
+                    generation: shared.current_decode_generation(),
+                    track_seq: None,
+                    reply,
+                },
+            ),
+            Err(TrySendError::Full(_))
+        ));
+        assert!(!interrupt.load(Ordering::Acquire));
+        // 精确定位可能留下已解码的裁剪帧；越过这些帧后，消费者仍应退出包等待。
+        assert!((0..32).any(|_| decoder.decode_next_chunk().is_err()));
+        // 真正定位清除临时唤醒，下一次发布必须重新唤醒同一个消费者。
+        decoder.prepare_cancellable_seek(0.0, || false).unwrap();
+    }
+    assert!(!shared.should_stop_decoding());
+}

@@ -66,12 +66,14 @@ private:
                const QJsonObject &privileges, const QString &original);
     void cancelFetch();
     void unavailable(const QString &message);
-    void submit(const QByteArray &pair);
+    void submit(const QByteArray &pair, int timeoutMs = 15000);
+    void probeBacking();
     bool eligible() const;
     struct Entry
     {
         QByteArray pair;
         QDeadlineTimer expiry;
+        int timeoutMs;
     };
     QCache<QString, Entry> m_cache{16};
     QTimer m_idle, m_deadline, m_save;
@@ -82,7 +84,7 @@ private:
     std::function<void(QByteArray)> m_next;
     quint64 m_revision = 0, m_session = 0;
     bool m_enabled = false, m_attaching = false;
-    void start(const QString &vocal, int accompanimentTrack, int vocalTrack);
+    void start(const QStringList &vocal, int accompanimentTrack, int vocalTrack);
     bool current() const;
     void apply();
     void activate();
@@ -91,6 +93,7 @@ private:
     quint64 m_sequence = 0, m_probe = 0;
     bool m_active = false, m_pending = false, m_vocal = false, m_waitingForOriginal = false;
     double m_balance = 0;
-    QString m_backing, m_error;
+    QStringList m_backing;
+    QString m_error;
 };
 } // namespace EchoMusic

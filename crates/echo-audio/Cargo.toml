@@ -9,6 +9,7 @@ license = "GPL-3.0-only"
 crate-type = ["rlib"]
 
 [dependencies]
+tempfile = "3.27"
 sha2 = "0.10"
 echo-log = { path = "../echo-log" }
 tokio = { version = "1", features = ["rt", "sync"] }

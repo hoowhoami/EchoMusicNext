@@ -1672,6 +1672,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "soundtouch-rs",
+ "tempfile",
  "tokio",
  "windows 0.58.0",
  "windows-core 0.58.0",

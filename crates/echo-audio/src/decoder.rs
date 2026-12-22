@@ -125,7 +125,13 @@ impl DecoderData {
             interrupt.clone(),
             packet_cache,
             &options,
-        );
+        )
+        .and_then(|decoder| {
+            if let Some(timing) = &timing {
+                timing.check_startup_budget()?;
+            }
+            Ok(decoder)
+        });
         match result {
             Ok(mut decoder) => {
                 if let Some(timing) = &timing {
@@ -211,6 +217,22 @@ impl DecoderData {
             source,
             packet_cache,
             input_options,
+        )
+    }
+
+    pub(crate) fn open_shared_input(
+        input: &Arc<crate::stream::shared_input::SharedInput>,
+        audio_stream_ordinal: Option<usize>,
+        interrupt: Arc<AtomicBool>,
+        packet_cache: PacketCacheOptions,
+    ) -> Result<Self, String> {
+        Self::from_source(
+            String::new(),
+            audio_stream_ordinal,
+            interrupt.clone(),
+            input.reader(interrupt),
+            packet_cache,
+            Default::default(),
         )
     }
 
@@ -395,6 +417,17 @@ impl DecoderData {
         self.pending_playback_restart_position = Some(position_secs.max(0.0));
     }
 
+    /// Validate a candidate without discarding its first frame or opening it twice.
+    pub(crate) fn prime_stem(&mut self) -> Result<(), String> {
+        let chunk = self
+            .read_chunk()
+            .map_err(|e| e.to_string())?
+            .filter(|chunk| chunk.frames != 0)
+            .ok_or("stem has no playable PCM")?;
+        self.lookahead = Some(Ok(Some(chunk)));
+        Ok(())
+    }
+
     fn read_chunk(&mut self) -> Result<Option<DecodedAudioChunk>, ChunkReadError> {
         let chunk = self
             .reader
@@ -416,6 +449,12 @@ impl DecoderData {
             None => self.read_chunk(),
         }?;
         let Some(mut chunk) = next else {
+            // Demuxing can turn a timed-out probe into an apparent clean EOF.
+            if let Some(timing) = &self.input_timing {
+                timing
+                    .check_startup_budget()
+                    .map_err(ChunkReadError::Materialize)?;
+            }
             return Ok(None);
         };
         if self.is_live() {
@@ -1296,6 +1335,9 @@ fn decode_worker_loop(
                 }
             }
             Err(ChunkReadError::Materialize(err)) => {
+                if data.interrupt.load(Ordering::Acquire) || shared.should_stop_decoding() {
+                    continue;
+                }
                 shared.mark_decode_failed();
                 emit_decode_error(
                     &shared,
@@ -2479,6 +2521,41 @@ mod tests {
         );
         let next = decoder.decode_next_chunk().unwrap().unwrap();
         assert!((next.pts_secs.unwrap() - end).abs() < 0.001);
+    }
+
+    #[test]
+    fn exhausted_startup_budget_is_failure_in_both_chunk_and_worker_eof_paths() {
+        let _lock = crate::transition_tests::TEST_SERIAL
+            .lock()
+            .unwrap_or_else(|e| e.into_inner());
+        for worker in [false, true] {
+            let mut data = source_switch_decoder();
+            while data.decode_next_chunk().unwrap().is_some() {}
+            // 模拟 FFmpeg 把启动网络错误折叠成 reader EOF，而尚未交付首帧。
+            data.input_timing = Some(crate::input_timing::InputTiming::new(None, Duration::ZERO));
+            if worker {
+                let shared = Arc::new(SharedAudio::new(
+                    crate::MixFormat::stereo_f32(48000),
+                    0.2,
+                    8.,
+                    &crate::DspSettings::default(),
+                ));
+                shared.set_secondary();
+                let (handle, _commands) =
+                    spawn_decode_worker(data, shared.clone(), shared.current_decode_generation())
+                        .unwrap();
+                assert!(handle.join().unwrap().is_none());
+                assert!(shared.lane_decode_failed());
+                assert!(!shared.has_decoded_eof(), "网络失败不能发布正常 EOF");
+            } else {
+                assert!(
+                    data.decode_next_chunk()
+                        .err()
+                        .unwrap()
+                        .contains("budget exhausted")
+                );
+            }
+        }
     }
 
     fn source_switch_decoder() -> DecoderData {

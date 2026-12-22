@@ -1,22 +1,35 @@
-//! Persistent local stems. Only slot zero has a PlaybackSession and an AO.
+//! Synchronized stems. Only slot zero has a PlaybackSession and an AO.
 use super::*;
 use shared::lanes::{Auxiliary, LaneDecoder, MAX_LANES, MultiBus};
 
 /// Keep the audio ordinal with its source through seek and device changes.
 /// KTV accompaniment and vocals may share a single Matroska URL.
-#[derive(Clone, Default, PartialEq, Eq, serde::Deserialize)]
+#[derive(Clone, Default, serde::Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct LaneSource {
     pub url: String,
     #[serde(default)]
     pub audio_track_id: u16,
+    /// Alternate locations for the same container, in source priority order.
+    #[serde(default)]
+    pub candidate_urls: Vec<String>,
+    #[serde(skip)]
+    pub(crate) shared_input: Option<Arc<stream::shared_input::SharedInput>>,
 }
+
+// A retained download is an implementation detail of the selected source.
+impl PartialEq for LaneSource {
+    fn eq(&self, other: &Self) -> bool {
+        self.url == other.url && self.audio_track_id == other.audio_track_id
+    }
+}
+impl Eq for LaneSource {}
 
 impl From<String> for LaneSource {
     fn from(url: String) -> Self {
         Self {
             url,
-            audio_track_id: 0,
+            ..Default::default()
         }
     }
 }
@@ -79,6 +92,13 @@ impl LaneAttachmentRequest {
         }
     }
 
+    fn reader_interrupt(&self) -> Arc<AtomicBool> {
+        let mut interrupts = self.interrupts.lock().unwrap_or_else(|e| e.into_inner());
+        let io = Arc::new(AtomicBool::new(!self.valid()));
+        interrupts.push(io.clone());
+        io
+    }
+
     fn valid(&self) -> bool {
         !self.cancelled.load(Ordering::Acquire)
             && self.main.current_track_seq() == self.sequence
@@ -105,7 +125,9 @@ fn matches_attached_sources(main: &SharedAudio, sources: &[LaneSource]) -> bool 
     lanes.len() == sources.len()
         && lanes.iter().zip(sources).all(|(lane, source)| {
             let decoder = lane.decoder.lock().unwrap_or_else(|e| e.into_inner());
-            decoder.source == *source
+            decoder.source.audio_track_id == source.audio_track_id
+                && (decoder.source.url == source.url
+                    || source.candidate_urls.contains(&decoder.source.url))
         })
 }
 
@@ -119,9 +141,17 @@ pub struct AttachLanesTask {
 pub(super) fn valid_stems(sources: &[LaneSource]) -> bool {
     sources.len() == 2
         && sources[0] != sources[1]
-        && sources
-            .iter()
-            .all(|s| !s.url.trim().is_empty() && s.audio_track_id <= 256)
+        && sources.iter().all(|s| {
+            !s.url.trim().is_empty()
+                && s.url.len() <= 16_384
+                && s.audio_track_id <= 256
+                && s.candidate_urls.len() < 32
+                && s.candidate_urls.iter().all(|url| {
+                    !url.trim().is_empty()
+                        && url.len() <= 16_384
+                        && stream::is_network_url(url) == stream::is_network_url(&s.url)
+                })
+        })
         && (sources[0].url != sources[1].url || sources.iter().all(|s| s.audio_track_id > 0))
 }
 
@@ -217,19 +247,17 @@ impl AttachLanesTask {
         let main = &request.main;
         let settings = main.dsp_settings();
         let mut lanes = Vec::with_capacity(2);
-        for source in self.sources.as_ref().map_err(Clone::clone)? {
+        let inputs = prepare_stem_inputs(
+            self.sources.as_ref().map_err(Clone::clone)?,
+            &self.config,
+            request.sequence,
+            || request.reader_interrupt(),
+            || !request.valid(),
+        )?;
+        for (source, mut data) in inputs {
             if !request.valid() {
                 return Err("lane attachment cancelled".into());
             }
-            let io = Arc::new(AtomicBool::new(false));
-            {
-                let mut interrupts = request.interrupts.lock().unwrap_or_else(|e| e.into_inner());
-                if !request.valid() {
-                    return Err("lane attachment cancelled".into());
-                }
-                interrupts.push(io.clone());
-            }
-            let mut data = open(source, &self.config, request.sequence, io)?;
             let frame = main.played_sample_count();
             let position = frame as f64 / f64::from(main.mix_format.sample_rate);
             if position > 0. {
@@ -257,7 +285,7 @@ impl AttachLanesTask {
                 shared,
                 filter: Some(filter),
                 decoder: Mutex::new(LaneDecoder {
-                    source: source.clone(),
+                    source,
                     thread: None,
                     commands: None,
                 }),
@@ -380,19 +408,96 @@ impl Command for AttachLanesTask {
         Ok(result.unwrap_or(false))
     }
 }
+/// Equal URLs identify one container, not one audio stream. A candidate must
+/// satisfy every requested ordinal before either worker can start. Independent
+/// files keep their own fallback order. Reopens reuse the adopted snapshot.
+fn prepare_stem_inputs(
+    sources: &[LaneSource],
+    config: &PlayerConfig,
+    sequence: u64,
+    new_interrupt: impl Fn() -> Arc<AtomicBool>,
+    cancelled: impl Fn() -> bool,
+) -> Result<Vec<(LaneSource, decoder::DecoderData)>, String> {
+    let mut inputs: Vec<(LaneSource, decoder::DecoderData)> = Vec::with_capacity(sources.len());
+    for group in sources.chunk_by(|a, b| a.url == b.url) {
+        let first = &group[0];
+        let mut seen = std::collections::HashSet::new();
+        let mut selected = Err("no common stem source".to_string());
+        let try_group = |url: &str| -> Result<Vec<_>, String> {
+            let shared_input = if stream::is_network_url(url) {
+                Some(stream::shared_input::SharedInput::download(
+                    url,
+                    new_interrupt(),
+                    &config.stream_options().for_sequence(sequence),
+                )?)
+            } else {
+                None
+            };
+            group
+                .iter()
+                .map(|s| {
+                    if cancelled() {
+                        return Err("stem preparation cancelled".into());
+                    }
+                    let source = LaneSource {
+                        url: url.to_owned(),
+                        audio_track_id: s.audio_track_id,
+                        shared_input: shared_input.clone(),
+                        ..Default::default()
+                    };
+                    let mut data = open(&source, config, sequence, new_interrupt())?;
+                    data.prime_stem()?;
+                    Ok((source, data))
+                })
+                .collect()
+        };
+        for url in std::iter::once(&first.url).chain(&first.candidate_urls) {
+            if cancelled() {
+                return Err("stem preparation cancelled".into());
+            }
+            if !seen.insert(url)
+                || group
+                    .iter()
+                    .any(|s| s.url != *url && !s.candidate_urls.contains(url))
+            {
+                continue;
+            }
+            // Separate files may not silently collapse onto the same fallback.
+            if inputs.iter().any(|(s, _)| s.url == *url) {
+                continue;
+            }
+            selected = try_group(url);
+            if selected.is_ok() {
+                break;
+            }
+        }
+        if cancelled() {
+            return Err("stem preparation cancelled".into());
+        }
+        inputs.extend(selected?);
+    }
+    Ok(inputs)
+}
+
 fn open(
     source: &LaneSource,
     config: &PlayerConfig,
     seq: u64,
     interrupt: Arc<AtomicBool>,
 ) -> Result<decoder::DecoderData, String> {
-    let decoder = open_decoder_with_interrupt(
-        source.url.clone(),
-        audio_stream_ordinal_from_track_id(source.audio_track_id.into()),
-        interrupt,
-        config.packet_cache_options_for_url(&source.url),
-        &config.stream_options().for_sequence(seq),
-    )?;
+    let ordinal = audio_stream_ordinal_from_track_id(source.audio_track_id.into());
+    let cache = config.packet_cache_options_for_url(&source.url);
+    let decoder = if let Some(input) = &source.shared_input {
+        decoder::DecoderData::open_shared_input(input, ordinal, interrupt, cache)?
+    } else {
+        open_decoder_with_interrupt(
+            source.url.clone(),
+            ordinal,
+            interrupt,
+            cache,
+            &config.stream_options().for_sequence(seq),
+        )?
+    };
     if decoder.is_live() {
         return Err("live inputs cannot be aligned to a file timeline".into());
     }
@@ -494,13 +599,17 @@ pub(super) fn prepare_transition_aux(
     }
     let settings = main.dsp_settings();
     let mut aux = Vec::with_capacity(urls.len());
-    for (index, url) in urls.into_iter().enumerate() {
+    let inputs = prepare_stem_inputs(
+        &urls,
+        config,
+        main.current_track_seq(),
+        || interrupt.reader_interrupt(),
+        || interrupt.is_cancelled(),
+    )?;
+    for (index, (url, mut data)) in inputs.into_iter().enumerate() {
         if interrupt.is_cancelled() {
             return Err("next source preparation cancelled".into());
         }
-        let lane_interrupt = interrupt.reader_interrupt();
-        let mut data = open(&url, config, main.current_track_seq(), lane_interrupt)
-            .map_err(|e| format!("transition audio lane {} open failed: {e}", index + 1))?;
         if position > 0. {
             data.prepare_cancellable_seek(position, || interrupt.is_cancelled())?;
             data.set_discard_before_secs(Some(position));
@@ -549,7 +658,48 @@ pub(super) fn prepare_transition_aux(
         worker.commands = Some(commands);
         aux.push(lane);
     }
+    wait_for_transition_aux(&aux, main, config, interrupt)?;
     Ok(aux)
+}
+
+/// Do not publish a prepared transition until both stems have playable PCM.
+fn wait_for_transition_aux(
+    aux: &[Auxiliary],
+    main: &SharedAudio,
+    config: &PlayerConfig,
+    cancellation: &PreparationCancellation,
+) -> Result<(), String> {
+    let preroll = (f64::from(main.mix_format.sample_rate)
+        * config.audio_buffer_secs.clamp(0.05, 0.1)) as usize
+        * main.mix_format.channels;
+    let deadline = Instant::now() + Duration::from_secs(10);
+    loop {
+        if cancellation.is_cancelled() {
+            return Err("next source preparation cancelled".into());
+        }
+        let mut ready = true;
+        for (index, lane) in aux.iter().enumerate() {
+            let buffered = lane.shared.buffered_output_samples();
+            if lane.shared.lane_decode_failed() {
+                return Err(format!("transition audio lane {} decode failed", index + 1));
+            }
+            if lane.shared.is_drained_for_output() {
+                return Err(format!(
+                    "transition audio lane {} ended before producing playable PCM",
+                    index + 1
+                ));
+            }
+            // 短分轨允许带着不足 preroll 的尾段接入，但空 EOF 绝不能认作就绪。
+            ready &= buffered >= preroll || (buffered > 0 && lane.shared.lane_output_ended());
+        }
+        if ready {
+            return Ok(());
+        }
+        if Instant::now() >= deadline {
+            return Err("transition audio lanes timed out before playable PCM".into());
+        }
+        thread::park_timeout(Duration::from_millis(2));
+    }
 }
 
 fn restart_auxiliary(
@@ -753,6 +903,138 @@ impl Command for ReplaceLaneTask {
 #[cfg(test)]
 mod transition_lane_tests {
     use super::*;
+
+    fn transition_ready_fixture() -> (Arc<SharedAudio>, Vec<Auxiliary>) {
+        let make = || {
+            Arc::new(SharedAudio::new(
+                MixFormat::stereo_f32(48000),
+                0.2,
+                8.,
+                &DspSettings::default(),
+            ))
+        };
+        let main = make();
+        let aux = (0..2)
+            .map(|_| Auxiliary {
+                shared: make(),
+                filter: None,
+                decoder: Mutex::new(LaneDecoder {
+                    source: Default::default(),
+                    thread: None,
+                    commands: None,
+                }),
+            })
+            .collect();
+        (main, aux)
+    }
+
+    #[test]
+    fn transition_stems_reject_any_dead_lane_instead_of_claiming_ready() {
+        for failed in [false, true] {
+            for slots in [vec![0], vec![1], vec![0, 1]] {
+                let (main, aux) = transition_ready_fixture();
+                main.set_track_seq(71);
+                main.push_samples(&[0.1; 256]);
+                for (index, lane) in aux.iter().enumerate() {
+                    if slots.contains(&index) {
+                        if failed {
+                            lane.shared.mark_decode_failed();
+                        } else {
+                            lane.shared.mark_eof();
+                        }
+                    } else {
+                        lane.shared.push_samples(&vec![0.2; 9600]);
+                    }
+                }
+                let result = wait_for_transition_aux(
+                    &aux,
+                    &main,
+                    &PlayerConfig::default(),
+                    &PreparationCancellation::default(),
+                );
+                let message = result.unwrap_err();
+                assert!(message.contains(&format!("lane {}", slots[0] + 1)));
+                assert_eq!(main.current_track_seq(), 71);
+                assert_eq!(main.played_sample_count(), 0);
+                assert_eq!(main.buffered_output_samples(), 256);
+                assert!(main.lanes.get().is_none(), "失败分轨不能改变当前曲总线");
+            }
+        }
+    }
+
+    #[test]
+    fn transition_stems_wait_for_both_pcm_without_consuming_their_input() {
+        let (main, aux) = transition_ready_fixture();
+        let incoming = aux[1].shared.clone();
+        aux[0].shared.push_samples(&vec![0.; 4800]);
+        let producer = thread::spawn(move || {
+            thread::park_timeout(Duration::from_millis(20));
+            incoming.push_samples(&vec![0.2; 4800]);
+        });
+        wait_for_transition_aux(
+            &aux,
+            &main,
+            &PlayerConfig {
+                audio_buffer_secs: 0.05,
+                ..PlayerConfig::default()
+            },
+            &PreparationCancellation::default(),
+        )
+        .unwrap();
+        producer.join().unwrap();
+        for lane in &aux {
+            assert_eq!(lane.shared.buffered_output_samples(), 4800);
+            assert_eq!(lane.shared.lane_input_frame(), 0);
+        }
+    }
+
+    #[test]
+    fn transition_stems_allow_short_buffered_tails_but_cancel_empty_waits() {
+        let (main, aux) = transition_ready_fixture();
+        for lane in &aux {
+            lane.shared.push_samples(&[0.; 32]);
+            lane.shared.mark_eof();
+        }
+        let cancellation = PreparationCancellation::default();
+        wait_for_transition_aux(&aux, &main, &PlayerConfig::default(), &cancellation).unwrap();
+        let (main, aux) = transition_ready_fixture();
+        let cancellation = Arc::new(PreparationCancellation::default());
+        let pending = cancellation.clone();
+        let canceller = thread::spawn(move || {
+            thread::park_timeout(Duration::from_millis(20));
+            pending.cancel();
+        });
+        let started = Instant::now();
+        assert!(
+            wait_for_transition_aux(&aux, &main, &PlayerConfig::default(), &cancellation)
+                .unwrap_err()
+                .contains("cancelled")
+        );
+        canceller.join().unwrap();
+        assert!(started.elapsed() < Duration::from_secs(1));
+    }
+
+    #[test]
+    fn transition_real_readers_reject_a_stem_ended_before_the_entry_point() {
+        let (main, _) = transition_ready_fixture();
+        let path = test_wav(44100);
+        let sources = vec![LaneSource::from(path.to_string_lossy().into_owned()); 2];
+        let result = prepare_transition_aux(
+            &main,
+            sources,
+            &PlayerConfig::default(),
+            3.,
+            &PreparationCancellation::default(),
+            0.,
+        );
+        std::fs::remove_file(path).unwrap();
+        assert!(
+            result
+                .err()
+                .unwrap()
+                .contains("ended before producing playable PCM")
+        );
+    }
 
     fn test_main() -> Arc<SharedAudio> {
         initialize(None).unwrap();

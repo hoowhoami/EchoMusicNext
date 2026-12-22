@@ -9370,6 +9370,9 @@ void PlaybackPageTest::ktvBalanceUsesOneClock()
     // Resolve local WAVs through the production source pipeline. First expose
     // only a vocal track so the incomplete-stem path must keep the presets usable.
     auto complete = std::make_shared<bool>(false);
+    auto upcoming = std::make_shared<bool>(false);
+    const QString primary = "https://primary.invalid/acappella.MKV?test=1";
+    const QString fallback = "https://backup.invalid/next.mkv";
     auto resolutions = std::make_shared<int>(0);
     PlaybackSourceExtensions::Resolver resolver;
     resolver.key = "fixture/stems";
@@ -9382,7 +9385,12 @@ void PlaybackPageTest::ktvBalanceUsesOneClock()
         if (kind == "accompaniment" && !*complete)
             kind = "none";
         const auto fileName = kind == "vocal" ? voice : kind == "accompaniment" ? backing : path;
-        reply(true, QVariantMap{{"url", QUrl::fromLocalFile(fileName).toString()},
+        QVariantList urls{QUrl::fromLocalFile(fileName).toString()};
+        if (*upcoming)
+            urls = {primary, fallback, primary};
+        else if (*complete && kind == "vocal")
+            urls.prepend(QUrl::fromLocalFile(voice + ".missing").toString());
+        reply(true, QVariantMap{{"urls", urls},
                                 {"durationMs", 6000},
                                 {"effect", kind},
                                 {"sourceKind", "catalog"}});
@@ -9415,6 +9423,29 @@ void PlaybackPageTest::ktvBalanceUsesOneClock()
     QVERIFY2(mixer->active() && player.laneState(2).has_value(), qPrintable(mixer->error()));
     QCOMPARE(player.songEffect(), QString("none"));
     QCOMPARE(player.appliedSongEffect(), QString("none"));
+    // Inspect the actual preloading payload before it reaches the engine.
+    // A known MKV must not require another HTTP request to discover its tracks.
+    *upcoming = true;
+    auto next = player.currentTrack();
+    next.id = "next-stem-test";
+    next.hash = "1123456789ABCDEF0123456789ABCDEF";
+    const auto requestsBefore = *resolutions;
+    auto prepared = std::make_shared<QByteArray>();
+    mixer->prepareNext(next, ApiClient::PlaybackQuality::Standard, {},
+                       "https://primary.invalid/original",
+                       [prepared](const QByteArray &pair) { *prepared = pair; });
+    QTRY_VERIFY(!prepared->isEmpty());
+    *upcoming = false;
+    QCOMPARE(*resolutions, requestsBefore + 1);
+    const auto pair = QJsonDocument::fromJson(*prepared).array();
+    QCOMPARE(pair.size(), 2);
+    for (int slot = 0; slot < 2; ++slot) {
+        const auto stem = pair.at(slot).toObject();
+        QCOMPARE(stem["url"].toString(), primary);
+        QCOMPARE(stem["audio_track_id"].toInt(), 2 - slot);
+        QCOMPARE(stem["candidate_urls"].toArray(), QJsonArray{fallback});
+    }
+    QVERIFY(mixer->active());
     mixer->setBalance(.3);
     capture("song-effects", surface("playbackEffectPopup"));
     QTest::keyClick(session.window, Qt::Key_Escape);
