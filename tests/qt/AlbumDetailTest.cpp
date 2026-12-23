@@ -657,21 +657,21 @@ Window {
         auto *typeTag = albumVisual(header, "songDetailTypeTag");
         QVERIFY(title && publish && category && artist && typeTag);
         QCOMPARE(typeTag->property("text").toString(), QString("ALBUM"));
-        QVERIFY(publish->property("text").toString().contains("2008-10-15"));
-        QCOMPARE(publish->property("text").toString(), QString("2008-10-15"));
+        QCOMPARE(publish->property("text").toString(), QString("2008-10-15 发行"));
         QVERIFY(!albumVisual(header, "songDetailSecondaryDetails")->property("active").toBool());
         AlbumDetailContextTestAccess::setPublisher(*context, "杰威尔音乐有限公司");
-        QTRY_COMPARE(publish->property("text").toString(),
-                     QString("2008-10-15 · 杰威尔音乐有限公司"));
+        QTest::qWait(50);
+        QCOMPARE(publish->property("text").toString(), QString("2008-10-15 发行"));
         auto *count = albumVisual(header, "albumSongCount");
         auto *avatar = albumVisual(header, "albumArtistAvatar");
-        auto *categoryTag = albumVisual(category, "albumCategoryTag");
+        auto *languageTag = albumVisual(category, "albumLanguage");
         auto *preview = albumVisual(header, "songDetailDescriptionPreview");
-        QVERIFY(count && avatar && categoryTag && preview);
+        QVERIFY(count && avatar && languageTag && preview);
+        QVERIFY(!albumVisual(category, "albumCategoryTag"));
         QCOMPARE(preview->property("font").value<QFont>().pixelSize(),
                  count->property("font").value<QFont>().pixelSize());
         QCOMPARE(count->property("text").toString(), QString("200 首歌曲"));
-        QCOMPARE(categoryTag->property("text").toString(), QString("录音室专辑"));
+        QCOMPARE(languageTag->property("text").toString(), QString("国语"));
         QCOMPARE(avatar->property("source").toUrl(), QUrl(coverUrl));
         QTRY_COMPARE(avatar->property("status").toInt(), 1);
         QCOMPARE(avatar->size(), QSizeF(20, 20));
@@ -756,7 +756,8 @@ Window {
                                  .toBool());
                     auto *publicationText = publish->property("textItem").value<QObject *>();
                     QVERIFY(publicationText);
-                    QVERIFY(publicationText->property("text").toString().startsWith("2008-10-15"));
+                    QCOMPARE(publicationText->property("text").toString(),
+                             QString("2008-10-15 发行"));
                     const auto ratio = qreal(frame.width()) / window->width();
                     const auto rowCenter =
                         avatar->mapRectToScene(avatar->boundingRect()).center().y();
@@ -766,8 +767,8 @@ Window {
                         authorRow = authorRow || item->objectName() == "albumArtistLink";
                         textRow = textRow || item->objectName() == "albumArtistLink" ||
                                   item->objectName() == "albumPublishLine" ||
-                                  item->objectName() == "albumCategoryTag" ||
-                                  item->objectName() == "albumLanguage";
+                                  item->objectName() == "albumLanguage" ||
+                                  item->objectName().startsWith("albumTag-");
                         if (textRow && item->isVisible() &&
                             item->property("textFormat").isValid() &&
                             item->property("lineHeight").isValid()) {
@@ -836,46 +837,74 @@ Window {
         QCOMPARE(metadataRow->mapToItem(header, QPointF()), metadataPosition);
         QCOMPARE(introRow->mapToItem(header, QPointF()), introPosition);
         QTRY_VERIFY(count->isVisible());
+        QCOMPARE(preview->property("text").toString(), QString());
         // Structured metadata remains accessible even without an introduction.
         QTRY_VERIFY(introAction->isVisible());
         QVERIFY(!introOwner->property("item").value<QObject *>());
-        AlbumDetailContextTestAccess::setPublisher(
-            *context, QStringLiteral("Long Label 唱片公司 ").repeated(20));
-        QTRY_VERIFY(publish->property("truncated").toBool());
-        QVERIFY(publish->property("textItem")
-                    .value<QObject *>()
-                    ->property("text")
-                    .toString()
-                    .startsWith("2008-10-15"));
-        QCOMPARE(header->property("expandedHeight").toReal(), 176.);
-        AlbumDetailContextTestAccess::setPublisher(*context, "  ");
-        QTRY_COMPARE(publish->property("text").toString(), QString("2008-10-15"));
-        // A union result keeps the provider's tag order and a single copy of
-        // identical short/full introductions, even for a previously bare album.
+        // A union result keeps release date, language and tags on the artist row,
+        // keeps song count beside the introduction, and omits tags when no intro exists.
+        window->resize(1150, 800);
+        shell.resetZoom();
+        QTest::qWait(100);
         AlbumDetailContextTestAccess::pending(*context, 9881, 0);
         auto rich = QJsonObject::fromVariantMap(context->detail());
+        rich["published_at"] = "2020-10-16 00:00:00";
         rich["tags"] = QJsonArray{"年度热播", "蝰蛇超清"};
         rich["tag_type"] = 3;
         rich["duration_ms"] = 3720000;
-        rich["style"] = "2008发行 · 流行 · 国语";
-        rich["summary"] = "简短介绍";
-        rich["description"] = " 简短介绍 ";
+        rich["style"] = "2020发行 · 流行 · 国语";
+        rich["summary"] = "";
+        rich["description"] = "";
         rich["rating"] = 9;
         rich["rating_count"] = 42;
         AlbumDetailContextTestAccess::accept(*context, 9881, rich);
         QTRY_COMPARE(header->property("expandedHeight").toReal(), 176.);
-        QTRY_VERIFY(albumVisual(header, "albumTag-0") && albumVisual(header, "albumTag-1"));
-        const auto *firstTag = albumVisual(header, "albumTag-0");
-        const auto *nextTag = albumVisual(header, "albumTag-1");
-        QCOMPARE(firstTag->property("text").toString(), QString("年度热播"));
-        QVERIFY(firstTag->property("tone") != nextTag->property("tone"));
-        auto *minutes = albumVisual(header, "albumSongCount");
-        QVERIFY(minutes && Test::settleNativeItem(minutes));
-        const auto tagStart = firstTag->mapToItem(minutes, QPointF(0, firstTag->height() / 2));
-        QVERIFY(tagStart.x() >= minutes->width());
-        QVERIFY(qAbs(tagStart.y() - minutes->height() / 2) <= 1);
+        QVERIFY(!albumVisual(header, "songDetailSecondaryDetails")->property("active").toBool());
         QVERIFY(!albumVisual(header, "songDetailTertiaryDetails")->property("active").toBool());
-        QVERIFY(header->property("metaLine").toString().contains("1 小时 2 分钟"));
+        QTRY_COMPARE(publish->property("text").toString(), QString("2020-10-16 发行"));
+        QTRY_VERIFY(albumVisual(category, "albumLanguage") &&
+                    albumVisual(category, "albumTag-0") && albumVisual(category, "albumTag-1"));
+        auto *richLanguage = albumVisual(category, "albumLanguage");
+        auto *firstTag = albumVisual(category, "albumTag-0");
+        auto *nextTag = albumVisual(category, "albumTag-1");
+        QCOMPARE(richLanguage->property("text").toString(), QString("国语"));
+        QCOMPARE(firstTag->property("text").toString(), QString("年度热播"));
+        QCOMPARE(nextTag->property("text").toString(), QString("蝰蛇超清"));
+        QVERIFY(Test::settleNativeItem(firstTag));
+        QVERIFY(richLanguage->mapToItem(header, QPointF()).x() >
+                publish->mapToItem(header, QPointF()).x());
+        QVERIFY(firstTag->mapToItem(header, QPointF()).x() >
+                richLanguage->mapToItem(header, QPointF()).x());
+        QVERIFY(nextTag->mapToItem(header, QPointF()).x() >
+                firstTag->mapToItem(header, QPointF()).x());
+        QVERIFY(qAbs(firstTag->mapToItem(header, QPointF(0, firstTag->height() / 2)).y() -
+                     publish->mapToItem(header, QPointF(0, publish->height() / 2)).y()) <= 1);
+        QCOMPARE(count->property("text").toString(), QString("200 首歌曲"));
+        QVERIFY(count->isVisible());
+        QCOMPARE(preview->property("text").toString(), QString());
+        if (!artifacts.isEmpty())
+            QVERIFY(window->grabWindow().save(artifacts + "/album-rich-no-intro.png"));
+        const auto box = [header](QQuickItem *item) {
+            return item->mapRectToItem(header, item->boundingRect());
+        };
+        auto *actionsRow = albumVisual(header, "songDetailActions");
+        QVERIFY(actionsRow);
+        const QList<qreal> gaps{box(metadataRow).top() - box(titleRow).bottom(),
+                                box(introRow).top() - box(metadataRow).bottom(),
+                                box(actionsRow).top() - box(introRow).bottom()};
+        for (auto gap : gaps) {
+            QVERIFY(qAbs(gap - gaps.first()) <= 1.01);
+            QVERIFY(gap <= 16.01);
+        }
+        AlbumDetailContextTestAccess::pending(*context, 9882, 0);
+        rich["summary"] = "简短介绍";
+        rich["description"] = " 简短介绍 ";
+        AlbumDetailContextTestAccess::accept(*context, 9882, rich);
+        QTRY_COMPARE(preview->property("text").toString(), QString("简短介绍"));
+        QVERIFY(preview->mapToItem(header, QPointF()).x() >
+                count->mapToItem(header, QPointF()).x());
+        if (!artifacts.isEmpty())
+            QVERIFY(window->grabWindow().save(artifacts + "/album-rich-with-intro.png"));
         QVERIFY(QMetaObject::invokeMethod(introAction, "click"));
         QTRY_VERIFY(introOwner->property("opened").toBool());
         const auto *richIntro = introOwner->property("item").value<QObject *>();
@@ -884,6 +913,117 @@ Window {
         QVERIFY(richIntro->property("text").toString().isEmpty());
         QVERIFY(QMetaObject::invokeMethod(introOwner, "close"));
         QTRY_VERIFY(!introOwner->property("item").value<QObject *>());
+        router.replaceQuery({{"category", "2"}});
+        QTRY_VERIFY(header->property("audiobook").toBool());
+        QTRY_COMPARE(typeTag->property("text").toString(), QString("AUDIOBOOK"));
+        rich["category"] = "广播剧";
+        rich["publisher"] = "声音出版社";
+        AlbumDetailContextTestAccess::pending(*context, 9883, 0);
+        AlbumDetailContextTestAccess::accept(*context, 9883, rich);
+        QTRY_COMPARE(publish->property("text").toString(),
+                     QString("2020-10-16 · 声音出版社"));
+        auto *audiobookCategory = albumVisual(category, "albumCategoryTag");
+        auto *audiobookLanguage = albumVisual(category, "albumLanguage");
+        QVERIFY(audiobookCategory && audiobookLanguage);
+        QCOMPARE(audiobookCategory->property("text").toString(), QString("广播剧"));
+        QCOMPARE(audiobookLanguage->property("text").toString(), QString("国语"));
+        QCOMPARE(count->property("text").toString(), QString("200 集"));
+        QVERIFY(!albumVisual(category, "albumTag-0"));
+        for (int width : {1150, 650}) {
+            window->resize(width, 800);
+            QVERIFY(Test::settleNativeItem(publish));
+            QVERIFY(publish->isVisible());
+            QCOMPARE(header->property("expandedHeight").toReal(), 176.);
+            if (!artifacts.isEmpty())
+                QVERIFY(window->grabWindow().save(artifacts + QString("/audiobook-w%1.png").arg(width)));
+        }
+        AlbumDetailContextTestAccess::setPublisher(*context, "  ");
+        QTRY_COMPARE(publish->property("text").toString(), QString("2020-10-16"));
+        router.replaceQuery({});
+        QTRY_VERIFY(!header->property("audiobook").toBool());
+        QTRY_COMPARE(publish->property("text").toString(), QString("2020-10-16 发行"));
+        QTRY_VERIFY(albumVisual(category, "albumTag-0"));
+        QVERIFY(!albumVisual(category, "albumCategoryTag"));
+        window->resize(1150, 800);
+        shell.resetZoom();
+        auto boundary = rich;
+        boundary["language"] = "  国语  ";
+        boundary["tags"] = QJsonArray{" 年度热播 ", "国语", "年度热播", "", " \t ",
+                                      "constructor", "toString", "__proto__", "蝰蛇超清"};
+        boundary["summary"] = " \t\r\n ";
+        boundary["description"] = "  完整介绍 \n ";
+        AlbumDetailContextTestAccess::pending(*context, 9884, 0);
+        AlbumDetailContextTestAccess::accept(*context, 9884, boundary);
+        QTRY_COMPARE(preview->property("text").toString(), QString("完整介绍"));
+        auto *boundaryLanguage = albumVisual(category, "albumLanguage");
+        QVERIFY(boundaryLanguage);
+        QCOMPARE(boundaryLanguage->property("text").toString(), QString("国语"));
+        QCOMPARE(albumVisualCount(category, "albumLanguage"), 1);
+        const QStringList boundaryTags{"年度热播", "constructor", "toString", "__proto__", "蝰蛇超清"};
+        for (int i = 0; i < boundaryTags.size(); ++i) {
+            auto *tag = albumVisual(category, "albumTag-" + QString::number(i));
+            QVERIFY(tag);
+            QCOMPARE(tag->property("text").toString(), boundaryTags[i]);
+        }
+        QVERIFY(!albumVisual(category, "albumTag-5"));
+        for (bool dark : {false, true})
+            for (double scale : {1., 1.25})
+                for (int width : {1150, 650}) {
+                    window->resize(width, 800);
+                    theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+                    shell.resetZoom();
+                    if (scale > 1.)
+                        for (int i = 0; i < 5; ++i)
+                            shell.zoomIn();
+                    QVERIFY(Test::settleNativeItem(count));
+                    QVERIFY(publish->isVisible() && count->isVisible());
+                    QCOMPARE(count->property("text").toString(), QString("200 首歌曲"));
+                    QCOMPARE(preview->property("text").toString(), QString("完整介绍"));
+                    QCOMPARE(header->property("expandedHeight").toReal(), 176.);
+                    QVERIFY(!albumVisual(header, "songDetailSecondaryDetails")->property("active").toBool());
+                    for (int i = 0; i < boundaryTags.size(); ++i) {
+                        auto *tag = albumVisual(category, "albumTag-" + QString::number(i));
+                        QVERIFY(tag);
+                        if (tag->isVisible())
+                            QVERIFY(tag->mapRectToItem(header, tag->boundingRect()).right() <= header->width() - 24);
+                    }
+                    if (!artifacts.isEmpty())
+                        QVERIFY(window->grabWindow().save(artifacts + QString("/metadata-boundary-%1-%2-w%3.png")
+                                                                         .arg(dark ? "dark" : "light")
+                                                                         .arg(scale)
+                                                                         .arg(width)));
+                }
+        boundary.remove("language");
+        boundary["tags"] = QJsonArray{" 年度热播 ", "年度热播", "蝰蛇超清", "  "};
+        boundary["summary"] = " 简短介绍 ";
+        boundary["description"] = " \t\n ";
+        AlbumDetailContextTestAccess::pending(*context, 9885, 0);
+        AlbumDetailContextTestAccess::accept(*context, 9885, boundary);
+        QTRY_COMPARE(preview->property("text").toString(), QString("简短介绍"));
+        QTRY_VERIFY(!albumVisual(category, "albumLanguage"));
+        auto *firstBoundaryTag = albumVisual(category, "albumTag-0");
+        auto *secondBoundaryTag = albumVisual(category, "albumTag-1");
+        QVERIFY(firstBoundaryTag && secondBoundaryTag);
+        QCOMPARE(firstBoundaryTag->property("text").toString(), QString("年度热播"));
+        QCOMPARE(secondBoundaryTag->property("text").toString(), QString("蝰蛇超清"));
+        QVERIFY(!albumVisual(category, "albumTag-2"));
+        boundary.remove("tags");
+        boundary["summary"] = " \t\r\n ";
+        AlbumDetailContextTestAccess::pending(*context, 9886, 0);
+        AlbumDetailContextTestAccess::accept(*context, 9886, boundary);
+        QTRY_COMPARE(preview->property("text").toString(), QString());
+        QTRY_VERIFY(!category->isVisible());
+        QVERIFY(count->isVisible());
+        boundary["language"] = "英语";
+        boundary["tags"] = QJsonValue::Null;
+        boundary["summary"] = QJsonValue::Null;
+        boundary["description"] = QJsonValue::Null;
+        AlbumDetailContextTestAccess::pending(*context, 9887, 0);
+        AlbumDetailContextTestAccess::accept(*context, 9887, boundary);
+        QTRY_VERIFY(albumVisual(category, "albumLanguage"));
+        QCOMPARE(albumVisual(category, "albumLanguage")->property("text").toString(), QString("英语"));
+        QVERIFY(!albumVisual(category, "albumTag-0"));
+        QCOMPARE(preview->property("text").toString(), QString());
         QVERIFY2(errors.isEmpty(), qPrintable(errors.join('\n')));
         service.shutdown();
         router.shutdown();

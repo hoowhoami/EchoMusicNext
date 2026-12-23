@@ -279,7 +279,7 @@ RoutePage {
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         Layout.preferredHeight: 56
-                        labels: [qsTr("最近播放"), qsTr("听歌排行"), qsTr("本机统计"), qsTr("专辑"), qsTr("有声"), qsTr("歌手"), qsTr("歌单")]
+                        labels: [qsTr("最近"), qsTr("排行"), qsTr("本机"), qsTr("专辑"), qsTr("有声"), qsTr("歌手"), qsTr("歌单")]
                         counts: [page.service.recent.songs.totalCount === 0 && (page.service.loading || page.service.cloudHistory.loading) ? "" : String(page.service.recent.songs.totalCount), page.onlineSource.loaded || page.onlineSource.songs.totalCount > 0 ? String(page.onlineSource.songs.totalCount) : "", ""]
                         objectNames: ["historyTabSongs", "historyTabRank", "historyTabStats", "historyTabAlbum", "historyTabAudiobook", "historyTabArtist", "historyTabPlaylist"]
                         currentIndex: page.tabKeys.indexOf(page.activeTab)

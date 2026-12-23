@@ -16,16 +16,45 @@ SongDetailHeader {
     readonly property var info: detailContext.detail
     readonly property var artistList: info.artists !== undefined && info.artists !== null ? info.artists : []
     readonly property int songCount: detailContext.songs.totalCount
-    readonly property bool enriched: !audiobook && (!!info.style || !!info.tags?.length || info.rating > 0 || info.duration_ms > 0)
-    readonly property string metaLine: [info.style || [publishedDate, info.category, info.language].filter(Boolean).join(" • "), qsTr("%1 首歌曲").arg(songCount), info.duration_text].filter(Boolean).join("  •  ")
-    readonly property string publishedDate: String(info.published_at || "").split(/[ T]/)[0]
-    readonly property string publisher: String(info.publisher || "").trim()
-    readonly property string publicationText: [publishedDate, publisher].filter(value => value.length > 0).join(" · ")
-    readonly property var categoryTags: [String(info.category || "")].filter(value => value.length > 0)
+    readonly property string publishedDate: String(info.published_at || "").trim().split(/[ T]/)[0]
+    readonly property string releaseText: publishedDate.length > 0 ? publishedDate + qsTr(" 发行") : ""
+    readonly property string audiobookPublicationText: [publishedDate, String(info.publisher || "").trim()].filter(Boolean).join(" · ")
+    readonly property var audiobookCategoryTags: [String(info.category || "")].filter(value => value.length > 0)
     EchoTextInkMetrics {
-        id: publicationDateMetrics
+        id: audiobookPublicationDateMetrics
         font: Theme.font(11, Theme.semiboldWeight)
-        text: header.publishedDate
+        text: header.audiobook ? header.publishedDate : ""
+    }
+    readonly property string language: String(info.language || "").trim()
+    readonly property string introText: String(info.summary || "").trim() || String(info.description || "").trim()
+    readonly property var metadataTags: {
+        const result = [];
+        const seen = new Set();
+        const add = value => {
+            const text = String(value || "").trim();
+            if (text.length > 0 && !seen.has(text)) {
+                seen.add(text);
+                result.push(text);
+            }
+        };
+        add(header.language);
+        const tags = header.info.tags;
+        if (tags && tags.length > 0) {
+            for (let i = 0; i < tags.length; ++i)
+                add(tags[i]);
+        }
+        return result;
+    }
+    readonly property var metadataTagObjectNames: {
+        const names = [];
+        let tagIndex = 0;
+        for (let i = 0; i < header.metadataTags.length; ++i) {
+            if (i === 0 && header.language.length > 0 && header.metadataTags[i] === header.language)
+                names.push("albumLanguage");
+            else
+                names.push("albumTag-" + (tagIndex++));
+        }
+        return names;
     }
     // Artist links require an ID and an available target route.
     // Track registry changes because plugins can register pages.
@@ -89,7 +118,7 @@ SongDetailHeader {
     heading: header.info.title || (header.audiobook ? qsTr("有声") : qsTr("专辑"))
     typeLabel: header.audiobook ? "AUDIOBOOK" : "ALBUM"
     alwaysShowIntro: !header.audiobook
-    description: header.info.summary || header.info.description || (header.info.tags || []).join("  ·  ")
+    description: header.introText
     playable: header.detailContext.songs.count > 0
     loading: header.detailContext.detailLoading && !header.info.id
     coverComponent: Component {
@@ -110,9 +139,9 @@ SongDetailHeader {
         DetailMetadataRow {
             authors: header.artistList
             avatarSource: header.artistList.length > 0 ? header.artistList[0].avatar_url || "" : ""
-            secondaryText: header.enriched ? "" : header.publicationText
-            secondaryMinimumWidth: header.enriched ? -1 : Math.ceil(publicationDateMetrics.naturalWidth)
-            labels: header.enriched ? [] : header.categoryTags.concat(String(header.info.language || "").length > 0 ? [String(header.info.language)] : [])
+            secondaryText: header.audiobook ? header.audiobookPublicationText : header.releaseText
+            secondaryMinimumWidth: header.audiobook ? Math.ceil(audiobookPublicationDateMetrics.naturalWidth) : -1
+            labels: header.audiobook ? header.audiobookCategoryTags.concat(String(header.info.language || "").length > 0 ? [String(header.info.language)] : []) : header.metadataTags
             authorLinks: header.artistNavigation
             compact: header.width < 680
             resourceActive: header.resourceActive
@@ -121,57 +150,13 @@ SongDetailHeader {
             authorObjectName: "albumArtistLink"
             secondaryObjectName: "albumPublishLine"
             labelsObjectName: "albumCategoryLine"
-            labelObjectName: "albumCategoryTag"
-            labelObjectNames: header.categoryTags.length > 0 ? ["albumCategoryTag", "albumLanguage"] : ["albumLanguage"]
+            labelObjectName: header.audiobook ? "albumCategoryTag" : "albumTag"
+            labelObjectNames: header.audiobook ? (header.audiobookCategoryTags.length > 0 ? ["albumCategoryTag", "albumLanguage"] : ["albumLanguage"]) : header.metadataTagObjectNames
             onAuthorActivated: id => header.router.navigate("artist-detail", {}, id)
         }
     }
-    secondaryDetailsComponent: enriched ? meta : null
-    Component {
-        id: meta
-        RowLayout {
-            objectName: "albumMetaRow"
-            spacing: 8
-            EchoTextLine {
-                objectName: "albumSongCount"
-                Layout.minimumWidth: 0
-                text: header.metaLine
-                font: Theme.font(11, Theme.semiboldWeight)
-                color: Theme.secondaryText
-                lineHeight: 20
-            }
-            Row {
-                id: tags
-                Layout.fillWidth: true
-                Layout.preferredWidth: 0
-                Layout.minimumWidth: 0
-                spacing: 6
-                Repeater {
-                    model: header.info.tags || []
-                    // Keep natural slots so a hidden tag never feeds back into
-                    // the available width. The dialog lists every tag.
-                    delegate: Item {
-                        id: slot
-                        required property string modelData
-                        required property int index
-                        implicitWidth: badge.implicitWidth
-                        implicitHeight: badge.implicitHeight
-                        EchoTag {
-                            id: badge
-                            objectName: "albumTag-" + slot.index
-                            visible: slot.x + slot.width <= tags.width
-                            text: slot.modelData
-                            tone: slot.index > 0 ? EchoTag.Muted : EchoTag.Custom
-                            customTone: header.info.tag_type === 1 ? "#d9930d" : header.info.tag_type === 3 ? "#f97316" : header.info.tag_type === 4 ? "#3b82f6" : Theme.accent
-                        }
-                    }
-                }
-            }
-        }
-    }
-    descriptionLeadingComponent: enriched ? null : legacyCount
-    Component {
-        id: legacyCount
+    secondaryDetailsComponent: null
+    descriptionLeadingComponent: Component {
         EchoTextTagRow {
             objectName: "albumSongCount"
             alignFontBaseline: true
