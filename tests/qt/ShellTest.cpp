@@ -5392,6 +5392,21 @@ Window {
         }
         QVERIFY(foundNewSong);
     }
+    void defaultPluginSidebarSectionUsesMyPluginsTitle()
+    {
+        QTemporaryDir directory;
+        SettingsStore prefs(directory.filePath("prefs.ini"));
+        SidebarLayoutModel layout(prefs, nullptr);
+        QObject owner;
+        QVERIFY(layout.registerPluginEntry({"sample:plugin", {{"title", "示例插件"}}, false, &owner}));
+        QString pluginSectionTitle;
+        for (const auto &section : layout.sections()) {
+            const auto map = section.toMap();
+            if (map.value("key").toString() == "plugins")
+                pluginSectionTitle = map.value("title").toString();
+        }
+        QCOMPARE(pluginSectionTitle, QString("我的插件"));
+    }
     void shortcutPickerUsesOneContinuousScroll_data()
     {
         QTest::addColumn<bool>("dark");

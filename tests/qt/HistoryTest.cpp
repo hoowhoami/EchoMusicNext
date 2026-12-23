@@ -2562,10 +2562,15 @@ Window {
         QVERIFY(!historyObject(pageItem, "historyClearDialogOwner"));
         QVERIFY(!historyVisual(pageItem, "historyClearAction"));
         auto *initialTab = historyVisual(window->contentItem(), "historyTabSongs");
+        auto *rankTab = historyVisual(window->contentItem(), "historyTabRank");
+        auto *statsTabButton = historyVisual(window->contentItem(), "historyTabStats");
         auto *initialIndicator = historyVisual(window->contentItem(), "detailTabIndicator");
         auto *tabRow = historyVisual(window->contentItem(), "historyTabToolbarRow");
         auto *divider = historyVisual(window->contentItem(), "historyTabDivider");
-        QVERIFY(initialTab && initialIndicator && tabRow && divider);
+        QVERIFY(initialTab && rankTab && statsTabButton && initialIndicator && tabRow && divider);
+        QCOMPARE(initialTab->property("modelData").toString(), QString("最近"));
+        QCOMPARE(rankTab->property("modelData").toString(), QString("排行"));
+        QCOMPARE(statsTabButton->property("modelData").toString(), QString("本机"));
         QTRY_COMPARE(initialIndicator->width(), 16.);
         QTRY_COMPARE(initialIndicator->x() + initialIndicator->width() / 2,
                      initialTab->x() + initialTab->property("titleCenter").toReal());

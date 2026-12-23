@@ -117,7 +117,7 @@ void SidebarLayoutModel::addPluginSections(QVariantList &sections) const
             const auto def = m_plugins.value(e.value("key").toString()).values;
             index = sections.size();
             sections.append(QVariantMap{{"key", key},
-                                        {"title", def.value("sectionTitle", tr("插件"))},
+                                        {"title", def.value("sectionTitle", tr("我的插件"))},
                                         {"hidden", m_hiddenGroups.contains(key)},
                                         {"collapsed", m_collapsedGroups.contains(key)},
                                         {"collapsible", def.value("collapsible", true)},
