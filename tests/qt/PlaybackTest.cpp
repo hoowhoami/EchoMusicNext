@@ -672,6 +672,67 @@ private slots:
         QCOMPARE(resume.start(album, a), 27000);
         QVERIFY(failures.isEmpty());
     }
+    void abLoopClockHorizonAndEnd()
+    {
+        using A = PlaybackServiceTestAccess;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+            return std::function<void()>([] {});
+        });
+        PlaybackService p(api, settings, nullptr, dir.filePath("queue.sqlite"));
+        QTRY_VERIFY_WITH_TIMEOUT(A::ready(p), 15000);
+        A::holdNativeEvents(p);
+        auto song = track(1);
+        song.durationMs = 60000;
+        p.playTracks({song}, 0, "AB", "queue:ab");
+        A::loaded(p);
+        A::acknowledge(p, true);
+        auto *loop = p.abLoop();
+        auto *deadline = loop->findChild<QTimer *>();
+        QVERIFY(deadline && loop->available());
+        p.seek(60000);
+        loop->mark(false);
+        QCOMPARE(loop->startMs(), 59999);
+        A::outputEvent(p, {{"event", "seeked"}, {"time", 60.}});
+        loop->mark(true);
+        QCOMPARE(loop->endMs(), 60000);
+        loop->mark(false);
+        QCOMPARE(loop->startMs(), 59999);
+        p.setSpeed(2.);
+        QVERIFY(loop->configure(50000, 60000, true));
+        A::outputEvent(p, {{"event", "seeked"}, {"time", 50.}});
+        // One millisecond beyond the maximum projection. Even a late
+        // reschedule must wait for a new clock anchor instead of polling.
+        A::outputEvent(p, {{"event", "time-update"}, {"time", 57.999}});
+        QTest::qWait(20);
+        loop->schedule();
+        QVERIFY(!deadline->isActive());
+        A::outputEvent(p, {{"event", "time-update"}, {"time", 58.}});
+        QVERIFY(deadline->isActive());
+        A::acknowledge(p, false);
+        QVERIFY(!deadline->isActive());
+        A::acknowledge(p, true);
+        A::outputEvent(p, {{"event", "time-update"}, {"time", 59.}});
+        QVERIFY(deadline->isActive());
+        QSignalSpy ended(&p, &PlaybackService::playbackEnded);
+        A::outputEvent(p, {{"event", "playback-end"}, {"reason", "eof"}});
+        QVERIFY(!deadline->isActive());
+        QCOMPARE(A::pendingSeek(p), 50000);
+        QVERIFY(ended.isEmpty());
+        const auto generation = p.clock().value("generation");
+        A::outputEvent(p, {{"event", "playback-end"}, {"reason", "eof"}});
+        QCOMPARE(p.clock().value("generation"), generation);
+        A::outputEvent(p, {{"event", "seeked"}, {"time", 50.}});
+        A::outputEvent(p, {{"event", "time-update"}, {"time", 59.9}});
+        QTRY_COMPARE_WITH_TIMEOUT(A::pendingSeek(p), 50000, 1000);
+        QVERIFY(!deadline->isActive());
+        QSignalSpy closed(&p, &PlaybackService::closed);
+        p.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void abLoopOwnsAutomaticBoundary_data()
     {
         QTest::addColumn<QString>("mode");

@@ -120,6 +120,8 @@ void PlaybackRecoveryController::recover(bool stall)
         m_attemptTrack = p.m_track.stableKey();
         m_attempts = 0;
     }
+    if (stall)
+        p.m_affinity.failure(p.m_affinityAttempt, {{"event", "stalled"}});
     if (stall && m_attempts >= p.m_enginePreferences.playbackStallMaxAttempts()) {
         p.m_error = tr("播放失败，已达到最大自动恢复次数");
         cancel();
@@ -155,6 +157,8 @@ void PlaybackRecoveryController::recover(bool stall)
     if (stall && p.m_urlIndex < p.m_urls.size())
         p.loadNextUrl();
     else {
+        p.m_affinityAttempt = {};
+        p.m_affinityCandidates = {};
         p.m_urls.clear();
         p.m_urlIndex = 0;
         if (p.m_sourceKind == "mv") {

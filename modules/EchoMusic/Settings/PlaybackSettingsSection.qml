@@ -296,6 +296,11 @@ SettingsSection {
         }
     }
     SettingsDivider {}
+    DomainAffinitySettings {
+        service: section.playback.domainAffinity
+        uiScale: section.settings.uiScale
+    }
+    SettingsDivider {}
     SettingsRow {
         heading: qsTr("自动跳过错误")
         description: qsTr("播放失败时停留在当前歌曲，并按设定延迟自动尝试下一首")

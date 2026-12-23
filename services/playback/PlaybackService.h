@@ -127,6 +127,7 @@ class PlaybackService final : public QObject
     Q_PROPERTY(EchoMusic::LyricSourceController *lyricSource READ lyricSource CONSTANT)
     Q_PROPERTY(EchoMusic::TrackTransitionController *transition READ transition CONSTANT)
     Q_PROPERTY(EchoMusic::PlaybackResume *resume READ resume CONSTANT)
+    Q_PROPERTY(EchoMusic::DomainAffinity *domainAffinity READ domainAffinity CONSTANT)
     Q_PROPERTY(EchoMusic::PlaybackPreferences *preferences READ preferences CONSTANT)
     Q_PROPERTY(EchoMusic::CastService *cast READ cast CONSTANT)
 public:
@@ -280,6 +281,10 @@ public:
     PlayerEnginePreferences *enginePreferences()
     {
         return &m_enginePreferences;
+    }
+    DomainAffinity *domainAffinity()
+    {
+        return &m_affinity;
     }
     PlaybackPreferences *preferences()
     {
@@ -699,6 +704,9 @@ private:
     QList<qint64> m_urlAudioTracks;
     PlaybackSourceExtensions m_sourceExtensions;
     PlaybackFavoriteExtensions m_favoriteExtensions;
+    DomainAffinity m_affinity;
+    DomainAffinity::Candidates m_affinityCandidates;
+    DomainAffinity::Attempt m_affinityAttempt;
     PlaybackSourceRequest m_source;
     bool recoverSource(const QString &reason);
     bool tryMvFallback(const QString &reason);

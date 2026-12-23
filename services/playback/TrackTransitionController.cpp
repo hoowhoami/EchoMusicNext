@@ -34,7 +34,7 @@ TrackTransitionController::TrackTransitionController(PlaybackService &playback, 
                                                      EchoMusic::SettingsStore &settings)
     : QObject(&playback), m_playback(playback), m_api(api), m_settings(settings),
       m_source(api, playback.m_membership, this, playback.cloudSources(),
-               playback.sourceExtensions(), &playback.m_native)
+               playback.sourceExtensions(), &playback.m_native, &playback.m_affinity)
 {
     const auto stored =
         settings.value(EchoMusic::SettingsKeys::Playback::TransitionMode, "none").toString();
@@ -500,6 +500,7 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     p.completePresentation(track);
     const auto privileges = m_privileges, source = m_resolved;
     const auto urls = m_urls;
+    const auto affinity = m_source.affinityCandidates();
     const auto audioTracks = m_urlAudioTracks;
     const auto fallback = m_fallback;
     const auto index = m_targetIndex;
@@ -544,6 +545,8 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
     p.m_trackProbe = 0;
     p.m_probedSource.clear();
     p.m_urls = urls;
+    p.m_affinityCandidates = affinity;
+    p.m_affinityAttempt = DomainAffinity::begin(affinity, urls.value(0));
     p.m_urlAudioTracks = audioTracks;
     p.m_urlIndex = urls.isEmpty() ? 0 : 1;
     if (index >= 0) {

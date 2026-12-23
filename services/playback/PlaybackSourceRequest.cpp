@@ -19,9 +19,9 @@ Q_LOGGING_CATEGORY(playbackSourceLog, "echo.playback.source")
 PlaybackSourceRequest::PlaybackSourceRequest(ApiClient &api, MembershipService &membership,
                                              QObject *parent, CloudAudioIndex *cloud,
                                              PlaybackSourceExtensions *extensions,
-                                             NativeBridge *native)
-    : QObject(parent), m_extensions(extensions), m_cloud(cloud), m_native(native), m_api(api),
-      m_membership(membership)
+                                             NativeBridge *native, DomainAffinity *affinity)
+    : QObject(parent), m_affinity(affinity), m_extensions(extensions), m_cloud(cloud),
+      m_native(native), m_api(api), m_membership(membership)
 {
     m_mvProbeBudget.setSingleShot(true);
     connect(&m_mvProbeBudget, &QTimer::timeout, this, &PlaybackSourceRequest::publishMv);
@@ -76,6 +76,9 @@ void PlaybackSourceRequest::cancel()
     m_privilegeTimer.invalidate();
     m_candidateTimer.invalidate();
     ++m_generation;
+    delete m_ranking.data();
+    m_network.reset();
+    m_candidatesForScoring = {};
     cancelMvProbe();
     m_mvCandidates = {};
     m_mvUrlIndex = m_mvProbeIndex = 0;
@@ -183,6 +186,8 @@ void PlaybackSourceRequest::startCatalog()
         return;
     }
     m_catalogStarted = true;
+    if (m_affinity && !m_catalogHash.isEmpty())
+        m_network = m_affinity->prefetch();
     if (m_cloud && m_track.catalogMetadata.value("cloud_source").toObject().isEmpty())
         m_cloud->ensure();
     if (m_catalogHash.isEmpty()) {
@@ -563,7 +568,48 @@ QStringList EchoMusic::PlaybackSourceRequest::usableUrls(const QJsonObject &sour
 void EchoMusic::PlaybackSourceRequest::publish(QJsonObject source, const QString &kind,
                                                const QString &quality)
 {
+    m_candidatesForScoring = {};
+    if (m_network && (kind == "catalog" || kind == "cloud") &&
+        source.value("source_kind").toString(kind) == kind) {
+        QStringList urls;
+        for (const auto &item : source.value("sources").toArray()) {
+            const auto url = item.toObject().value("url").toString();
+            if (!urls.contains(url))
+                urls.append(url);
+        }
+        for (const auto &url : usableUrls(source))
+            if (!urls.contains(url))
+                urls.append(url);
+        m_candidatesForScoring = {m_network, urls};
+        if (m_affinity->shouldWait(m_candidatesForScoring)) {
+            // The first completion wins. Cancellation destroys both connections,
+            // while a timeout still lets the original probe participate in scoring.
+            auto *timer = new QTimer(this);
+            m_ranking = timer;
+            timer->setSingleShot(true);
+            const auto resume = [this, timer, source, kind, quality] {
+                if (m_ranking != timer)
+                    return;
+                m_ranking = nullptr;
+                timer->stop();
+                timer->deleteLater();
+                if (m_revision == m_api.sessionRevision())
+                    transform(source, kind, quality);
+            };
+            connect(timer, &QTimer::timeout, timer, resume);
+            connect(m_affinity, &DomainAffinity::networkReady, timer, resume);
+            timer->start(150);
+            return;
+        }
+    }
+    transform(source, kind, quality);
+}
+void EchoMusic::PlaybackSourceRequest::transform(QJsonObject source, const QString &kind,
+                                                 const QString &quality)
+{
     source.insert("source_kind", source.value("source_kind").toString(kind));
+    if (m_affinity)
+        m_affinity->rank(m_candidatesForScoring, source);
     source.insert("quality", source.value("quality").toString(quality));
     const QStringList effects{"none",      "piano",   "vocal",  "accompaniment",
                               "subwoofer", "ancient", "surnay", "dj"};
@@ -585,6 +631,8 @@ void EchoMusic::PlaybackSourceRequest::publish(QJsonObject source, const QString
         logTiming("source_ready", 0, -1, usableUrls(candidate).size());
         m_active = false;
         m_kind = kind;
+        if (candidate.value("source_kind") != kind)
+            m_candidatesForScoring = {};
         const auto fallback = candidate.value("effect").toString("none") !=
                               extensionContext().value("effect").toString();
         const auto actualQuality = candidate.value("quality").toString(quality);
@@ -626,6 +674,8 @@ void EchoMusic::PlaybackSourceRequest::startCloud()
             finishFailure();
         return;
     }
+    if (m_affinity)
+        m_network = m_affinity->prefetch();
     m_cloudRequest = m_api.cloudSource(source);
     if (!m_cloudRequest) {
         if (!m_catalogStarted)
@@ -889,6 +939,7 @@ void EchoMusic::PlaybackSourceRequest::runExtension(const QString &stage,
                 fallback();
                 return;
             }
+            m_candidatesForScoring = {};
             m_pluginStage = stage;
             m_kind = "plugin";
             m_active = false;

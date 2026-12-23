@@ -30,6 +30,7 @@ private slots:
     void automaticDatabaseRecoveryShowsNoticeAfterRealStartup();
     void recoveryStartupWindowRetriesAndExitsWithoutBusinessOwners();
     void settingsSearchClearRestoresCategoriesAndKeepsFocus();
+    void playbackFallbackControlsUseProductionUi_data();
     void playbackFallbackControlsUseProductionUi();
     void lyricFontSettingsApplyToProductionWindows();
     void lyricSkinGlobalSettingsHandoff_data();

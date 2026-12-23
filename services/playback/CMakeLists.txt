@@ -23,6 +23,8 @@ add_library(
     DspProviderRegistry_p.h
     DspProviderRegistry.h
     DspProviderRegistry.cpp
+    DomainAffinity.cpp
+    DomainAffinity.h
     PlaybackAbLoop.h
     PlaybackAbLoop.cpp
     SleepTimer.h

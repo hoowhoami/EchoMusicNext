@@ -31,6 +31,8 @@ qt_add_qml_module(
     MenuBarLyricSettingsSection.qml
     MiniLyricSettingsSection.qml
     LyricColorSettingsRow.qml
+    DomainAffinityScoresDialog.qml
+    DomainAffinitySettings.qml
     PlaybackSettingsSection.qml
     AudioDeviceSettingsSection.qml
     AudioEffectSettingsSection.qml

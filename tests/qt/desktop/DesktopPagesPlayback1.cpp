@@ -476,8 +476,28 @@ void DesktopPagesTest::miniVolumeDismissesAcrossHost()
     }
 }
 
+namespace EchoMusic
+{
+class DomainAffinityTestAccess
+{
+public:
+    static void connectTo(DomainAffinity *service, const PlaybackNetwork::Identity &identity)
+    {
+        service->m_reader = [identity] { return identity; };
+    }
+};
+} // namespace EchoMusic
+
+void DesktopPagesTest::playbackFallbackControlsUseProductionUi_data()
+{
+    QTest::addColumn<bool>("multiple");
+    QTest::newRow("single-network") << false;
+    QTest::newRow("multiple-networks") << true;
+}
+
 void DesktopPagesTest::playbackFallbackControlsUseProductionUi()
 {
+    QFETCH(bool, multiple);
     Session session;
     session.initialRoute = "search";
     // Synthetic quality selections do not have playback authorization. Keep
@@ -485,7 +505,26 @@ void DesktopPagesTest::playbackFallbackControlsUseProductionUi()
     session.api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
         return std::function<void()>([] {});
     });
+    const PlaybackNetwork::Identity home{QString(64, 'c'), "客厅 Wi-Fi"};
+    const PlaybackNetwork::Identity studio{QString(64, 'b'), "Studio 5G"};
+    QVariantMap names{{home.key, home.name}};
+    QVariantMap scoresByNetwork{
+        {home.key, QVariantMap{{"fs.youthandroid2.kugou.com", QVariantMap{{"score", 1}}}}}};
+    if (multiple) {
+        scoresByNetwork.first() =
+            QVariantMap{{"audio.example", QVariantMap{{"score", 25}, {"failures", 1}}},
+                        {"media.example", QVariantMap{{"score", 7}, {"failures", 0}}}};
+        QVariantMap many;
+        for (int i = 0; i < 30; ++i)
+            many[QString("cdn-%1.example").arg(i)] = QVariantMap{{"score", i}};
+        scoresByNetwork[studio.key] = many;
+        names[studio.key] = studio.name;
+    }
+    session.preferences.setValue("playback/domainScores", scoresByNetwork);
+    session.preferences.setValue("playback/domainNetworkNames", names);
     PlaybackService playback(session.api, session.preferences);
+    auto *affinity = playback.domainAffinity();
+    DomainAffinityTestAccess::connectTo(affinity, home);
     QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
     QVERIFY(session.create(&playback));
     const auto cleanup = qScopeGuard([&session] {
@@ -668,6 +707,147 @@ void DesktopPagesTest::playbackFallbackControlsUseProductionUi()
             if (!captures.isEmpty())
                 QVERIFY(session.window->grabWindow().save(
                     captures + QString("/settings-%1-%2.png").arg(int(mode)).arg(zoom)));
+            auto *scoresButton = visual(viewport, "domainAffinityScoresButton");
+            auto *owner = dialog->findChild<QObject *>("domainAffinityScoresOwner");
+            QVERIFY(scoresButton && owner);
+            QVERIFY(!owner->property("item").value<QObject *>());
+            clickOption(scoresButton);
+            QPointer<QObject> scores = owner->property("item").value<QObject *>();
+            QVERIFY(scores);
+            QTRY_VERIFY(scores->property("opened").toBool());
+            auto *content = session.window->contentItem();
+            QQuickItem *connected = nullptr;
+            QTRY_VERIFY((connected = visual(content, "domainAffinityConnected")));
+            QTRY_VERIFY(connected->isVisible());
+            QQuickItem *domains = nullptr;
+            QTRY_VERIFY((domains = visual(content, "domainAffinityDomains")));
+            QTRY_COMPARE(domains->property("count").toInt(), multiple ? 2 : 1);
+            QTRY_VERIFY(domains->height() > 0 && domains->height() < (multiple ? 160 : 80));
+            auto *selector = visual(content, "domainAffinityNetworkSelect");
+            auto *networkLabel = visual(content, "domainAffinityNetworkLabel");
+            QVERIFY(selector && networkLabel);
+            QCOMPARE(selector->isVisible(), multiple);
+            QCOMPARE(networkLabel->isVisible(), !multiple);
+            QCOMPARE(networkLabel->property("text").toString(), home.name);
+            QCOMPARE(selector->property("displayText").toString(), home.name);
+            auto *failure = visual(domains, "domainAffinityFailures");
+            QVERIFY(failure);
+            QCOMPARE(failure->isVisible(), multiple);
+            if (multiple)
+                QCOMPARE(failure->property("text").toString(), QString("上次播放失败"));
+            else
+                QVERIFY(failure->property("text").toString().isEmpty());
+            if (!captures.isEmpty()) {
+                Test::FrameSpy draw(session.window);
+                session.window->update();
+                QTRY_VERIFY(!draw.isEmpty());
+                QVERIFY(session.window->grabWindow().save(captures +
+                                                          QString("/domains-%1-%2-%3.png")
+                                                              .arg(multiple ? "multi" : "single")
+                                                              .arg(int(mode))
+                                                              .arg(zoom)));
+            }
+            if (multiple) {
+                QVERIFY(!selector->property("popup").value<QObject *>());
+                QTest::mouseClick(
+                    session.window, Qt::LeftButton, Qt::NoModifier,
+                    selector->mapToScene({selector->width() / 2, selector->height() / 2})
+                        .toPoint());
+                QPointer<QObject> options;
+                QTRY_VERIFY((options = selector->property("popup").value<QObject *>()));
+                QTRY_VERIFY(options->property("opened").toBool());
+                QQuickItem *currentOption = nullptr;
+                QTRY_VERIFY((currentOption = visual(content, "selectOption-1")));
+                QCOMPARE(currentOption->property("text").toString(), home.name + "（已连接）");
+                if (!captures.isEmpty()) {
+                    Test::FrameSpy draw(session.window);
+                    session.window->update();
+                    QTRY_VERIFY(!draw.isEmpty());
+                    QVERIFY(session.window->grabWindow().save(captures + "/domains-options.png"));
+                }
+                QVERIFY(QMetaObject::invokeMethod(selector, "choose", Q_ARG(int, 0)));
+                QTRY_VERIFY(options.isNull());
+                QTRY_COMPARE(domains->property("count").toInt(), 30);
+                QVERIFY(!connected->isVisible());
+                QCOMPARE(selector->property("displayText").toString(), studio.name);
+                QTRY_VERIFY(domains->property("contentHeight").toReal() > domains->height());
+                QVERIFY(QMetaObject::invokeMethod(domains, "positionViewAtEnd"));
+                QTRY_VERIFY(domains->property("contentY").toReal() > 0);
+                QVERIFY(QMetaObject::invokeMethod(selector, "choose", Q_ARG(int, 1)));
+                QTRY_COMPARE(domains->property("count").toInt(), 2);
+                QTRY_VERIFY(domains->height() > 0 && domains->height() < 160);
+                DomainAffinityTestAccess::connectTo(affinity, studio);
+                affinity->refreshNetwork();
+                QTRY_COMPARE(selector->property("displayText").toString(), studio.name);
+                QVERIFY(connected->isVisible());
+                DomainAffinityTestAccess::connectTo(affinity, {});
+                affinity->refreshNetwork();
+                QTRY_VERIFY(!connected->isVisible());
+                DomainAffinityTestAccess::connectTo(affinity, home);
+                affinity->refreshNetwork();
+                QTRY_COMPARE(domains->property("count").toInt(), 2);
+                QTRY_VERIFY(connected->isVisible());
+            }
+            const auto press = [&](const char *name) {
+                QQuickItem *item = nullptr;
+                QTRY_VERIFY((item = visual(content, name)) && item->isVisible() &&
+                            item->width() > 0);
+                QTest::mouseClick(
+                    session.window, Qt::LeftButton, Qt::NoModifier,
+                    item->mapToScene({item->width() / 2, item->height() / 2}).toPoint());
+            };
+            auto *resetOwner = scores->findChild<QObject *>("domainAffinityResetOwner");
+            QVERIFY(resetOwner && !resetOwner->property("item").value<QObject *>());
+            press("domainAffinityReset");
+            QPointer<QObject> prompt = resetOwner->property("item").value<QObject *>();
+            QVERIFY(prompt);
+            QTRY_VERIFY(prompt->property("opened").toBool());
+            QCOMPARE(playback.domainAffinity()->networks().size(), scoresByNetwork.size());
+            if (mode == ThemeStore::Dark && zoom == 125) {
+                press("domainAffinityConfirm");
+                QTRY_VERIFY(playback.domainAffinity()->networks().isEmpty());
+                QTRY_VERIFY(visual(content, "domainAffinityEmpty") &&
+                            visual(content, "domainAffinityEmpty")->isVisible());
+            } else {
+                QVERIFY(QMetaObject::invokeMethod(prompt, "close"));
+            }
+            QTRY_VERIFY(prompt.isNull());
+            if (playback.domainAffinity()->networks().isEmpty()) {
+                QTRY_VERIFY(!visual(content, "domainAffinityReset"));
+                QTRY_VERIFY(connected->isVisible());
+                QCOMPARE(networkLabel->property("text").toString(), home.name);
+                if (!captures.isEmpty()) {
+                    Test::FrameSpy draw(session.window);
+                    session.window->update();
+                    QTRY_VERIFY(!draw.isEmpty());
+                    QVERIFY(session.window->grabWindow().save(captures + "/domains-empty.png"));
+                }
+            }
+            QVERIFY(QMetaObject::invokeMethod(scores, "close"));
+            QTRY_VERIFY(scores.isNull());
+            auto *affinitySwitch = visual(viewport, "domainAffinitySwitch");
+            auto *guideOwner = dialog->findChild<QObject *>("domainAffinityGuideOwner");
+            QVERIFY(affinitySwitch && guideOwner);
+            QVERIFY(!guideOwner->property("item").value<QObject *>());
+#ifdef Q_OS_MACOS
+            QVERIFY(!affinitySwitch->property("checked").toBool());
+            if (playback.domainAffinity()->permission() != "authorized") {
+                clickOption(affinitySwitch);
+                QPointer<QObject> guide = guideOwner->property("item").value<QObject *>();
+                QVERIFY(guide);
+                QTRY_VERIFY(guide->property("opened").toBool());
+                QVERIFY(!affinitySwitch->property("checked").toBool());
+                QVERIFY(!playback.domainAffinity()->enabled());
+                QVERIFY(QMetaObject::invokeMethod(guide, "close"));
+                QTRY_VERIFY(guide.isNull());
+            }
+#else
+            QVERIFY(affinitySwitch->property("checked").toBool());
+            clickOption(affinitySwitch);
+            QTRY_VERIFY(!playback.domainAffinity()->enabled());
+            clickOption(affinitySwitch);
+            QTRY_VERIFY(playback.domainAffinity()->enabled());
+#endif
             QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
             QTRY_VERIFY(dialog.isNull());
             playback.preferences()->setMvAudioFallbackEnabled(true);

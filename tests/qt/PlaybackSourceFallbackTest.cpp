@@ -1,4 +1,5 @@
 #include "PlaybackSourceRequest.h"
+#include "PlaybackNetwork.h"
 #include "PlaybackSourcePlan.h"
 #include "MvAudioSourcePlan.h"
 #include "PlaybackService.h"
@@ -18,6 +19,7 @@
 #include <QFile>
 #include <QMutex>
 #include <QMutexLocker>
+#include <QSemaphore>
 #include <iostream>
 #include <iterator>
 #include <QtTest>
@@ -87,6 +89,13 @@ public:
 class PlaybackSourceRequestTestAccess
 {
 public:
+    static void publishCatalog(PlaybackSourceRequest &s, const DomainAffinity::Probe &network,
+                               const QJsonObject &source)
+    {
+        s.m_revision = s.m_api.sessionRevision();
+        s.m_network = network;
+        s.publish(source, "catalog", "standard");
+    }
     static QString catalogHash(const PlaybackSourceRequest &s)
     {
         return s.m_catalogHash;
@@ -152,14 +161,18 @@ public:
         p.m_resolvedQuality = "standard";
         p.m_sourceKind = p.m_sourcePreference = "catalog";
     }
-    static void runningCatalog(PlaybackService &p)
+    static DomainAffinity::Attempt &attempt(PlaybackService &p)
+    {
+        return p.m_affinityAttempt;
+    }
+    static void runningSource(PlaybackService &p, const QString &kind)
     {
         p.m_engine.blockSignals(true); // Isolate the controlled native acknowledgements.
         p.m_loaded = p.m_playing = p.m_ready = true;
         p.m_audioSequence = p.m_audioSerial = 17;
         p.m_sourceRevision = 1;
         p.m_resolvedQuality = "standard";
-        p.m_sourceKind = p.m_sourcePreference = "catalog";
+        p.m_sourceKind = p.m_sourcePreference = kind;
     }
     static qint64 resumePosition(const PlaybackService &p)
     {
@@ -321,6 +334,325 @@ class PlaybackSourceFallbackTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void domainNativeOutputOnly_data()
+    {
+        QTest::addColumn<QString>("kind");
+        QTest::newRow("catalog") << QString("catalog");
+        QTest::newRow("cloud") << QString("cloud");
+    }
+    void domainNativeOutputOnly()
+    {
+        QFETCH(QString, kind);
+        Fixture f;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        PlaybackService playback(f.api, settings);
+        QTRY_VERIFY(PlaybackServiceTestAccess::engineReady(playback));
+        PlaybackServiceTestAccess::runningSource(playback, kind);
+        auto &attempt = PlaybackServiceTestAccess::attempt(playback);
+        attempt = {std::make_shared<DomainAffinity::Network>(DomainAffinity::Network{true, {}}),
+                   "cdn.example"};
+        const auto event = [&](const QString &name, int seq, double position) {
+            PlaybackServiceTestAccess::event(
+                playback, {{"event", name}, {"track_seq", seq}, {"time", position}});
+        };
+        event("time-update", 16, 1.);
+        event("seeked", 17, 2.);
+        event("time-update", 17, 2.);
+        QVERIFY(!attempt.succeeded);
+        event("time-update", 17, 2.25);
+        QVERIFY(attempt.succeeded);
+        const auto digest = PlaybackNetwork::wifiKey("02:00:00:00:00:01", "Home");
+        QCOMPARE(digest.size(), 64);
+        QVERIFY(digest != PlaybackNetwork::wifiKey("02:00:00:00:00:01", "home"));
+        QVERIFY(digest != PlaybackNetwork::wifiKey("02:00:00:00:00:02", "Home"));
+        QVERIFY(PlaybackNetwork::wifiKey("02:00:00:00:00:01", "<redacted>").isEmpty());
+        QVERIFY(PlaybackNetwork::wifiKey("00:00:00:00:00:00", "Home").isEmpty());
+    }
+    void domainRankingPreservesSignedUrlsAndTracks()
+    {
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        const QString first = "https://a.example/file%2f?q=1&k=a";
+        const QString second = "https://b.example/file%2f?q=1&k=a";
+        const QString third = "https://c.example/file%2f?q=1&k=a";
+        settings.setValue("playback/domainAffinityEnabled", true);
+        settings.setValue(
+            "playback/domainScores",
+            QVariantMap{{"low", QVariantMap{{"b.example", QVariantMap{{"score", 20}}}}},
+                        {"high", QVariantMap{{"b.example", QVariantMap{{"score", 20}}},
+                                             {"other.example", QVariantMap{{"score", 1}}}}}});
+        DomainAffinity affinity(settings, nullptr);
+        DomainAffinity::Candidates candidates{std::make_shared<DomainAffinity::Network>(),
+                                              {first, second, third}};
+        QVERIFY(affinity.shouldWait(candidates));
+        const QJsonObject payload{
+            {"urls", QJsonArray{first, second}},
+            {"backup_urls", QJsonArray{third}},
+            {"sources", QJsonArray{QJsonObject{{"url", first}, {"audioTrackId", 1}},
+                                   QJsonObject{{"url", second}, {"audioTrackId", 2}},
+                                   QJsonObject{{"url", second}, {"audioTrackId", 3}}}}};
+        auto result = payload;
+        *candidates.network = {true, "low"};
+        affinity.rank(candidates, result);
+        QCOMPARE(result, payload);
+        *candidates.network = {true, "high"};
+        affinity.rank(candidates, result);
+        QCOMPARE(PlaybackSourceRequest::usableUrls(result), QStringList({second, first, third}));
+        const auto tracks = result["sources"].toArray();
+        QCOMPARE(tracks.size(), 4);
+        QCOMPARE(tracks[0].toObject()["audioTrackId"].toInt(), 2);
+        QCOMPARE(tracks[1].toObject()["audioTrackId"].toInt(), 3);
+        QCOMPARE(tracks[2].toObject()["audioTrackId"].toInt(), 1);
+        QVERIFY(!DomainAffinity::begin(candidates, "https://plugin.example/other").network);
+        for (const auto *other :
+             {"https://a.example/file%2F?q=1&k=a", "https://a.example/file%2f?k=a&q=1",
+              "http://127.0.0.1/file%2f?q=1&k=a", "https://user@a.example/file%2f?q=1&k=a",
+              "file:///tmp/track"}) {
+            candidates.urls = {other, second};
+            auto original = source(other);
+            original["backup_urls"] = QJsonArray{second};
+            result = original;
+            affinity.rank(candidates, result);
+            QCOMPARE(result, original);
+        }
+        QVERIFY(affinity.setEnabled(false));
+        candidates.urls = {first, second, third};
+        result = payload;
+        affinity.rank(candidates, result);
+        QCOMPARE(result, payload);
+        QVERIFY(!settings.portableValues().contains("playback/domainScores"));
+    }
+
+    void cloudAffinityPreservesPerDomainSignatures()
+    {
+        Fixture f;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        settings.setValue("playback/domainAffinityEnabled", true);
+        settings.setValue(
+            "playback/domainScores",
+            QVariantMap{{"wifi", QVariantMap{{"b.example", QVariantMap{{"score", 21}}}}}});
+        DomainAffinity affinity(settings, nullptr,
+                                [] { return PlaybackNetwork::Identity{"wifi", "Home"}; });
+        PlaybackSourceRequest request(f.api, f.membership, nullptr, &f.cloud, nullptr, nullptr,
+                                      &affinity);
+        QSignalSpy ready(&request, &PlaybackSourceRequest::resolved);
+        PlaybackTrack track;
+        track.id = "cloud-file:71";
+        track.hash = hashA;
+        track.catalogMetadata = {
+            {"source_kind", "cloud"},
+            {"cloud_source", CloudAudioIndex::fromRow(file(12, hashA, 71, hashC))}};
+        const QString first = "http://a.example/202612231000/" + hashB + "/" + hashA;
+        const QString second = "http://b.example/202612231000/" + hashC + "/" + hashA;
+        const QJsonObject payload{
+            {"urls", QJsonArray{first}}, {"backup_urls", QJsonArray{second}}, {"hash", hashA}};
+        request.resolve(track, ApiClient::PlaybackQuality::Automatic, ApiClient::SoundEffect::None);
+        const auto id = ApiClientTestAccess::pending(f.api, "user_cloud_url");
+        QVERIFY(id);
+        ApiClientTestAccess::finish(f.api, id, payload);
+        QTRY_COMPARE(ready.size(), 1);
+        const auto result = ready.first()[2].toJsonObject();
+        QCOMPARE(result["source_kind"].toString(), QString("cloud"));
+        QCOMPARE(PlaybackSourceRequest::usableUrls(result), QStringList({second, first}));
+        auto candidates = request.affinityCandidates();
+        QCOMPARE(candidates.urls, QStringList({first, second}));
+        QCOMPARE(DomainAffinity::begin(candidates, second).domain, QString("b.example"));
+        QVERIFY(!DomainAffinity::begin(candidates, second + "?plugin").network);
+
+        const auto staysInOrder = [&](const QString &kind, const QString &backup,
+                                      const QString &hash) {
+            auto input = payload;
+            input["backup_urls"] = QJsonArray{backup};
+            input["source_kind"] = kind;
+            input["hash"] = hash;
+            auto ranked = input;
+            affinity.rank({candidates.network, {first, backup}}, ranked);
+            QCOMPARE(ranked, input);
+        };
+        staysInOrder("catalog", second, hashA);
+        staysInOrder("cloud", second, hashB);
+        staysInOrder("cloud", second.chopped(32) + hashB, hashA);
+        staysInOrder("cloud", QString(second).replace("1000/", "1001/"), hashA);
+        staysInOrder("cloud", second + "?extra=1", hashA);
+        staysInOrder("cloud", QString(second).replace(hashC, "other"), hashA);
+
+        // Choosing the catalog for a cloud track must use the catalog's own candidates.
+        const QJsonObject rights{
+            {"variants", QJsonArray{QJsonObject{{"quality", "flac"}, {"hash", hashB}}}}};
+        request.resolve(track, ApiClient::PlaybackQuality::Flac, ApiClient::SoundEffect::None,
+                        rights, false, true, {}, "catalog");
+        const auto catalog = ApiClientTestAccess::pending(f.api, "song_url_auth_merge");
+        QVERIFY(catalog);
+        const QString a = "https://a.example/catalog", b = "https://b.example/catalog";
+        ApiClientTestAccess::finish(
+            f.api, catalog, QJsonObject{{"urls", QJsonArray{a}}, {"backup_urls", QJsonArray{b}}});
+        QTRY_COMPARE(ready.size(), 2);
+        QCOMPARE(PlaybackSourceRequest::usableUrls(ready.last()[2].toJsonObject()),
+                 QStringList({b, a}));
+        QVERIFY(!DomainAffinity::begin(request.affinityCandidates(), first).network);
+
+        QVERIFY(affinity.setEnabled(false));
+        request.resolve(track, ApiClient::PlaybackQuality::Automatic, ApiClient::SoundEffect::None);
+        const auto retry = ApiClientTestAccess::pending(f.api, "user_cloud_url");
+        QVERIFY(retry);
+        ApiClientTestAccess::finish(f.api, retry, payload);
+        QCOMPARE(ready.size(), 3);
+        QCOMPARE(PlaybackSourceRequest::usableUrls(ready.last()[2].toJsonObject()),
+                 QStringList({first, second}));
+        QSignalSpy updated(&affinity, &DomainAffinity::scoresChanged);
+        auto attempt = DomainAffinity::begin(request.affinityCandidates(), first);
+        affinity.progress(attempt);
+        QTRY_COMPARE(updated.size(), 1);
+        QCOMPARE(settings.value("playback/domainScores")
+                     .toMap()["wifi"]
+                     .toMap()["a.example"]
+                     .toMap()["score"]
+                     .toInt(),
+                 1);
+    }
+    void domainResultsVerifyNetworkAndDeduplicate()
+    {
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        const QString url = "https://cdn.example/path?token=private";
+        const QString network(64, 'a');
+        auto key = std::make_shared<QString>(network);
+        DomainAffinity affinity(settings, nullptr,
+                                [key] { return PlaybackNetwork::Identity{*key, "Home"}; });
+        QVERIFY(affinity.setEnabled(false));
+        QSignalSpy updated(&affinity, &DomainAffinity::scoresChanged);
+        QSignalSpy probed(&affinity, &DomainAffinity::networkReady);
+        DomainAffinity::Candidates input{affinity.prefetch(), {url}};
+        QVERIFY(!affinity.shouldWait(input));
+        auto attempt = DomainAffinity::begin(input, url);
+        affinity.progress(attempt);
+        affinity.progress(attempt);
+        QTRY_COMPARE(updated.size(), 1);
+        QCOMPARE(probed.size(), 2);
+        const auto entry = [&] {
+            return affinity.networks().value(0).toMap().value("rows").toList().value(0).toMap();
+        };
+        QCOMPARE(entry()["score"].toInt(), 1);
+        for (const auto *reason : {"device lost", "seek failed", "cancelled", "stale", "output",
+                                   "DSP", "active decoder stopped"})
+            affinity.failure(attempt, {{"error_code", "decode"}, {"message", reason}});
+        const QJsonObject failure{{"error_code", "network"}, {"message", "HTTP 500"}};
+        affinity.failure(attempt, failure);
+        affinity.failure(attempt, failure);
+        QTRY_COMPARE(updated.size(), 2);
+        QCOMPARE(entry()["failures"].toInt(), 1);
+        QCOMPARE(entry()["score"].toInt(), 1);
+        for (int i = 2; i <= 3; ++i) {
+            attempt = DomainAffinity::begin(input, url);
+            affinity.failure(attempt, failure);
+            QTRY_COMPARE(updated.size(), i + 1);
+            QCOMPARE(entry()["failures"].toInt(), i);
+            QCOMPARE(entry()["score"].toInt(), 0);
+        }
+        attempt = DomainAffinity::begin(input, url);
+        affinity.progress(attempt);
+        QTRY_COMPARE(updated.size(), 5);
+        QCOMPARE(entry()["failures"].toInt(), 0);
+        QCOMPARE(entry()["score"].toInt(), 1);
+        settings.sync();
+        SettingsStore reopened(settings.fileName());
+        DomainAffinity restored(reopened, nullptr);
+        QCOMPARE(restored.networks(), affinity.networks());
+        QCOMPARE(restored.networks().first().toMap()["label"].toString(), QString("Home"));
+        QVERIFY(restored.currentNetwork()["key"].toString().isEmpty());
+        QVERIFY(!settings.portableValues().contains("playback/domainNetworkNames"));
+        QVERIFY(!restored.enabled());
+        QVERIFY(!QJsonDocument::fromVariant(settings.value("playback/domainScores"))
+                     .toJson()
+                     .contains("private"));
+        *key = QString(64, 'b');
+        attempt = DomainAffinity::begin(input, url);
+        const auto before = probed.size();
+        affinity.progress(attempt);
+        QTRY_VERIFY(probed.size() > before);
+        QCOMPARE(updated.size(), 5);
+        *key = network;
+        attempt = DomainAffinity::begin(input, url);
+        affinity.progress(attempt);
+        QVERIFY(affinity.resetScores());
+        QTRY_VERIFY(probed.size() > before + 1);
+        QVERIFY(affinity.networks().isEmpty());
+        QVERIFY(!settings.contains("playback/domainScores"));
+        QVERIFY(!settings.contains("playback/domainNetworkNames"));
+    }
+
+    void domainConnectionFollowsNetworkWithoutCreatingScores()
+    {
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        const auto first = PlaybackNetwork::wifi("02:00:00:00:00:01", "客厅 Wi-Fi");
+        const auto second = PlaybackNetwork::wifi("02:00:00:00:00:02", "客厅 Wi-Fi");
+        QVERIFY(first.key != second.key);
+        QVERIFY(PlaybackNetwork::wifi("02:00:00:00:00:01", "<redacted>").name.isEmpty());
+        auto current = std::make_shared<PlaybackNetwork::Identity>(first);
+        DomainAffinity affinity(settings, nullptr, [current] { return *current; });
+        QSignalSpy ready(&affinity, &DomainAffinity::networkReady);
+        QSignalSpy changed(&affinity, &DomainAffinity::currentNetworkChanged);
+        affinity.refreshNetwork();
+        QTRY_COMPARE(ready.size(), 1);
+        QCOMPARE(affinity.currentNetwork()["key"].toString(), first.key);
+        QCOMPARE(affinity.currentNetwork()["label"].toString(), first.name);
+        affinity.refreshNetwork();
+        QTRY_COMPARE(ready.size(), 2);
+        QCOMPARE(changed.size(), 1);
+        *current = second;
+        affinity.refreshNetwork();
+        QTRY_COMPARE(ready.size(), 3);
+        QCOMPARE(affinity.currentNetwork()["key"].toString(), second.key);
+        *current = {};
+        affinity.refreshNetwork();
+        QTRY_COMPARE(ready.size(), 4);
+        QCOMPARE(changed.size(), 3);
+        QVERIFY(affinity.currentNetwork()["key"].toString().isEmpty());
+        QVERIFY(affinity.currentNetwork()["label"].toString().isEmpty());
+        QVERIFY(!settings.contains("playback/domainNetworkNames"));
+        QVERIFY(affinity.networks().isEmpty());
+    }
+
+    void domainRankingDeadlineAndCancellation()
+    {
+        Fixture f;
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        settings.setValue("playback/domainAffinityEnabled", true);
+        settings.setValue(
+            "playback/domainScores",
+            QVariantMap{{"key", QVariantMap{{"b.example", QVariantMap{{"score", 21}}}}}});
+        const auto gate = std::make_shared<QSemaphore>();
+        DomainAffinity affinity(settings, nullptr, [gate] {
+            gate->tryAcquire(1, 3000);
+            return PlaybackNetwork::Identity{"key", "Home"};
+        });
+        PlaybackSourceRequest request(f.api, f.membership, nullptr, nullptr, nullptr, nullptr,
+                                      &affinity);
+        QSignalSpy ready(&request, &PlaybackSourceRequest::resolved);
+        QSignalSpy probed(&affinity, &DomainAffinity::networkReady);
+        const QJsonObject payload{{"urls", QJsonArray{"https://a.example/x"}},
+                                  {"backup_urls", QJsonArray{"https://b.example/x"}}};
+        auto network = affinity.prefetch();
+        PlaybackSourceRequestTestAccess::publishCatalog(request, network, payload);
+        QVERIFY(ready.isEmpty());
+        request.cancel();
+        PlaybackSourceRequestTestAccess::publishCatalog(request, network, payload);
+        QTRY_COMPARE_WITH_TIMEOUT(ready.size(), 1, 500);
+        QVERIFY(probed.isEmpty());
+        gate->release();
+        QCOMPARE(ready.first()[2].toJsonObject()["urls"].toArray().first().toString(),
+                 "https://a.example/x");
+        QTRY_COMPARE(probed.size(), 1);
+        QCOMPARE(ready.size(), 1);
+        PlaybackSourceRequestTestAccess::publishCatalog(request, network, payload);
+        QCOMPARE(ready.size(), 2);
+        QCOMPARE(ready.last()[2].toJsonObject()["urls"].toArray().first().toString(),
+                 "https://b.example/x");
+    }
     void anonymousAuthorizationFailureKeepsItsActionAndCode()
     {
         Fixture f;
@@ -1102,7 +1434,7 @@ private slots:
             {"variants", QJsonArray{QJsonObject{{"quality", "128"}, {"hash", hashA}},
                                     QJsonObject{{"quality", "320"}, {"hash", hashB}}}}};
         PlaybackServiceTestAccess::seedCatalogSelection(playback, track, rights);
-        PlaybackServiceTestAccess::runningCatalog(playback);
+        PlaybackServiceTestAccess::runningSource(playback, "catalog");
         const auto restore =
             qScopeGuard([&] { PlaybackServiceTestAccess::nativeNotifications(playback); });
         QSignalSpy failure(&playback, &PlaybackService::sourceOperationFailed);

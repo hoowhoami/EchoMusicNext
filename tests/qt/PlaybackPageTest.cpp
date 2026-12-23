@@ -9472,6 +9472,31 @@ void PlaybackPageTest::abLoopControls()
     QTest::keyClick(session.window, Qt::Key_Escape);
     QTRY_VERIFY(!toggle);
     QVERIFY(loop->enabled());
+    const auto originalWidth = session.window->width();
+    // The ordinary bar caps its center at 480 DIP. Narrow it below that
+    // cap so both the ordinary and full-width lyric sliders actually resize.
+    session.window->setWidth(originalWidth - 260);
+    QTRY_VERIFY(bar->width() < barWidth);
+    const auto aligned = [&] {
+        auto *overlay = findVisibleVisual(bar, "progressAbLoop");
+        if (!overlay || !qFuzzyCompare(overlay->width(), bar->property("availableWidth").toReal()))
+            return false;
+        for (const auto *name : {"progressAbStart", "progressAbEnd"}) {
+            auto *marker = findVisibleVisual(overlay, name);
+            const auto ms = qstrcmp(name, "progressAbStart") == 0 ? loop->startMs() : loop->endMs();
+            if (!marker || qAbs(marker->x() + marker->width() / 2 -
+                                overlay->width() * ms / player.durationMs()) > 0.51)
+                return false;
+        }
+        return true;
+    };
+    QTRY_VERIFY(aligned());
+    QVERIFY(loop->configure(28100, 35900, false));
+    QTRY_VERIFY(!findVisual(bar, "progressAbLoop"));
+    session.window->setWidth(originalWidth);
+    QTRY_COMPARE(bar->width(), barWidth);
+    QVERIFY(loop->configure(28100, 35900, true));
+    QTRY_VERIFY(aligned());
     openMore("ON");
     if (!capture.isEmpty()) {
         QVERIFY(Test::settleNativeItem(session.item("playerbarMenuAction-host/ab-loop")));
@@ -10036,12 +10061,29 @@ void PlaybackPageTest::ktvSkinSyncAndSurfaceLifetime()
     QCOMPARE(controller->videoPosition(2000, 300000), 18832);
     QCOMPARE(controller->videoPosition(2000, 18000), -1);
     QCOMPARE(controller->videoPosition(275519, 300000), -1);
+    for (
+        const auto &step :
+        {QByteArray(
+             R"("audio_start_ms":null,"audio_end_ms":9000,"video_start_ms":4000,"video_end_ms":13000)"),
+         QByteArray(
+             R"("audio_start_ms":0,"audio_end_ms":9000,"video_start_ms":4000,"video_end_ms":14001)"),
+         QByteArray(R"("audio_start_ms":0,"audio_end_ms":9000,"video_start_ms":4000)")}) {
+        controller->setSurfaceActive(&session.api, false);
+        track.songId++;
+        track.id = QString::number(track.songId);
+        controller->setTrack(track);
+        id = Access::begin(*controller, session.api);
+        Access::finish(*controller, id,
+                       QByteArray("[{\"song_id\":") + QByteArray::number(track.songId) + "," +
+                           step + "}]");
+        QCOMPARE(controller->videoPosition(2000, 30000), 2000);
+    }
     controller->setSurfaceActive(&session.api, false);
-    track.id = "2";
-    track.songId = 2;
+    track.id = "5";
+    track.songId = 5;
     controller->setTrack(track);
     id = Access::begin(*controller, session.api);
-    Access::finish(*controller, id, R"([{"song_id":2,"backup":true,"urls":[]}])");
+    Access::finish(*controller, id, R"([{"song_id":5,"backup":true,"urls":[]}])");
     QCOMPARE(controller->videoPosition(1850, 800), 250);
     controller->setSurfaceActive(&session.api, false);
     QVERIFY(session.create());

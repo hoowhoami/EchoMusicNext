@@ -262,6 +262,13 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         const auto position = qint64(event.value("time").toDouble() * 1000);
         if (kind == "seeked")
             m_playback.m_listening.resetPosition();
+        if (kind == "time-update" && event.value("track_seq").toInteger() > 0 &&
+            position > m_playback.m_position + 1 && m_playback.m_playing && m_playback.m_loaded &&
+            !m_playback.m_loading && !m_playback.m_clockSeeking &&
+            m_playback.m_seekCheckpoint < 0 &&
+            (m_playback.m_sourceKind == "catalog" || m_playback.m_sourceKind == "cloud") &&
+            m_playback.progressBusyReason() == PlaybackService::ProgressReady)
+            m_playback.m_affinity.progress(m_playback.m_affinityAttempt);
         // Only the resolved online catalog source is reported. Cloud files and
         // MV audio keep their own source kind and must not become CSCC plays.
         m_playback.m_listening.tick(m_playback.m_track.key(), m_playback.m_track.songId,
@@ -371,6 +378,7 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         else
             emit m_playback.changed();
     } else if (kind == "error") {
+        m_playback.m_affinity.failure(m_playback.m_affinityAttempt, event);
         m_playback.cancelPauseFade();
         m_playback.m_startPending = false;
         if (!m_playback.m_ready) {

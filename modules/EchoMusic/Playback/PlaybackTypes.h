@@ -67,6 +67,13 @@ struct PlaybackResumeRegistration
     QML_NAMED_ELEMENT(PlaybackResume)
     QML_UNCREATABLE("Playback-owned resume history")
 };
+struct DomainAffinityRegistration
+{
+    Q_GADGET
+    QML_FOREIGN(DomainAffinity)
+    QML_NAMED_ELEMENT(DomainAffinity)
+    QML_UNCREATABLE("Playback-owned domain scores")
+};
 struct PlaybackPreferencesRegistration
 {
     Q_GADGET

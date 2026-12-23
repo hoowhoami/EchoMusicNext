@@ -185,10 +185,20 @@ void DynamicCoverController::succeeded(quint64 id, const QByteArray &bytes)
         if (domain.isEmpty())
             return;
         m_clip.backdrop = domain.value("backup").toBool();
-        m_clip.audioStart = domain.value("audio_start_ms").toInteger();
-        m_clip.audioEnd = domain.value("audio_end_ms").toInteger();
-        m_clip.videoStart = domain.value("video_start_ms").toInteger();
-        m_clip.videoEnd = domain.value("video_end_ms").toInteger();
+        // Partial intervals cannot establish an offset. Keep the ordinary
+        // non-looping timeline rather than treating a missing start as zero.
+        const auto audioStart = domain.value("audio_start_ms").toInteger(-1);
+        const auto audioEnd = domain.value("audio_end_ms").toInteger(-1);
+        const auto videoStart = domain.value("video_start_ms").toInteger(-1);
+        const auto videoEnd = domain.value("video_end_ms").toInteger(-1);
+        if (!m_clip.backdrop && audioStart >= 0 && videoStart >= 0 && audioEnd > audioStart &&
+            videoEnd > videoStart &&
+            qAbs((audioEnd - audioStart) - (videoEnd - videoStart)) <= 1000) {
+            m_clip.audioStart = audioStart;
+            m_clip.audioEnd = audioEnd;
+            m_clip.videoStart = videoStart;
+            m_clip.videoEnd = videoEnd;
+        }
     }
     if (m_kind == AlbumDetail && domain["album_id"].toVariant().toULongLong() != m_track.albumId)
         return;

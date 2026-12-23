@@ -34,7 +34,8 @@ SettingsCatalog::SettingsCatalog(QObject *parent) : QAbstractListModel(parent)
             "输出增益补偿 dB "
             "自动跳过错误 "
             "失败后切换延迟 "
-            "最大自动切换次数 防止系统休眠 MV 音频兜底 记住播放进度 续播卡 续播提示 定位后自动续播 "
+            "域名亲和性 云盘音乐 查看分数 定位权限 CDN 最大自动切换次数 防止系统休眠 MV 音频兜底 "
+            "记住播放进度 续播卡 续播提示 定位后自动续播 "
             "恢复位置 启动时自动播放 显示续播卡 搜索结果 详情页 播放提示停留时间 回退"),
          "PlaybackSettingsSection",
          {}},

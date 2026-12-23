@@ -166,8 +166,9 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
       m_networkPreferences(network), m_membership(api, this),
       m_engine(nullptr, engineStartupOptions(m_enginePreferences, network)),
       m_spectrum(*this, m_engine), m_cloudSources(api, this), m_sourceExtensions(this),
-      m_favoriteExtensions(this),
-      m_source(api, m_membership, this, &m_cloudSources, &m_sourceExtensions, &m_native),
+      m_favoriteExtensions(this), m_affinity(settings, this),
+      m_source(api, m_membership, this, &m_cloudSources, &m_sourceExtensions, &m_native,
+               &m_affinity),
       m_audioControls(m_engine, m_native, settings, this),
       m_effectCatalog(api, m_audioControls, this,
                       settings.files("audio-effect-catalog", SettingsDomain::Device) +
@@ -179,6 +180,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
       m_portraits(api, *m_lyricAppearance.portrait(), this),
       m_lyricText(m_lyrics, m_native, settings, this), m_lyricSource(api, settings, this)
 {
+    connect(&api, &ApiClient::sessionChanged, &m_affinity, &DomainAffinity::cancelPending);
     // Clear favorite projections before other session listeners publish a
     // restored track. Main plugin activations survive account changes; only
     // their in-flight operations and old account state are retired.
@@ -302,6 +304,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                 // A URL is a prepared candidate, not an adopted audio source.
                 // Publish its identity only after the matching engine ack.
                 m_pendingSourceIdentity = SourceIdentity{kind, resolvedQuality};
+                m_affinityCandidates = m_source.affinityCandidates();
                 m_sourceEffect = source.value("effect").toString(fallback ? "none" : m_songEffect);
                 m_sourceNoticeCode = source.value("notice_code").toString();
                 if (kind != "mv") {
@@ -1251,8 +1254,10 @@ void PlaybackService::loadNextUrl()
     const auto source = m_urls[m_urlIndex++];
     m_urlTimer.start();
     logStartup("url_started");
+    m_affinityAttempt = DomainAffinity::begin(m_affinityCandidates, source);
     m_cast->prepareTransportCommand();
     if (m_cast->remoteMedia()) {
+        m_affinityAttempt = {};
         m_progress.reset();
         publishProgressStatus();
         m_cast->loadMedia(source, m_track, (m_audioSequence = ++m_audioSerial));
@@ -1723,6 +1728,8 @@ void PlaybackService::refreshCurrentSource()
     ++m_sourceRevision;
     m_engine.cancelSourceReplacement();
     m_source.cancel();
+    m_affinityAttempt = {};
+    m_affinityCandidates = {};
     m_urls.clear();
     m_urlIndex = 0;
     cancelTrackProbe();

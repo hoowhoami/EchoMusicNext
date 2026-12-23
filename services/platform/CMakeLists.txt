@@ -1,5 +1,7 @@
 add_library(
     echo_platform STATIC
+    PlaybackNetwork.h
+    PlaybackNetwork.cpp
     ExecutablePath.h
     StartupIntegration.h
     StartupIntegration.cpp
@@ -75,12 +77,20 @@ target_link_libraries(
 if(APPLE)
     target_sources(
         echo_platform
-        PRIVATE MacStartupIntegration.mm MacWindowBackdrop.mm MacSystemSleepInhibitor.mm
-                MacGlobalShortcuts.mm MacBrowserWindowLauncher.mm MacMenuBarLyric.mm
+        PRIVATE MacPlaybackNetwork.mm
+                MacStartupIntegration.mm
+                MacWindowBackdrop.mm
+                MacSystemSleepInhibitor.mm
+                MacGlobalShortcuts.mm
+                MacBrowserWindowLauncher.mm
+                MacMenuBarLyric.mm
     )
     target_link_libraries(
         echo_platform
         PRIVATE "-framework ServiceManagement"
+                "-framework CoreWLAN"
+                "-framework CoreLocation"
+                "-framework SystemConfiguration"
                 "-framework Foundation"
                 "-framework Cocoa"
                 "-framework IOKit"
@@ -88,7 +98,9 @@ if(APPLE)
                 "-framework CoreText"
                 "-framework QuartzCore"
     )
-    set_source_files_properties(MacMenuBarLyric.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc")
+    set_source_files_properties(
+        MacMenuBarLyric.mm MacPlaybackNetwork.mm PROPERTIES COMPILE_OPTIONS "-fobjc-arc"
+    )
 endif()
 
 if(WIN32)
@@ -102,7 +114,8 @@ if(WIN32)
     # (app and the tests) get them transitively.
     target_link_libraries(
         echo_platform
-        PRIVATE dwmapi
+        PRIVATE iphlpapi
+                dwmapi
                 comctl32
                 user32
                 gdi32

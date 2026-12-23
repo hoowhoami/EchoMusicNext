@@ -1,5 +1,6 @@
 #pragma once
 #include "ApiClient.h"
+#include "DomainAffinity.h"
 #include "PlaybackTrack.h"
 #include "PlaybackSourcePlan.h"
 #include "CloudAudioIndex.h"
@@ -22,7 +23,12 @@ public:
     explicit PlaybackSourceRequest(ApiClient &api, MembershipService &membership,
                                    QObject *parent = nullptr, CloudAudioIndex *cloud = nullptr,
                                    PlaybackSourceExtensions *extensions = nullptr,
-                                   NativeBridge *native = nullptr);
+                                   NativeBridge *native = nullptr,
+                                   DomainAffinity *affinity = nullptr);
+    DomainAffinity::Candidates affinityCandidates() const
+    {
+        return m_candidatesForScoring;
+    }
     ~PlaybackSourceRequest() override
     {
         cancel();
@@ -74,6 +80,11 @@ private:
     void publishMv();
     void cancelMvProbe();
     void publish(QJsonObject source, const QString &kind, const QString &quality = {});
+    void transform(QJsonObject source, const QString &kind, const QString &quality);
+    DomainAffinity *m_affinity;
+    DomainAffinity::Probe m_network;
+    DomainAffinity::Candidates m_candidatesForScoring;
+    QPointer<QTimer> m_ranking;
     void preparePlan();
     void tryStart();
     bool refreshMissingCatalogResource();

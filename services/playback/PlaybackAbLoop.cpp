@@ -4,7 +4,8 @@
 
 namespace EchoMusic
 {
-PlaybackAbLoop::PlaybackAbLoop(PlaybackService &player) : QObject(&player), m_player(player)
+PlaybackAbLoop::PlaybackAbLoop(PlaybackService &player)
+    : QObject(&player), m_player(player), m_deadline(this)
 {
     m_deadline.setSingleShot(true);
     m_deadline.setTimerType(Qt::PreciseTimer);
@@ -57,9 +58,10 @@ void PlaybackAbLoop::mark(bool end)
         return;
     // A just-released slider already owns the snapped destination even if the
     // decoder has not confirmed the seek yet. Never snap a fine adjustment.
-    const auto pos = m_player.m_clockSeeking && m_player.m_seekCheckpoint >= 0
-                         ? m_player.m_seekCheckpoint
-                         : qRound64(m_player.clockPosition());
+    const auto current = m_player.m_clockSeeking && m_player.m_seekCheckpoint >= 0
+                             ? m_player.m_seekCheckpoint
+                             : qRound64(m_player.clockPosition());
+    const auto pos = qBound<qint64>(0, current, m_player.durationMs() - (end ? 0 : 1));
     const auto a = end ? m_start : pos;
     const auto b = end ? pos : m_end;
     configure(a, b, m_enabled && a >= 0 && b > a);
@@ -97,18 +99,25 @@ void PlaybackAbLoop::schedule()
     // Arm only within the shared clock's projection horizon. Regular native
     // samples re-anchor the deadline on rate changes, stalls and seeks.
     m_deadline.stop();
-    if (!m_enabled || !m_available || !m_player.playing() || !m_player.m_autoplay ||
-        !m_player.clock().value("isAdvancing").toBool())
+    if (!m_enabled || !m_available || !m_player.playing() || !m_player.m_autoplay)
         return;
-    const auto delay = (m_end - m_player.clockPosition()) / m_player.speed();
-    if (delay <= 1000.)
-        m_deadline.start(int(std::ceil(qMax(0., delay))));
+    const auto anchor = m_player.clock();
+    const auto rate = anchor.value("playbackRate").toDouble();
+    if (!anchor.value("isAdvancing").toBool() || !(rate > 0))
+        return;
+    // PlaybackClock caps extrapolation one second after the last sample.
+    // An unreachable B must wait for clockChanged, even if only 1 ms away.
+    if (m_end > anchor.value("positionMs").toDouble() + 1000. * rate)
+        return;
+    const auto delay = (m_end - m_player.clockPosition()) / rate;
+    m_deadline.start(int(std::ceil(qMax(0., delay))));
 }
 
 bool PlaybackAbLoop::restartAtEnd()
 {
     if (!m_enabled || !m_available || !m_player.m_autoplay || m_player.m_pauseFadePending)
         return false;
+    m_deadline.stop();
     if (!m_player.m_clockSeeking)
         m_player.seek(m_start);
     m_player.play();

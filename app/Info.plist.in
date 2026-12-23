@@ -2,6 +2,8 @@
 <!DOCTYPE plist PUBLIC "-//Apple Computer//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
 <plist version="1.0">
 <dict>
+    <key>NSLocationUsageDescription</key><string>授权后，EchoMusicNext 会读取当前 Wi-Fi 名称，按网络为播放域名计分。名称和分数只保存在本机，不获取地理坐标。即使关闭「域名亲和性」排序，仍会读取 Wi-Fi 名称并计分。</string>
+    <key>NSLocationWhenInUseUsageDescription</key><string>授权后，EchoMusicNext 会读取当前 Wi-Fi 名称，按网络为播放域名计分。名称和分数只保存在本机，不获取地理坐标。即使关闭「域名亲和性」排序，仍会读取 Wi-Fi 名称并计分。</string>
     <key>NSMicrophoneUsageDescription</key><string>听歌识曲需要录制您选择的麦克风音频。</string>
     <key>NSScreenCaptureUsageDescription</key><string>听歌识曲需要采集系统播放的音频。</string>
 	<key>CFBundleDevelopmentRegion</key>

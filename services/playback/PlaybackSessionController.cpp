@@ -45,6 +45,8 @@ void PlaybackSessionController::invalidate(bool preserveLyrics, bool preserveMet
             m_playback.m_lyricSource.clear();
     }
     m_playback.m_source.cancel();
+    m_playback.m_affinityAttempt = {};
+    m_playback.m_affinityCandidates = {};
     m_playback.m_urls.clear();
     m_playback.m_urlIndex = 0;
     m_playback.cancelTrackProbe();
@@ -147,6 +149,7 @@ void PlaybackSessionController::shutdown()
     m_playback.m_discoverQueue->shutdown();
     if (std::exchange(m_playback.m_closing, true))
         return;
+    m_playback.m_affinity.cancelPending();
     m_playback.m_sleepInhibitor.setRequired(false);
     m_playback.m_recovery->cancel();
     finishHistory();
