@@ -70,6 +70,9 @@ pub enum Request {
         query: module::everyday_history::Query,
         identity: Identity,
     },
+    EverydayMore {
+        identity: Identity,
+    },
     EverydayRecommend {
         identity: Identity,
     },
@@ -697,6 +700,7 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
                 "/top/ip",
                 "/everyday/style/recommend",
                 "/everyday/recommend",
+                "/everyday/more",
                 "/rank/top",
                 "/rank/list",
                 "/rank/audio",
@@ -1079,6 +1083,9 @@ async fn execute_request(request: Request, client: &ApiClient) -> Result<Vec<u8>
         }
         Request::EverydayHistory { query, identity } => {
             module::everyday_history::execute(client, query, &identity).await
+        }
+        Request::EverydayMore { identity } => {
+            module::everyday_more::execute(client, &identity).await
         }
         Request::EverydayRecommend { identity } => {
             module::everyday_recommend::execute(client, &identity).await

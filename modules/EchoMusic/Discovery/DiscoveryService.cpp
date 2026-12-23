@@ -50,7 +50,10 @@ DiscoveryService::DiscoveryService(ApiClient &api, PlaybackService &playback,
 
     connect(&api, &ApiClient::succeeded, this, &DiscoveryService::succeeded);
     connect(&api, &ApiClient::failed, this, [this](quint64 id, int, const QByteArray &message) {
-        failed(id, ApiClient::errorMessage(message, tr("内容加载失败")));
+        const auto fallback = m_pending.contains(id) && m_pending.value(id).part == DailyMore
+                                  ? tr("加载 VIP 推荐失败")
+                                  : tr("内容加载失败");
+        failed(id, ApiClient::errorMessage(message, fallback));
     });
     connect(&api, &ApiClient::sessionChanged, this, [this] { reset(); });
     connect(&account, &AccountService::changed, this, &DiscoveryService::changed);
@@ -467,6 +470,9 @@ void DiscoveryService::request(Part part, bool append)
     const bool daily =
         part == Daily && (m_activePage == "recommend-songs" || m_activePage == "home" ||
                           m_activePage == "recommendation-detail");
+    const bool more = part == DailyMore && m_activePage == "recommend-songs" &&
+                      m_historyDate.isEmpty() && m_states[Daily] == Ready &&
+                      (m_states[DailyMore] == Idle || m_states[DailyMore] == Error);
     const bool history =
         m_activePage == "recommend-songs" &&
         (part == DailyHistoryDates || (part == DailyHistorySongs && !m_historyDate.isEmpty()));
@@ -474,7 +480,7 @@ void DiscoveryService::request(Part part, bool append)
     const bool freeListen = part == FreeListen && m_activePage == "free-listen";
     const bool discoverFlow =
         part == DiscoverFlow && (m_activePage == "discover-flow" || discoverFlowActive());
-    if (!home && !daily && !history && !ranking && !freeListen && !discoverFlow)
+    if (!home && !daily && !more && !history && !ranking && !freeListen && !discoverFlow)
         return;
     if (part == DiscoverFlow && m_listenMode == "standard" && !m_sceneId.isEmpty() &&
         !m_scenesLoaded) {
@@ -484,6 +490,8 @@ void DiscoveryService::request(Part part, bool append)
         emit changed();
         return;
     }
+    if (part == Daily)
+        cancel(DailyMore);
     cancel(part);
     if ((part == Daily || part == Style) &&
         (m_activePage == "home" || m_activePage == "recommendation-detail")) {
@@ -514,6 +522,9 @@ void DiscoveryService::request(Part part, bool append)
         break;
     case Daily:
         id = m_api.dailyRecommendations();
+        break;
+    case DailyMore:
+        id = m_api.dailyMore();
         break;
     case DailyHistoryDates:
         id = m_api.dailyHistoryDates();
@@ -570,6 +581,8 @@ void DiscoveryService::request(Part part, bool append)
     } else {
         m_states[part] = Error;
         m_errors[part] = tr("请求未能启动");
+        if (part == DailyMore)
+            emit notice(tr("加载 VIP 推荐失败，请重试"), 2);
     }
     emit changed();
 }
@@ -740,12 +753,33 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
             m_editors.replaceCards(document.array());
             break;
         case Daily:
+            m_states[DailyMore] = Idle;
+            m_errors[DailyMore].clear();
             m_dailySongs.replaceSongs(o["songs"].toArray(), true);
             if (!guard || session != m_api.sessionRevision())
                 return;
             m_dailyDate = QDate::fromString(o["date"].toString(), "yyyyMMdd").toString(Qt::ISODate);
             m_dailySubtitle = o["subtitle"].toString();
+            // The directory can arrive before today's date. Retire a selection
+            // that turns out to be today, including its outstanding track request.
+            if (m_historyNames.remove(m_dailyDate)) {
+                m_historyDates.removeAll(m_dailyDate);
+                if (m_historyDate == m_dailyDate)
+                    changeHistoryDate({});
+                else
+                    emit dailyHistoryChanged();
+            }
             break;
+        case DailyMore: {
+            // This batch belongs to today's existing catalog. Its count and
+            // load errors never replace the base daily snapshot or its date.
+            const auto rows = o["songs"].toArray();
+            if (rows.isEmpty())
+                emit notice(tr("今天暂无更多 VIP 推荐"), 0);
+            else
+                m_dailySongs.appendSongs(rows);
+            break;
+        }
         case DailyHistoryDates:
             m_historyDates.clear();
             m_historyNames.clear();
@@ -897,7 +931,7 @@ void DiscoveryService::failed(quint64 id, const QString &error)
     }
     m_states[pending.part] = Error;
     m_errors[pending.part] = error;
-    if (pending.part == DailyHistoryDates)
+    if (pending.part == DailyHistoryDates || pending.part == DailyMore)
         emit notice(error, 2);
     if (pending.part == RankTop || pending.part == RankCatalog)
         mergeRanks();
@@ -1017,27 +1051,37 @@ void DiscoveryService::loadDailyHistory()
     if (m_states[DailyHistoryDates] == Idle || m_states[DailyHistoryDates] == Error)
         request(DailyHistoryDates);
 }
+void DiscoveryService::loadDailyMore()
+{
+    request(DailyMore);
+}
 void DiscoveryService::selectDailyDate(const QString &date)
 {
     if (m_closed || m_activePage != "recommend-songs" || date == m_historyDate ||
         (!date.isEmpty() && !m_historyNames.contains(date)))
         return;
+    changeHistoryDate(date);
+    const auto part = date.isEmpty() ? Daily : DailyHistorySongs;
+    if (m_states[part] == Idle)
+        request(part);
+    emit changed();
+}
+void DiscoveryService::changeHistoryDate(const QString &date)
+{
+    cancel(DailyMore);
     cancel(DailyHistorySongs);
     m_states[DailyHistorySongs] = Idle;
     m_errors[DailyHistorySongs].clear();
     m_dailyHistorySongs.finishCacheRecovery();
     m_dailyHistorySongs.clear();
     m_historyDate = date;
-    m_dailySongs.setMetadataActive(m_networkEnabled && date.isEmpty());
-    m_dailyHistorySongs.setMetadataActive(m_networkEnabled && !date.isEmpty());
+    const bool active = m_networkEnabled && m_activePage == "recommend-songs";
+    m_dailySongs.setMetadataActive(active && date.isEmpty());
+    m_dailyHistorySongs.setMetadataActive(active && !date.isEmpty());
     if (!date.isEmpty())
         m_historyActions.setQueueContext(queueTitle(&m_dailyHistorySongs),
                                          queueKey(&m_dailyHistorySongs));
     emit dailyHistoryChanged();
-    const auto part = date.isEmpty() ? Daily : DailyHistorySongs;
-    if (m_states[part] == Idle)
-        request(part);
-    emit changed();
 }
 void DiscoveryService::selectCategory(const QString &value)
 {

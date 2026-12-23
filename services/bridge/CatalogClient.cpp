@@ -81,6 +81,11 @@ quint64 ApiClient::CatalogClient::dailyRecommendations()
     return api.submit({{"operation", "everyday_recommend"}});
 }
 
+quint64 ApiClient::CatalogClient::dailyMore()
+{
+    return api.submit({{"operation", "everyday_more"}});
+}
+
 quint64 ApiClient::CatalogClient::dailyHistoryDates()
 {
     return api.submit(

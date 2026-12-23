@@ -62,6 +62,19 @@ Item {
         onTriggered: if (root.resourceActive && root.visible && !root.initialLoading && root.collection.count > 0)
             listMotion.promote()
     }
+    // A route can be destroyed in the same turn as the first row's Loader.
+    // Keep the deferred release with the list, including during a date switch.
+    Timer {
+        id: releaseRows
+        property SongRow firstRow: null
+        interval: 0
+        onTriggered: {
+            const row = firstRow;
+            firstRow = null;
+            if (row?.contentReady && row.presentationReady && row.resourceActive && root.collection.count > 0)
+                root.firstContentReady = true;
+        }
+    }
     property string errorMessage: ""
     property bool resourceActive: true
     // Only the visible owner of this exact source may claim a locate request.
@@ -267,11 +280,9 @@ Item {
                 // A header change can move the first visible row and complete
                 // its Loader synchronously inside the contentRequested binding.
                 // Release the remaining delegates after that binding returns.
-                onContentReadyChanged: if (contentReady && !root.firstContentReady)
-                    Qt.callLater(row.releaseFollowingRows)
-                function releaseFollowingRows(): void {
-                    if (row.contentReady && row.presentationReady && row.resourceActive && root.collection.count > 0)
-                        root.firstContentReady = true;
+                onContentReadyChanged: if (contentReady && !root.firstContentReady) {
+                    releaseRows.firstRow = row;
+                    releaseRows.start();
                 }
                 property bool pooled: false
                 width: songs.width

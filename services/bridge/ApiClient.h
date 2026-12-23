@@ -138,6 +138,7 @@ public:
     quint64 editorPlaylists();
     quint64 styleRecommendations(const QStringList &tagIds = {});
     quint64 dailyRecommendations();
+    quint64 dailyMore();
     /// Only the directory supplies the opaque key paired with a yyyyMMdd date.
     quint64 dailyHistoryDates();
     quint64 dailyHistorySongs(const QString &historyName, const QString &date);

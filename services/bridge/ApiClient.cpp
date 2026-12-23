@@ -447,6 +447,10 @@ quint64 ApiClient::dailyRecommendations()
 {
     return m_catalog->dailyRecommendations();
 }
+quint64 ApiClient::dailyMore()
+{
+    return m_catalog->dailyMore();
+}
 quint64 ApiClient::dailyHistoryDates()
 {
     return m_catalog->dailyHistoryDates();

@@ -11,7 +11,9 @@ RoutePage {
     id: page
     required property DiscoveryService service
     property bool ranking: false
-    readonly property bool historical: !ranking && service.dailyHistoryDate.length > 0
+    readonly property bool historical: historySelection.length > 0
+    readonly property int moreState: service.states[DiscoveryService.DailyMore]
+    readonly property bool offerMore: !ranking && !historical && service.states[DiscoveryService.Daily] === DiscoveryService.Ready
     readonly property string recommendationDate: historical ? service.dailyHistoryDate : service.dailyDate
     readonly property SongCatalogModel collection: ranking ? service.rankingSongs : historical ? service.dailyHistorySongs : service.dailySongs
     readonly property int part: ranking ? (service.ranks.length > 0 ? DiscoveryService.RankSongs : service.states[DiscoveryService.RankCatalog] === DiscoveryService.Error ? DiscoveryService.RankCatalog : DiscoveryService.RankTop) : historical ? DiscoveryService.DailyHistorySongs : DiscoveryService.Daily
@@ -24,6 +26,11 @@ RoutePage {
         selectorOwner.close();
         introOwner.close();
         songMenuOwner.close();
+    }
+    readonly property string historySelection: ranking ? "" : service.dailyHistoryDate
+    onHistorySelectionChanged: {
+        batchOwner?.close();
+        songMenuOwner?.close();
     }
     // Open at the pointer or trailing action edge in scene coordinates.
     // Keep the target row highlighted until the menu closes.
@@ -95,7 +102,8 @@ RoutePage {
                 scrollTop: catalog.scrollTop
                 playable: page.collection.count > 0
                 resourceActive: catalog.resourceActive
-                listTools: page.ranking ? chooseRank : null
+                compactExpandedActions: width < (page.offerMore ? 660 : 560)
+                listTools: page.ranking ? chooseRank : page.offerMore ? dailyMore : null
                 additionalActions: page.ranking ? null : chooseDate
                 collapsedActions: page.ranking ? null : chooseDate
                 coverComponent: Component {
@@ -142,6 +150,20 @@ RoutePage {
                 fillTextWidth: true
             }
             onClicked: introOwner.open()
+        }
+    }
+    Component {
+        id: dailyMore
+        EchoSoftButton {
+            objectName: "dailyMore"
+            text: qsTr("VIP +30")
+            Accessible.name: qsTr("加载 VIP 额外 30 首每日推荐")
+            accent: true
+            plain: catalog.pinnedActions
+            hoverBackground: true
+            loading: page.moreState === DiscoveryService.Loading
+            enabled: page.moreState === DiscoveryService.Idle || page.moreState === DiscoveryService.Error
+            onClicked: page.service.loadDailyMore()
         }
     }
     Component {

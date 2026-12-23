@@ -775,3 +775,38 @@ fn history_directory_previews_are_separate_from_the_selected_catalog() {
         assert_eq!(song.privilege, raw["privilege"].as_u64().map(|v| v as u32));
     }
 }
+
+#[test]
+fn everyday_more_keeps_batch_order_and_full_song_metadata() {
+    let path = PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+        .join("../../tests/fixtures/api/everyday_more/current-20261223.json");
+    let record: Value = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    let wire = &record["responses"][0]["payload"];
+    let result = echo_api::module::everyday_more::convert(&bytes(wire)).unwrap();
+    let rows = wire["data"]["song_list"].as_array().unwrap();
+    assert_eq!(result.reported_count, Some(30));
+    assert_eq!(result.songs.len(), rows.len());
+    assert_eq!(rows.len(), 30);
+    for (song, raw) in result.songs.iter().zip(rows) {
+        assert_eq!(song.id, raw["album_audio_id"]);
+        assert_eq!(song.title, raw["songname"]);
+        assert_eq!(song.hash, raw["hash"]);
+        assert_eq!(
+            song.duration_ms,
+            raw["time_length"].as_u64().map(|s| s * 1000)
+        );
+        assert_eq!(
+            song.artists.len(),
+            raw["singerinfo"].as_array().unwrap().len()
+        );
+        assert_eq!(song.privilege, raw["privilege"].as_u64().map(|v| v as u32));
+        assert_eq!(song.metadata.audio_id, raw["songid"].as_u64());
+    }
+    let mut shorter = wire.clone();
+    shorter["data"]["song_list"]
+        .as_array_mut()
+        .unwrap()
+        .truncate(1);
+    let result = echo_api::module::everyday_more::convert(&bytes(&shorter)).unwrap();
+    assert_eq!(result.songs.len(), 1);
+}

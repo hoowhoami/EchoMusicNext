@@ -80,6 +80,7 @@ public:
         DiscoverFlow,
         DailyHistoryDates,
         DailyHistorySongs,
+        DailyMore,
         PartCount
     };
     Q_ENUM(Part)
@@ -180,6 +181,7 @@ public:
     /// Empty selects today's shared home catalog. Dates use ISO format in the UI.
     Q_INVOKABLE void selectDailyDate(const QString &date);
     Q_INVOKABLE void loadDailyHistory();
+    Q_INVOKABLE void loadDailyMore();
     QString dailyDate() const
     {
         return m_dailyDate;
@@ -272,6 +274,7 @@ signals:
 
 private:
     void resetDailyHistory();
+    void changeHistoryDate(const QString &date);
     void initializeCards();
     void syncFmPreview();
     void requestCard(RecommendationCard *, bool append = false);
