@@ -288,7 +288,7 @@ void AlbumDetailContext::accept(quint64 id, const QByteArray &bytes)
         cancelSongRequests();
         m_detail = {};
         m_songs.clear();
-        m_detailError = tr("未找到此专辑");
+        m_detailError = tr("该专辑已下架或暂不可用");
         m_complete = true;
         m_refreshing = false;
         m_refreshSongs = {};
@@ -333,7 +333,7 @@ void AlbumDetailContext::accept(quint64 id, const QByteArray &bytes)
 void AlbumDetailContext::applyDetail(QJsonObject detail)
 {
     if (detail.isEmpty()) {
-        m_detailError = tr("未找到此专辑");
+        m_detailError = tr("该专辑已下架或暂不可用");
         return;
     }
     detail.remove("provider_extension");

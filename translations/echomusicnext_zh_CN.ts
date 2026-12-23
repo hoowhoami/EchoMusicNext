@@ -3447,9 +3447,10 @@
         <translation>专辑详情数据无法解码</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Albums/AlbumDetailContext.cpp" line="178"/>
-        <source>未找到此专辑</source>
-        <translation>未找到此专辑</translation>
+        <location filename="../modules/EchoMusic/Albums/AlbumDetailContext.cpp" line="291"/>
+        <location filename="../modules/EchoMusic/Albums/AlbumDetailContext.cpp" line="336"/>
+        <source>该专辑已下架或暂不可用</source>
+        <translation>该专辑已下架或暂不可用</translation>
     </message>
     <message>
         <location filename="../modules/EchoMusic/Albums/AlbumDetailContext.cpp" line="254"/>
