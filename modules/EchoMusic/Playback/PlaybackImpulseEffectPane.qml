@@ -238,25 +238,30 @@ ColumnLayout {
                     text: modelData
                     hoverEnabled: true
                     contentItem: Item {
-                        EchoTextTagRow {
+                        EchoCountLabel {
                             id: sourceText
+                            objectName: "myEffectSourceLabel-" + sourceButton.index
+                            badgeName: "myEffectSourceCount-" + sourceButton.index
+                            count: pane.audio.impulseResponses.filter(file => file.source === pane.sources[sourceButton.index]).length
                             anchors.centerIn: parent
+                            anchors.horizontalCenterOffset: centerOffset(parent.width - width)
+                            // Keep the halo clear of the label even before an effect is applied.
+                            availableWidth: parent.width - sourceDot.width - sourceDot.haloWidth - sourceDot.anchors.rightMargin
+                            width: Math.min(implicitWidth, availableWidth)
                             text: sourceButton.text
                             font: Theme.font(11, Theme.semiboldWeight)
                             lineHeight: 20
-                            spacing: 6
                             color: pane.sourceTab === sourceButton.index || sourceButton.hovered || sourceButton.containsActive ? Theme.floating.accentText : Theme.floating.secondaryText
-                            EchoStatusDot {
-                                objectName: "myEffectSourceCurrentDot"
-                                visible: sourceButton.containsActive
-                                color: Theme.floating.accent
-                                accessibleName: qsTr("当前音效位于%1").arg(sourceButton.text)
-                            }
-                            EchoBadge {
-                                count: pane.audio.impulseResponses.filter(file => file.source === pane.sources[sourceButton.index]).length
-                                colors: Theme.floating
-                                tone: pane.sourceTab === sourceButton.index || sourceButton.containsActive ? EchoBadge.Accent : EchoBadge.Muted
-                            }
+                        }
+                        EchoStatusDot {
+                            id: sourceDot
+                            objectName: "myEffectSourceCurrentDot"
+                            visible: sourceButton.containsActive
+                            anchors.right: sourceText.left
+                            anchors.rightMargin: 6
+                            anchors.verticalCenter: sourceText.verticalCenter
+                            color: Theme.floating.accent
+                            accessibleName: qsTr("当前音效位于%1").arg(sourceButton.text)
                         }
                     }
                     background: Item {

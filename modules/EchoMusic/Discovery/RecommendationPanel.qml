@@ -71,8 +71,7 @@ Item {
     readonly property bool hasInformation: daily || style || card.key === "3014"
     // A stable reading budget keeps late subtitles/tags from changing rows.
     // Only the available header width determines whether information wraps.
-    readonly property real headingBudget: headingTitle.implicitWidth - headingBadge.implicitWidth + headingBadge.horizontalPadding * 2 + headingBadge.font.pixelSize * 2
-    readonly property bool inlineInformation: hasInformation && contentWidth - (!grouped ? headerActions.implicitWidth + 8 : 0) >= headingBudget + 12 + (style ? 168 : 120)
+    readonly property bool inlineInformation: hasInformation && contentWidth - (!grouped ? headerActions.implicitWidth + 8 : 0) >= headingTitle.implicitWidth + 12 + (style ? 168 : 120)
     readonly property string information: {
         if (!daily)
             return card.subtitle;
@@ -140,21 +139,17 @@ Item {
                 RowLayout {
                     Layout.fillWidth: true
                     spacing: 12
-                    EchoTextTagRow {
+                    EchoCountLabel {
                         id: headingTitle
                         objectName: "recommendationHeading-" + panel.card.key
+                        badgeName: "recommendationCount-" + panel.card.key
+                        count: panel.card.collection.totalCount
                         Layout.fillWidth: !panel.inlineInformation
                         Layout.minimumWidth: 0
                         text: panel.card.title
                         font: Theme.font(15, Theme.semiboldWeight)
                         color: Theme.text
                         spacing: 4
-                        wrapTags: false
-                        EchoBadge {
-                            id: headingBadge
-                            count: panel.card.collection.totalCount > 99 ? "99+" : panel.card.collection.totalCount
-                            tone: EchoBadge.Neutral
-                        }
                         Loader {
                             active: !panel.grouped
                             visible: active

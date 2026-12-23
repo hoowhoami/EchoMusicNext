@@ -47,7 +47,6 @@ EchoDialog {
             Layout.topMargin: 10
             labels: [qsTr("不感兴趣"), qsTr("已屏蔽歌手")]
             counts: [dialog.service.songCount, dialog.service.singerCount]
-            countTone: EchoBadge.Neutral
             countKnown: [dialog.service.songCount.length > 0, dialog.service.singerCount.length > 0]
             colors: Theme.floating
             currentIndex: dialog.service.category

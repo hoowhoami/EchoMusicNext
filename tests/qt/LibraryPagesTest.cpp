@@ -5593,6 +5593,20 @@ Window {
                                              (top(actions) - bottom(quota))) < 1.01 * zoom);
                             QVERIFY(top(quota) - bottom(count) > 6 * zoom);
                         }
+                        if (route == "favorites") {
+                            auto *filter = find(row, tab == "songs"     ? "favoritesSongFilter"
+                                                     : tab == "singers" ? "favoritesSingerFilter"
+                                                     : tab == "users" || tab == "videos"
+                                                         ? "favoritesUserVideoFilter"
+                                                         : "favoritesAlbumFilter");
+                            auto *locate = find(row, tab == "songs" ? "favoritesLocate"
+                                                                    : "favoritesCardLocate");
+                            QVERIFY(filter && locate);
+                            QTRY_VERIFY(filter->isVisible() && locate->isVisible());
+                            QTRY_COMPARE(filter->width(), 160.);
+                            QTRY_COMPARE(locate->x() - filter->x() - filter->width(),
+                                         row->property("spacing").toReal());
+                        }
                         if (route == "favorites" && tab != "songs") {
                             auto *grid = find(page, tab == "users"     ? "favoritesUsersGrid"
                                                     : tab == "singers" ? "favoritesSingersGrid"

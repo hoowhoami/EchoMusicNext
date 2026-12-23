@@ -72,18 +72,18 @@ EchoDialog {
                         Accessible.name: modelData
                         onClicked: manager.currentTab = index
                         contentItem: Item {
-                            EchoTextTagRow {
+                            EchoCountLabel {
+                                objectName: "settingsEffectFileLabel-" + tab.index
+                                badgeName: "settingsEffectFileCount-" + tab.index
+                                count: manager.audio.impulseResponses.filter(file => file.source === manager.sources[tab.index]).length
                                 anchors.centerIn: parent
+                                anchors.horizontalCenterOffset: centerOffset(parent.width - width)
+                                availableWidth: parent.width
+                                width: Math.min(implicitWidth, availableWidth)
                                 text: tab.modelData
-                                spacing: 5
                                 lineHeight: 20
                                 font: Theme.font(11, 650)
                                 color: manager.currentTab === tab.index || tab.hovered ? Theme.floating.accentText : Theme.floating.secondaryText
-                                EchoBadge {
-                                    count: manager.audio.impulseResponses.filter(file => file.source === manager.sources[tab.index]).length
-                                    colors: Theme.floating
-                                    tone: manager.currentTab === tab.index || tab.hovered ? EchoBadge.Accent : EchoBadge.Muted
-                                }
                             }
                         }
                         background: Item {

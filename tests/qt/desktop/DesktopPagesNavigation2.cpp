@@ -418,6 +418,8 @@ void DesktopPagesTest::productionAccountSurfacesAndAnchors()
         QTRY_COMPARE(add->height(), 32.);
         QCOMPARE(manage->height(), add->height());
         QCOMPARE(badge->property("count").toInt(), 1000);
+        QVERIFY(badge->property("plain").toBool());
+        QCOMPARE(badge->property("horizontalPadding").toReal(), 0.);
         auto *currentTag = visual(list, "currentAccountTag");
         QVERIFY(currentTag);
         QCOMPARE(currentTag->property("text").toString(), QStringLiteral("当前登录"));
@@ -453,14 +455,24 @@ void DesktopPagesTest::productionAccountSurfacesAndAnchors()
         for (const bool collapsed : {false, true}) {
             if (session.shell.sidebarCollapsed() != collapsed)
                 session.shell.toggleSidebar();
-            QTest::qWait(300); // Source sidebar width animation stays enabled.
+            auto *trigger = visual(session.window->contentItem(), "sidebarLayoutTrigger");
+            QVERIFY(trigger);
+            QTRY_COMPARE(trigger->isVisible(), !collapsed);
+            QTRY_COMPARE(trigger->isEnabled(), !collapsed);
+            if (collapsed) {
+                QVERIFY(!session.root->findChild<QObject *>("sidebarLayoutPopup"));
+                continue;
+            }
             picker = session.openOwnedPopup("sidebarLayoutPopupOwner",
                                             {{"initialSection", "shortcuts"}});
             QVERIFY(picker);
             QTRY_VERIFY(picker->property("opened").toBool());
-            const auto edge = picker->property("anchorRect").toRectF().right();
-            const auto expected = session.window->width() - edge - 20 >= 340 ? edge + 8 : 12;
-            QTRY_VERIFY(qAbs(picker->property("x").toReal() - expected) < 1);
+            // Popup.x is trigger-relative. Compare both visible edges in scene coordinates.
+            auto *sidebar = picker->property("sidebarItem").value<QQuickItem *>();
+            auto *surface = picker->property("background").value<QQuickItem *>();
+            QVERIFY(sidebar && surface);
+            const auto expected = sidebar->mapToScene({sidebar->width(), 0}).x() + 12;
+            QTRY_VERIFY(qAbs(surface->mapToScene({0, 0}).x() - expected) < 1);
             auto *content = picker->property("contentItem").value<QQuickItem *>();
             QVERIFY(content);
             QVERIFY(visual(content, "shortcutArtistsHeading"));
@@ -468,9 +480,8 @@ void DesktopPagesTest::productionAccountSurfacesAndAnchors()
             if (!captures.isEmpty()) {
                 QTest::qWait(100);
                 QVERIFY(session.window->grabWindow().save(
-                    captures + QString("/shortcut-picker-%1-%2.png")
-                                   .arg(mode == ThemeStore::Light ? "light" : "dark")
-                                   .arg(collapsed ? "rail" : "full")));
+                    captures + QString("/shortcut-picker-%1-full.png")
+                                   .arg(mode == ThemeStore::Light ? "light" : "dark")));
             }
             QVERIFY(QMetaObject::invokeMethod(picker, "close"));
             QTRY_VERIFY(picker.isNull());

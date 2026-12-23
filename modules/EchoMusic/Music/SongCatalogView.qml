@@ -150,7 +150,7 @@ Item {
                         Layout.minimumWidth: implicitWidth
                         Layout.fillHeight: false
                         Layout.alignment: songTabSlot.exploreTab ? Qt.AlignTop : Qt.AlignVCenter
-                        EchoDetailTabLabel {
+                        EchoCountLabel {
                             id: tab
                             objectName: "songCatalogCountRow"
                             anchors.left: parent.left

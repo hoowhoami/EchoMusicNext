@@ -174,7 +174,7 @@ Item {
             width: parent.width
             directory: page.manager.runtime.directory
             marketplace: page.marketplace
-            counts: [String(page.manager.runtime.count), page.manager.loaded || page.manager.catalogCount > 0 ? String(page.manager.catalogCount) : "-"]
+            counts: [String(page.manager.runtime.count), page.manager.loaded || page.manager.catalogCount > 0 ? String(page.manager.catalogCount) : ""]
             busy: page.manager.busy
             runtimeLoading: page.manager.runtime.loading
             catalogLoading: page.manager.catalogLoading

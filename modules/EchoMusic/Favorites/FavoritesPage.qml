@@ -30,6 +30,11 @@ RoutePage {
     readonly property real toolbarHeight: page.toolbarRowHeight + (page.songsTab ? 44 : 0)
     property string menuSongId: ""
     property real orderTargetListId: 0
+    component TabSearchField: EchoTextField {
+        Layout.preferredWidth: 160
+        Layout.minimumWidth: 80
+        clearable: true
+    }
     function showSongMenu(id: string, sceneX: real, sceneY: real): void {
         page.menuSongId = id;
         songMenuOwner.open({
@@ -218,14 +223,11 @@ RoutePage {
                         currentIndex: page.tabOrder.indexOf(page.activeTab)
                         onPicked: index => page.service.selectTab(page.tabOrder[index])
                     }
-                    EchoTextField {
+                    TabSearchField {
                         objectName: "favoritesSongFilter"
                         visible: page.songsTab
-                        Layout.preferredWidth: 160
-                        Layout.minimumWidth: 80
                         placeholderText: qsTr("搜索歌曲...")
                         text: page.service.songs.query
-                        clearable: true
                         onTextEdited: page.service.songs.query = text
                     }
                     SongLocateButton {
@@ -237,13 +239,11 @@ RoutePage {
                                 EchoListPositioning.positionIfNeeded(songList.listView, index, ListView.Center, songList.pageContainer);
                         }
                     }
-                    EchoTextField {
+                    TabSearchField {
+                        objectName: "favoritesUserVideoFilter"
                         visible: page.usersTab || page.videosTab
-                        Layout.preferredWidth: 140
-                        Layout.minimumWidth: 70
                         placeholderText: page.usersTab ? qsTr("搜索用户...") : qsTr("搜索视频...")
                         text: page.usersTab ? page.service.userQuery : page.service.videos.query
-                        clearable: true
                         onTextEdited: {
                             if (page.usersTab)
                                 page.service.userQuery = text;
@@ -251,24 +251,18 @@ RoutePage {
                                 page.service.videos.query = text;
                         }
                     }
-                    EchoTextField {
+                    TabSearchField {
                         objectName: "favoritesSingerFilter"
                         visible: page.singersTab
-                        Layout.preferredWidth: 160
-                        Layout.minimumWidth: 80
                         placeholderText: qsTr("搜索歌手...")
                         text: page.service.singerQuery
-                        clearable: true
                         onTextEdited: page.service.setSingerQuery(text)
                     }
-                    EchoTextField {
+                    TabSearchField {
                         objectName: "favoritesAlbumFilter"
                         visible: page.albumsTab
-                        Layout.preferredWidth: 160
-                        Layout.minimumWidth: 80
                         placeholderText: page.audioTab ? qsTr("搜索有声...") : qsTr("搜索专辑...")
                         text: page.albumSource.query
-                        clearable: true
                         onTextEdited: page.albumSource.query = text
                     }
                     SongLocateButton {

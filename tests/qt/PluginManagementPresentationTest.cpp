@@ -542,6 +542,14 @@ Window {
                     auto *pendingHeader = visual(loading, "pluginManagementHeader");
                     auto *readyHeader = visual(page, "pluginManagementHeader");
                     QVERIFY(pendingHeader && readyHeader);
+                    for (auto *header : {pendingHeader, readyHeader}) {
+                        auto *online = visual(header, "tabCount-1");
+                        QVERIFY(online && !online->isVisible());
+                        QVERIFY(online->property("displayText").toString().isEmpty());
+                    }
+                    auto *installed = visual(readyHeader, "tabCount-0");
+                    QVERIFY(installed && installed->isVisible());
+                    QCOMPARE(installed->property("displayText").toString(), QString("0"));
                     QTRY_COMPARE(bounds(pendingHeader, loading), bounds(readyHeader, page));
                     for (const auto &name : actions) {
                         QTRY_COMPARE(bounds(visual(loading, name), loading),

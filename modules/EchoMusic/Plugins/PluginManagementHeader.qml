@@ -12,7 +12,7 @@ Item {
     objectName: "pluginManagementHeader"
     property string directory: ""
     property bool marketplace: false
-    property list<string> counts: ["-", "-"]
+    property list<string> counts: ["", ""]
     property bool interactive: true
     property bool busy: false
     property bool runtimeLoading: false

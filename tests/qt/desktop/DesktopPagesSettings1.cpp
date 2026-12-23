@@ -2599,6 +2599,9 @@ void DesktopPagesTest::settingsDefaultsAndSourceEffectFileManager()
             visual(session.window->contentItem(), QString("settingsEffectFileTab-%1").arg(tab));
         QVERIFY(button);
         QCOMPARE(button->height(), 36.);
+        auto *count = visual(button, QString("settingsEffectFileCount-%1").arg(tab));
+        QVERIFY(count && count->isVisible() && count->property("plain").toBool());
+        QCOMPARE(count->property("displayText").toString(), QString("0"));
         QVERIFY(QMetaObject::invokeMethod(button, "clicked"));
         QTRY_COMPARE(dialog->property("currentTab").toInt(), tab);
         QVERIFY(visualText(files, QStringLiteral("此分类暂无已下载音效")));

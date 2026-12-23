@@ -19,16 +19,16 @@ QtObject {
     readonly property real detailTabSpacing: 6
     readonly property real detailTabPixelSize: 16
     readonly property int detailTabWeight: boldWeight
-    readonly property FontMetrics detailTabCountMetrics: FontMetrics {
+    readonly property FontMetrics inlineCountMetrics: FontMetrics {
         font: Theme.font(10, Theme.boldWeight)
     }
     // Capture font changes explicitly. FontMetrics.advanceWidth alone does
     // not register a binding dependency on the font.
-    readonly property real detailTabCountWidth: measureTabCountWidth(detailTabCountMetrics.font)
-    function measureTabCountWidth(countFont: font): real {
+    readonly property real inlineCountWidth: measureInlineCountWidth(inlineCountMetrics.font)
+    function measureInlineCountWidth(countFont: font): real {
         let widest = 0;
         for (let digit = 0; digit < 10; ++digit)
-            widest = Math.max(widest, detailTabCountMetrics.advanceWidth(String(digit)));
+            widest = Math.max(widest, inlineCountMetrics.advanceWidth(String(digit)));
         return Math.ceil(4 * widest);
     }
     readonly property real detailTabIndicatorWidth: 16

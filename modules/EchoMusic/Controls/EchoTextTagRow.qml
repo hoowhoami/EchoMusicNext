@@ -31,6 +31,7 @@ Item {
     // descenders remain visible without moving the other letters upward.
     property bool alignFontBody: false
     readonly property bool truncated: ink.displayText !== text
+    readonly property alias naturalTextWidth: ink.naturalWidth
     property int horizontalAlignment: Text.AlignLeft
     property alias textItem: label
     readonly property alias textBox: textSlot

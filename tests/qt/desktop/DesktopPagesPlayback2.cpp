@@ -982,13 +982,68 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
         wave << qint16(i == 0 ? 32767 : 0);
     file.close();
     auto *audio = playback.audioControls();
+    // Exercise both empty and populated source tabs before selecting a local effect.
+    const QStringList sources{"artist-1", "market-1", "market-2", "market-3"};
+    for (const auto &key : sources) {
+        const auto copy = session.directory.filePath(key + ".wav");
+        QVERIFY(QFile::copy(path, copy));
+        audio->registerImpulseResponse(copy, key, key);
+    }
+    effect->setProperty("libraryTab", 1);
+    auto *market = visual(session.window->contentItem(), "myEffectSource-3");
+    QVERIFY(market && QMetaObject::invokeMethod(market, "clicked"));
+    const QList<int> counts{0, 1, 0, 3};
+    for (const auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(mode);
+        for (int size : {100, 125, 150}) {
+            session.theme.setGlobalFontSizeScale(size);
+            QTest::qWait(150);
+            const auto frame = session.window->grabWindow();
+            QVERIFY(!frame.isNull());
+            QRectF strip;
+            for (int i = 0; i < counts.size(); ++i) {
+                auto *button =
+                    visual(session.window->contentItem(), QString("myEffectSource-%1").arg(i));
+                QVERIFY(button);
+                auto *label = visual(button, QString("myEffectSourceLabel-%1").arg(i));
+                auto *badge = visual(button, QString("myEffectSourceCount-%1").arg(i));
+                QVERIFY(label && badge && badge->isVisible());
+                QVERIFY(!label->property("truncated").toBool());
+                QCOMPARE(badge->property("count").toInt(), counts[i]);
+                QVERIFY(badge->property("plain").toBool());
+                QCOMPARE(badge->property("foreground"), label->property("color"));
+                auto *box = label->property("textBox").value<QQuickItem *>();
+                QVERIFY(box);
+                const auto center = badge->mapToItem(box, QPointF(0, badge->height() / 2));
+                QCOMPARE(center.x(), box->width() + 3);
+                QCOMPARE(center.y(), box->height() / 2 - 1);
+                strip |= button->mapRectToScene(button->boundingRect());
+            }
+            if (!capture.isEmpty()) {
+                const qreal ratio = qreal(frame.width()) / session.window->width();
+                const auto area =
+                    QRectF(strip.topLeft() * ratio, strip.size() * ratio).toAlignedRect();
+                QVERIFY(frame.copy(area).save(
+                    capture + QString("/effect-counts-%1-%2.png").arg(int(mode)).arg(size)));
+            }
+        }
+    }
+    session.theme.setGlobalFontSizeScale(100);
+    auto *local = visual(session.window->contentItem(), "myEffectSource-0");
+    QVERIFY(local && QMetaObject::invokeMethod(local, "clicked"));
+    QVERIFY(session.settleScene());
+    const auto localBounds = local->mapRectToScene(local->boundingRect());
+    auto *localLabel = visual(local, "myEffectSourceLabel-0");
+    QVERIFY(localLabel);
+    const auto labelBounds = localLabel->mapRectToScene(localLabel->boundingRect());
     audio->registerImpulseResponse(path, QStringLiteral("本机脉冲"));
     audio->selectImpulseResponse(path);
     QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && audio->impulseEnabled(), 15000);
     effect->setProperty("libraryTab", 1);
     QTRY_VERIFY(side->isVisible() && mine->isVisible());
     QVERIFY(!engine->isVisible() && !original->isVisible());
-    auto *local = visual(session.window->contentItem(), "myEffectSource-0");
+    QCOMPARE(local->mapRectToScene(local->boundingRect()), localBounds);
+    QCOMPARE(localLabel->mapRectToScene(localLabel->boundingRect()), labelBounds);
     auto *sourceDot = local ? visual(local, "myEffectSourceCurrentDot") : nullptr;
     QVERIFY(sourceDot && sourceDot->isVisible());
     QCOMPARE(visual(sourceDot, "statusDotHalo")->size(), QSizeF(11, 11));

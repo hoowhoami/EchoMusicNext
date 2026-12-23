@@ -78,6 +78,29 @@ Item {
             keyClick(Qt.Key_Home);
             compare(tabs.currentIndex, 0);
         }
+        function test_tabCountsKeepLabelsStable() {
+            const label = findChild(tabs, "tabLabel-0");
+            const count = findChild(tabs, "tabCount-0");
+            const other = findChild(tabs, "tabCount-2");
+            verify(label && count && other);
+            tabs.counts = ["0", "", "123456"];
+            tabs.countKnown = [false, false, true];
+            tryVerify(() => !count.visible && other.visible && other.scale < 1);
+            const origin = label.textBox.mapToItem(tabs, 0, 0);
+            tabs.countKnown = [true, false, true];
+            tryCompare(count, "visible", true);
+            compare(count.displayText, "0");
+            verify(count.plain);
+            compare(count.foreground, label.color);
+            tabs.currentIndex = 2;
+            tabs.counts = ["8888", "", "1"];
+            tryCompare(count, "displayText", "8888");
+            compare(count.scale, 1);
+            compare(count.foreground, label.color);
+            compare(label.textBox.mapToItem(tabs, 0, 0), origin);
+            tabs.counts = [];
+            tabs.countKnown = [];
+        }
         function test_detailInitialIndicatorAndKeyboard() {
             const indicator = findChild(detailTabs, "detailTabIndicator");
             const albums = findChild(detailTabs, "detailTab-1");

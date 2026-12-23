@@ -235,7 +235,7 @@ Flickable {
                             color: label.color
                         }
                     }
-                    EchoDetailTabLabel {
+                    EchoCountLabel {
                         id: label
                         objectName: root.objectNamePrefix + "detailTabLabel-" + tab.index
                         anchors.left: parent.left

@@ -42,7 +42,6 @@ Rectangle {
     required property list<string> labels
     property list<string> glyphs: []
     property list<string> counts: []
-    property int countTone: EchoBadge.Muted
     // Optional knowledge flags preserve unknown counts until a category is read.
     property list<bool> countKnown: []
     property list<bool> markedTabs: []
@@ -211,35 +210,40 @@ Rectangle {
                 RowLayout {
                     id: tabContent
                     anchors.centerIn: parent
+                    anchors.horizontalCenterOffset: tabLabel.centerOffset(parent.width - width)
                     width: Math.min(implicitWidth, parent.width)
                     spacing: tabs.contentSpacing
                     EchoIcon {
+                        id: tabIcon
                         visible: tab.shownGlyph.length > 0
                         name: tab.shownGlyph
                         Layout.preferredWidth: 14
                         Layout.preferredHeight: 14
                         color: tab.index === tabs.shownIndex ? tabs.selectionTextColor : tabs.colors.secondaryText
                     }
-                    EchoTextTagRow {
+                    EchoCountLabel {
+                        id: tabLabel
                         objectName: "tabLabel-" + tab.index
+                        badgeName: "tabCount-" + tab.index
+                        availableWidth: tab.availableWidth - (tab.shownGlyph.length ? tabIcon.Layout.preferredWidth + tabs.contentSpacing : 0)
+                        countEnabled: tabs.counts.length > 0 || tabs.countKnown.length > 0
+                        count: {
+                            const native = tabs.nativeIndex(tab.index);
+                            if (native < 0 || native >= tabs.counts.length || tabs.countKnown[native] === false)
+                                return undefined;
+                            return tabs.counts[native];
+                        }
                         Layout.fillWidth: true
                         Layout.minimumWidth: 0
                         text: tab.text
                         font: Theme.spacedFont(tabs.labelPixelSize, tabs.labelWeight, tabs.labelLetterSpacing)
                         color: tab.index === tabs.shownIndex ? tabs.selectionTextColor : tab.hovered ? tabs.colors.text : tabs.colors.secondaryText
                         spacing: tabs.contentSpacing
-                        wrapTags: false
                         EchoStatusDot {
                             objectName: "tabCurrentDot"
                             visible: tabs.nativeIndex(tab.index) >= 0 && tabs.markedTabs[tabs.nativeIndex(tab.index)] === true
                             color: tabs.colors.accent
                             accessibleName: tabs.markerDescription.arg(tab.text)
-                        }
-                        EchoBadge {
-                            visible: tabs.nativeIndex(tab.index) >= 0 && tabs.counts.length > tabs.nativeIndex(tab.index) && (tabs.countKnown.length <= tabs.nativeIndex(tab.index) || tabs.countKnown[tabs.nativeIndex(tab.index)])
-                            count: visible ? tabs.counts[tabs.nativeIndex(tab.index)] : undefined
-                            tone: tab.index === tabs.shownIndex ? EchoBadge.Accent : tabs.countTone
-                            colors: tabs.colors
                         }
                     }
                 }

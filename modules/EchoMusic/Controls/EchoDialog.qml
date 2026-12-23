@@ -141,8 +141,11 @@ Dialog {
                 iconColor: Theme.floating.accentText
                 font: Theme.font(dialog.headingPixelSize, Theme.boldWeight)
             }
-            EchoTextTagRow {
+            EchoCountLabel {
                 id: titleLabel
+                badgeName: "dialogHeadingBadge"
+                countEnabled: dialog.headingCount >= 0
+                count: dialog.headingCount
                 visible: dialog.headingGlyph.length === 0
                 objectName: "dialogHeadingTitle"
                 Layout.alignment: Qt.AlignTop
@@ -156,15 +159,7 @@ Dialog {
                 font: Theme.font(dialog.headingPixelSize, Theme.boldWeight)
                 lineHeight: 28
                 wrap: true
-                spacing: 4
-                EchoBadge {
-                    id: countBadge
-                    objectName: "dialogHeadingBadge"
-                    visible: dialog.headingCount >= 0
-                    count: dialog.headingCount
-                    tone: EchoBadge.Muted
-                    colors: Theme.floating
-                }
+                wrapTags: true
             }
             RowLayout {
                 Layout.alignment: Qt.AlignTop
