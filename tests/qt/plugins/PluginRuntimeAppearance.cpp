@@ -236,6 +236,7 @@ void PluginRuntimeTest::builtLiquidGlassThemePackage()
     auto *content = dialog->property("contentItem").value<QQuickItem *>();
     QVERIFY(content);
     QTRY_VERIFY(visual(content, "atmosphereSourceControl"));
+    QVERIFY(visual(content, "backgroundShadeControl"));
     QVERIFY(visual(content, "skinTransparencyControl") && visual(content, "windowFrostControl") &&
             visual(content, "floatingFrostControl"));
     auto *mode = visual(content, "themeColorModeControl");
@@ -246,7 +247,8 @@ void PluginRuntimeTest::builtLiquidGlassThemePackage()
     QVERIFY(options->optionForValue("default").isEmpty());
     QTRY_COMPARE(mode->property("currentText").toString(), "跟随软件设置");
     auto *config = entry->configuration();
-    QVERIFY(config->patch({{"transparency", 24}, {"floatingFrosted", true}}));
+    QVERIFY(
+        config->patch({{"transparency", 24}, {"floatingFrosted", true}, {"backgroundShade", 42}}));
     QTRY_VERIFY(!config->busy());
     QCOMPARE(host.theme.transparency(), 0);
     QVERIFY(!host.theme.floatingFrosted());
@@ -261,6 +263,7 @@ void PluginRuntimeTest::builtLiquidGlassThemePackage()
     QTRY_VERIFY(dialog.isNull());
     QTRY_VERIFY(host.theme.liquidGlass());
     QCOMPARE(host.theme.transparency(), 24);
+    QCOMPARE(host.theme.backgroundShade(), 42);
     QVERIFY(host.theme.floatingFrosted());
     QCOMPARE(host.theme.shell(), original);
     QCOMPARE(catalog->selectedTheme(), key);
@@ -280,6 +283,7 @@ void PluginRuntimeTest::builtLiquidGlassThemePackage()
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);
     QTRY_VERIFY(host.theme.liquidGlass());
     QCOMPARE(host.theme.transparency(), 24);
+    QCOMPARE(host.theme.backgroundShade(), 42);
     QVERIFY(host.theme.floatingFrosted());
     auto *restored = catalog->theme()->configuration();
     host.theme.setMode(ThemeStore::Dark);
@@ -291,6 +295,7 @@ void PluginRuntimeTest::builtLiquidGlassThemePackage()
     QCOMPARE(host.theme.mode(), ThemeStore::Dark);
     QVERIFY(restored->reset());
     QTRY_VERIFY(!restored->busy());
+    QCOMPARE(host.theme.backgroundShade(), 0);
     QVERIFY(host.theme.dark() && !host.theme.colorModeOverridden());
     QCOMPARE(host.theme.transparency(), 0);
     QVERIFY(!host.theme.floatingFrosted());
@@ -375,9 +380,30 @@ ApplicationWindow {
         QStringList sections;
         for (const auto &section : catalog->theme()->settingsSections())
             sections.append(section.toMap().value("id").toString());
-        QCOMPARE(sections, QStringList({"colorMode", "accent", "panelOpacity", "transparency",
-                                        "windowFrost", "floatingFrost"}));
+        QCOMPARE(sections, QStringList({"colorMode", "accent", "backgroundShade", "panelOpacity",
+                                        "transparency", "windowFrost", "floatingFrost"}));
         const bool defaultDark = id != "willow" && id != "ferris-wheel";
+        const int initialShade = defaultDark ? 0 : 30;
+        QCOMPARE(configuration->defaults().value("backgroundShade").toInt(), initialShade);
+        QCOMPARE(host.theme.backgroundShade(), initialShade);
+        auto *shade = visual(window->contentItem(), "themeBackgroundShade");
+        QVERIFY(shade);
+        QTRY_COMPARE(shade->opacity(), initialShade / 100.0);
+        if (!defaultDark) {
+            QCOMPARE(shade->property("color").value<QColor>(), QColor(Qt::white));
+            if (!capture.isEmpty()) {
+                QTest::qWait(250);
+                QVERIFY(window->grabWindow().save(capture + '/' + id + "-shade.png"));
+                root->setProperty("galleryOpen", true);
+                QTest::qWait(250);
+                QVERIFY(window->grabWindow().save(capture + '/' + id + "-content.png"));
+                root->setProperty("galleryOpen", false);
+            }
+        }
+        QVERIFY(!configuration->patch({{"backgroundShade", 86}}));
+        QVERIFY(configuration->patch({{"backgroundShade", 45}}));
+        QTRY_COMPARE(host.theme.backgroundShade(), 45);
+        QTRY_COMPARE(shade->opacity(), .45);
         const auto opposite = defaultDark ? ThemeStore::Light : ThemeStore::Dark;
         QCOMPARE(configuration->defaults().value("colorMode").toString(), "default");
         QCOMPARE(configuration->values().value("colorMode").toString(), "default");
@@ -387,6 +413,9 @@ ApplicationWindow {
         QVERIFY(configuration->patch({{"colorMode", "inherit"}}));
         QTRY_VERIFY(!configuration->busy());
         QCOMPARE(host.theme.dark(), !defaultDark);
+        QCOMPARE(host.theme.backgroundShade(), 45);
+        QCOMPARE(shade->property("color").value<QColor>(),
+                 QColor(defaultDark ? Qt::white : Qt::black));
         host.theme.setMode(ThemeStore::System);
         QVERIFY(!configuration->patch({{"speed", 0}}));
         QVERIFY(configuration->patch({{"speed", 1.5}}));
@@ -442,6 +471,7 @@ ApplicationWindow {
         QCOMPARE(configuration->values().value("colorMode").toString(), "default");
         QCOMPARE(host.theme.dark(), defaultDark);
         host.theme.setMotionEnabled(false);
+        QCOMPARE(host.theme.backgroundShade(), initialShade);
         QPointer<QQuickItem> hiddenScene(scene);
         window->hide();
         QTRY_VERIFY(hiddenScene.isNull());
@@ -557,6 +587,40 @@ ApplicationWindow {
     window->resize(960, 800);
     if (host.shellSettings.uiScale() == 1.)
         QTRY_VERIFY(scrollEnd() <= 1);
+    // Drag a real host slider while the plugin form is mounted. Saving must not
+    // dim unrelated controls, remount the settings, or reset the viewport.
+    auto *shadeControl = visual(dialogContent, "backgroundShadeControl");
+    QVERIFY(shadeControl);
+    auto *slider = visual(shadeControl, "themeRangeSlider");
+    // Scrolling the plugin completely out of view above may have released its items.
+    QPointer<QQuickItem> enabledSwitch;
+    QTRY_VERIFY((enabledSwitch = visual(dialogContent, "dynamicThemeEnabled")));
+    QVERIFY(slider && enabledSwitch && enabledSwitch->isEnabled());
+    QSignalSpy toggledAvailability(enabledSwitch, &QQuickItem::enabledChanged);
+    QSignalSpy resetAvailability(reset, &QQuickItem::enabledChanged);
+    QPointer<QQuickItem> frostSwitch = lastSwitch;
+    QSignalSpy frostAvailability(frostSwitch, &QQuickItem::enabledChanged);
+    QSignalSpy loaded(formHost, SIGNAL(loadedChanged()));
+    QSignalSpy writes(themeConfiguration, &AppearanceConfiguration::busyChanged);
+    viewport->setProperty("contentY", 0);
+    QVERIFY(Test::settleNativeItem(slider));
+    const auto position = [&](qreal fraction) {
+        return slider->mapToScene({slider->width() * fraction, slider->height() / 2}).toPoint();
+    };
+    QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, position(.1));
+    for (int i = 2; i <= 7; ++i)
+        QTest::mouseMove(window, position(i / 10.0), 12);
+    QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, position(.7));
+    QTRY_VERIFY(!themeConfiguration->busy());
+    QVERIFY(writes.count() > 1);
+    QVERIFY(host.theme.backgroundShade() > 40);
+    QVERIFY(enabledSwitch && enabledSwitch == visual(dialogContent, "dynamicThemeEnabled"));
+    QCOMPARE(loaded.count(), 0);
+    QCOMPARE(toggledAvailability.count(), 0);
+    QCOMPARE(resetAvailability.count(), 0);
+    QVERIFY(frostSwitch && frostSwitch == visual(dialogContent, "floatingFrostControl"));
+    QCOMPARE(frostAvailability.count(), 0);
+    QCOMPARE(viewport->property("contentY").toReal(), 0.);
     const auto originalMode = host.theme.mode();
     auto *options = modeControl->property("optionModel").value<EchoSelectModel *>();
     QVERIFY(options);
@@ -641,6 +705,8 @@ void PluginRuntimeTest::appearanceInheritedSettings()
         for(const props of [{extends:'custom'},{extends:'transparent'},{extends:'frosted'},{extends:'other:theme:a'},
             {settingsSections:['unknown']},{settingsSections:['accent','accent']},
             {settingsSections:[{id:'panelOpacity',max:101}]},{colorMode:'blue'},{defaultMode:'default'},
+            {settingsSections:[{id:'backgroundShade',max:86}]},
+            {settingsSections:['backgroundShade','backgroundShade']},
             {material:{transparency:'30'}},{dark:{accent:{color:'#00abcdef'}}},
             {light:{atmosphere:{strength:300}}}]){
             if(c.theme.registerTheme(Object.assign({id:'invalid',title:'Bad'},props)))throw Error('accepted invalid recipe');
@@ -657,7 +723,7 @@ void PluginRuntimeTest::appearanceInheritedSettings()
         add({id:'c',title:'Solid',extends:'solid',defaults:{seedColor:'#4080aa'}});
         add({id:'d',title:'Echo',extends:'echo',defaultMode:'light'});
         add({id:'e',title:'Picker',defaultMode:'light',settingsSections:['colorMode','windowFrost'],settingsOrder:'hostFirst',settingsComponent:'Visual.qml'});
-        add({id:'f',title:'Reverse',defaultMode:'system',settingsSections:['colorMode'],settingsComponent:'Visual.qml'});
+        add({id:'f',title:'Reverse',defaultMode:'system',settingsSections:['colorMode',{id:'backgroundShade',min:10,max:60,default:22}],settingsComponent:'Visual.qml'});
     )"));
     QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
     auto *api = host.runtime.context(installation)->appearance();
@@ -665,7 +731,13 @@ void PluginRuntimeTest::appearanceInheritedSettings()
     const auto key = installation + ":theme:a";
     auto *entry = catalog->find(key);
     QVERIFY(entry);
-    QCOMPARE(entry->settingsSections().size(), 4);
+    QCOMPARE(entry->settingsSections().size(), 5);
+    auto *explicitShade = catalog->find(installation + ":theme:f");
+    QVERIFY(explicitShade);
+    QCOMPARE(explicitShade->settingsSections().size(), 2);
+    QCOMPARE(explicitShade->configuration()->defaults().value("backgroundShade").toInt(), 22);
+    QVERIFY(!explicitShade->configuration()->patch({{"backgroundShade", 9}}));
+    QVERIFY(!explicitShade->configuration()->patch({{"backgroundShade", 61}}));
     auto *config = entry->configuration();
     QCOMPARE(config->values().value("transparency").toInt(), 45);
     QVERIFY(!config->patch({{"transparency", 14}}));
@@ -747,6 +819,7 @@ void PluginRuntimeTest::appearanceInheritedSettings()
     QCOMPARE(host.theme.transparency(), 0);
     auto *echo = catalog->theme()->configuration();
     QCOMPARE(echo->values().value("colorMode").toString(), "default");
+    QCOMPARE(echo->values().value("backgroundShade").toInt(), 0);
     QVERIFY(echo->patch({{"windowFrosted", true}, {"transparency", 21}}));
     QTRY_VERIFY(!echo->busy());
     QCOMPARE(host.theme.transparency(), 21);

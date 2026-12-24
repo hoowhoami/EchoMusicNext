@@ -167,6 +167,8 @@ void ThemeStore::resolveControls()
     m_extensionAppearance = m_overrides.resolve(recipe, dark);
     const auto material = m_extensionAppearance.value("material").toMap();
     m_panelOpacity = material.value("panelOpacity", 50).toInt();
+    m_backgroundShade =
+        !entry && m_key == "custom" ? m_imageShade : material.value("backgroundShade").toInt();
     m_transparency = material.value("transparency").toInt();
     m_windowFrosted = material.value("windowFrosted").toBool();
     m_floatingFrosted = material.value("floatingFrosted").toBool();

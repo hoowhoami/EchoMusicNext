@@ -1952,6 +1952,11 @@
     </message>
     <message>
         <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="94"/>
+        <source>背景遮罩</source>
+        <translation>背景遮罩</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="94"/>
         <source>播放栏遮罩</source>
         <translation>播放栏遮罩</translation>
     </message>
@@ -7644,22 +7649,22 @@
 <context>
     <name>EchoMusic::ThemeStore</name>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="827"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="832"/>
         <source>请等待当前图片处理完成后再选择本地图片</source>
         <translation>请等待当前图片处理完成后再选择本地图片</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="895"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="900"/>
         <source>请先选择图片</source>
         <translation>请先选择图片</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="983"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="988"/>
         <source>背景图片不可用，请重新选择</source>
         <translation>背景图片不可用，请重新选择</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="987"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="992"/>
         <source>背景图片不可用，已显示主题默认底色</source>
         <translation>背景图片不可用，已显示主题默认底色</translation>
     </message>

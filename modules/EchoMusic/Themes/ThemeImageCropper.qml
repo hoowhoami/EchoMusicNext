@@ -79,7 +79,7 @@ Item {
         Rectangle {
             anchors.fill: parent
             color: Theme.shell
-            opacity: Theme.store.backgroundShade / 100
+            opacity: Theme.store.imageShade / 100
         }
         // Four masks preserve a stationary source image while the selection
         // moves. No expensive full-window blur or offscreen copies on drag.

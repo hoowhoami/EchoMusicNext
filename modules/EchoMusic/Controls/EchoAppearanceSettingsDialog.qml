@@ -114,7 +114,7 @@ EchoDialog {
                 objectName: "appearanceSettingsReset"
                 text: qsTr("恢复默认")
                 colors: Theme.floating
-                enabled: dialog.entry !== null && !dialog.entry.configuration.busy
+                enabled: dialog.entry !== null && dialog.entry.configuration.active
                 onClicked: dialog.entry.configuration.reset()
             }
             EchoButton {

@@ -116,6 +116,7 @@ class ThemeStore final : public QObject
     Q_PROPERTY(QRectF backgroundCrop READ backgroundCrop NOTIFY changed)
     Q_PROPERTY(QColor backgroundText READ backgroundText NOTIFY changed)
     Q_PROPERTY(int backgroundShade READ backgroundShade NOTIFY changed)
+    Q_PROPERTY(int imageShade READ imageShade NOTIFY changed)
     Q_PROPERTY(bool backgroundPreview READ backgroundPreview NOTIFY changed)
     Q_PROPERTY(bool imageImporting READ imageImporting NOTIFY changed)
     Q_PROPERTY(QString imageError READ imageError NOTIFY changed)
@@ -458,6 +459,10 @@ public:
     }
     int backgroundShade() const
     {
+        return m_backgroundShade;
+    }
+    int imageShade() const
+    {
         return m_imageShade;
     }
     bool backgroundPreview() const
@@ -556,7 +561,7 @@ private:
     bool m_motion = true, m_systemDark = false, m_customAccent = false;
     QString m_key = "echo";
     QColor m_selectedAccent = QColor("#0071e3"), m_accent, m_accentText;
-    int m_panelOpacity = 50;
+    int m_panelOpacity = 50, m_backgroundShade = 0;
     bool m_coverAccent = false, m_coverAtmosphere = false, m_floatingFrosted = false,
          m_windowFrosted = false;
     int m_atmosphereHeight = 70, m_atmosphereStrength = 100, m_transparency = 0;

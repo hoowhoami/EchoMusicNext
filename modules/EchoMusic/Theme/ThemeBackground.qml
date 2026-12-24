@@ -49,11 +49,6 @@ Item {
                 asynchronous: true
                 cache: false
             }
-            Rectangle {
-                anchors.fill: parent
-                color: Theme.shell
-                opacity: Theme.store.backgroundShade / 100
-            }
         }
         Loader {
             anchors.fill: parent
@@ -79,6 +74,13 @@ Item {
                 recipe: Theme.store.extensionAppearance.accentGradient || {}
             }
         }
+        Rectangle {
+            objectName: "themeBackgroundShade"
+            anchors.fill: parent
+            visible: opacity > 0
+            color: background.imageSelected ? Theme.shell : Theme.dark ? "#000000" : "#ffffff"
+            opacity: Theme.store.backgroundShade / 100
+        }
     }
     Loader {
         anchors.fill: parent
@@ -92,7 +94,7 @@ Item {
         width: parent.width
         height: parent.height * Theme.store.atmosphereHeight / 100
         visible: Theme.store.coverAtmosphere
-        opacity: Math.min(1, Theme.store.atmosphereStrength / 100)
+        opacity: Math.min(1, Theme.store.atmosphereStrength / 100) * (1 - Theme.store.backgroundShade / 100)
         active: visible && background.opacity > 0 && width > 0 && height > 0 && (!background.Window.window || background.Window.window.visible && background.Window.window.visibility !== Window.Minimized)
         // Evaluate the original five-stop fade directly in the final quad.
         // No atmosphere texture, blur pyramid, frame clock or added skin layer.

@@ -126,7 +126,9 @@ ctx.theme.registerTheme({
 
 示例固定开启窗口毛玻璃，用户可以调透明度、强调色、播放栏遮罩和弹出层毛玻璃。要让用户也能开关窗口毛玻璃，去掉 `material.windowFrosted`，在 `settingsSections` 中加入 `{ id: 'windowFrost', default: true }`。固定值会覆盖同名设置。
 
-未声明继承或标准块时，宿主不会自动添加这些控件。可仅声明 `settingsSections: ['transparency', 'windowFrost']`，也可用空列表关闭所有标准设置。可省略 `settingsComponent`、`defaults` 和 `validate`，只用标准设置。要加自己的开关，包内的 `Settings.qml` 可以这样写。
+所有主题都提供「背景遮罩」。宿主将 `backgroundShade` 放在播放栏遮罩之前，没有播放栏遮罩时放在末尾。可在 `settingsSections` 中显式指定位置和默认值，如 `{ id: 'backgroundShade', default: 30 }`。浅色动态主题（`type: 'dynamic'` 且 `defaultMode: 'light'`）默认为 30%，其他主题默认为 0%。调节范围为 0–85%，浅色模式使用白色遮罩，深色模式使用黑色遮罩。切换深浅色保留用户设置。此项不改变窗口透明度，也不作用于播放页皮肤。
+
+通过 `settingsSections: ['transparency', 'windowFrost']` 可额外提供窗口透明度、窗口毛玻璃。可省略 `settingsComponent`、`defaults` 和 `validate`，只用标准设置。要加自己的开关，包内的 `Settings.qml` 可以这样写。
 
 ```qml
 import QtQuick
@@ -149,14 +151,14 @@ Item {
 }
 ```
 
-背景组件从同一份 `configuration.values.sparkles` 读取开关。自定义区域作为一整块显示，默认 `pluginFirst`，也可用 `hostFirst` 将它放在标准设置下方。宿主负责滚动、分隔线、错误提示和恢复默认。每个插件主题独立保存，校验顺序是宿主字段校验、插件 `validate`、异步原子写入。
+背景组件从同一份 `configuration.values.sparkles` 读取开关。自定义区域作为一整块显示，默认 `pluginFirst`，也可用 `hostFirst` 将它放在标准设置下方。宿主负责滚动、分隔线、错误提示和恢复默认。每个插件主题独立保存，校验顺序是宿主字段校验、插件 `validate`、异步原子写入。拖动滑杆时可连续提交修改。控件可用性绑定 `configuration.active`，避免每次写入期间因 `busy` 变化而闪烁。
 
 - `extends` 可选 `echo` 或 `solid`，只继承默认行为，不读取用户档案。自定义壁纸和其他插件不作为父主题。
-- 省略 `settingsSections` 使用预设的全部标准块，显式列表按顺序替换，空列表只保留基础外观。也可单独声明列表。未知或重复块会被拒绝。对象的 `default` 改写首个配置键，插件 `defaults` 优先。只有两个百分比块 `transparency`、`panelOpacity` 可在 0 到 100 内指定整数 `min` 和 `max`。
-- 设置块与配置键分别为 `colorMode` → `colorMode`，`solidColor` → `seedColor`，`accent` → `accentSource/customAccent`，`atmosphere` → `coverAtmosphere/atmosphereHeight/atmosphereStrength`，`panelOpacity` 和 `transparency` 使用同名键，`windowFrost` → `windowFrosted`，`floatingFrost` → `floatingFrosted`。
+- 省略 `settingsSections` 使用预设的全部标准块，显式列表按顺序替换，空列表只保留背景遮罩。也可单独声明列表。未知或重复块会被拒绝。对象的 `default` 改写首个配置键，插件 `defaults` 优先。`transparency`、`panelOpacity` 可在 0 到 100 内指定整数 `min` 和 `max`，`backgroundShade` 的上限为 85。
+- 设置块与配置键分别为 `colorMode` → `colorMode`，`solidColor` → `seedColor`，`accent` → `accentSource/customAccent`，`atmosphere` → `coverAtmosphere/atmosphereHeight/atmosphereStrength`，`backgroundShade`、`panelOpacity` 和 `transparency` 使用同名键，`windowFrost` → `windowFrosted`，`floatingFrost` → `floatingFrosted`。
 - 软件模式 `hostMode` 仅有 `system`、`light`、`dark`，对应 `appearance.mode` 的 0、1、2。当主题声明 `defaultMode` 为 `light` 或 `dark` 时，标准设置 `colorMode` 显示「主题默认」（`default`），首次使用和恢复默认时选中该项。其余主题初始跟随软件设置（`inherit`），不显示「主题默认」。用户手动选择后按主题保存。也可直接选择 `system`、`light`、`dark`。主题选择不会改写软件模式。`resolve({dark,systemDark,hostMode,coverColor,supportsWindowFrost,settings})` 改变明暗时最多重算一次。
 - 宿主依次合并继承设置、公共 `material`、明暗分支、`resolve()` 和获授权的 `setOverride()` 所提供的外观字段。覆盖使用 `ctx.appearance.setOverride(id, { colorMode, light, dark }, priority)`。分支和解析结果支持 `material.transparency/panelOpacity`（0 到 100）、`accent.source`（`theme`、`cover`、`custom`）、不透明的 `accent.color` 和 `atmosphere.enabled/height/strength`（布尔值、20 到 100、20 到 200）。
-- `ctx.appearance.snapshot` 可读取 `panelOpacity`、`accentSource`、`coverAtmosphere`、`atmosphereHeight`、`atmosphereStrength`、`supportsWindowFrost`、`windowAppearanceError`、`colorModeOverridden` 和 `effectiveColorMode`。调用 `useTheme(id)` 可选择 `echo`、`solid`、`custom`，`custom` 需要已有图片。
+- `ctx.appearance.snapshot` 可读取 `backgroundShade`、`panelOpacity`、`accentSource`、`coverAtmosphere`、`atmosphereHeight`、`atmosphereStrength`、`supportsWindowFrost`、`windowAppearanceError`、`colorModeOverridden` 和 `effectiveColorMode`。调用 `useTheme(id)` 可选择 `echo`、`solid`、`custom`，`custom` 需要已有图片。
 - 通过宿主偏好接口修改外观时，只能写当前内置主题支持的调整项。三个内置主题各自保存 `transparency`、`windowFrosted` 和 `floatingFrosted`。插件主题可通过自己的 `material` 或 `windowFrost` 设置块控制它。
 
 ## 主题、完整皮肤与浮窗上下文

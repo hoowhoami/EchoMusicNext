@@ -77,6 +77,7 @@ ColumnLayout {
                         return accent;
                     case "atmosphere":
                         return atmosphere;
+                    case "backgroundShade":
                     case "panelOpacity":
                     case "transparency":
                         return range;
@@ -89,9 +90,8 @@ ColumnLayout {
                 id: range
                 EchoThemeAppearanceRange {
                     stacked: form.stacked
-                    readonly property bool mask: section.key === "panelOpacity"
-                    objectName: mask ? "panelOpacityControl" : "skinTransparencyControl"
-                    title: mask ? qsTr("播放栏遮罩") : qsTr("窗口透明度")
+                    objectName: section.key === "transparency" ? "skinTransparencyControl" : section.key + "Control"
+                    title: section.key === "backgroundShade" ? qsTr("背景遮罩") : section.key === "panelOpacity" ? qsTr("播放栏遮罩") : qsTr("窗口透明度")
                     minimum: section.modelData.min
                     maximum: section.modelData.max
                     value: form.values[section.key]

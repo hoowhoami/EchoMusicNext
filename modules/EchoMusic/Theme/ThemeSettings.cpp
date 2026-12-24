@@ -10,8 +10,8 @@ const QList<Builtin> &builtins()
 {
     static const QStringList window{"transparency", "windowFrost"};
     static const QStringList common =
-        QStringList{"colorMode", "accent", "atmosphere", "panelOpacity"} + window +
-        QStringList{"floatingFrost"};
+        QStringList{"colorMode", "accent", "atmosphere", "backgroundShade", "panelOpacity"} +
+        window + QStringList{"floatingFrost"};
     static const QList<Builtin> themes{
         {"echo", QCoreApplication::translate("ThemeSettings", "Echo"),
          QCoreApplication::translate("ThemeSettings", "简约清爽，让音乐成为主角。"), common},
@@ -58,17 +58,22 @@ struct Section
     QVariant initial;
     bool range = false;
 };
-const QList<Section> fields{
-    {"colorMode", "colorMode", "inherit"},      {"solidColor", "seedColor", "#6b9bd1"},
-    {"accent", "accentSource", "theme"},        {"atmosphere", "coverAtmosphere", false},
-    {"panelOpacity", "panelOpacity", 50, true}, {"transparency", "transparency", 0, true},
-    {"windowFrost", "windowFrosted", false},    {"floatingFrost", "floatingFrosted", false}};
+const QList<Section> fields{{"colorMode", "colorMode", "inherit"},
+                            {"solidColor", "seedColor", "#6b9bd1"},
+                            {"accent", "accentSource", "theme"},
+                            {"atmosphere", "coverAtmosphere", false},
+                            {"backgroundShade", "backgroundShade", 0, true},
+                            {"panelOpacity", "panelOpacity", 50, true},
+                            {"transparency", "transparency", 0, true},
+                            {"windowFrost", "windowFrosted", false},
+                            {"floatingFrost", "floatingFrosted", false}};
 bool integer(const QVariant &n, int min, int max)
 {
     return validNumber(n, min, max) && n.toInt() == n.toDouble();
 }
 } // namespace
-QString Schema::expand(const QString &preset, const QVariant &requested, const QString &defaultMode)
+QString Schema::expand(const QString &preset, const QVariant &requested, const QString &defaultMode,
+                       const QString &themeType)
 {
     base = preset;
     const auto *theme = builtin(base);
@@ -83,6 +88,21 @@ QString Schema::expand(const QString &preset, const QVariant &requested, const Q
     } else if (theme) {
         for (const auto &id : theme->sections)
             list.append(id);
+    }
+    // Theme plugins can position and configure the shared shade. It is independent
+    // of optional window effects and never added to playback skins or image drafts.
+    if (!themeType.isEmpty()) {
+        const auto sectionId = [](const QVariant &value) {
+            return value.typeId() == QMetaType::QString ? value.toString()
+                                                        : value.toMap().value("id").toString();
+        };
+        if (std::none_of(list.cbegin(), list.cend(),
+                         [&](const auto &item) { return sectionId(item) == "backgroundShade"; })) {
+            const auto panel = std::find_if(list.cbegin(), list.cend(), [&](const auto &item) {
+                return sectionId(item) == "panelOpacity";
+            });
+            list.insert(panel - list.cbegin(), QStringLiteral("backgroundShade"));
+        }
     }
     QSet<QString> seen;
     for (const auto &value : list) {
@@ -99,13 +119,16 @@ QString Schema::expand(const QString &preset, const QVariant &requested, const Q
                 !(field->range && (key == "min" || key == "max")))
                 return "Invalid option for " + id + ": " + key;
         if (field->range) {
-            auto min = spec.value("min", 0), max = spec.value("max", 100);
-            if (!integer(min, 0, 100) || !integer(max, min.toInt(), 100))
+            const int limit = id == "backgroundShade" ? 85 : 100;
+            auto min = spec.value("min", 0), max = spec.value("max", limit);
+            if (!integer(min, 0, limit) || !integer(max, min.toInt(), limit))
                 return "Invalid limits for " + id;
             spec["min"] = min;
             spec["max"] = max;
         }
         auto initial = field->initial;
+        if (id == "backgroundShade" && themeType == "dynamic" && defaultMode == "light")
+            initial = 30;
         if (id == "colorMode" && (defaultMode == "light" || defaultMode == "dark"))
             initial = QStringLiteral("default");
         if (id == "accent")
@@ -134,7 +157,7 @@ QString Schema::validate(const QVariantMap &values) const
                  QStringList{"theme", "cover", "custom"}.contains(v.toString());
         else if (key == "atmosphereHeight" || key == "atmosphereStrength")
             ok = integer(v, 20, key == "atmosphereHeight" ? 100 : 200);
-        else if (key == "transparency" || key == "panelOpacity") {
+        else if (key == "transparency" || key == "panelOpacity" || key == "backgroundShade") {
             for (const auto &s : sections) {
                 const auto spec = s.toMap();
                 if (spec.value("id") == key)
@@ -154,7 +177,8 @@ QVariantMap Schema::recipe(const QVariantMap &values) const
     for (auto i = managed.begin(); i != managed.end(); ++i)
         i.value() = values.value(i.key(), i.value());
     QVariantMap result, material;
-    for (const auto &key : {"transparency", "panelOpacity", "windowFrosted", "floatingFrosted"})
+    for (const auto &key :
+         {"transparency", "panelOpacity", "backgroundShade", "windowFrosted", "floatingFrosted"})
         if (managed.contains(key))
             material.insert(key, managed.value(key));
     if (!material.isEmpty())

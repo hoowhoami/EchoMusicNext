@@ -334,8 +334,9 @@ EchoPluginAppearanceHandle *EchoPluginAppearance::add(const QJSValue &d, const Q
             return discard("Invalid colorMode");
         e->colorMode = mode.toString();
     }
-    const auto schemaError = e->schema.expand(preset.isString() ? preset.toString() : QString(),
-                                              sections.toVariant(), e->defaultMode);
+    const auto schemaError =
+        e->schema.expand(preset.isString() ? preset.toString() : QString(), sections.toVariant(),
+                         e->defaultMode, kind == "theme" ? e->type : QString());
     if (!schemaError.isEmpty())
         return discard(schemaError);
     const auto material = d.property("material");
@@ -653,6 +654,7 @@ QVariantMap EchoPluginAppearance::snapshot() const
             {"motionEnabled", t.motionEnabled()},
             {"transparency", t.transparency()},
             {"panelOpacity", t.panelOpacity()},
+            {"backgroundShade", t.backgroundShade()},
             {"accentSource", t.accentSource()},
             {"coverAtmosphere", t.coverAtmosphere()},
             {"atmosphereHeight", t.atmosphereHeight()},

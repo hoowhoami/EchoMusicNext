@@ -175,7 +175,7 @@ ColumnLayout {
                 Layout.minimumHeight: 36
                 title: qsTr("背景遮罩")
                 maximum: 85
-                value: Theme.store.backgroundShade
+                value: Theme.store.imageShade
                 onMoved: nextValue => Theme.store.setBackgroundShade(Math.round(nextValue))
             }
         }

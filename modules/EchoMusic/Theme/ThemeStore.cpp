@@ -40,6 +40,10 @@ QColor mix(const QColor &a, const QColor &b, qreal amount)
                   qRound(a.green() + (b.green() - a.green()) * amount),
                   qRound(a.blue() + (b.blue() - a.blue()) * amount));
 }
+QColor shadedShell(const QColor &shell, bool dark, int percent)
+{
+    return percent ? mix(shell, dark ? Qt::black : Qt::white, percent / 100.0) : shell;
+}
 qreal luminance(const QColor &color)
 {
     const auto linear = [](qreal value) {
@@ -437,7 +441,7 @@ QColor ThemeStore::panelBackdrop() const
     const auto artwork = !catalogThemeActive() && m_key == "custom" && !m_imageId.isEmpty() &&
                                  m_imageSample.isValid()
                              ? mix(m_imageSample, m_palette.shell, m_imageShade / 100.0)
-                             : m_palette.shell;
+                             : shadedShell(m_palette.shell, dark(), m_backgroundShade);
     return mix(artwork, m_palette.main, m_panelOpacity / 100.0);
 }
 void ThemeStore::setPanelOpacity(int opacity)
@@ -496,8 +500,8 @@ void ThemeStore::resolve()
     applyColor(m_palette.border, palette, "border");
     const bool artworkReady =
         !extensionSelected && m_key == "custom" && !m_imageId.isEmpty() && m_imageSample.isValid();
-    const auto artwork =
-        artworkReady ? mix(m_imageSample, m_palette.shell, m_imageShade / 100.0) : m_palette.shell;
+    const auto artwork = artworkReady ? mix(m_imageSample, m_palette.shell, m_imageShade / 100.0)
+                                      : shadedShell(m_palette.shell, dark(), m_backgroundShade);
     const bool accentDark =
         artworkReady ? contrast(artwork, Qt::black) < contrast(artwork, Qt::white)
                      : (!extensionSelected && m_key == "custom" && !m_imageId.isEmpty()
@@ -552,7 +556,8 @@ void ThemeStore::resolve()
     QList<QColor> bases{panelBackdrop(), artwork};
     if (m_coverAtmosphere) {
         const auto atmosphere = coverAtmosphereColor();
-        const auto strength = qMin(1.0, (dark() ? .30 : .32) * m_atmosphereStrength / 100.0);
+        const auto strength = qMin(1.0, (dark() ? .30 : .32) * m_atmosphereStrength / 100.0) *
+                              (1.0 - m_backgroundShade / 100.0);
         bases.append(mix(bases[0], atmosphere, strength));
         bases.append(mix(bases[1], atmosphere, strength));
     }

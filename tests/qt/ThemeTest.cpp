@@ -3954,6 +3954,17 @@ Window {
             QCOMPARE(session.item("skinSwatch-0") != nullptr, key == "solid");
             QTRY_VERIFY(session.item("panelOpacityControl"));
             auto *panel = session.item("panelOpacityControl");
+            if (key != "custom") {
+                auto *shade = session.item("backgroundShadeControl");
+                QVERIFY(shade && shade->isVisible());
+                QCOMPARE(shade->property("maximum").toInt(), 85);
+                auto *slider = shade->findChild<QQuickItem *>("themeRangeSlider");
+                QVERIFY(slider);
+                slider->forceActiveFocus();
+                QTest::keyClick(session.window, Qt::Key_Right);
+                QTRY_COMPARE(session.theme.builtinProfile(key).value("backgroundShade").toInt(), 1);
+                QCOMPARE(session.theme.backgroundShade(), 1);
+            }
             QVERIFY(panel->isVisible());
             QCOMPARE(panel->property("value").toInt(), 50);
             auto *range = session.item("skinTransparencyControl");
@@ -4106,8 +4117,12 @@ Window {
         QVERIFY(theme.patchBuiltinProfile("solid", {{"colorMode", "dark"},
                                                     {"seedColor", "#ff1177"},
                                                     {"transparency", 56},
+                                                    {"backgroundShade", 35},
                                                     {"windowFrosted", true},
                                                     {"floatingFrosted", true}}));
+        QVERIFY(!theme.patchBuiltinProfile("echo", {{"backgroundShade", 86}}));
+        QVERIFY(!theme.patchBuiltinProfile("echo", {{"backgroundShade", -1}}));
+        QVERIFY(!theme.patchBuiltinProfile("echo", {{"backgroundShade", 1.5}}));
         QVERIFY(!theme.patchBuiltinProfile("echo", {{"transparency", 101}}));
         QVERIFY(!theme.patchBuiltinProfile("echo", {{"windowFrosted", 1}}));
         QVERIFY(!theme.patchBuiltinProfile("custom", {{"coverAtmosphere", true}}));
@@ -4122,12 +4137,16 @@ Window {
         QCOMPARE(theme.colorModeOverrideOwner(), "纯色");
         QCOMPARE(theme.accent(), QColor("#ff1177"));
         QCOMPARE(theme.transparency(), 56);
+        QCOMPARE(theme.backgroundShade(), 35);
         theme.selectEcho();
+        QCOMPARE(theme.backgroundShade(), 0);
         QVERIFY(!theme.dark() && !theme.windowFrosted() && !theme.floatingFrosted());
         QCOMPARE(theme.transparency(), 0);
         ThemeStore restored(settings);
         QCOMPARE(restored.builtinProfile("solid").value("transparency").toInt(), 56);
+        QCOMPARE(restored.builtinProfile("solid").value("backgroundShade").toInt(), 35);
         restored.resetBuiltinProfile("solid");
+        QCOMPARE(restored.builtinProfile("solid").value("backgroundShade").toInt(), 0);
         QCOMPARE(restored.builtinProfile("solid").value("transparency").toInt(), 0);
         QCOMPARE(restored.themeKey(), "echo");
         QVERIFY(!restored.selectBuiltinTheme("custom"));
@@ -4347,6 +4366,7 @@ Window {
     {
         ThemeSession session;
         session.shell.setMotionEnabled(false);
+        session.theme.setMotionEnabled(false);
         QVERIFY(session.create());
         QVERIFY(Test::prepareNativeInput(session.window));
         session.window->resize(800, 750);
