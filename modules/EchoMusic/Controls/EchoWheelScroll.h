@@ -37,6 +37,7 @@ signals:
     void enabledChanged();
     void runningChanged();
     void motionEnabledChanged();
+    void discreteWheelHandled();
 private slots:
     void cancel();
     void contentPositionChanged();

@@ -181,7 +181,10 @@ bool EchoWheelScrollAttached::eventFilter(QObject *object, QEvent *event)
         return false;
     const qreal distance =
         -wheel->angleDelta().y() / 120.0 * QGuiApplication::styleHints()->wheelScrollLines() * 24;
+    const QPointer<EchoWheelScrollAttached> guard(this);
     wheel->setAccepted(scrollBy(distance));
+    if (guard)
+        emit discreteWheelHandled();
     return true;
 }
 } // namespace EchoMusic
