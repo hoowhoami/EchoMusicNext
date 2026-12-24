@@ -127,8 +127,6 @@ QString Schema::expand(const QString &preset, const QVariant &requested, const Q
             spec["max"] = max;
         }
         auto initial = field->initial;
-        if (id == "backgroundShade" && themeType == "dynamic" && defaultMode == "light")
-            initial = 30;
         if (id == "colorMode" && (defaultMode == "light" || defaultMode == "dark"))
             initial = QStringLiteral("default");
         if (id == "accent")

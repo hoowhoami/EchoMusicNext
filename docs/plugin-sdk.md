@@ -126,7 +126,7 @@ ctx.theme.registerTheme({
 
 示例固定开启窗口毛玻璃，用户可以调透明度、强调色、播放栏遮罩和弹出层毛玻璃。要让用户也能开关窗口毛玻璃，去掉 `material.windowFrosted`，在 `settingsSections` 中加入 `{ id: 'windowFrost', default: true }`。固定值会覆盖同名设置。
 
-所有主题都提供「背景遮罩」。宿主将 `backgroundShade` 放在播放栏遮罩之前，没有播放栏遮罩时放在末尾。可在 `settingsSections` 中显式指定位置和默认值，如 `{ id: 'backgroundShade', default: 30 }`。浅色动态主题（`type: 'dynamic'` 且 `defaultMode: 'light'`）默认为 30%，其他主题默认为 0%。调节范围为 0–85%，浅色模式使用白色遮罩，深色模式使用黑色遮罩。切换深浅色保留用户设置。此项不改变窗口透明度，也不作用于播放页皮肤。
+所有主题都提供「背景遮罩」。宿主将 `backgroundShade` 放在播放栏遮罩之前，没有播放栏遮罩时放在末尾。可在 `settingsSections` 中显式指定位置和默认值，如 `{ id: 'backgroundShade', default: 30 }`。宿主统一默认 0%，与主题类型和深浅色模式无关。插件可通过 `defaults.backgroundShade` 为每个主题单独指定初始值和重置值。调节范围为 0–85%，浅色模式使用白色遮罩，深色模式使用黑色遮罩。切换深浅色保留用户设置。此项不改变窗口透明度，也不作用于播放页皮肤。
 
 通过 `settingsSections: ['transparency', 'windowFrost']` 可额外提供窗口透明度、窗口毛玻璃。可省略 `settingsComponent`、`defaults` 和 `validate`，只用标准设置。要加自己的开关，包内的 `Settings.qml` 可以这样写。
 

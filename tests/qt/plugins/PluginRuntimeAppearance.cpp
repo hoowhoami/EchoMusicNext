@@ -724,6 +724,7 @@ void PluginRuntimeTest::appearanceInheritedSettings()
         add({id:'d',title:'Echo',extends:'echo',defaultMode:'light'});
         add({id:'e',title:'Picker',defaultMode:'light',settingsSections:['colorMode','windowFrost'],settingsOrder:'hostFirst',settingsComponent:'Visual.qml'});
         add({id:'f',title:'Reverse',defaultMode:'system',settingsSections:['colorMode',{id:'backgroundShade',min:10,max:60,default:22}],settingsComponent:'Visual.qml'});
+        add({id:'g',title:'Daylight',type:'dynamic',defaultMode:'light',settingsSections:[]});
     )"));
     QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
     auto *api = host.runtime.context(installation)->appearance();
@@ -738,6 +739,10 @@ void PluginRuntimeTest::appearanceInheritedSettings()
     QCOMPARE(explicitShade->configuration()->defaults().value("backgroundShade").toInt(), 22);
     QVERIFY(!explicitShade->configuration()->patch({{"backgroundShade", 9}}));
     QVERIFY(!explicitShade->configuration()->patch({{"backgroundShade", 61}}));
+    auto *daylight = catalog->find(installation + ":theme:g");
+    QVERIFY(daylight);
+    QCOMPARE(daylight->settingsSections().size(), 1);
+    QCOMPARE(daylight->configuration()->defaults().value("backgroundShade"), QVariant(0));
     auto *config = entry->configuration();
     QCOMPARE(config->values().value("transparency").toInt(), 45);
     QVERIFY(!config->patch({{"transparency", 14}}));
@@ -813,6 +818,13 @@ void PluginRuntimeTest::appearanceInheritedSettings()
     QVERIFY(host.theme.coverAtmosphere());
     QCOMPARE(api->snapshot().value("atmosphereStrength").toInt(), 120);
     QCOMPARE(api->snapshot().value("effectiveColorMode").toString(), "dark");
+    QVERIFY(api->useTheme("g"));
+    QCOMPARE(host.theme.backgroundShade(), 0);
+    auto *shadeSettings = daylight->configuration();
+    QVERIFY(shadeSettings->patch({{"backgroundShade", 41}}));
+    QTRY_COMPARE(host.theme.backgroundShade(), 41);
+    QVERIFY(shadeSettings->reset());
+    QTRY_COMPARE(host.theme.backgroundShade(), 0);
     QVERIFY(api->useTheme("c"));
     QCOMPARE(host.theme.accent(), QColor("#4080aa"));
     QVERIFY(api->useTheme("d"));
