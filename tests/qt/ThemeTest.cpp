@@ -4343,6 +4343,82 @@ Window {
         if (!captures.isEmpty())
             QVERIFY(session.window->grabWindow().save(captures + "/landscape-zoom.png"));
     }
+    void themeDescriptionHintOnlyWhenTruncated()
+    {
+        ThemeSession session;
+        session.shell.setMotionEnabled(false);
+        QVERIFY(session.create());
+        QVERIFY(Test::prepareNativeInput(session.window));
+        session.window->resize(800, 750);
+        QQuickItem *card = nullptr;
+        QTRY_VERIFY((card = session.item("themeCard-solid")) && card->isVisible());
+        // Wait for the compact sidebar and three-column grid before hit testing.
+        QTRY_VERIFY(session.item("themeCard-custom") &&
+                    session.item("themeCard-custom")->x() > card->x());
+        auto *tip = card->findChild<QObject *>("themeDescriptionToolTip");
+        QVERIFY(tip);
+        auto *label = tip->property("parent").value<QQuickItem *>();
+        QVERIFY(label && Test::settleNativeItem(label));
+        const auto hover = [&] {
+            Test::moveNativePointer(session.window,
+                                    label->mapToScene(label->boundingRect().center()).toPoint());
+        };
+        const auto popup = [&] { return tip->property("popup").value<QObject *>(); };
+        const auto capture = [&](const QString &name) {
+            const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
+            if (captures.isEmpty())
+                return;
+            QVERIFY(QDir().mkpath(captures));
+            render(session.window);
+            QVERIFY(session.window->grabWindow().save(captures + "/" + name + ".png"));
+        };
+        const auto size = card->size();
+        QCOMPARE(label->property("lineCount").toInt(), 1);
+        hover();
+        QTRY_VERIFY(card->property("hovered").toBool());
+        QVERIFY(!label->property("truncated").toBool());
+        QVERIFY(!tip->property("requestedVisible").toBool());
+        QVERIFY(!popup());
+        const QString twoLines = QStringLiteral("从色板中选择喜欢的颜色，也可以自定义配色。");
+        card->setProperty("description", twoLines);
+        QTRY_COMPARE(label->property("lineCount").toInt(), 2);
+        QVERIFY(!label->property("truncated").toBool());
+        QVERIFY(!tip->property("requestedVisible").toBool());
+        QVERIFY(!popup());
+        QCOMPARE(card->size(), size);
+        capture("theme-description-two-lines");
+        const QString full =
+            twoLines + QStringLiteral("主题会根据所选颜色调整背景、播放栏和文字的明暗。");
+        card->setProperty("description", full);
+        QTRY_VERIFY(label->property("truncated").toBool());
+        QCOMPARE(label->property("lineCount").toInt(), 2);
+        QTRY_VERIFY(tip->property("requestedVisible").toBool());
+        QTRY_VERIFY_WITH_TIMEOUT(tip->property("visible").toBool(), 2000);
+        QPointer<QObject> shown = popup();
+        QVERIFY(shown);
+        QCOMPARE(shown->property("text").toString(), full);
+        QCOMPARE(card->size(), size);
+        capture("theme-description");
+        card->setProperty("description", twoLines);
+        QTRY_VERIFY(shown.isNull());
+        QVERIFY(!tip->property("requestedVisible").toBool());
+        Test::moveNativePointer(session.window, {3, 3});
+        session.theme.setGlobalFontSizeScale(125);
+        QTRY_VERIFY(card->height() > size.height());
+        QTRY_COMPARE(label->property("lineCount").toInt(), 2);
+        QVERIFY(!label->property("truncated").toBool());
+        card->setProperty("description", full);
+        QTRY_VERIFY(label->property("truncated").toBool());
+        QCOMPARE(label->property("lineCount").toInt(), 2);
+        QVERIFY(Test::settleNativeItem(label));
+        hover();
+        QTRY_VERIFY(popup() && popup()->property("visible").toBool());
+        shown = popup();
+        click(session.window, label);
+        QTRY_COMPARE(session.theme.themeKey(), "solid");
+        QTRY_VERIFY(shown.isNull());
+    }
+
     void catalogActionsRemainVisibleOutsideArtwork()
     {
         ThemeSession session;

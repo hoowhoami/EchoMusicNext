@@ -133,7 +133,7 @@ RoutePage {
                                 id: section
                                 width: group.width + 18
                                 columns: Math.max(1, Math.floor(width / 218))
-                                cellHeight: (cellWidth - 38) / 1.6 + 20 + 10 + EchoControlSize.heightFor(EchoControlSize.Compact) + 4 + 38.4 + 24
+                                cellHeight: (cellWidth - 38) / 1.6 + 20 + 10 + EchoControlSize.heightFor(EchoControlSize.Compact) + 4 + Theme.font(12, Theme.regularWeight).pixelSize * 1.6 * 2 + 24
                                 scrollView: catalog
                                 displayMarginEnd: viewport.playerUnderlap > 0 ? viewport.playerUnderlap + pageLayout.bottomInset : 0
                                 contentTop: group.y + y

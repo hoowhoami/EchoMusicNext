@@ -16327,12 +16327,12 @@
 <context>
     <name>ThemeCatalogCard</name>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCatalogCard.qml" line="89"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeCatalogCard.qml" line="90"/>
         <source>预览主题</source>
         <translation>预览主题</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCatalogCard.qml" line="98"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeCatalogCard.qml" line="99"/>
         <source>主题设置</source>
         <translation>主题设置</translation>
     </message>

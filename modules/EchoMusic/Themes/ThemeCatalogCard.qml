@@ -20,6 +20,7 @@ EchoActionButton {
     signal settingsRequested
     signal chosen
     Accessible.name: themeName
+    Accessible.description: description
     Accessible.role: Accessible.CheckBox
     Accessible.checked: selected
     padding: 10
@@ -100,15 +101,28 @@ EchoActionButton {
             }
         }
         Label {
+            id: descriptionLabel
             Layout.fillWidth: true
-            Layout.preferredHeight: 38.4
+            Layout.minimumHeight: lineHeight * maximumLineCount
+            Layout.preferredHeight: Layout.minimumHeight
             text: card.description
+            textFormat: Text.PlainText
             color: Theme.secondaryText
             font: Theme.font(12, Theme.regularWeight)
-            lineHeight: 1.6
+            lineHeightMode: Text.FixedHeight
+            lineHeight: font.pixelSize * 1.6
             wrapMode: Text.Wrap
             maximumLineCount: 2
             elide: Text.ElideRight
+            HoverHandler {
+                id: descriptionHover
+            }
+            EchoToolTip {
+                objectName: "themeDescriptionToolTip"
+                parent: descriptionLabel
+                requestedVisible: descriptionHover.hovered && descriptionLabel.truncated
+                text: descriptionLabel.text
+            }
         }
     }
 }
