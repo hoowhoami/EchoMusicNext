@@ -4,6 +4,9 @@
 #include "PluginGridModel.h"
 #include "../DelegateInstances.h"
 #include <QImage>
+#include <QFont>
+#include <QAccessible>
+#include "SessionDatabase.h"
 
 void PluginRuntimeTest::safeModeSwitch()
 {
@@ -767,6 +770,208 @@ Window { id:win; required property PluginManager manager; property var record:({
     host.theme.setGlobalFontSizeScale(100);
     QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     manager.shutdown();
+}
+
+void PluginRuntimeTest::pluginChangelogBeforeAndAfterUpdate()
+{
+    const QVariantMap source{{"id", "github:test/catalog"},
+                             {"repository", "test/catalog"},
+                             {"enabled", true},
+                             {"url", "https://github.com/test/catalog"},
+                             {"name", "Test catalog"}};
+    const QVariantMap origin{
+        {"kind", "marketplace"}, {"id", "github:test/catalog"}, {"repository", "test/author"}};
+    Host host;
+    host.theme.setMotionEnabled(false);
+    const auto initial = pluginPackage(
+        host.temporary.path(), "test.changelog", "export function activate(c){}",
+        {{"name", "更新测试"}, {"version", "1.0.0"}, {"changelog", "1.0.0\n- 初始版本"}});
+    QVERIFY(host.runtime.installDirectory(initial, origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    const auto installation = host.runtime.installationForId("test.changelog");
+    QCOMPARE(host.runtime.record(installation).value("changelog").toString(),
+             QString("1.0.0\n- 初始版本"));
+    const auto updated = pluginPackage(
+        host.temporary.path() + "/update", "test.changelog", "export function activate(c){}",
+        {{"name", "更新测试"}, {"version", "2.0.0"}, {"changelog", "2.0.0\n- 新增歌词候选"}});
+    QTemporaryDir cache;
+    SessionDatabase database(cache.filePath("records"));
+    JsonRecordStore store(database);
+    PluginManager manager(host.runtime, host.settings);
+    manager.attachRecordStore(store);
+    manager.m_sources = {source};
+    manager.m_loaded = manager.m_catalogComplete = true;
+    manager.m_entries = {
+        QVariantMap{{"key", "github:test/catalog:test.changelog"},
+                    {"sourceId", "github:test/catalog"},
+                    {"sourceName", "Test catalog"},
+                    {"repository", "test/author"},
+                    {"id", "test.changelog"},
+                    {"name", "更新测试"},
+                    {"version", "2.0.0"},
+                    {"changelog", "untrusted top-level value"},
+                    {"manifest", PluginPackage::inspectDirectory(updated).manifest},
+                    {"compatible", true}}};
+    manager.rebuild();
+    const auto key = QStringLiteral("github:test/catalog:test.changelog");
+    QVERIFY(!manager.entry(key).contains("changelog"));
+    QTRY_VERIFY(store.persisted(manager.m_manifests.value(key).snapshot));
+    QVERIFY(
+        host.router.registerPage({"plugin-management",
+                                  "/plugins",
+                                  QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"),
+                                  {"view"},
+                                  true,
+                                  false,
+                                  false,
+                                  {}}));
+    QVERIFY(host.router.navigate("plugin-management", {{"view", "marketplace"}}));
+    QSignalSpy warnings(&host.engine, &QQmlEngine::warnings);
+    QQmlComponent component(&host.engine);
+    component.setData(R"(import QtQuick
+import EchoMusic.Plugins
+import EchoMusic.Shell
+import EchoMusic.Theme
+Window { id:win; required property PluginManager manager; required property RouteController router
+ required property ShellSettings settings; width:820; height:760; visible:true; color:Theme.main
+ PluginManagementPage { anchors.fill:parent; manager:win.manager; router:win.router; context:win.router.current; settings:win.settings }
+})",
+                      QUrl("qrc:/plugin-changelog-test.qml"));
+    std::unique_ptr<QObject> root(component.createWithInitialProperties(
+        {{"manager", QVariant::fromValue(&manager)},
+         {"router", QVariant::fromValue(&host.router)},
+         {"settings", QVariant::fromValue(&host.shellSettings)}}));
+    QVERIFY2(root, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(root.get());
+    QVERIFY(window && QTest::qWaitForWindowExposed(window));
+    QVERIFY(Test::prepareNativeInput(window));
+    QQuickItem *card = nullptr;
+    QTRY_VERIFY((card = visual(window->contentItem(), "pluginCard-test.changelog")));
+    auto *link = visual(card, "pluginCardChangelog");
+    QVERIFY(link && link->isVisible());
+    QCOMPARE(link->property("text").toString(), QString("v1.0.0 → v2.0.0"));
+    QVERIFY(link->property("font").value<QFont>().underline());
+    const auto click = [&](QQuickItem *target) {
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          target->mapToScene(target->boundingRect().center()).toPoint());
+    };
+    click(link);
+    QObject *dialog = nullptr;
+    QTRY_VERIFY((dialog = root->findChild<QObject *>("pluginChangelogDialog")));
+    QCOMPARE(dialog->property("heading").toString(), QString("更新公告"));
+    QCOMPARE(dialog->property("description").toString(), QString("更新测试 · v1.0.0 → v2.0.0"));
+    QTRY_VERIFY(!dialog->property("loading").toBool());
+    QCOMPARE(dialog->property("descriptionTextFormat").toInt(), int(Qt::PlainText));
+    QCOMPARE(dialog->property("descriptionLineLimit").toInt(), 2);
+    QCOMPARE(dialog->property("descriptionElide").toInt(), int(Qt::ElideRight));
+    auto *notes = dialog->findChild<QObject *>("pluginChangelogText");
+    QVERIFY(notes);
+    QCOMPARE(notes->property("text").toString(), QString("2.0.0\n- 新增歌词候选"));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+    QTRY_VERIFY(!root->findChild<QObject *>("pluginChangelogDialog"));
+
+    QVERIFY(host.runtime.installDirectory(updated, origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    QCOMPARE(host.runtime.record(installation).value("version").toString(), QString("2.0.0"));
+    QCOMPARE(host.runtime.record(installation).value("changelog").toString(),
+             QString("2.0.0\n- 新增歌词候选"));
+    manager.rebuild();
+    host.router.replaceQuery({{"view", "installed"}});
+    QTRY_VERIFY(visual(window->contentItem(), "pluginCard-test.changelog"));
+    card = visual(window->contentItem(), "pluginCard-test.changelog");
+    link = visual(card, "pluginCardChangelog");
+    QVERIFY(link && link->isVisible());
+    QCOMPARE(link->property("text").toString(), QString("v2.0.0"));
+    QVERIFY(link->property("font").value<QFont>().underline());
+    QVERIFY(link->activeFocusOnTab());
+    link->forceActiveFocus(Qt::TabFocusReason);
+    QTRY_VERIFY(link->hasActiveFocus());
+    QTest::keyClick(window, Qt::Key_Return);
+    QTRY_VERIFY((dialog = root->findChild<QObject *>("pluginChangelogDialog")));
+    QCOMPARE(dialog->property("heading").toString(), QString("更新日志"));
+    QCOMPARE(dialog->property("description").toString(), QString("更新测试 · v2.0.0"));
+    notes = dialog->findChild<QObject *>("pluginChangelogText");
+    QVERIFY(notes);
+    QCOMPARE(notes->property("text").toString(), QString("2.0.0\n- 新增歌词候选"));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+    QTRY_VERIFY(!root->findChild<QObject *>("pluginChangelogDialog"));
+
+    const auto empty = pluginPackage(host.temporary.path() + "/empty", "test.empty",
+                                     "export function activate(c){}",
+                                     {{"name", "空状态测试"}, {"version", "1.0.0"}});
+    QVERIFY(host.runtime.installDirectory(empty, origin));
+    QTRY_VERIFY(!host.runtime.loading());
+    auto emptyManifest = PluginPackage::inspectDirectory(empty).manifest;
+    emptyManifest["version"] = "2.0.0";
+    manager.m_entries.append(QVariantMap{{"key", "github:test/catalog:test.empty"},
+                                         {"sourceId", "github:test/catalog"},
+                                         {"sourceName", "Test catalog"},
+                                         {"repository", "test/author"},
+                                         {"id", "test.empty"},
+                                         {"manifest", emptyManifest},
+                                         {"changelog", "do not display this value"},
+                                         {"name", "空状态测试"},
+                                         {"version", "2.0.0"},
+                                         {"compatible", true}});
+    manager.rebuild();
+    host.router.replaceQuery({{"view", "marketplace"}});
+    QTRY_VERIFY(visual(window->contentItem(), "pluginCard-test.empty"));
+    card = visual(window->contentItem(), "pluginCard-test.empty");
+    link = visual(card, "pluginCardChangelog");
+    QVERIFY(link && link->isVisible());
+    QCOMPARE(link->property("text").toString(), QString("v1.0.0 → v2.0.0"));
+    click(link);
+    QTRY_VERIFY((dialog = root->findChild<QObject *>("pluginChangelogDialog")));
+    QCOMPARE(dialog->property("heading").toString(), QString("更新公告"));
+    QCOMPARE(dialog->property("description").toString(), QString("空状态测试 · v1.0.0 → v2.0.0"));
+    QTRY_VERIFY(!dialog->property("loading").toBool());
+    auto *emptyLabel = dialog->findChild<QObject *>("pluginChangelogEmpty");
+    QVERIFY(emptyLabel && emptyLabel->property("visible").toBool());
+    QCOMPARE(emptyLabel->property("text").toString(), QString("该版本暂无更新公告"));
+    notes = dialog->findChild<QObject *>("pluginChangelogText");
+    QVERIFY(notes && !notes->property("visible").toBool());
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+    QTRY_VERIFY(!root->findChild<QObject *>("pluginChangelogDialog"));
+
+    host.router.replaceQuery({{"view", "installed"}});
+    QTRY_VERIFY(visual(window->contentItem(), "pluginCard-test.empty"));
+    card = visual(window->contentItem(), "pluginCard-test.empty");
+    link = visual(card, "pluginCardChangelog");
+    QVERIFY(link && link->isVisible());
+    QCOMPARE(link->property("text").toString(), QString("v1.0.0"));
+    auto *accessible = QAccessible::queryAccessibleInterface(link);
+    QVERIFY(accessible);
+    QCOMPARE(accessible->role(), QAccessible::Link);
+    auto *actions = accessible->actionInterface();
+    QVERIFY(actions);
+    actions->doAction(QAccessibleActionInterface::pressAction());
+    QTRY_VERIFY((dialog = root->findChild<QObject *>("pluginChangelogDialog")));
+    QCOMPARE(dialog->property("heading").toString(), QString("更新日志"));
+    QCOMPARE(dialog->property("description").toString(), QString("空状态测试 · v1.0.0"));
+    emptyLabel = dialog->findChild<QObject *>("pluginChangelogEmpty");
+    QVERIFY(emptyLabel && emptyLabel->property("visible").toBool());
+    QCOMPARE(emptyLabel->property("text").toString(), QString("该版本暂无更新日志"));
+    QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+    QTRY_VERIFY(!root->findChild<QObject *>("pluginChangelogDialog"));
+    // Invalid or mismatched publications cannot fall back to an unverified
+    // display field, even after the source has been compacted into SQLite.
+    QSignalSpy replies(&manager, &PluginManager::changelogReady);
+    QObject request;
+    manager.requestChangelog(key, "test.changelog", "3.0.0", &request);
+    QTRY_COMPARE(replies.size(), 1);
+    QVERIFY(replies.last().at(1).toString().isEmpty());
+    QVERIFY(!replies.last().at(2).toString().isEmpty());
+    emptyManifest["changelog"] = QString(8193, 'x');
+    auto invalid = manager.m_entries.last().toMap();
+    invalid["manifest"] = emptyManifest;
+    invalid["changelog"] = "unverified";
+    manager.m_entries.last() = invalid;
+    manager.rebuild();
+    manager.requestChangelog(invalid.value("key").toString(), "test.empty", "2.0.0", &request);
+    QTRY_COMPARE(replies.size(), 2);
+    QVERIFY(replies.last().at(1).toString().isEmpty());
+    QVERIFY(!replies.last().at(2).toString().isEmpty());
+    QVERIFY2(warnings.isEmpty(), "Changelog UI emitted a QML warning");
 }
 
 void PluginRuntimeTest::taskProgressPreservesExpandedDialogGeometry()

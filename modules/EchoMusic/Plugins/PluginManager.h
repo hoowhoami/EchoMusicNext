@@ -146,6 +146,8 @@ public:
     Q_INVOKABLE bool installLocal(const QUrl &url);
     Q_INVOKABLE bool installLocalBatch(const QList<QUrl> &urls);
     Q_INVOKABLE bool openDirectory();
+    Q_INVOKABLE void requestChangelog(const QString &key, const QString &id, const QString &version,
+                                      QObject *request);
     Q_INVOKABLE bool openRepository(const QString &key);
     void attachSharing(SharingCommands &);
     Q_INVOKABLE void share(const QString &key);
@@ -177,6 +179,7 @@ public:
     Q_INVOKABLE EchoMusic::EchoPluginContext *requestSettings(const QString &installation);
     void shutdown();
 signals:
+    void changelogReady(QObject *request, const QString &text, const QString &error);
     void iconNetworkChanged();
     void changed();
     void sourceAdded(bool success);

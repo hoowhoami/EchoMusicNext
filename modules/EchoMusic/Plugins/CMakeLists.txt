@@ -37,6 +37,7 @@ qt_add_qml_module(
     PluginUninstallDialog.qml
     PluginInstallConfirmation.qml
     PluginFailureDialog.qml
+    PluginChangelogDialog.qml
     PluginSettingsDialog.qml
     PluginLocalInstallOverlay.qml
     PluginNetworkErrorDialog.qml

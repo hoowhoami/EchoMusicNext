@@ -233,6 +233,25 @@ void PluginManager::readManifest(const QString &key, std::function<void(QVariant
                  error);
         });
 }
+void PluginManager::requestChangelog(const QString &key, const QString &id, const QString &version,
+                                     QObject *request)
+{
+    // Read the same immutable publication used for installation. A recycled card
+    // or a late response must never populate a different dialog.
+    readManifest(key, [this, owner = QPointer<QObject>(request), id, version](QVariantMap manifest,
+                                                                              QString error) {
+        if (!owner)
+            return;
+        const auto package = PluginPackage::inspectManifest(
+            QJsonDocument::fromVariant(manifest).toJson(QJsonDocument::Compact));
+        if (error.isEmpty() && (package.id != id || package.version != version ||
+                                (!package.error.isEmpty() && !package.incompatible)))
+            error = tr("插件发布清单不可用，请刷新后重试");
+        emit changelogReady(
+            owner, error.isEmpty() ? package.manifest.value("changelog").toString() : QString(),
+            error);
+    });
+}
 PluginManager::~PluginManager()
 {
     shutdown();

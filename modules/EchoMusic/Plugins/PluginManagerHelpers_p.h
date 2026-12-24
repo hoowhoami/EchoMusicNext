@@ -30,6 +30,8 @@ inline QString localPluginId(const QString &directory)
 }
 inline void applyPackageCompatibility(QVariantMap &record, const PluginPackage &package)
 {
+    // Only the validated manifest supplies release notes, never a cached display field.
+    record.remove("changelog");
     record["compatible"] = package.error.isEmpty();
     record["error"] = package.error;
     record["platforms"] = package.platforms;

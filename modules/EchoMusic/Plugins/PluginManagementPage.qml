@@ -80,11 +80,23 @@ Item {
         if (locateHighlightTimer)
             locateHighlightTimer.stop();
     }
+    function openChangelog(record) {
+        changelogOwner.open({
+            pluginName: record.name || record.id || "",
+            pluginId: record.id || "",
+            publicationKey: page.marketplace ? record.key : "",
+            version: record.version || "",
+            previousVersion: page.marketplace && record.updateAvailable ? record.installedVersion || "" : "",
+            changelog: page.marketplace ? "" : record.changelog || "",
+            updateAnnouncement: page.marketplace && !!record.updateAvailable
+        });
+    }
     function closeDialogs() {
         inspectorOwner.close();
         sourcesOwner.close();
         uninstallOwner.close();
         failureOwner.close();
+        changelogOwner.close();
         networkFailureOwner.close();
         pluginSettingsOwner.close();
         grantsOwner.close();
@@ -415,6 +427,7 @@ Item {
                                     page.failureId = installation;
                                     failureOwner.open();
                                 }
+                                onChangelogRequested: record => page.openChangelog(record)
                                 onSettingsRequested: installation => {
                                     page.settingsId = installation;
                                     page.settingsScope = page.manager.requestSettings(installation);
@@ -534,6 +547,17 @@ Item {
                 id: failure
                 runtime: page.manager.runtime
                 installationId: page.failureId
+                uiScale: page.settings.uiScale
+            }
+        }
+    }
+    EchoPopupLoader {
+        id: changelogOwner
+        objectName: "pluginChangelogDialogOwner"
+        hostItem: page
+        sourceComponent: Component {
+            PluginChangelogDialog {
+                manager: page.manager
                 uiScale: page.settings.uiScale
             }
         }

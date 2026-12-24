@@ -541,6 +541,12 @@ PluginPackage PluginPackage::inspectManifest(const QByteArray &bytes)
     for (const auto &tag : tags)
         if (tag.size() > 64)
             return fail("Plugin tag exceeds 64 characters");
+    if (object.contains("changelog")) {
+        const auto changelog = object.value("changelog");
+        if (!changelog.isString() || changelog.toString().trimmed().isEmpty() ||
+            changelog.toString().size() > 8192)
+            return fail("Invalid plugin changelog");
+    }
     if (object.contains("icon") &&
         (!object.value("icon").isString() || object.value("icon").toString().contains("..") ||
          QDir::isAbsolutePath(object.value("icon").toString()) ||

@@ -127,6 +127,26 @@ void PluginRuntimeTest::packageIntegrityAndCompatibility()
     requirements["hostVersion"] = ">=" + release.toString();
     manifest["requires"] = requirements;
     QVERIFY(PluginPackage::inspectManifest(QJsonDocument(manifest).toJson()).error.isEmpty());
+    manifest["changelog"] = "v1.0.0\n- 首次发布";
+    QVERIFY(PluginPackage::inspectManifest(QJsonDocument(manifest).toJson()).error.isEmpty());
+    const auto symbol = QString::fromUtf8("🎵");
+    manifest["changelog"] = symbol.repeated(4096);
+    QVERIFY(PluginPackage::inspectManifest(QJsonDocument(manifest).toJson()).error.isEmpty());
+    for (const auto &longText : {QString(8191, 'x') + symbol, symbol.repeated(4097)}) {
+        manifest["changelog"] = longText;
+        QVERIFY(PluginPackage::inspectManifest(QJsonDocument(manifest).toJson())
+                    .error.contains("changelog"));
+    }
+    manifest["changelog"] = "  ";
+    QVERIFY(PluginPackage::inspectManifest(QJsonDocument(manifest).toJson())
+                .error.contains("changelog"));
+    manifest["changelog"] = 42;
+    QVERIFY(PluginPackage::inspectManifest(QJsonDocument(manifest).toJson())
+                .error.contains("changelog"));
+    manifest["changelog"] = QString(8193, 'x');
+    QVERIFY(PluginPackage::inspectManifest(QJsonDocument(manifest).toJson())
+                .error.contains("changelog"));
+    manifest.remove("changelog");
     const auto hostRange = ">=" + QString::number(release.majorVersion() + 1) + ".0.0";
     requirements["hostVersion"] = hostRange;
     manifest["requires"] = requirements;

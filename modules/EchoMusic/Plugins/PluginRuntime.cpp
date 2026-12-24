@@ -442,6 +442,8 @@ QVariantMap PluginRuntime::record(const QString &installation) const
             ? tr("加载中")
             : tr("未运行");
     auto result = entry->package.manifest;
+    if (entry->state == Invalid)
+        result.remove("changelog");
     result.insert("installationId", installation);
     result.insert("contentHash", entry->package.contentHash);
     result.insert("installedAt",

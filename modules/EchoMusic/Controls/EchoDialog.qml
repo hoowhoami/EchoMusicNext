@@ -24,6 +24,9 @@ Dialog {
     property real preferredWidth: 420
     property int headingPixelSize: 18
     property int descriptionPixelSize: 14
+    property alias descriptionTextFormat: descriptionLabel.textFormat
+    property alias descriptionLineLimit: descriptionLabel.maximumLineCount
+    property alias descriptionElide: descriptionLabel.elide
     property real descriptionSpacing: 8
     property string heading: ""
     property string headingGlyph: ""

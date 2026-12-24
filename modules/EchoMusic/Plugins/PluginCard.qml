@@ -18,6 +18,7 @@ Rectangle {
     signal settingsRequested(string installation)
     signal dataRequested(string installation)
     signal failureRequested(string installation)
+    signal changelogRequested(var record)
     signal manageRequested(string pluginId)
     readonly property bool busy: !!record.busy || manager.busy
     readonly property bool currentFailure: !marketplace && !!record.compatible && !!record.error && !record.dependencyBlocked
@@ -77,6 +78,7 @@ Rectangle {
     readonly property bool warning: presentation.severity === "warning"
     readonly property bool managingInstalled: marketplace && !!record.installed && !record.updateAvailable
     readonly property string titleText: record.name || record.id || qsTr("无效插件")
+    readonly property string changelogActionText: marketplace && record.updateAvailable ? qsTr("查看 v%1 更新公告").arg(record.version || "—") : qsTr("查看 v%1 更新日志").arg(record.version || "—")
     readonly property color pluginAccent: {
         const palette = ["#1a73e8", "#0f9d58", "#f29900", "#d93025", "#7b1fa2", "#00897b"];
         let sum = 0;
@@ -290,11 +292,37 @@ Rectangle {
                         Layout.minimumWidth: 8
                     }
                     Label {
+                        id: versionLabel
+                        objectName: "pluginCardChangelog"
                         Layout.maximumWidth: Math.min(Math.ceil(implicitWidth), card.width - 88)
+                        Layout.minimumWidth: 0
                         text: card.marketplace && card.record.updateAvailable ? "v" + card.record.installedVersion + " → v" + card.record.version : "v" + (card.record.version || "—")
-                        font: Theme.font(11, Theme.regularWeight)
-                        color: Theme.secondaryText
+                        font: Theme.decoratedFont(11, Theme.regularWeight, 0, false, true)
+                        color: activeFocus || versionTap.containsMouse || versionTap.pressed ? Theme.accent : Theme.secondaryText
                         elide: Text.ElideRight
+                        activeFocusOnTab: card.resourceActive
+                        Accessible.role: Accessible.Link
+                        Accessible.focusable: card.resourceActive
+                        Accessible.onPressAction: versionLabel.activate()
+                        Keys.onReturnPressed: event => versionLabel.activate()
+                        Keys.onEnterPressed: event => versionLabel.activate()
+                        function activate(): void {
+                            if (card.resourceActive && visible && enabled)
+                                card.changelogRequested(card.record);
+                        }
+                        Accessible.name: card.changelogActionText
+                        MouseArea {
+                            id: versionTap
+                            anchors.fill: parent
+                            hoverEnabled: true
+                            cursorShape: Qt.PointingHandCursor
+                            onClicked: versionLabel.activate()
+                        }
+                        EchoToolTip {
+                            parent: versionLabel
+                            requestedVisible: versionTap.containsMouse
+                            text: card.changelogActionText
+                        }
                     }
                 }
             }
