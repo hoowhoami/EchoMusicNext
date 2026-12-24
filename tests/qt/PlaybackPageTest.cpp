@@ -7026,7 +7026,7 @@ void PlaybackPageTest::manualScrollKeepsNeighboringLyricsVisible()
     QTRY_VERIFY(list->property("initialized").toBool());
     QVERIFY(Test::settleNativeItem(list));
     const auto point = list->mapToScene(list->boundingRect().center());
-    for (int delta : {-120, 120, -12000}) {
+    for (int delta : {-120, 120, -12000, 12000}) {
         const auto before = list->property("contentY").toReal();
         QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), {}, {0, delta},
                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
@@ -7073,6 +7073,32 @@ void PlaybackPageTest::manualScrollKeepsNeighboringLyricsVisible()
         QVERIFY(neighbors > 0);
     }
     QTRY_VERIFY_WITH_TIMEOUT(list->property("following").toBool(), 5000);
+}
+void PlaybackPageTest::manualScrollBrowsesStaticLyrics()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QVERIFY(session.create());
+    QJsonArray lines;
+    for (int index = 0; index < 36; ++index)
+        lines.append(QJsonObject{{"text", QString("静态歌词行 %1 Plain lyric line").arg(index)},
+                                 {"words", QJsonArray{}}});
+    QVERIFY(session.playback.lyricText()->replace({{"lines", lines}, {"scrollable", false}},
+                                                  "static-scroll"));
+    QTRY_VERIFY(session.item("playbackLyricList"));
+    auto *list = session.item("playbackLyricList");
+    QTRY_COMPARE(list->property("count").toInt(), lines.size());
+    QTRY_VERIFY(list->property("initialized").toBool());
+    const auto before = list->property("contentY").toReal();
+    const auto point = list->mapToScene(list->boundingRect().center());
+    QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), {}, {0, -120},
+                      Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+    QCoreApplication::sendEvent(session.window, &wheel);
+    QTRY_VERIFY(!list->property("following").toBool());
+    QTRY_VERIFY(list->property("contentY").toReal() > before);
+    QTest::qWait(3200);
+    QVERIFY(!list->property("following").toBool());
+    QVERIFY(list->property("contentY").toReal() > before);
 }
 void PlaybackPageTest::renderThemesScaleAndNarrowViewport()
 {

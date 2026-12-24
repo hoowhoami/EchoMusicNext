@@ -182,8 +182,9 @@ bool EchoWheelScrollAttached::eventFilter(QObject *object, QEvent *event)
     const qreal distance =
         -wheel->angleDelta().y() / 120.0 * QGuiApplication::styleHints()->wheelScrollLines() * 24;
     const QPointer<EchoWheelScrollAttached> guard(this);
-    wheel->setAccepted(scrollBy(distance));
-    if (guard)
+    const bool scrolled = scrollBy(distance);
+    wheel->setAccepted(scrolled);
+    if (guard && scrolled)
         emit discreteWheelHandled();
     return true;
 }
