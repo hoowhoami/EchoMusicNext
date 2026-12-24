@@ -1,4 +1,5 @@
 #include "DesktopPagesTest.h"
+#include "../../../services/platform/WindowCaption.h"
 #include "DesktopPagesTestFixture.h"
 #include "FloatingWindowTest.h"
 #include "WallpaperController.h"
@@ -3080,8 +3081,15 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
     QPointer<QObject> page;
     auto *fullscreen = visual(actions, "windowFullscreenAction");
     auto *caption = visual(actions, "windowCaptionControls");
+    auto *maximize = visual(caption, "windowMaximizeAction");
     auto *close = visual(caption, "windowCloseAction");
-    QVERIFY(fullscreen && caption && close);
+    QVERIFY(fullscreen && caption && maximize && close);
+    // Use the production overlay and real registered caption even on offscreen Qt.
+    QVERIFY(caption->setProperty("snapLayouts", true));
+    const auto snapHit = [&](QQuickItem *button) {
+        return WindowCaption::hitsMaximize(session.window,
+                                           button->mapToScene(button->boundingRect().center()));
+    };
     QCOMPARE(actions->property("nativeCaption").toBool(), session.windows.macOS());
     QCOMPARE(caption->isVisible(), !session.windows.macOS());
     QCOMPARE(fullscreen->isVisible(), !session.windows.macOS());
@@ -3108,6 +3116,8 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
                     if (!nativeCaption) {
                         QVERIFY(caption->isVisible());
                         QTRY_COMPARE(close->size(), QSizeF(34, 34));
+                        QTRY_VERIFY(snapHit(maximize));
+                        QVERIFY(!snapHit(close));
                         const auto sceneRect = close->mapRectToScene(close->boundingRect());
                         QVERIFY(qAbs(sceneRect.width() - 34 * session.shell.uiScale()) < .6);
                         QVERIFY(qAbs(sceneRect.height() - 34 * session.shell.uiScale()) < .6);
@@ -3242,17 +3252,32 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
 #endif
         }
     };
-    auto *maximize = visual(actions, "windowMaximizeAction");
-    QVERIFY(maximize);
+    auto *toasts = session.commands.toasts();
+    toasts->show("窗口提示", ToastService::Info, 0);
+    auto *card = visual(session.window->contentItem(), "toastCard");
+    QVERIFY(card && card->isVisible());
+    QVERIFY(snapHit(maximize));
+    toasts->dismiss(toasts->noticeId());
+    QTRY_VERIFY(!card->isVisible());
+    QVERIFY(snapHit(maximize));
+    auto settings = session.openOwnedPopup("settingsDialogOwner");
+    QVERIFY(settings);
+    QVERIFY(!snapHit(maximize));
+    QVERIFY(QMetaObject::invokeMethod(settings, "close"));
+    QTRY_VERIFY(settings.isNull());
+    QTRY_VERIFY(snapHit(maximize));
     click(maximize);
     QTRY_VERIFY(session.windows.maximized());
     QTRY_COMPARE(maximize->property("glyph").toString(), QString("copy"));
+    QTRY_VERIFY(snapHit(maximize));
     click(maximize);
     QTRY_VERIFY(!session.windows.maximized());
     QTRY_COMPARE(maximize->property("glyph").toString(), QString("square"));
+    QTRY_VERIFY(snapHit(maximize));
     click(fullscreen);
     QTRY_VERIFY(session.windows.fullscreen());
     QTRY_VERIFY(!caption->isVisible());
+    QVERIFY(!snapHit(maximize));
     QVERIFY(fullscreen->isVisible());
     click(fullscreen);
     QTRY_VERIFY(!session.windows.fullscreen());
@@ -3274,14 +3299,21 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
     auto *overlayFullscreen = visual(overlayActions, "windowFullscreenAction");
     auto *overlayCaption = visual(overlayActions, "windowCaptionControls");
     QVERIFY(overlayFullscreen && overlayCaption);
+    QVERIFY(overlayCaption->setProperty("snapLayouts", true));
+    auto *overlayMaximize = visual(overlayCaption, "windowMaximizeAction");
+    QVERIFY(overlayMaximize);
+    QTRY_VERIFY(snapHit(overlayMaximize));
     click(overlayFullscreen);
     QTRY_VERIFY(session.windows.fullscreen());
     QTRY_VERIFY(!overlayCaption->isVisible());
+    QVERIFY(!snapHit(overlayMaximize));
     click(overlayFullscreen);
     QTRY_VERIFY(!session.windows.fullscreen());
     QTRY_VERIFY(overlayCaption->isVisible());
+    QTRY_VERIFY(snapHit(overlayMaximize));
     QMetaObject::invokeMethod(page, "close");
     QTRY_VERIFY(page.isNull());
+    QTRY_VERIFY(snapHit(maximize));
     if (!session.windows.macOS()) {
         QTest::keyClick(session.window, Qt::Key_F11);
         QTRY_VERIFY(session.windows.fullscreen());

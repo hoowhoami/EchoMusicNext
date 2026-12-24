@@ -1766,12 +1766,15 @@ elif sys.argv[1] == 'dispatch':
         QQmlComponent component(&engine);
         component.setData(R"(
             import QtQuick
+            import QtQuick.Controls as C
             import EchoMusic.Controls
             import EchoMusic.Shell
             Window {
                 id: host
                 width: 480; height: 320; color: "#202020"
                 property int captionDoubleClicks: 0
+                // Keep the overlay populated like Main.qml's idle ToastViewport.
+                Item { parent: C.Overlay.overlay; visible: false }
                 EchoWindowDragArea {
                     width: parent.width; height: 60
                     onMoveRequested: host.startSystemMove()
@@ -1787,6 +1790,7 @@ elif sys.argv[1] == 'dispatch':
                     id: snap
                     objectName: "nativeSnapAction"
                     x: 380; y: 14; width: 34; height: 34; glyph: "square"
+                    readonly property Item captionOverlay: C.Overlay.overlay
                     Component.onCompleted: EchoWindowCaption.registerMaximize(snap)
                 }
                 EchoIconButton {
@@ -1834,6 +1838,8 @@ elif sys.argv[1] == 'dispatch':
         const auto empty = nativePoint({80, 80});
         auto *snap = visual(window->contentItem(), "nativeSnapAction");
         QVERIFY(snap);
+        auto *overlay = snap->property("captionOverlay").value<QQuickItem *>();
+        QVERIFY(overlay && overlay->isVisible());
         const auto snapPoint = nativePoint({397, 31});
         SetCursorPos(empty.x, empty.y);
         QTest::qWait(30);

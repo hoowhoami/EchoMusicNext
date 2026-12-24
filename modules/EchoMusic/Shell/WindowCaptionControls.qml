@@ -9,6 +9,7 @@ WindowActionGroup {
     id: controls
     required property WindowController service
     property ThemeColors colors: Theme.colors
+    property bool snapLayouts: EchoWindowCaption.snapLayouts
     visible: !service.fullscreen
     EchoIconButton {
         cursorShape: Qt.ArrowCursor
@@ -28,15 +29,15 @@ WindowActionGroup {
         hoverWhenDisabled: true
         feedbackRadius: Theme.buttonRadius(width, height)
         objectName: "windowMaximizeAction"
-        readonly property bool captionBlocked: Qt.platform.os === "windows" && EchoPopupCoordinator.interactionSuspended(maximizeAction.Window.window)
-        readonly property Item captionOverlay: Qt.platform.os === "windows" ? C.Overlay.overlay : null
-        tooltipText: EchoWindowCaption.snapLayouts ? "" : text
-        Window.onWindowChanged: {
-            if (Qt.platform.os === "windows" && Window.window)
+        readonly property bool captionBlocked: controls.snapLayouts && EchoPopupCoordinator.interactionSuspended(maximizeAction.Window.window)
+        readonly property Item captionOverlay: controls.snapLayouts ? C.Overlay.overlay : null
+        tooltipText: controls.snapLayouts ? "" : text
+        onCaptionOverlayChanged: {
+            if (captionOverlay)
                 EchoWindowCaption.registerMaximize(maximizeAction);
         }
         Component.onCompleted: {
-            if (Qt.platform.os === "windows")
+            if (captionOverlay)
                 EchoWindowCaption.registerMaximize(maximizeAction);
         }
         colors: controls.colors

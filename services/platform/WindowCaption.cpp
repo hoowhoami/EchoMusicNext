@@ -61,13 +61,15 @@ bool hitsMaximize(QWindow *window, QPointF scenePosition)
         }
         if (!exposed || button->property("captionBlocked").toBool())
             continue;
-        // The playback header itself lives inside a Popup. Only expose its
-        // button when that popup is the top surface under the pointer.
+        // ToastViewport keeps the overlay visible even over empty space.
+        // The main header is reachable there, but a playback header must
+        // belong to the top popup under the pointer.
         auto *overlay = button->property("captionOverlay").value<QQuickItem *>();
         if (overlay && overlay->isVisible()) {
             const auto point = overlay->mapFromScene(scenePosition);
             auto *surface = overlay->childAt(point.x(), point.y());
-            if (!surface || !surface->isAncestorOf(button))
+            if (surface ? surface != button && !surface->isAncestorOf(button)
+                        : overlay->isAncestorOf(button))
                 continue;
         }
         return true;
