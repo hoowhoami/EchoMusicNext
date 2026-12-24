@@ -123,6 +123,10 @@ bool EchoWheelScrollAttached::acceptsScroll() const
 }
 bool EchoWheelScrollAttached::scrollBy(qreal distance)
 {
+    return applyScroll(distance, false);
+}
+bool EchoWheelScrollAttached::applyScroll(qreal distance, bool discreteWheel)
+{
     if (!acceptsScroll() || !std::isfinite(distance) || distance == 0)
         return false;
     const qreal current = m_view->property("contentY").toReal();
@@ -136,10 +140,18 @@ bool EchoWheelScrollAttached::scrollBy(qreal distance)
     // New same-direction ticks add to the outstanding destination, rather than
     // discarding the previous tick's untravelled distance. Reversal starts now.
     const qreal target = qBound(first, (accumulating ? m_target : current) + distance, last);
+    const QPointer<EchoWheelScrollAttached> guard(this);
     m_animation.stop();
-    if (qFuzzyCompare(target + 1, current + 1))
+    if (!guard || !m_view || qFuzzyCompare(target + 1, current + 1))
         return false;
     QMetaObject::invokeMethod(m_view, "cancelFlick");
+    if (!guard || !acceptsScroll())
+        return false;
+    if (discreteWheel) {
+        emit discreteWheelHandled();
+        if (!guard || !acceptsScroll())
+            return true;
+    }
     m_target = target;
     if (!m_motionEnabled || m_reducedMotion) {
         writePosition(target);
@@ -181,11 +193,7 @@ bool EchoWheelScrollAttached::eventFilter(QObject *object, QEvent *event)
         return false;
     const qreal distance =
         -wheel->angleDelta().y() / 120.0 * QGuiApplication::styleHints()->wheelScrollLines() * 24;
-    const QPointer<EchoWheelScrollAttached> guard(this);
-    const bool scrolled = scrollBy(distance);
-    wheel->setAccepted(scrolled);
-    if (guard && scrolled)
-        emit discreteWheelHandled();
+    wheel->setAccepted(applyScroll(distance, true));
     return true;
 }
 } // namespace EchoMusic

@@ -2289,6 +2289,17 @@ Window {
         auto *grid = session.item("searchResultGrid");
         QVERIFY(grid);
         QVERIFY(QMetaObject::invokeMethod(grid, "forceLayout"));
+        session.theme.setMotionEnabled(false);
+        QSignalSpy committed(page, SIGNAL(positionCommitted()));
+        const auto before = grid->property("contentY").toReal();
+        QWheelEvent step({}, {}, {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
+                         false);
+        QCoreApplication::sendEvent(grid, &step);
+        QCOMPARE(committed.size(), 1);
+        const auto after = grid->property("contentY").toReal();
+        QVERIFY(after > before);
+        QTest::qWait(80);
+        QCOMPARE(grid->property("contentY").toReal(), after);
         QVERIFY(QMetaObject::invokeMethod(page, "scrollTo", Q_ARG(double, 40.)));
         QTest::qWait(80);
         QTRY_COMPARE(page->property("scrollTop").toReal(), 40.);

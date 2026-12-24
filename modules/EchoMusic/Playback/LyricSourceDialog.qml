@@ -382,6 +382,18 @@ EchoDialog {
                                     ListView {
                                         id: preview
                                         objectName: "lyricSourcePreview"
+                                        EchoWheelScroll.onDiscreteWheelHandled: resumePreview.restart()
+                                        onMovementStarted: resumePreview.stop()
+                                        onMovementEnded: resumePreview.restart()
+                                        function followCurrent(): void {
+                                            if (dialog.visible && !moving && !previewBar.pressed && !resumePreview.running && dialog.sources.preview.currentIndex >= 0)
+                                                positionViewAtIndex(dialog.sources.preview.currentIndex, ListView.Center);
+                                        }
+                                        Timer {
+                                            id: resumePreview
+                                            interval: 3000
+                                            onTriggered: preview.followCurrent()
+                                        }
                                         topMargin: 12
                                         bottomMargin: 12
                                         spacing: 10
@@ -442,18 +454,21 @@ EchoDialog {
                                             target: dialog.sources.preview
                                             function onChanged() {
                                                 if (dialog.visible) {
+                                                    resumePreview.stop();
                                                     dialog.sources.preview.setPosition(dialog.playback.positionMs);
                                                     if (!dialog.sources.preview.scrollable)
                                                         preview.positionViewAtBeginning();
                                                 }
                                             }
                                             function onCurrentChanged() {
-                                                if (dialog.visible && !preview.moving && dialog.sources.preview.currentIndex >= 0)
-                                                    preview.positionViewAtIndex(dialog.sources.preview.currentIndex, ListView.Center);
+                                                preview.followCurrent();
                                             }
                                         }
                                         ScrollBar.vertical: EchoPageScrollBar {
+                                            id: previewBar
                                             view: preview
+                                            onPressedChanged: if (!pressed)
+                                                resumePreview.restart()
                                         }
                                         Label {
                                             anchors.centerIn: parent

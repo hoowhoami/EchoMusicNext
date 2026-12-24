@@ -1402,6 +1402,19 @@ void DesktopPagesTest::productionLyricPreviewKeepsSymmetricInsets()
                             capture +
                             QString("/preview-%1-%2-%3.png").arg(int(mode)).arg(scale).arg(width)));
                 }
+                if (width == 760 && scale == 1.) {
+                    session.theme.setMotionEnabled(mode == ThemeStore::Dark);
+                    const auto before = view->property("contentY").toReal();
+                    QWheelEvent wheel({}, {}, {}, {0, -120}, Qt::NoButton, Qt::NoModifier,
+                                      Qt::NoScrollPhase, false);
+                    QCoreApplication::sendEvent(view, &wheel);
+                    model->setPosition(51000);
+                    QTRY_VERIFY(view->property("contentY").toReal() > before);
+                    QVERIFY(view->property("contentY").toReal() < before + view->height());
+                    QTRY_VERIFY_WITH_TIMEOUT(
+                        view->property("contentY").toReal() > before + view->height(), 4500);
+                    session.theme.setMotionEnabled(false);
+                }
                 // Recycling after distant timeline jumps stays bounded.
                 int mounted = 0;
                 for (auto *child :

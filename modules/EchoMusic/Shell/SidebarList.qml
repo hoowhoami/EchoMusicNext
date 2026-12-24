@@ -57,13 +57,7 @@ TableView {
             resizePending = false;
     }
     onMovementStarted: cancelAnchor()
-    Connections {
-        target: sidebarView.EchoWheelScroll
-        function onRunningChanged(): void {
-            if (sidebarView.EchoWheelScroll.running)
-                sidebarView.cancelAnchor();
-        }
-    }
+    EchoWheelScroll.onDiscreteWheelHandled: cancelAnchor()
     Connections {
         target: sidebarView.focusAnchor ? sidebarView.Window.window : null
         function onActiveFocusItemChanged(): void {

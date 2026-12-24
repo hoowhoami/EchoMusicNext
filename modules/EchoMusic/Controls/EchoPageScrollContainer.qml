@@ -271,6 +271,14 @@ EchoWheelForwarder {
         capturePosition();
         scheduleRestore();
     }
+    function userScrolled(): void {
+        // An immediate wheel step can finish before a queued restore sees moving.
+        restoreTask.stop();
+        if (state.restoringView || state.recovering || state.waitingPresentation)
+            commitPosition();
+        else
+            positionCommitted();
+    }
     // Explicit native positioning (locate/back-to-top) wins over a pending
     // view restore just like scrollTo; ordinary layout notifications do not.
     function commitPosition(): void {
@@ -481,8 +489,18 @@ EchoWheelForwarder {
             }
         },
         Connections {
+            target: page.scrollView ? page.scrollView.EchoWheelScroll : null
+            enabled: page.viewportActive
+            function onDiscreteWheelHandled(): void {
+                page.userScrolled();
+            }
+        },
+        Connections {
             target: page.scrollView
             enabled: page.viewportActive
+            function onMovementStarted(): void {
+                page.userScrolled();
+            }
             function onContentYChanged() {
                 page.capturePosition();
             }

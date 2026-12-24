@@ -171,14 +171,23 @@ EchoDialog {
                             }
                         }
                     }
-                    function centerInitial(): void {
-                        centerCurrent(false);
+                    function cancelCenter(): void {
+                        initialCenter.stop();
+                        pendingCenter = -1;
                     }
-                    Component.onCompleted: Qt.callLater(centerInitial)
+                    EchoWheelScroll.onDiscreteWheelHandled: cancelCenter()
+                    onMovementStarted: cancelCenter()
+                    Timer {
+                        id: initialCenter
+                        interval: 0
+                        running: true
+                        onTriggered: lines.centerCurrent(false)
+                    }
                     Connections {
                         target: selection
                         function onModelReset() {
-                            Qt.callLater(lines.centerInitial);
+                            lines.pendingCenter = -1;
+                            initialCenter.restart();
                         }
                     }
                     EchoTextLine {
@@ -250,6 +259,8 @@ EchoDialog {
                     ScrollBar.vertical: EchoPopupScrollBar {
                         surface: dialog
                         view: lines
+                        onPressedChanged: if (pressed)
+                            lines.cancelCenter()
                     }
                 }
             }

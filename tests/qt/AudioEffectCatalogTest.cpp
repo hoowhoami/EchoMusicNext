@@ -1256,6 +1256,15 @@ Window {
         QVERIFY(delegates > 0 && delegates < 60);
         qInfo() << "Rendered effect delegates / directory rows:" << delegates
                 << catalog.cachedCount();
+        auto *plaza = visual(window->contentItem(), "effectPlaza");
+        QVERIFY(plaza && QMetaObject::invokeMethod(plaza, "beginRestore"));
+        const auto beforeWheel = list->property("contentY").toReal();
+        QWheelEvent wheel({}, {}, {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
+                          false);
+        QCoreApplication::sendEvent(list, &wheel);
+        QVERIFY(!plaza->property("restoring").toBool());
+        QVERIFY(list->property("contentY").toReal() > beforeWheel);
+        list->setProperty("contentY", beforeWheel);
         QPointer<QQuickItem> stableCover = visual(window->contentItem(), "effectCardCover");
         QVERIFY(stableCover);
         QTRY_COMPARE(stableCover->property("status").toInt(), 1);
@@ -1343,7 +1352,7 @@ Window {
         list->setProperty("contentY", 1500.);
         QTest::qWait(550); // End bounded initial position restoration before the user scroll.
         list->setProperty("contentY", 1500.);
-        auto *plaza = visual(window->contentItem(), "effectPlaza");
+        plaza = visual(window->contentItem(), "effectPlaza");
         QVERIFY(plaza);
         QVERIFY(QMetaObject::invokeMethod(plaza, "remember"));
         const auto before = catalog.position();

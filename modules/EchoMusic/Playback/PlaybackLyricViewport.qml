@@ -330,7 +330,8 @@ EchoUiPartHost {
         WheelHandler {
             blocking: false
             onWheel: event => {
-                if (!event.pixelDelta.isNull() || event.phase !== Qt.NoScrollPhase)
+                // Discrete ticks are reported by the view after it accepts the scroll.
+                if (event.pixelDelta.x !== 0 || event.pixelDelta.y !== 0 || event.phase !== Qt.NoScrollPhase)
                     lines.browseWithWheel();
                 event.accepted = false;
             }

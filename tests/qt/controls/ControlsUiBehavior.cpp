@@ -28,7 +28,7 @@ void ControlsUiTest::actionCursorsFollowAvailabilityAndPreserveEditing()
             EchoIconButton { objectName: "icon"; x: 280; y: 20; glyph: "play"; text: "Play" }
             EchoSwitch { objectName: "switch"; x: 360; y: 20 }
             EchoCheckBox { objectName: "check"; x: 440; y: 20 }
-            EchoTabBar { objectName: "tabs"; x: 20; y: 80; width: 200; labels: ["One", "Two"] }
+            EchoTabBar { objectName: "tabs"; x: 20; y: 80; width: 200; labels: ["One", "Two", "Three"]; onPicked: index => currentIndex = index }
             EchoSelect { objectName: "select"; x: 250; y: 80; width: 180; model: ["One", "Two"] }
             EchoSelectOption { objectName: "option"; x: 460; y: 80; width: 150; text: "Option" }
             EchoTextField { objectName: "text"; x: 20; y: 160; width: 160; text: "Editable" }
@@ -60,6 +60,18 @@ void ControlsUiTest::actionCursorsFollowAvailabilityAndPreserveEditing()
     QVERIFY(host);
     host->setParentItem(session.window->contentItem());
     host->setZ(1000);
+    auto *tabs = findVisual(host, "tabs");
+    auto *firstTab = findVisual(host, "tab-0");
+    QVERIFY(tabs && firstTab);
+    firstTab->forceActiveFocus();
+    QTest::keyClick(session.window, Qt::Key_Right);
+    QTRY_COMPARE(tabs->property("currentIndex").toInt(), 1);
+    QTest::keyClick(session.window, Qt::Key_End);
+    QTRY_COMPARE(tabs->property("currentIndex").toInt(), 2);
+    QTest::keyClick(session.window, Qt::Key_Left);
+    QTRY_COMPARE(tabs->property("currentIndex").toInt(), 1);
+    QTest::keyClick(session.window, Qt::Key_Home);
+    QTRY_COMPARE(tabs->property("currentIndex").toInt(), 0);
     const auto pointAt = [&](QQuickItem *item) {
         Test::moveNativePointer(session.window,
                                 item->mapToScene(item->boundingRect().center()).toPoint());

@@ -1496,6 +1496,7 @@ void ControlsUiTest::sourceActionSurfacesAndSelectStates()
             session.theme.selectSolid(QColor("#7da3ce"));
             session.theme.setAccent(QColor("#bc4477"));
             session.root->setProperty("floatingControls", floating);
+            QTRY_VERIFY(!session.theme.colorTransitionActive());
             const auto tone = floating ? session.theme.floatingTone() : session.theme.tone();
             const auto mouse = [&](QQuickItem *item) {
                 Test::moveNativePointer(

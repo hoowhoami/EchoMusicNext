@@ -1,3 +1,4 @@
+#include <QOperatingSystemVersion>
 #include <QJsonArray>
 #include "AccountUiFixture.h"
 #include "QrLoginTestAccess.h"
@@ -667,8 +668,9 @@ QtObject {
         QPointer<QObject> drawer = drawerOwner->property("item").value<QObject *>();
         QVERIFY(form && drawer);
         QTRY_VERIFY(form->property("opened").toBool() && drawer->property("opened").toBool());
-        auto *draft = form->findChild<QObject *>("businessVerificationDraft");
-        QVERIFY(draft);
+        QPointer<QQuickItem> draft;
+        QTRY_VERIFY((draft = form->property("bodyItem").value<QQuickItem *>()));
+        QCOMPARE(draft->objectName(), QString("businessVerificationDraft"));
         for (const bool cancel : {false, true}) {
             auto *verification = accountUi.controller.verification();
             const auto original = api.userDetail(); // Anonymous identity; HTTP stays on loopback.
@@ -724,6 +726,7 @@ QtObject {
             QVERIFY(form->property("visible").toBool());
             QVERIFY(drawer->property("visible").toBool());
             QTRY_VERIFY(form->property("enabled").toBool());
+            QVERIFY(draft && draft == form->property("bodyItem").value<QQuickItem *>());
             QCOMPARE(draft->property("text").toString(), QString("保留未保存草稿"));
             QCOMPARE(business->property("closedCount").toInt(), 0);
         }
@@ -2884,7 +2887,10 @@ Window {
     {
         QFETCH(bool, lyricStyle);
         const int defaultRight = lyricStyle ? 5 : 4;
-        const int baseMore = 2;
+        // AB loop, accompaniment, wallpaper, cast and (on Windows) taskbar lyrics.
+        const int defaultMore =
+            4 + int(QOperatingSystemVersion::currentType() == QOperatingSystemVersion::Windows);
+        const int baseMore = defaultMore + 1; // Favorite moves into More below.
         QTemporaryDir directory;
         EchoMusic::SettingsStore preferences(directory.filePath("settings.ini"));
         ThemeStore theme(preferences);
@@ -3006,23 +3012,23 @@ Window {
                     const auto placement = preferences.value("shell/playerbar/placements");
                     const auto source = quality->mapToScene({2, 17}).toPoint();
                     const auto target = more->mapToScene({5, 47}).toPoint();
-                    auto *cast = item("playerLayoutChip-host/cast");
-                    QVERIFY(cast);
-                    const auto castX = cast->mapToItem(more, QPointF{}).x();
+                    auto *firstMore = item("playerLayoutChip-host/ab-loop");
+                    QVERIFY(firstMore);
+                    const auto firstX = firstMore->mapToItem(more, QPointF{}).x();
                     QPointer<QQuickItem> heldSource(quality);
                     QTest::mousePress(window, Qt::LeftButton, Qt::NoModifier, source);
                     QTest::mouseMove(window, source + QPoint(10, 0));
                     QTest::mouseMove(window, target);
                     QTest::qWait(40);
                     QVERIFY(heldSource);
-                    QVERIFY(cast->mapToItem(more, QPointF{}).x() > castX);
+                    QVERIFY(firstMore->mapToItem(more, QPointF{}).x() > firstX);
                     QVERIFY(item("playerLayoutGap-4"));
                     QCOMPARE(preferences.value("shell/playerbar/placements"), placement);
                     QCOMPARE(right->property("count").toInt(), defaultRight);
-                    QCOMPARE(more->property("count").toInt(), 1);
+                    QCOMPARE(more->property("count").toInt(), defaultMore);
                     capture(QString("held-cross-%1-%2-%3").arg(int(mode)).arg(scale).arg(motion));
                     QTest::mouseRelease(window, Qt::LeftButton, Qt::NoModifier, target);
-                    QTRY_COMPARE(more->property("count").toInt(), 2);
+                    QTRY_COMPARE(more->property("count").toInt(), defaultMore + 1);
                     QTRY_COMPARE(right->property("count").toInt(), defaultRight - 1);
                     capture(
                         QString("landing-cross-%1-%2-%3").arg(int(mode)).arg(scale).arg(motion));
@@ -3030,7 +3036,7 @@ Window {
                     quality = findVisibleVisual(more, "playerLayoutChip-host/quality");
                     QVERIFY(quality);
                     QVERIFY(qAbs(quality->mapToItem(more, QPointF{}).x()) < 0.5);
-                    QVERIFY(qAbs(cast->mapToItem(more, QPointF{}).x() - 40) < 0.5);
+                    QVERIFY(qAbs(firstMore->mapToItem(more, QPointF{}).x() - 40) < 0.5);
                     QCOMPARE(underlay->property("contentY").toReal(), pageY);
                     QCOMPARE(outer->property("contentY").toReal(), outerY);
                     capture(

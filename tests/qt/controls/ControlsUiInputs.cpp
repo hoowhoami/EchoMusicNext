@@ -444,6 +444,15 @@ Window { visible: true; width: 600; height: 450
     send();
     QVERIFY(!wheel->running());
     QCOMPARE(view->property("contentY").toReal(), 1000. + 4 * step);
+    QSignalSpy handled(wheel, &EchoWheelScrollAttached::discreteWheelHandled);
+    QVERIFY(wheel->scrollBy(-step));
+    QCOMPARE(handled.size(), 0);
+    send();
+    QCOMPARE(handled.size(), 1);
+    view->setProperty("contentY", view->property("contentHeight").toReal() - view->height());
+    send();
+    QCOMPARE(handled.size(), 1);
+    view->setProperty("contentY", 1000. + 4 * step);
     QVERIFY(notifyMotionPreference(Qt::MotionPreference::NoPreference));
     send();
     QVERIFY(wheel->running());

@@ -1073,6 +1073,14 @@ void PlaybackPageTest::lyricCopyLifecycle()
     QVERIFY(Test::settleNativeItem(session.item("lyricCopyLine-250")));
     QTRY_VERIFY(centered(250));
     QCOMPARE(list->property("count").toInt(), 500);
+    QVERIFY(QMetaObject::invokeMethod(list, "centerCurrent", Q_ARG(bool, false)));
+    QCOMPARE(list->property("pendingCenter").toInt(), 250);
+    QWheelEvent wheel({}, {}, {}, {0, -120}, Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase,
+                      false);
+    QCoreApplication::sendEvent(list, &wheel);
+    QCOMPARE(list->property("pendingCenter").toInt(), -1);
+    QVERIFY(QMetaObject::invokeMethod(list, "centerCurrent", Q_ARG(bool, false)));
+    QTRY_VERIFY(centered(250));
     auto *content = list->property("contentItem").value<QQuickItem *>();
     QVERIFY(content && content->childItems().size() < 32);
     auto *all = session.item("lyricCopyAll");
@@ -7026,7 +7034,10 @@ void PlaybackPageTest::manualScrollKeepsNeighboringLyricsVisible()
     QTRY_VERIFY(list->property("initialized").toBool());
     QVERIFY(Test::settleNativeItem(list));
     const auto point = list->mapToScene(list->boundingRect().center());
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QSignalSpy browsed(viewport, SIGNAL(browseStarted()));
     for (int delta : {-120, 120, -12000, 12000}) {
+        browsed.clear();
         const auto before = list->property("contentY").toReal();
         QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), {}, {0, delta},
                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
@@ -7040,6 +7051,8 @@ void PlaybackPageTest::manualScrollKeepsNeighboringLyricsVisible()
         QTRY_VERIFY(!list->property("following").toBool());
         QTRY_VERIFY((list->property("contentY").toReal() - before) * delta < 0);
         QTest::qWait(500); // Wait out the 400 ms blur transition.
+        QCOMPARE(browsed.size(), 1);
+        QVERIFY(warnings.isEmpty());
         QVERIFY(!list->property("following").toBool());
         const QImage frame = native ? session.window->grabWindow() : QImage();
         QVERIFY(!native || !frame.isNull());
@@ -7082,6 +7095,8 @@ void PlaybackPageTest::manualScrollBrowsesStaticLyrics()
     QJsonArray lines;
     for (int index = 0; index < 36; ++index)
         lines.append(QJsonObject{{"text", QString("静态歌词行 %1 Plain lyric line").arg(index)},
+                                 {"start_ms", 0},
+                                 {"duration_ms", 0},
                                  {"words", QJsonArray{}}});
     QVERIFY(session.playback.lyricText()->replace({{"lines", lines}, {"scrollable", false}},
                                                   "static-scroll"));
@@ -7093,12 +7108,37 @@ void PlaybackPageTest::manualScrollBrowsesStaticLyrics()
     const auto point = list->mapToScene(list->boundingRect().center());
     QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), {}, {0, -120},
                       Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-    QCoreApplication::sendEvent(session.window, &wheel);
+    QVERIFY(Test::settleNativeItem(list));
+    QCoreApplication::sendEvent(list, &wheel);
     QTRY_VERIFY(!list->property("following").toBool());
     QTRY_VERIFY(list->property("contentY").toReal() > before);
     QTest::qWait(3200);
     QVERIFY(!list->property("following").toBool());
     QVERIFY(list->property("contentY").toReal() > before);
+
+    // Two oversized rows exercise both margin caps without a long scroll range.
+    auto *viewport = session.item("playbackLyricViewport");
+    QVERIFY(viewport && viewport->setProperty("fontSize", 48.));
+    QVERIFY(session.playback.lyricText()->replace(
+        {{"lines", QJsonArray{lines.at(0), lines.at(1)}}, {"scrollable", false}}, "short-static"));
+    QTRY_COMPARE(list->property("count").toInt(), 2);
+    QTRY_COMPARE(viewport->property("layoutFontSize").toReal(), 48.);
+    for (const double focus : {0., 1.}) {
+        QVERIFY(viewport->setProperty("focusPosition", focus));
+        QVERIFY(Test::settleNativeItem(list));
+        for (const int delta : {-12000, 12000}) {
+            QWheelEvent tick({}, {}, {}, {0, delta}, Qt::NoButton, Qt::NoModifier,
+                             Qt::NoScrollPhase, false);
+            QCoreApplication::sendEvent(list, &tick);
+            QTRY_VERIFY(list->property(delta < 0 ? "atYEnd" : "atYBeginning").toBool());
+            auto *row = session.item(delta < 0 ? "lyricTextRow1" : "lyricTextRow0");
+            QVERIFY(row && row->isVisible() && row->opacity() > 0);
+            const auto padding = viewport->property("linePadding").toReal();
+            const auto text = row->boundingRect().adjusted(0, padding, 0, -padding);
+            QVERIFY(row->mapRectToItem(list, text).intersected(list->boundingRect()).height() >=
+                    47.);
+        }
+    }
 }
 void PlaybackPageTest::renderThemesScaleAndNarrowViewport()
 {

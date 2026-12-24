@@ -269,6 +269,7 @@ Item {
                 rightMargin: 12
                 bottomMargin: 12
                 model: plaza.resourceActive && visible ? plaza.catalog : null
+                EchoWheelScroll.onDiscreteWheelHandled: plaza.stopRestore()
                 onContentYChanged: {
                     if (moving || dragging || EchoWheelScroll.running)
                         plaza.stopRestore();
@@ -311,6 +312,7 @@ Item {
                 cellWidth: (width - 24) / 3
                 cellHeight: Math.max(64, 2 * Theme.font(12, Theme.semiboldWeight).pixelSize * 1.25 + Theme.font(9, Theme.regularWeight).pixelSize * 1.5 + 26)
                 model: plaza.resourceActive && visible ? plaza.catalog : null
+                EchoWheelScroll.onDiscreteWheelHandled: plaza.stopRestore()
                 onContentYChanged: {
                     if (moving || dragging || EchoWheelScroll.running)
                         plaza.stopRestore();

@@ -202,6 +202,18 @@ void DesktopPagesTest::miniScaleAndMenuUseProductionSurfaces()
                                        .arg(up ? "up" : "down")));
                 QVERIFY(QMetaObject::invokeMethod(volumePopup, "close"));
                 QTRY_VERIFY(volumePopup.isNull());
+                auto *lines = visual(viewport, "playbackLyricList");
+                QVERIFY(lines);
+                for (const int delta : {-12000, 12000}) {
+                    QWheelEvent wheel({}, {}, {}, {0, delta}, Qt::NoButton, Qt::NoModifier,
+                                      Qt::NoScrollPhase, false);
+                    QCoreApplication::sendEvent(lines, &wheel);
+                    QTRY_VERIFY(!lines->property("following").toBool());
+                    auto *row = visual(lines, delta < 0 ? "lyricTextRow1" : "lyricTextRow0");
+                    QVERIFY(row && row->isVisible());
+                    QTRY_VERIFY(row->mapRectToItem(lines, row->boundingRect())
+                                    .intersects(lines->boundingRect()));
+                }
                 // Switching away from lyrics hides its complete toolbar and
                 // destroys any open lyric menu, while keeping collapse usable.
                 QVERIFY(QMetaObject::invokeMethod(button, "clicked"));

@@ -2086,6 +2086,14 @@ void DesktopPagesTest::sidebarRapidScrollKeepsViewportFilled()
                 layout->unregisterPluginEntry("rapid:late", generation);
                 QTRY_COMPARE(layout->sidebarModel()->rowCount(), rows);
                 if (plugins && scale == 1.25 && !collapsed) {
+                    QVERIFY(QMetaObject::invokeMethod(scroll, "captureAnchor"));
+                    QVERIFY(scroll->property("anchorPending").toBool());
+                    QWheelEvent step({}, {}, {}, {0, -120}, Qt::NoButton, Qt::NoModifier,
+                                     Qt::NoScrollPhase, false);
+                    QCoreApplication::sendEvent(scroll, &step);
+                    QVERIFY(!scroll->property("anchorPending").toBool());
+                    QVERIFY(QMetaObject::invokeMethod(scroll, "scrollToStart"));
+                    QVERIFY(session.settleScene());
                     session.theme.setMotionEnabled(true);
                     auto *wheelController = qobject_cast<EchoWheelScrollAttached *>(
                         qmlAttachedPropertiesObject<EchoWheelScroll>(scroll));

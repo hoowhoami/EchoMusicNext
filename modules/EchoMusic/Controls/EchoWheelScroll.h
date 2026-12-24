@@ -37,6 +37,7 @@ signals:
     void enabledChanged();
     void runningChanged();
     void motionEnabledChanged();
+    // Once per accepted wheel tick, before contentY can trigger layout restoration.
     void discreteWheelHandled();
 private slots:
     void cancel();
@@ -46,6 +47,7 @@ private:
     bool eventFilter(QObject *object, QEvent *event) override;
     void observeWindow(QQuickWindow *window);
     bool acceptsScroll() const;
+    bool applyScroll(qreal distance, bool discreteWheel);
     void writePosition(qreal position);
     void settleWithoutAnimation();
     void updateMotionPreference(Qt::MotionPreference preference);
