@@ -11,6 +11,7 @@ EchoActionButton {
     required property string description
     required property bool selected
     property url previewSource
+    property string builtinKey: ""
     property bool extension: false
     required property bool hasSettings
     readonly property var variant: variants[Theme.dark ? "dark" : "light"] || ({})
@@ -40,10 +41,12 @@ EchoActionButton {
         ThemeThumbnail {
             radius: Theme.mediaRadius
             Layout.fillWidth: true
-            solid: false
+            builtinKey: card.builtinKey
+            readonly property var profile: Theme.store.builtinProfiles[builtinKey]
+            solid: builtinKey === "solid"
             glassTheme: card.variant.material?.style === "liquidGlass"
             resourceActive: card.previewSource.toString().length === 0
-            seed: "#0071e3"
+            seed: solid ? profile.seedColor : "#0071e3"
             paletteOverride: card.variant.palette || ({})
             Loader {
                 anchors.fill: parent
@@ -88,7 +91,7 @@ EchoActionButton {
             }
             EchoIconButton {
                 objectName: "themeCardSettingsAction"
-                visible: card.extension && card.hasSettings
+                visible: card.hasSettings
                 implicitWidth: 32
                 implicitHeight: 32
                 glyph: "settings"

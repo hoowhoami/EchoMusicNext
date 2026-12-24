@@ -15,6 +15,7 @@ public:
     void remove(const QString &token);
     QVariantMap resolve(QVariantMap base, bool dark) const;
     QVariantList records() const;
+    QString colorMode(QString &owner) const;
 signals:
     void changed();
 

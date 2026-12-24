@@ -227,6 +227,7 @@ private slots:
     void pluginQueuesDriveRealPlaybackAndRejectStaleCommands();
     void pluginQueueValidationReportsFieldAndKeepsState();
     void appearanceCatalogConfigurationAndRetirement();
+    void appearanceInheritedSettings();
     void appearanceProductionThemeSkinAndMini();
     void appearanceSkinRestart();
     void appearanceSkinHostBackground();

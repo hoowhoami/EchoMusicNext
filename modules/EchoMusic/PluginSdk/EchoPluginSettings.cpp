@@ -107,7 +107,7 @@ QVariantMap descriptor(const QString &domain, const QString &key, const QMetaPro
         {"secondaryFontSize", {10, 18}},
         {"lineGap", {0, 12}},
         {"fontWeight", {100, 900}},
-        {"mode", {0, 3}}};
+        {"mode", {ThemeStore::System, ThemeStore::Dark}}};
     if (domain == "network" && key.endsWith("TimeoutSeconds")) {
         out["minimum"] = key == "apiTimeoutSeconds" ? 0 : 1;
         out["maximum"] = 300;
@@ -361,6 +361,22 @@ EchoPluginOperation *EchoPluginSettings::update(const QString &domain, const QVa
                          "Enable Viper quality before selecting a Viper default");
                 return;
             }
+            QVariantMap adjustments;
+            if (domain == "appearance") {
+                auto &theme = m_scope.host().theme;
+                for (const auto &key :
+                     {"coverAtmosphere", "atmosphereHeight", "atmosphereStrength", "transparency",
+                      "windowFrosted", "floatingFrosted", "panelOpacity"})
+                    if (patch.contains(key))
+                        adjustments.insert(key, patch.value(key));
+                if (!adjustments.isEmpty() &&
+                    ((!theme.backgroundPreview() && theme.extensions()->theme()) ||
+                     !theme.patchBuiltinProfile(theme.themeKey(), adjustments))) {
+                    op->fail("InvalidArgument",
+                             "The active theme does not support these adjustments");
+                    return;
+                }
+            }
             // Apply the dependent switch first, through its original owner setter.
             if (patch.contains("viperQualityEnabled"))
                 source->setProperty("viperQualityEnabled", patch.value("viperQualityEnabled"));
@@ -369,8 +385,8 @@ EchoPluginOperation *EchoPluginSettings::update(const QString &domain, const QVa
                     continue;
                 if (domain == "appearance" && it.key() == "mode")
                     m_scope.host().theme.setMode(ThemeStore::Mode(it.value().toInt()));
-                else if (domain == "appearance" && it.key() == "panelOpacity")
-                    m_scope.host().theme.setPanelOpacity(it.value().toInt());
+                else if (adjustments.contains(it.key()))
+                    continue;
                 else
                     source->setProperty(it.key().toUtf8(), it.value());
             }

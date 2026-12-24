@@ -33,6 +33,13 @@ class ThemeStore final : public QObject
     Q_PROPERTY(EchoMusic::AppearanceCatalog *extensions READ extensions CONSTANT)
     Q_PROPERTY(QVariantMap extensionAppearance READ extensionAppearance NOTIFY changed)
     Q_PROPERTY(QVariantList temporaryAppearance READ temporaryAppearance NOTIFY changed)
+    Q_PROPERTY(bool colorModeOverridden READ colorModeOverridden NOTIFY changed)
+    Q_PROPERTY(QString colorModeOverrideOwner READ colorModeOverrideOwner NOTIFY changed)
+    Q_PROPERTY(QString effectiveColorMode READ effectiveColorMode NOTIFY changed)
+    Q_PROPERTY(bool supportsWindowFrost READ supportsWindowFrost NOTIFY windowCapabilityChanged)
+    Q_PROPERTY(
+        QString windowAppearanceError READ windowAppearanceError NOTIFY windowCapabilityChanged)
+    Q_PROPERTY(QVariantMap builtinProfiles READ builtinProfiles NOTIFY profilesChanged)
     Q_PROPERTY(bool motionEnabled READ motionEnabled NOTIFY changed)
     Q_PROPERTY(int colorTransitionDuration READ colorTransitionDuration CONSTANT)
     Q_PROPERTY(bool colorTransitionActive READ colorTransitionActive NOTIFY changed)
@@ -108,7 +115,6 @@ class ThemeStore final : public QObject
     Q_PROPERTY(QSize backgroundSize READ backgroundSize NOTIFY changed)
     Q_PROPERTY(QRectF backgroundCrop READ backgroundCrop NOTIFY changed)
     Q_PROPERTY(QColor backgroundText READ backgroundText NOTIFY changed)
-    Q_PROPERTY(QColor backgroundAccent READ backgroundAccent NOTIFY changed)
     Q_PROPERTY(int backgroundShade READ backgroundShade NOTIFY changed)
     Q_PROPERTY(bool backgroundPreview READ backgroundPreview NOTIFY changed)
     Q_PROPERTY(bool imageImporting READ imageImporting NOTIFY changed)
@@ -134,8 +140,7 @@ public:
     {
         System,
         Light,
-        Dark,
-        ThemeDefault
+        Dark
     };
     Q_ENUM(Mode)
     Q_INVOKABLE QFont styledFont(const QFont &base, qreal pixelSize, int weight,
@@ -221,21 +226,55 @@ public:
     }
     bool dark() const
     {
-        if (m_mode == ThemeDefault) {
-            auto entry = m_extensions ? m_extensions->theme() : nullptr;
-            if (entry && entry->defaultMode != "system")
-                return entry->defaultMode == "dark";
-            return m_systemDark;
-        }
-        return m_mode == Dark || (m_mode == System && m_systemDark);
+        return m_dark;
     }
+    QString hostColorMode() const
+    {
+        return m_mode == Dark    ? QStringLiteral("dark")
+               : m_mode == Light ? QStringLiteral("light")
+                                 : QStringLiteral("system");
+    }
+    QString effectiveColorMode() const
+    {
+        return m_effectiveMode;
+    }
+    bool colorModeOverridden() const
+    {
+        return !m_modeOwner.isEmpty();
+    }
+    QString colorModeOverrideOwner() const
+    {
+        return m_modeOwner;
+    }
+    bool supportsWindowFrost() const
+    {
+        return m_supportsFrost;
+    }
+    QString windowAppearanceError() const
+    {
+        return m_windowError;
+    }
+    void setWindowFrostCapability(bool supported, const QString &error);
+    QVariantMap builtinProfiles() const
+    {
+        return m_profiles;
+    }
+    Q_INVOKABLE bool selectBuiltinTheme(const QString &key);
+    Q_INVOKABLE QVariantMap builtinProfile(const QString &key) const
+    {
+        return m_profiles.value(key).toMap();
+    }
+    Q_INVOKABLE QVariantMap builtinProfileDefaults(const QString &key) const;
+    Q_INVOKABLE QVariantList builtinSections(const QString &key) const;
+    Q_INVOKABLE bool patchBuiltinProfile(const QString &key, const QVariantMap &patch);
+    Q_INVOKABLE void resetBuiltinProfile(const QString &key);
     QString themeKey() const
     {
         return m_key;
     }
     QColor seedColor() const
     {
-        return m_seed;
+        return QColor(builtinProfile(m_key).value("seedColor").toString());
     }
     QColor accent() const
     {
@@ -386,10 +425,7 @@ public:
     }
     bool windowFrosted() const
     {
-        return m_extensionAppearance.value("material")
-            .toMap()
-            .value("windowFrosted", m_windowFrosted)
-            .toBool();
+        return m_windowFrosted;
     }
     void setWindowFrosted(bool enabled);
     // Controls use the resolved material across all theme providers.
@@ -400,10 +436,7 @@ public:
     }
     bool floatingFrosted() const
     {
-        return m_extensionAppearance.value("material")
-            .toMap()
-            .value("floatingFrosted", m_floatingFrosted)
-            .toBool();
+        return m_floatingFrosted;
     }
     void setCoverAtmosphere(bool enabled);
     void setAtmosphereHeight(int value);
@@ -422,10 +455,6 @@ public:
     QColor backgroundText() const
     {
         return m_imageText;
-    }
-    QColor backgroundAccent() const
-    {
-        return m_imageAccent;
     }
     int backgroundShade() const
     {
@@ -456,7 +485,6 @@ public:
     Q_INVOKABLE bool applyBackground();
     Q_INVOKABLE void setBackgroundCrop(const QRectF &crop);
     Q_INVOKABLE void setBackgroundText(const QColor &color);
-    Q_INVOKABLE void setBackgroundAccent(const QColor &color);
     Q_INVOKABLE void setBackgroundShade(int value);
     Q_INVOKABLE void resetBackgroundAdjustments();
     Q_INVOKABLE void endBackgroundPreview();
@@ -473,6 +501,8 @@ public:
     // Unknown preserves the last known scheme rather than implying light.
     void adoptSystemScheme(Qt::ColorScheme scheme);
 signals:
+    void profilesChanged();
+    void windowCapabilityChanged();
     void fontChanged();
     void lyricFontsChanged();
     void changed();
@@ -493,6 +523,13 @@ private:
     QFont resolvedLyricFont(const QString &family) const;
     QColor extensionSurface(const QString &, const QColor &) const;
     void resolve();
+    void resolveControls();
+    void restoreProfiles(const QJsonObject &object);
+    void patchActive(const QVariantMap &patch);
+    QVariantMap m_profiles;
+    bool m_dark = false, m_supportsFrost = false;
+    QString m_effectiveMode, m_modeOwner, m_windowError;
+    QString m_beforeKey;
     static constexpr std::size_t colorCount = 24;
     using ColorFrame = std::array<QColor, colorCount>;
     std::array<QColor *, colorCount> colorMembers();
@@ -515,10 +552,10 @@ private:
     AppearanceCatalog *m_extensions = nullptr;
     QVariantMap m_extensionAppearance;
     ThemePalette m_palette;
-    Mode m_mode = ThemeDefault;
+    Mode m_mode = System;
     bool m_motion = true, m_systemDark = false, m_customAccent = false;
     QString m_key = "echo";
-    QColor m_seed = QColor("#6b9bd1"), m_selectedAccent = QColor("#0071e3"), m_accent, m_accentText;
+    QColor m_selectedAccent = QColor("#0071e3"), m_accent, m_accentText;
     int m_panelOpacity = 50;
     bool m_coverAccent = false, m_coverAtmosphere = false, m_floatingFrosted = false,
          m_windowFrosted = false;
@@ -529,7 +566,7 @@ private:
     QString m_imageDirectory, m_imageId, m_imageError;
     QSize m_imageSize;
     QRectF m_crop;
-    QColor m_imageText = Qt::white, m_imageAccent = QColor("#0071e3"), m_imageSample;
+    QColor m_imageText = Qt::white, m_imageSample;
     int m_imageShade = 0, m_pendingImports = 0;
     bool m_importing = false, m_sampleRunning = false, m_sampleDirty = true,
          m_imageWorkClosing = false;

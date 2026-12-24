@@ -10,7 +10,11 @@ EchoPluginOperation *EchoPluginAppearance::setOverride(const QString &id,
     if (definition.isEmpty() || priority < -10000 || priority > 10000)
         return m_scope.rejected("InvalidArgument", "Invalid appearance override or priority");
     auto values = definition;
+    if (values.contains("colorMode") && !ThemeSettings::validMode(values.value("colorMode")))
+        return m_scope.rejected("InvalidArgument", "Invalid override colorMode");
     for (auto variant = values.begin(); variant != values.end(); ++variant) {
+        if (variant.key() == "colorMode")
+            continue;
         if ((variant.key() != "light" && variant.key() != "dark") ||
             variant.value().metaType().id() != QMetaType::QVariantMap ||
             !validateVisuals(variant.value().toMap(), message))

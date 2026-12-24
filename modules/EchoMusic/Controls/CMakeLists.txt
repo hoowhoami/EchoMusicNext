@@ -231,6 +231,9 @@ qt_add_qml_module(
     EchoDetailTabs.qml
     EchoEnter.qml
     EchoAppearanceSettingsDialog.qml
+    EchoThemeStandardSettings.qml
+    EchoThemeAppearanceRange.qml
+    EchoThemePaletteGallery.qml
     EchoDialog.qml
     EchoTextDialog.qml
     EchoOptionPicker.qml

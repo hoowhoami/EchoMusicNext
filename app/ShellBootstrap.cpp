@@ -31,6 +31,10 @@ void AppContext::createShell()
     m_window = std::make_unique<WindowController>(settings, !smoke);
     auto &window = *m_window;
     window.menuBarLyrics()->attachTheme(theme);
+    theme.setWindowFrostCapability(window.supportsWindowFrost(), window.appearanceError());
+    bind(&window, &EchoMusic::WindowController::changed, &theme, [&] {
+        theme.setWindowFrostCapability(window.supportsWindowFrost(), window.appearanceError());
+    });
     bind(&theme, &EchoMusic::ThemeStore::changed, &window,
          [&] { window.setAppearance(theme.windowFrosted(), theme.dark(), theme.transparency()); });
     if (m_instance)

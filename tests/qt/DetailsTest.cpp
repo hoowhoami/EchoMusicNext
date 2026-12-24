@@ -1233,7 +1233,6 @@ import EchoMusic.Details
 import EchoMusic.Theme
 import EchoMusic.Controls
 import EchoMusic.Playback
-import EchoMusic.Themes
 import EchoMusic.Shell
 Window {
  id: host
@@ -1252,11 +1251,10 @@ Window {
  EchoPopupLoader {
   id: owner
   hostItem: host.contentItem
-  sourceComponent: host.kind === 0 ? comments : host.kind === 1 ? song : host.kind === 2 ? appearance : skin
+  sourceComponent: host.kind === 0 ? comments : host.kind === 1 ? song : skin
  }
  Component { id: comments; PlaybackCommentDrawer { service: host.discussion; uiScale: host.zoom } }
  Component { id: song; PlaybackSongDetailDrawer { detailContext: host.detail; router: host.router; uiScale: host.zoom } }
- Component { id: appearance; ThemeAppearanceDrawer { uiScale: host.zoom } }
  Component { id: skin; LyricSkinDrawer { playback: host.playback; uiScale: host.zoom } }
  function openDrawer(index: int): void { kind = index; owner.open(); }
  function closeDrawer(): void { owner.close(); }
@@ -1272,7 +1270,7 @@ Window {
         QVERIFY(window && Test::prepareNativeInput(window));
         const auto artifacts = qEnvironmentVariable("ECHO_DETAILS_ARTIFACTS");
         const QStringList names{"playbackCommentHeaderDivider", "songDetailHeaderDivider",
-                                "appearanceHeaderDivider", "lyricSkinHeaderDivider"};
+                                "lyricSkinHeaderDivider"};
         QHash<QString, QColor> referenceLines;
         QHash<QString, QColor> referenceColors;
         for (int kind = 0; kind < names.size(); ++kind) {

@@ -138,11 +138,16 @@ void PluginRuntimeTest::hostSettingsPersistenceSubscriptionsAndRevocation()
     QCOMPARE(host.playback.lyricAppearance()->backgroundFps(), 0);
     QCOMPARE(host.playback.lyricAppearance()->fontScale(), 1.2);
     QVERIFY(!host.playback.lyricAppearance()->enableSpring());
-    auto *appearance = settings->update("appearance", {{"mode", 2}, {"panelOpacity", 68}});
+    auto *appearance = settings->update(
+        "appearance",
+        {{"mode", 2}, {"panelOpacity", 68}, {"transparency", 27}, {"windowFrosted", true}});
     auto appearanceRoot = host.engine.newQObject(appearance);
     QTRY_COMPARE(appearance->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(settings->update("appearance", {{"mode", 3}})->errorCode(), "InvalidArgument");
     QCOMPARE(host.theme.mode(), ThemeStore::Dark);
     QCOMPARE(host.theme.panelOpacity(), 68);
+    QCOMPARE(host.theme.transparency(), 27);
+    QVERIFY(host.theme.windowFrosted());
     auto *desktop =
         settings->update("desktop", {{"playedColor", "#334466"}, {"alignment", "both"}});
     auto desktopRoot = host.engine.newQObject(desktop);

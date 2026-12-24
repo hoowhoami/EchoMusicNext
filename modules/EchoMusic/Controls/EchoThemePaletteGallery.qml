@@ -7,7 +7,9 @@ import EchoMusic.Controls
 
 ColumnLayout {
     id: gallery
-    required property list<string> colors
+    readonly property list<string> colors: ["#7da3ce", "#6eafb7", "#87a793", "#9293bf", "#bd97bb", "#ce929c", "#bcaa81", "#ac9b8e", "#6b7180", "#5485ad", "#487b76", "#67765e", "#786889", "#a56d7f", "#ac7862", "#998650", "#586f82", "#536d62", "#66617b", "#866e76", "#806f62", "#73715c", "#4d5766", "#4b5350"]
+    required property color selectedColor
+    signal picked(string color)
     signal customize
     spacing: 18
     RowLayout {
@@ -17,7 +19,7 @@ ColumnLayout {
         Label {
             text: qsTr("选择颜色")
             font: Theme.font(14, Theme.semiboldWeight)
-            color: Theme.text
+            color: Theme.floatingText
         }
         Item {
             Layout.fillWidth: true
@@ -35,18 +37,18 @@ ColumnLayout {
                     implicitWidth: 15
                     implicitHeight: 15
                     radius: 7.5
-                    color: Theme.store.seedColor
+                    color: gallery.selectedColor
                     EchoDashedFrame {
                         anchors.fill: parent
                         solid: true
-                        strokeColor: Theme.subtleBorder
+                        strokeColor: Theme.floatingBorder
                         radius: 7.5
                     }
                 }
                 Text {
                     text: customize.text
                     font: customize.font
-                    color: Theme.text
+                    color: Theme.floatingText
                 }
             }
             background: Item {}
@@ -67,14 +69,14 @@ ColumnLayout {
                 required property string modelData
                 required property int index
                 objectName: "skinSwatch-" + index
-                readonly property bool selected: Theme.store.extensions.selectedTheme.length === 0 && Theme.store.themeKey === "solid" && Theme.store.seedColor.toString() === modelData
+                readonly property bool selected: gallery.selectedColor.toString() === modelData
                 Layout.fillWidth: true
                 Layout.preferredWidth: Math.max(0, (grid.width - (grid.columns - 1) * 12) / grid.columns)
                 implicitHeight: 32
                 Accessible.name: qsTr("纯色 ") + modelData
                 Accessible.role: Accessible.CheckBox
                 Accessible.checked: selected
-                onClicked: Theme.store.selectSolid(modelData)
+                onClicked: gallery.picked(modelData)
                 background: Rectangle {
                     radius: Theme.controlRadius
                     color: swatch.modelData

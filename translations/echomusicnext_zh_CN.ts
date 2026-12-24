@@ -881,6 +881,34 @@
     </message>
 </context>
 <context>
+    <name>BuiltinThemeSettingsDialog</name>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/BuiltinThemeSettingsDialog.qml" line="14"/>
+        <source>%1 设置</source>
+        <translation>%1 设置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/BuiltinThemeSettingsDialog.qml" line="125"/>
+        <source>恢复默认</source>
+        <translation>恢复默认</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/BuiltinThemeSettingsDialog.qml" line="138"/>
+        <source>还原</source>
+        <translation>还原</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/BuiltinThemeSettingsDialog.qml" line="144"/>
+        <source>应用</source>
+        <translation>应用</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/BuiltinThemeSettingsDialog.qml" line="144"/>
+        <source>应用此主题</source>
+        <translation>应用此主题</translation>
+    </message>
+</context>
+<context>
     <name>CastDeviceGroup</name>
     <message>
         <location filename="../modules/EchoMusic/Playback/CastDeviceGroup.qml" line="43"/>
@@ -1865,6 +1893,188 @@
     </message>
 </context>
 <context>
+    <name>EchoAppearanceSettingsDialog</name>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoAppearanceSettingsDialog.qml" line="14"/>
+        <source>%1 设置</source>
+        <translation>%1 设置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoAppearanceSettingsDialog.qml" line="14"/>
+        <source>外观设置</source>
+        <translation>外观设置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoAppearanceSettingsDialog.qml" line="92"/>
+        <source>此主题未提供专属设置</source>
+        <translation>此主题未提供专属设置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoAppearanceSettingsDialog.qml" line="115"/>
+        <source>恢复默认</source>
+        <translation>恢复默认</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoAppearanceSettingsDialog.qml" line="123"/>
+        <source>应用此主题</source>
+        <translation>应用此主题</translation>
+    </message>
+</context>
+<context>
+    <name>EchoThemePaletteGallery</name>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemePaletteGallery.qml" line="20"/>
+        <source>选择颜色</source>
+        <translation>选择颜色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemePaletteGallery.qml" line="30"/>
+        <source>自选颜色</source>
+        <translation>自选颜色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemePaletteGallery.qml" line="76"/>
+        <source>纯色 </source>
+        <translation>纯色 </translation>
+    </message>
+</context>
+<context>
+    <name>EchoThemeStandardSettings</name>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="46"/>
+        <source>此设备暂不支持窗口毛玻璃。</source>
+        <translation>此设备暂不支持窗口毛玻璃。</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="46"/>
+        <source>提高透明度可看到窗口后方的模糊效果。</source>
+        <translation>提高透明度可看到窗口后方的模糊效果。</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="94"/>
+        <source>播放栏遮罩</source>
+        <translation>播放栏遮罩</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="94"/>
+        <source>窗口透明度</source>
+        <translation>窗口透明度</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="116"/>
+        <source>窗口毛玻璃</source>
+        <translation>窗口毛玻璃</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="116"/>
+        <source>弹出层毛玻璃</source>
+        <translation>弹出层毛玻璃</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="120"/>
+        <source>菜单、弹窗与抽屉</source>
+        <translation>菜单、弹窗与抽屉</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="158"/>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="186"/>
+        <source>深浅色模式</source>
+        <translation>深浅色模式</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="164"/>
+        <source>跟随软件设置</source>
+        <translation>跟随软件设置</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="170"/>
+        <source>主题默认</source>
+        <translation>主题默认</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="174"/>
+        <source>跟随系统</source>
+        <translation>跟随系统</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="177"/>
+        <source>浅色</source>
+        <translation>浅色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="180"/>
+        <source>深色</source>
+        <translation>深色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="199"/>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="333"/>
+        <source>强调色</source>
+        <translation>强调色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="202"/>
+        <source>跟随主题</source>
+        <translation>跟随主题</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="202"/>
+        <source>歌曲封面取色</source>
+        <translation>歌曲封面取色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="202"/>
+        <source>自选颜色</source>
+        <translation>自选颜色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="204"/>
+        <source>界面强调色来源</source>
+        <translation>界面强调色来源</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="227"/>
+        <source>强调色 </source>
+        <translation>强调色 </translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="259"/>
+        <source>自定义强调色</source>
+        <translation>自定义强调色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="285"/>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="290"/>
+        <source>背景氛围</source>
+        <translation>背景氛围</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="288"/>
+        <source>歌曲封面渐变</source>
+        <translation>歌曲封面渐变</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="288"/>
+        <source>关闭</source>
+        <translation>关闭</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="301"/>
+        <source>渐变范围</source>
+        <translation>渐变范围</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="314"/>
+        <source>渐变强度</source>
+        <translation>渐变强度</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Controls/EchoThemeStandardSettings.qml" line="333"/>
+        <source>皮肤颜色</source>
+        <translation>皮肤颜色</translation>
+    </message>
+</context>
+<context>
     <name>PlaybackLyricViewport</name>
     <message>
         <location filename="../modules/EchoMusic/Playback/PlaybackLyricViewport.qml" line="693"/>
@@ -2664,22 +2874,22 @@
 <context>
     <name>DisplayModeControl</name>
     <message>
-        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="10"/>
+        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="9"/>
         <source>跟随系统</source>
         <translation>跟随系统</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="10"/>
+        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="9"/>
         <source>浅色</source>
         <translation>浅色</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="10"/>
+        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="9"/>
         <source>深色</source>
         <translation>深色</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="12"/>
+        <location filename="../modules/EchoMusic/Settings/DisplayModeControl.qml" line="11"/>
         <source>深浅色模式</source>
         <translation>深浅色模式</translation>
     </message>
@@ -7434,22 +7644,22 @@
 <context>
     <name>EchoMusic::ThemeStore</name>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="665"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="827"/>
         <source>请等待当前图片处理完成后再选择本地图片</source>
         <translation>请等待当前图片处理完成后再选择本地图片</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="733"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="895"/>
         <source>请先选择图片</source>
         <translation>请先选择图片</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="824"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="983"/>
         <source>背景图片不可用，请重新选择</source>
         <translation>背景图片不可用，请重新选择</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="828"/>
+        <location filename="../modules/EchoMusic/Theme/ThemeStore.cpp" line="987"/>
         <source>背景图片不可用，已显示主题默认底色</source>
         <translation>背景图片不可用，已显示主题默认底色</translation>
     </message>
@@ -8745,58 +8955,131 @@
     </message>
     <message>
         <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="17"/>
-        <source>选择主题的深浅配色，自定义背景保留所选文字颜色</source>
-        <translation>选择主题的深浅配色，自定义背景保留所选文字颜色</translation>
+        <source>当前由「%1」控制深浅色。此设置仍适用于选择「跟随软件设置」的主题。</source>
+        <translation>当前由「%1」控制深浅色。此设置仍适用于选择「跟随软件设置」的主题。</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="17"/>
+        <source>适用于选择「跟随软件设置」的主题。自定义背景保留所选文字颜色。</source>
+        <translation>适用于选择「跟随软件设置」的主题。自定义背景保留所选文字颜色。</translation>
     </message>
     <message>
         <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="26"/>
+        <source>全局字体</source>
+        <translation>全局字体</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="27"/>
+        <source>应用到软件内所有区域的字体</source>
+        <translation>应用到软件内所有区域的字体</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="35"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="43"/>
+        <source>全局字号</source>
+        <translation>全局字号</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="36"/>
+        <source>缩放软件内所有文字（80% - 150%）</source>
+        <translation>缩放软件内所有文字（80% - 150%）</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="57"/>
+        <source>全局字重</source>
+        <translation>全局字重</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="50"/>
+        <source>整体调整软件内文字的粗细</source>
+        <translation>整体调整软件内文字的粗细</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="55"/>
+        <source>标准</source>
+        <translation>标准</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="55"/>
+        <source>偏粗</source>
+        <translation>偏粗</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="55"/>
+        <source>加粗</source>
+        <translation>加粗</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="55"/>
+        <source>特粗</source>
+        <translation>特粗</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="63"/>
         <source>界面缩放</source>
         <translation>界面缩放</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="27"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="64"/>
         <source>立即调整整个界面并自动保存。</source>
         <translation>立即调整整个界面并自动保存。</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="27"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="64"/>
         <source> + 加号 / 减号缩放，0 重置</source>
         <translation> + 加号 / 减号缩放，0 重置</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="33"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="64"/>
+        <source>。已达到当前窗口的缩放上限，可放大窗口继续缩放。</source>
+        <translation>。已达到当前窗口的缩放上限，可放大窗口继续缩放。</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="70"/>
         <source>缩小界面</source>
         <translation>缩小界面</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="49"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="86"/>
         <source>放大界面</source>
         <translation>放大界面</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="54"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="91"/>
         <source>重置</source>
         <translation>重置</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="62"/>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="67"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="101"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="106"/>
+        <source>优化显示效果</source>
+        <translation>优化显示效果</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="102"/>
+        <source>在拖拽窗口大小时出现内容边缘抖动时可尝试开启</source>
+        <translation>在拖拽窗口大小时出现内容边缘抖动时可尝试开启</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="113"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="118"/>
         <source>全屏按钮</source>
         <translation>全屏按钮</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="63"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="114"/>
         <source>在标题栏显示全屏按钮</source>
         <translation>在标题栏显示全屏按钮</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="75"/>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="80"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="126"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="131"/>
         <source>搜索框默认推荐词</source>
         <translation>搜索框默认推荐词</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="76"/>
+        <location filename="../modules/EchoMusic/Settings/InterfaceSettingsSection.qml" line="127"/>
         <source>在搜索框显示默认推荐词，可能有广告</source>
         <translation>在搜索框显示默认推荐词，可能有广告</translation>
     </message>
@@ -16042,353 +16325,180 @@
     </message>
 </context>
 <context>
-    <name>ThemeAppearanceDrawer</name>
+    <name>ThemeCatalogCard</name>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="85"/>
-        <source>外观调整</source>
-        <translation>外观调整</translation>
+        <location filename="../modules/EchoMusic/Themes/ThemeCatalogCard.qml" line="89"/>
+        <source>预览主题</source>
+        <translation>预览主题</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="87"/>
-        <source>关闭外观调整</source>
-        <translation>关闭外观调整</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="121"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="433"/>
-        <source>强调色</source>
-        <translation>强调色</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="129"/>
-        <source>按钮与进度条</source>
-        <translation>按钮与进度条</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="138"/>
-        <source>跟随主题</source>
-        <translation>跟随主题</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="138"/>
-        <source>歌曲封面取色</source>
-        <translation>歌曲封面取色</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="138"/>
-        <source>自选颜色</source>
-        <translation>自选颜色</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="140"/>
-        <source>界面强调色来源</source>
-        <translation>界面强调色来源</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="165"/>
-        <source>强调色 </source>
-        <translation>强调色 </translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="190"/>
-        <source>自定义强调色</source>
-        <translation>自定义强调色</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="225"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="235"/>
-        <source>背景氛围</source>
-        <translation>背景氛围</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="233"/>
-        <source>歌曲封面渐变</source>
-        <translation>歌曲封面渐变</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="233"/>
-        <source>关闭</source>
-        <translation>关闭</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="242"/>
-        <source>渐变范围</source>
-        <translation>渐变范围</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="252"/>
-        <source>渐变强度</source>
-        <translation>渐变强度</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="275"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="305"/>
-        <source>右侧面板遮罩</source>
-        <translation>右侧面板遮罩</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="284"/>
-        <source>遮罩强度</source>
-        <translation>遮罩强度</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="309"/>
-        <source>右侧内容区与底部播放器</source>
-        <translation>右侧内容区与底部播放器</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="329"/>
-        <source>皮肤透明度</source>
-        <translation>皮肤透明度</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="336"/>
-        <source>透明度</source>
-        <translation>透明度</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="347"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="356"/>
-        <source>窗口毛玻璃</source>
-        <translation>窗口毛玻璃</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="363"/>
-        <source>此设备暂不支持窗口毛玻璃。</source>
-        <translation>此设备暂不支持窗口毛玻璃。</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="363"/>
-        <source>提高透明度可看到窗口后方的模糊效果。</source>
-        <translation>提高透明度可看到窗口后方的模糊效果。</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="389"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="397"/>
-        <source>弹出层毛玻璃</source>
-        <translation>弹出层毛玻璃</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="402"/>
-        <source>菜单、弹窗与抽屉</source>
-        <translation>菜单、弹窗与抽屉</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeAppearanceDrawer.qml" line="417"/>
-        <source>恢复外观默认</source>
-        <translation>恢复外观默认</translation>
+        <location filename="../modules/EchoMusic/Themes/ThemeCatalogCard.qml" line="98"/>
+        <source>主题设置</source>
+        <translation>主题设置</translation>
     </message>
 </context>
 <context>
     <name>ThemeCenterPage</name>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="50"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="45"/>
         <source>个性主题</source>
         <translation>个性主题</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="64"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="59"/>
         <source>预览中 · </source>
         <translation>预览中 · </translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="64"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="59"/>
         <source>正在使用 · </source>
         <translation>正在使用 · </translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="64"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="91"/>
-        <source>纯色</source>
-        <translation>纯色</translation>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="73"/>
+        <source>插件外观覆盖：</source>
+        <translation>插件外观覆盖：</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="64"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="91"/>
-        <source>自定义</source>
-        <translation>自定义</translation>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="80"/>
+        <source>管理插件</source>
+        <translation>管理插件</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="77"/>
-        <source>外观调整</source>
-        <translation>外观调整</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="91"/>
-        <source>主题</source>
-        <translation>主题</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="93"/>
-        <source>主题浏览</source>
-        <translation>主题浏览</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="129"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="123"/>
         <source>静态</source>
         <translation>静态</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="144"/>
-        <source>简约清爽，让音乐成为主角。</source>
-        <translation>简约清爽，让音乐成为主角。</translation>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="123"/>
+        <source>纯色</source>
+        <translation>纯色</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="209"/>
-        <source>皮肤颜色</source>
-        <translation>皮肤颜色</translation>
+        <location filename="../modules/EchoMusic/Themes/ThemeCenterPage.qml" line="123"/>
+        <source>动态</source>
+        <translation>动态</translation>
     </message>
 </context>
 <context>
     <name>ThemeImageCropper</name>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="128"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="126"/>
         <source>背景裁切框，方向键调整，Shift 加快移动</source>
         <translation>背景裁切框，方向键调整，Shift 加快移动</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="157"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="155"/>
         <source>调整裁切框左上角</source>
         <translation>调整裁切框左上角</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="157"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="155"/>
         <source>调整裁切框右上角</source>
         <translation>调整裁切框右上角</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="157"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="155"/>
         <source>调整裁切框右下角</source>
         <translation>调整裁切框右下角</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="157"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="155"/>
         <source>调整裁切框左下角</source>
         <translation>调整裁切框左下角</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageCropper.qml" line="191"/>
-        <source>拖动裁切框选择区域，拖动四角调整大小</source>
-        <translation>拖动裁切框选择区域，拖动四角调整大小</translation>
     </message>
 </context>
 <context>
     <name>ThemeImageEditor</name>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="64"/>
-        <source>选取整张图片</source>
-        <translation>选取整张图片</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="73"/>
-        <source>正在导入…</source>
-        <translation>正在导入…</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="73"/>
-        <source>重新选图</source>
-        <translation>重新选图</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="91"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="55"/>
         <source>正在加载图片…</source>
         <translation>正在加载图片…</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="91"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="299"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="55"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="201"/>
         <source>选择背景图片</source>
         <translation>选择背景图片</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="100"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="65"/>
         <source>选择本地图片</source>
         <translation>选择本地图片</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="106"/>
-        <source>或拖入 JPG、PNG、WebP 图片，不超过 20 MB</source>
-        <translation>或拖入 JPG、PNG、WebP 图片，不超过 20 MB</translation>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="71"/>
+        <source>或拖入 JPG、PNG、WebP 图片，不超过 20&#xa0;MB</source>
+        <translation>或拖入 JPG、PNG、WebP 图片，不超过 20&#xa0;MB</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="136"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="314"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="89"/>
+        <source>拖动选框或四角，选区将居中铺满窗口。</source>
+        <translation>拖动选框或四角，选区将居中铺满窗口。</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="109"/>
+        <source>选取整图</source>
+        <translation>选取整图</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="120"/>
+        <source>正在导入…</source>
+        <translation>正在导入…</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="120"/>
+        <source>重新选图</source>
+        <translation>重新选图</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="135"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="216"/>
         <source>文字颜色</source>
         <translation>文字颜色</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="165"/>
-        <source>强调色</source>
-        <translation>强调色</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="192"/>
-        <source>歌曲封面取色优先，切换为跟随主题后使用此颜色。</source>
-        <translation>歌曲封面取色优先，切换为跟随主题后使用此颜色。</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="192"/>
-        <source>当前使用全局自选颜色，切换为跟随主题后生效。</source>
-        <translation>当前使用全局自选颜色，切换为跟随主题后生效。</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="192"/>
-        <source>用于按钮、进度条与选中状态。</source>
-        <translation>用于按钮、进度条与选中状态。</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="206"/>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="224"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="176"/>
         <source>背景遮罩</source>
         <translation>背景遮罩</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="229"/>
-        <source>裁剪区域将保持比例居中铺满，超出窗口的部分会被裁去。</source>
-        <translation>裁剪区域将保持比例居中铺满，超出窗口的部分会被裁去。</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="265"/>
-        <source>恢复默认</source>
-        <translation>恢复默认</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="274"/>
-        <source>还原</source>
-        <translation>还原</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="282"/>
-        <source>应用</source>
-        <translation>应用</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="300"/>
+        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="202"/>
         <source>背景图片 (*.jpg *.jpeg *.png *.webp)</source>
         <translation>背景图片 (*.jpg *.jpeg *.png *.webp)</translation>
     </message>
-    <message>
-        <location filename="../modules/EchoMusic/Themes/ThemeImageEditor.qml" line="331"/>
-        <source>背景强调色</source>
-        <translation>背景强调色</translation>
-    </message>
 </context>
 <context>
-    <name>ThemePaletteGallery</name>
+    <name>ThemeSettings</name>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemePaletteGallery.qml" line="18"/>
-        <source>选择颜色</source>
-        <translation>选择颜色</translation>
+        <location filename="../modules/EchoMusic/Theme/ThemeSettings.cpp" line="16"/>
+        <source>Echo</source>
+        <translation>Echo</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemePaletteGallery.qml" line="28"/>
-        <source>自选颜色</source>
-        <translation>自选颜色</translation>
+        <location filename="../modules/EchoMusic/Theme/ThemeSettings.cpp" line="17"/>
+        <source>简约清爽，让音乐成为主角。</source>
+        <translation>简约清爽，让音乐成为主角。</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Themes/ThemePaletteGallery.qml" line="70"/>
-        <source>纯色 </source>
-        <translation>纯色 </translation>
+        <location filename="../modules/EchoMusic/Theme/ThemeSettings.cpp" line="18"/>
+        <source>纯色</source>
+        <translation>纯色</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Theme/ThemeSettings.cpp" line="19"/>
+        <source>以精选主题色铺展柔和色盘。</source>
+        <translation>以精选主题色铺展柔和色盘。</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Theme/ThemeSettings.cpp" line="21"/>
+        <source>自定义</source>
+        <translation>自定义</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Theme/ThemeSettings.cpp" line="22"/>
+        <source>使用本地图片打造专属背景。</source>
+        <translation>使用本地图片打造专属背景。</translation>
     </message>
 </context>
 <context>

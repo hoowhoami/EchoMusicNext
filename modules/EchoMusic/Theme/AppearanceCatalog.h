@@ -1,5 +1,6 @@
 #pragma once
 #include "AppearanceConfiguration.h"
+#include "ThemeSettings.h"
 #include <QAbstractListModel>
 #include <QPointer>
 #include <QUrl>
@@ -20,6 +21,11 @@ class AppearanceEntry final : public QObject
     Q_PROPERTY(QString kind READ publicKind CONSTANT)
     Q_PROPERTY(QString type READ publicType CONSTANT)
     Q_PROPERTY(QString defaultMode READ publicDefaultMode CONSTANT)
+    Q_PROPERTY(QString colorMode MEMBER colorMode CONSTANT)
+    Q_PROPERTY(QString extendsTheme READ extendsTheme CONSTANT)
+    Q_PROPERTY(QVariantList settingsSections READ settingsSections CONSTANT)
+    Q_PROPERTY(QString settingsOrder MEMBER settingsOrder CONSTANT)
+    Q_PROPERTY(bool hasSettingsComponent READ hasSettingsComponent CONSTANT)
     Q_PROPERTY(QUrl preview READ publicPreview CONSTANT)
     Q_PROPERTY(QString titlebar READ publicTitlebar CONSTANT)
     Q_PROPERTY(QString tools READ publicTools CONSTANT)
@@ -66,6 +72,20 @@ public:
     QString publicDefaultMode() const
     {
         return defaultMode;
+    }
+    QString colorMode = "inherit", settingsOrder = "pluginFirst";
+    ThemeSettings::Schema schema;
+    QString extendsTheme() const
+    {
+        return schema.base;
+    }
+    QVariantList settingsSections() const
+    {
+        return schema.sections;
+    }
+    bool hasSettingsComponent() const
+    {
+        return components.contains("settings");
     }
     QUrl preview;
     QVariantMap definition;
@@ -183,6 +203,23 @@ public:
     }
     Q_INVOKABLE EchoMusic::AppearanceListModel *themeGroup(const QString &type);
     Q_INVOKABLE bool chooseTheme(const QString &key);
+    static bool isBuiltinTheme(const QString &key)
+    {
+        return ThemeSettings::builtin(key) != nullptr;
+    }
+    Q_INVOKABLE QString builtinTitle(const QString &key) const
+    {
+        const auto *theme = ThemeSettings::builtin(key);
+        return theme ? theme->title : QString();
+    }
+    void setBuiltinSelection(const QString &key)
+    {
+        m_builtin = key;
+    }
+    QString builtinSelection() const
+    {
+        return m_builtin;
+    }
     static bool isBuiltinSkin(const QString &key);
     Q_INVOKABLE bool chooseSkin(const QString &key);
     Q_INVOKABLE bool previewTheme(const QString &key);
@@ -204,6 +241,7 @@ private:
     QHash<QString, QPointer<AppearanceEntry>> m_entries;
     bool m_invalidationPending = false;
     bool m_shuttingDown = false;
+    QString m_builtin = "echo";
     QString m_selectedTheme, m_selectedSkin = "cover", m_preview;
     QPointer<QObject> m_previewOwner;
     QMetaObject::Connection m_previewOwnerConnection;

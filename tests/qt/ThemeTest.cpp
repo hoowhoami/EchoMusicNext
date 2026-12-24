@@ -6,6 +6,7 @@
 #include "NativeWindow.h"
 #include "EchoColorValue.h"
 #include "EchoPageScrollMetrics.h"
+#include "EchoSelectModel.h"
 #include "RouteController.h"
 #include "SearchRouteCoordinator.h"
 #include "SearchModel.h"
@@ -177,6 +178,21 @@ struct ThemeSession
     {
         return visual(window->contentItem(), name);
     }
+    QObject *dialog(const QString &name = "builtinThemeSettingsDialog")
+    {
+        auto *page = item("themeCenterPage");
+        return page ? page->findChild<QObject *>(name) : nullptr;
+    }
+    QQuickItem *settingsAction(const QString &key = "echo")
+    {
+        auto *card = item("themeCard-" + key);
+        return card ? visual(card, "themeCardSettingsAction") : nullptr;
+    }
+    void overrideMaterial(const QString &key, const QVariant &value)
+    {
+        QVariantMap variant{{"material", QVariantMap{{key, value}}}};
+        QVERIFY(theme.overrides().put(key, {{"light", variant}, {"dark", variant}}, 1, {}));
+    }
     ~ThemeSession()
     {
         routes.shutdown();
@@ -232,8 +248,8 @@ private slots:
                                           session.theme.transparency());
         };
         connect(&session.theme, &ThemeStore::changed, &session.windows, applyAppearance);
-        session.theme.setWindowFrosted(false);
-        session.theme.setTransparency(100);
+        session.overrideMaterial("windowFrosted", false);
+        session.overrideMaterial("transparency", 100);
         applyAppearance();
         const auto captures =
             qEnvironmentVariable("ECHO_WINDOW_CAPTURES", session.directory.path());
@@ -289,12 +305,11 @@ private slots:
                 QVERIFY(checkEdges("menu" + suffix));
                 QVERIFY(QMetaObject::invokeMethod(menu, "close"));
                 QTRY_VERIFY(menu.isNull());
-                QVERIFY(QMetaObject::invokeMethod(session.item("appearanceAction"), "clicked"));
+                QVERIFY(QMetaObject::invokeMethod(session.settingsAction(), "clicked"));
                 auto *page = session.item("themeCenterPage");
                 QVERIFY(page);
                 QPointer<QObject> drawer;
-                QTRY_VERIFY((drawer = page->property("appearanceDrawer").value<QObject *>()) &&
-                            drawer->property("opened").toBool());
+                QTRY_VERIFY((drawer = session.dialog()) && drawer->property("opened").toBool());
                 QVERIFY(checkEdges("drawer" + suffix));
                 QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
                 QTRY_VERIFY(drawer.isNull());
@@ -333,12 +348,12 @@ private slots:
                     for (int i = 0; i < 5; ++i)
                         session.shell.zoomIn();
                 for (const int variant : {0, 1, 2, 3, 4, 5}) {
-                    session.theme.setTransparency(variant == 1                   ? 60
-                                                  : variant == 2 || variant == 5 ? 100
-                                                  : variant == 4                 ? 99
-                                                                                 : 0);
+                    session.overrideMaterial("transparency", variant == 1                   ? 60
+                                                             : variant == 2 || variant == 5 ? 100
+                                                             : variant == 4                 ? 99
+                                                                                            : 0);
                     const bool frosted = variant == 3 || variant == 5;
-                    session.theme.setWindowFrosted(frosted);
+                    session.overrideMaterial("windowFrosted", frosted);
                     for (const auto size : {QSize(1100, 650), QSize(1260, 790), QSize(1150, 750)}) {
                         if (variant == 3 && size == QSize(1150, 750)) {
                             session.window->showMinimized();
@@ -484,7 +499,7 @@ private slots:
                 QCOMPARE(session.shell.uiScale(), scale);
                 for (const bool frost : {false, true}) {
                     session.theme.setFloatingFrosted(frost);
-                    for (const auto *name : {"settingsDialogOwner", "themeAppearanceDrawerOwner"}) {
+                    for (const auto *name : {"settingsDialogOwner", "builtinThemeSettingsOwner"}) {
                         QObject *owner = nullptr;
                         const auto findOwner = [&](auto &&self, QQuickItem *item) -> QObject * {
                             if (auto *found = item->findChild<QObject *>(name))
@@ -500,8 +515,11 @@ private slots:
                         // The production owner rejects opens while its route
                         // host is still being presented; wait before invoking.
                         QTRY_VERIFY(owner->property("available").toBool());
-                        QVERIFY(QMetaObject::invokeMethod(owner, "open",
-                                                          Q_ARG(QVariant, QVariantMap{})));
+                        QVERIFY(QMetaObject::invokeMethod(
+                            owner, "open",
+                            Q_ARG(QVariant, (QByteArray(name) == "builtinThemeSettingsOwner"
+                                                 ? QVariantMap{{"themeKey", "echo"}}
+                                                 : QVariantMap{}))));
                         QPointer<QObject> popup;
                         QTRY_VERIFY((popup = owner->property("item").value<QObject *>()));
                         QTRY_VERIFY(popup->property("opened").toBool());
@@ -707,12 +725,17 @@ private slots:
         QCOMPARE(theme.themeKey(), QString("custom"));
         theme.setBackgroundCrop(QRectF(25, 30, 100, 120));
         theme.setBackgroundText(QColor(Qt::black));
+        theme.setTransparency(42);
+        theme.setWindowFrosted(true);
         theme.setPanelOpacity(29); // General preferences persist independently.
         {
             ThemeStore reopened(preferences, nullptr, imageDirectory);
             QCOMPARE(reopened.themeKey(), QString("solid"));
             QCOMPARE(reopened.seedColor(), QColor("#abcdef"));
-            QCOMPARE(reopened.panelOpacity(), 29);
+            QCOMPARE(reopened.panelOpacity(), 50);
+            QCOMPARE(reopened.transparency(), 0);
+            QVERIFY(!reopened.windowFrosted());
+            QCOMPARE(reopened.builtinProfile("custom").value("panelOpacity").toInt(), 29);
             QVERIFY(reopened.backgroundImage().isEmpty());
         }
         const auto floatingText = theme.floatingText();
@@ -728,6 +751,8 @@ private slots:
             ThemeStore reopened(preferences, nullptr, imageDirectory);
             QCOMPARE(reopened.themeKey(), QString("custom"));
             QCOMPARE(reopened.backgroundImage(), retained);
+            QCOMPARE(reopened.transparency(), 42);
+            QVERIFY(reopened.windowFrosted());
             QCOMPARE(reopened.backgroundCrop(), beforeCrop);
             QCOMPARE(reopened.backgroundText(), QColor("#ff0000"));
         }
@@ -737,6 +762,8 @@ private slots:
         theme.setBackgroundShade(70);
         theme.cancelBackground(true);
         QCOMPARE(theme.backgroundShade(), 0);
+        QCOMPARE(theme.transparency(), 42);
+        QVERIFY(theme.windowFrosted());
         QCOMPARE(theme.themeKey(), QString("custom"));
         QVERIFY(theme.backgroundPreview());
         theme.endBackgroundPreview();
@@ -2098,9 +2125,9 @@ Window {
         QTRY_VERIFY(!current());
         viewport->setVisible(true);
         QTRY_COMPARE(current(), plain);
-        session.theme.setTransparency(25);
+        session.overrideMaterial("transparency", 25);
         QTRY_VERIFY(!current());
-        session.theme.setTransparency(0);
+        session.overrideMaterial("transparency", 0);
         QTRY_COMPARE(current(), plain);
         session.theme.selectEcho();
         QTRY_VERIFY(!current());
@@ -2402,9 +2429,9 @@ Window {
         session.theme.setCoverColor(QColor("#4268ab"));
         session.theme.setCoverAtmosphere(true);
         capture("atmosphere");
-        session.theme.setTransparency(25);
+        session.overrideMaterial("transparency", 25);
         QTRY_VERIFY(!active(top) && !active(bottom));
-        session.theme.setTransparency(0);
+        session.overrideMaterial("transparency", 0);
         QTRY_VERIFY(active(top) && active(bottom));
         // positionViewAtEnd aligns the final row. Include the bottom margin
         // to exercise the actual scroll limit after the delegates settle.
@@ -2458,9 +2485,8 @@ Window {
             return image;
         };
         QVERIFY(Test::prepareNativeInput(session.window));
-        QTRY_VERIFY(session.item("appearanceAction") &&
-                    session.item("appearanceAction")->isEnabled());
-        QVERIFY(Test::settleNativeItem(session.item("appearanceAction")));
+        QTRY_VERIFY(session.settingsAction() && session.settingsAction()->isEnabled());
+        QVERIFY(Test::settleNativeItem(session.settingsAction()));
         auto *search = session.item("searchGlass");
         auto *player = session.item("playerGlass");
         auto *material = session.item("themePlayerPanelMaterial");
@@ -2472,21 +2498,32 @@ Window {
             return !item->property("item").value<QObject *>();
         };
         QVERIFY(empty(search) && empty(player));
-        click(session.window, session.item("appearanceAction"));
+        click(session.window, session.settingsAction());
         QTRY_VERIFY(session.item("floatingFrostControl"));
         QVERIFY(!session.item("liquidGlassControl"));
         QVERIFY(!session.item("floatingMaterialControl"));
         auto *frost = session.item("floatingFrostControl");
-        QVERIFY(QMetaObject::invokeMethod(frost, "click"));
+        QTRY_VERIFY(session.dialog() && session.dialog()->property("opened").toBool());
+        render(session.window);
+        QVERIFY(frost->isVisible() && frost->isEnabled());
+        QVERIFY(!frost->property("checked").toBool());
+        auto *viewport = session.item("builtinSettingsViewport");
+        QVERIFY(viewport);
+        viewport->setProperty("contentY", qMax(0., viewport->property("contentHeight").toReal() -
+                                                       viewport->height()));
+        render(session.window);
+        QVERIFY(Test::settleNativeItem(frost));
+        click(session.window, frost);
+        QTRY_VERIFY(frost->property("checked").toBool());
         QTRY_VERIFY(session.theme.floatingFrosted());
         auto *page = session.item("themeCenterPage");
         QVERIFY(page);
-        QPointer<QObject> drawer = page->property("appearanceDrawer").value<QObject *>();
+        QPointer<QObject> drawer = session.dialog();
         QVERIFY(drawer && QMetaObject::invokeMethod(drawer, "close"));
         QTRY_VERIFY(!drawer);
-        QCOMPARE(session.theme.extensions()->themeGroup("default")->count(), 1);
+        QCOMPARE(session.theme.extensions()->themeGroup("default")->count(), 3);
         QVERIFY(Test::registerGlassTheme(session.theme.extensions(), session.directory));
-        QCOMPARE(session.theme.extensions()->themeGroup("default")->count(), 2);
+        QCOMPARE(session.theme.extensions()->themeGroup("default")->count(), 4);
         QCOMPARE(session.theme.extensions()->themeGroup("dynamic")->count(), 0);
         QTRY_VERIFY(session.item("themeCard-" + Test::glassThemeKey));
         auto *card = session.item("themeCard-" + Test::glassThemeKey);
@@ -2506,7 +2543,7 @@ Window {
         const auto echoShell = session.theme.shell();
         QVERIFY(QMetaObject::invokeMethod(card, "click"));
         QTRY_VERIFY(session.theme.liquidGlass());
-        QVERIFY(session.theme.floatingFrosted());
+        QVERIFY(!session.theme.floatingFrosted());
         QCOMPARE(session.theme.extensions()->selectedTheme(), Test::glassThemeKey);
         session.theme.setFloatingFrosted(false);
         if (session.window->rendererInterface()->graphicsApi() == QSGRendererInterface::Software) {
@@ -2517,14 +2554,14 @@ Window {
         QTRY_VERIFY(ready(search) && ready(player) && !material->isVisible());
         QTRY_VERIFY(session.item("titleNavigationGlassGroup"));
         QVERIFY(session.item("titleNavigationGlassGroup")->property("buttonGroup").toBool());
-        session.theme.setFloatingFrosted(true);
-        click(session.window, session.item("appearanceAction"));
+        session.overrideMaterial("floatingFrosted", true);
+        click(session.window, session.settingsAction());
         QTRY_VERIFY(session.item("floatingFrostControl"));
-        drawer = page->property("appearanceDrawer").value<QObject *>();
+        drawer = session.dialog();
         QVERIFY(drawer);
         QTRY_VERIFY(ready(visual(session.window->contentItem(), "floatingGlassLens")));
         snapshot("frost");
-        session.theme.setFloatingFrosted(false);
+        session.theme.overrides().remove("floatingFrosted");
         QTRY_VERIFY(!visual(session.window->contentItem(), "floatingGlassLens"));
         QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
         QTRY_VERIFY(!drawer);
@@ -2553,7 +2590,7 @@ Window {
         QVERIFY(!snapshot("rail").isNull());
         session.shell.toggleSidebar();
         QTRY_COMPARE(rail->width(), expanded);
-        auto *button = session.item("appearanceAction");
+        auto *button = session.settingsAction();
         QVERIFY(button);
         QVERIFY(Test::settleNativeItem(button));
         session.theme.setMotionEnabled(true);
@@ -2636,7 +2673,7 @@ Window {
         for (auto name : {"titlebarBackAction", "titlebarForwardAction", "titlebarMoreAction",
                           "playerbar-action-play-toggle", "playerbar-action-volume",
                           "playerbarMoreAction", "playerbarCenterActions", "playerbarRightActions",
-                          "sidebarCollapseTrigger", "appearanceAction"}) {
+                          "sidebarCollapseTrigger", "themeCardSettingsAction"}) {
             auto *member = session.item(name);
             QVERIFY2(member, name);
             QVERIFY(!visual(member, "glassButtonSurface"));
@@ -2650,7 +2687,7 @@ Window {
             QVERIFY(plate && plate->width() > plate->height());
             QCOMPARE(plate->property("radius").toReal(), plate->height() / 2);
         }
-        // Static themes fit on one row. Add a second group so the test
+        // Add a second group so the test
         // exercises real scrolling on both large and small windows.
         for (int i = 0; i < 5; ++i) {
             auto *entry = new AppearanceEntry(nullptr);
@@ -2663,17 +2700,12 @@ Window {
             QVERIFY(session.theme.extensions()->insert(entry));
         }
         QTRY_VERIFY(session.item("themeCatalog-dynamic"));
-        auto *tabs = session.item("themeBrowseTabs");
         auto *list = session.item("themeCatalogScroll");
-        QVERIFY(tabs && list);
-        auto *lens = visual(tabs, "tabGlass");
-        QTRY_VERIFY(ready(lens));
+        QVERIFY(list && !session.item("themeBrowseTabs"));
         const auto initialSize = session.window->size();
         session.window->resize(initialSize.width(), 620);
         render(session.window);
-        const auto rect = tabs->mapRectToScene(tabs->boundingRect());
         const auto dpr = session.window->effectiveDevicePixelRatio();
-        const QRect crop((rect.topLeft() * dpr).toPoint(), (rect.size() * dpr).toSize());
         auto *scrollLens = session.item("playerScrollGlass");
         QTRY_VERIFY(ready(scrollLens));
         auto *edge = session.item("playerScrollEdge");
@@ -2696,18 +2728,16 @@ Window {
         const auto covers = snapshot("covers");
         QVERIFY(list->setProperty("contentY", 165));
         const auto scrolled = snapshot("scroll");
-        QVERIFY(!scrolled.isNull() && resting.copy(crop) != scrolled.copy(crop));
+        QVERIFY(!scrolled.isNull());
         QVERIFY(resting.copy(panelCrop) != scrolled.copy(panelCrop));
         // Compare the very same frame at zero displacement. A moving list
         // behind a translucent plate would pass the previous checks alone.
-        auto *tabEffect = visual(lens, "tabGlassLens");
         auto *panelEffect = visual(scrollLens, "playerScrollGlassLens");
-        QVERIFY(tabEffect && panelEffect);
+        QVERIFY(panelEffect);
         QVERIFY(panelEffect->property("shellLens").toBool());
-        for (auto *effect : {tabEffect, panelEffect})
-            QVERIFY(effect->setProperty("refraction", 0.0));
+        QVERIFY(panelEffect->setProperty("refraction", 0.0));
         const auto planar = snapshot("planar");
-        QVERIFY(planar.copy(crop) != scrolled.copy(crop));
+        QVERIFY(planar.copy(panelCrop) != scrolled.copy(panelCrop));
         QVERIFY(list->setProperty("contentY", 114));
         const auto flatCovers = snapshot("covers-flat");
         // Require a visible bend on the long edge, away from the rounded
@@ -2725,66 +2755,7 @@ Window {
         }
         QVERIFY2(changed > rim.width() * dpr / 4, qPrintable(QString::number(changed)));
         QVERIFY(list->setProperty("contentY", 165));
-        for (auto *effect : {tabEffect, panelEffect})
-            QVERIFY(effect->setProperty("refraction", 0.65));
-        // A real catalog card passes under the floating tabs. The pointer
-        // must still reach the exposed part of the card, never the covered part.
-        auto *under = session.item("themeCard-" + Test::glassThemeKey);
-        QVERIFY(under);
-        const auto overlap = rect.intersected(under->mapRectToScene(under->boundingRect()));
-        QVERIFY(!overlap.isEmpty());
-        const auto exposedPoint = QPointF(overlap.center().x(), rect.bottom() + 14);
-        QVERIFY(under->contains(under->mapFromScene(exposedPoint)));
-        QTest::mouseMove(session.window, exposedPoint.toPoint());
-        QTRY_VERIFY(under->property("hovered").toBool());
-        QTest::mouseMove(session.window, overlap.center().toPoint());
-        QTRY_VERIFY(!under->property("hovered").toBool());
-        // The stationary tabs must still hit the same controls over moving cards.
-        auto *second = visual(tabs, "tab-1");
-        QVERIFY(second);
-        const auto point = second->mapToScene(second->boundingRect().center()).toPoint();
-        QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, point);
-        QTRY_COMPARE(tabEffect->property("pressure").toDouble(), 1.);
-        QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, point);
-        QTRY_COMPARE(page->property("tab").toInt(), 1);
-        QTRY_VERIFY(visual(lens, "tabGlassLens"));
-        QCOMPARE(visual(lens, "tabGlassLens")->property("pressure").toDouble(), 0.);
-        QTRY_VERIFY(ready(lens));
-        click(session.window, visual(tabs, "tab-0"));
-        QTRY_COMPARE(page->property("tab").toInt(), 0);
-        auto *selection = visual(tabs, "tabSelection");
-        QVERIFY(selection && visual(selection, "tabSelectionGlass"));
-        auto *movingLens = visual(selection, "tabSelectionGlass");
-        const auto restWidth = selection->width();
-        const auto restX = selection->x();
-        const auto hitBox = second->mapRectToScene(second->boundingRect());
-        session.theme.setMotionEnabled(true);
-        click(session.window, second);
-        QTRY_VERIFY(selection->width() > restWidth * 1.12);
-        QVERIFY(movingLens->property("stretch").toReal() > 0.);
-        QVERIFY(selection->x() > restX);
-        QCOMPARE(second->mapRectToScene(second->boundingRect()), hitBox);
-        snapshot("tabs-moving");
-        click(session.window, visual(tabs, "tab-0"));
-        QTRY_VERIFY(movingLens->property("stretch").toReal() < 0.);
-        QTRY_COMPARE(selection->width(), restWidth);
-        QTRY_COMPARE(selection->x(), restX);
-        if (!captures.isEmpty()) {
-            const auto area = crop.adjusted(-20, -18, 20, 18);
-            for (const auto index : {1, 0}) {
-                click(session.window, visual(tabs, "tab-" + QString::number(index)));
-                QElapsedTimer timer;
-                timer.start();
-                do {
-                    QTest::qWait(12);
-                    const auto stamp = timer.elapsed();
-                    const auto frame = session.window->grabWindow().copy(area);
-                    QVERIFY(frame.save(captures + QString("/tab-%1-%2.png").arg(index).arg(stamp)));
-                } while (timer.elapsed() < 480);
-            }
-            QTRY_COMPARE(selection->x(), restX);
-        }
-        session.theme.setMotionEnabled(false);
+        QVERIFY(panelEffect->setProperty("refraction", 0.65));
         const auto end = list->property("contentHeight").toReal() +
                          list->property("bottomMargin").toReal() - list->height();
         QVERIFY(list->setProperty("contentY", end));
@@ -2810,10 +2781,10 @@ Window {
         const QRect sample(still.width() * 2 / 3, still.height() / 6, 100, 100);
         QVERIFY(still.copy(sample) == stationary.copy(sample));
         session.theme.setMotionEnabled(false);
-        session.theme.setTransparency(100);
+        session.overrideMaterial("transparency", 100);
         QTRY_VERIFY(empty(search) && empty(player) && empty(scrollLens));
         QTRY_VERIFY(!session.item("liquidGlassSky"));
-        session.theme.setTransparency(0);
+        session.overrideMaterial("transparency", 0);
         QTRY_VERIFY(ready(search) && ready(player));
         PlaybackServiceTestAccess::artwork(playback, QUrl::fromLocalFile(path).toString());
         playback.lyricAppearance()->setBackgroundStyle("flow");
@@ -2876,12 +2847,12 @@ Window {
         // Painting atmosphere beneath the panel incorrectly erases it entirely.
         QVERIFY(tinted.red() < before.red() - 8);
         QVERIFY(tinted.blue() > tinted.red() + 8);
-        session.theme.setTransparency(80);
+        session.overrideMaterial("transparency", 80);
         render(session.window);
         qInfo() << "80% transparency pixel:" << pixel()
                 << session.item("themeWindowBackground")->opacity();
         QVERIFY(qAbs(pixel().alpha() - 51) <= 2);
-        session.theme.setTransparency(100);
+        session.overrideMaterial("transparency", 100);
         render(session.window);
         QCOMPARE(pixel().alpha(), 0);
         QCOMPARE(panel->opacity(), 1.0);
@@ -2944,8 +2915,8 @@ Window {
                 session.theme.setMode(mode);
                 for (const bool frost : {false, true})
                     for (const int transparency : {0, 60, 100}) {
-                        session.theme.setTransparency(transparency);
-                        session.theme.setWindowFrosted(frost);
+                        session.overrideMaterial("transparency", transparency);
+                        session.overrideMaterial("windowFrosted", frost);
                         QVERIFY2(materialError.isEmpty(), qPrintable(materialError));
 #ifdef Q_OS_MACOS
                         const auto native = nativeWindowAppearance(session.window);
@@ -3011,7 +2982,7 @@ Window {
         QTRY_COMPARE(sourceCover->property("status").toInt(), 1);
         render(session.window);
         session.theme.setMotionEnabled(true);
-        session.theme.setWindowFrosted(true);
+        session.overrideMaterial("windowFrosted", true);
         QVERIFY(openPage());
         QTRY_VERIFY(page->property("visible").toBool());
         QVERIFY(!page->property("opened").toBool());
@@ -3041,8 +3012,8 @@ Window {
         QVERIFY(QMetaObject::invokeMethod(page, "close"));
         QTRY_VERIFY(shell->isVisible() && skin->isVisible());
         QTRY_VERIFY(page.isNull());
-        session.theme.setWindowFrosted(false);
-        session.theme.setTransparency(60);
+        session.overrideMaterial("windowFrosted", false);
+        session.overrideMaterial("transparency", 60);
         QVERIFY(openPage());
         QVERIFY(!page->property("opened").toBool());
         QVERIFY(shell->isVisible() && skin->isVisible());
@@ -3112,7 +3083,7 @@ Window {
                             session.shell.zoomIn();
                     session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
                     session.theme.setPanelOpacity(70);
-                    session.theme.setTransparency(transparency);
+                    session.overrideMaterial("transparency", transparency);
                     session.theme.setCoverColor(QColor("#0033ff"));
                     session.theme.setCoverAtmosphere(true);
                     session.routes.navigate("themes");
@@ -3520,10 +3491,31 @@ Window {
         QTRY_VERIFY(!theme.imageImporting());
         QVERIFY(theme.imageError().isEmpty());
         QCOMPARE(theme.accent(), brand);
-        theme.setBackgroundAccent(QColor("#20b060"));
-        QCOMPARE(theme.accent(), QColor("#20b060"));
+        const QColor chosen("#20b060");
+        theme.setAccent(chosen);
+        QCOMPARE(theme.accent(), chosen);
         theme.resetBackgroundAdjustments();
-        QCOMPARE(theme.accent(), brand);
+        QCOMPARE(theme.accent(), chosen);
+        QVERIFY(theme.applyBackground());
+        auto saved =
+            QJsonDocument::fromJson(preferences.value("appearance/preferences").toByteArray())
+                .object();
+        auto draft = saved.value("draft").toObject();
+        QVERIFY(!draft.contains("accent"));
+        // A stale draft field must not override any of the three profile choices.
+        draft["accent"] = "#aa1122";
+        saved["draft"] = draft;
+        preferences.setValue("appearance/preferences", QJsonDocument(saved).toJson());
+        ThemeStore reopened(preferences);
+        QCOMPARE(reopened.themeKey(), QString("custom"));
+        QCOMPARE(reopened.accent(), chosen);
+        reopened.useCoverAccent();
+        QCOMPARE(reopened.accentSource(), QString("cover"));
+        reopened.useThemeAccent();
+        QCOMPARE(reopened.accent(), brand);
+        reopened.setAccent(chosen);
+        reopened.resetBuiltinProfile("custom");
+        QCOMPARE(reopened.accent(), brand);
     }
     void trackAccentWaitsForReplacementArtwork_data()
     {
@@ -3732,6 +3724,7 @@ Window {
         EchoMusic::SettingsStore preferences(directory.filePath("preferences.ini"));
         ThemeStore theme(preferences);
         theme.setMode(ThemeStore::Light);
+        theme.setFloatingFrosted(true);
         theme.useCoverAccent();
         theme.setCoverColor(QColor("#eb8080"));
         QCOMPARE(theme.accentSource(), QString("cover"));
@@ -3758,7 +3751,7 @@ Window {
         QVERIFY(reopened.liquidGlass());
         reopened.setFloatingFrosted(false);
         QVERIFY(reopened.liquidGlass());
-        QVERIFY(reopened.windowFrosted());
+        QVERIFY(!reopened.windowFrosted());
         reopened.resetAppearanceAdjustments();
         QCOMPARE(reopened.accentSource(), QString("theme"));
         QVERIFY(!reopened.coverAtmosphere());
@@ -3931,6 +3924,224 @@ Window {
             QCOMPARE(actual.onSubtle.name(), expected.value("onSubtle").toString());
         }
     }
+    void windowControlsOnEveryTheme()
+    {
+        ThemeSession session;
+        session.shell.setMotionEnabled(false);
+        QVERIFY(session.create());
+        session.theme.setMotionEnabled(false);
+        QVERIFY(Test::prepareNativeInput(session.window));
+        QTRY_VERIFY(session.item("themeCenterPage") &&
+                    session.item("themeCenterPage")->property("pageActive").toBool());
+        session.theme.setMode(ThemeStore::Dark);
+        const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
+        int amount = 10;
+        const QStringList keys{"echo", "solid", "custom"};
+        for (const auto &key : keys) {
+            if (key == "custom")
+                session.window->resize(1100, 780);
+            QTRY_VERIFY(session.settingsAction(key));
+            QVERIFY(QMetaObject::invokeMethod(session.settingsAction(key), "click"));
+            QTRY_VERIFY(session.dialog() && session.dialog()->property("opened").toBool());
+            QPointer<QObject> dialog = session.dialog();
+            // The popup can open before the route has incubated its form delegates.
+            QTRY_VERIFY(dialog && dialog->property("bodyItem").value<QQuickItem *>() &&
+                        session.item("skinTransparencyControl") &&
+                        session.item("windowFrostControl") && session.item("accentSourceControl"));
+            render(session.window);
+            auto *viewport = session.item("builtinSettingsViewport");
+            auto *frost = session.item("windowFrostControl");
+            QCOMPARE(session.item("skinSwatch-0") != nullptr, key == "solid");
+            QTRY_VERIFY(session.item("panelOpacityControl"));
+            auto *panel = session.item("panelOpacityControl");
+            QVERIFY(panel->isVisible());
+            QCOMPARE(panel->property("value").toInt(), 50);
+            auto *range = session.item("skinTransparencyControl");
+            QVERIFY(viewport && range && frost);
+            auto *slider = range->findChild<QQuickItem *>("themeRangeSlider");
+            QVERIFY(slider);
+            QCOMPARE(range->property("value").toInt(), 0);
+            QVERIFY(!frost->property("checked").toBool());
+            session.theme.setWindowFrostCapability(false, {});
+            QTRY_VERIFY(!frost->isEnabled());
+            QTRY_VERIFY(session.item("windowFrostHint") &&
+                        session.item("windowFrostHint")->isVisible());
+            session.theme.setWindowFrostCapability(true, {});
+            QTRY_VERIFY(frost->isEnabled());
+            render(session.window);
+            if (key == "echo")
+                QVERIFY(viewport->property("contentHeight").toReal() <= viewport->height() + 1);
+            if (!captures.isEmpty()) {
+                QDir().mkpath(captures);
+                QVERIFY(session.window->grabWindow().save(captures + "/" + key + "-settings.png"));
+            }
+            if (key == "custom") {
+                QVERIFY(!session.item("backgroundAccentAction"));
+                QVERIFY(session.item("backgroundTextAction"));
+                auto *mode = session.item("themeColorModeControl");
+                auto *accent = session.item("accentSourceControl");
+                QVERIFY(mode && accent);
+                QPointer<QQuickItem> editor = session.item("themeImageEditor");
+                auto *divider = session.item("themeEditorDivider");
+                QVERIFY(editor && divider);
+                const auto splitLayout = [&] {
+                    return editor && divider->isVisible() && divider->height() > 250 &&
+                           editor->mapToScene({editor->width(), 0}).x() <
+                               divider->mapToScene({0, 0}).x() &&
+                           divider->mapToScene({0, 0}).x() < viewport->mapToScene({0, 0}).x();
+                };
+                QTRY_VERIFY(splitLayout());
+                const auto formWidth = mode->width();
+                QVERIFY(qAbs(editor->width() / (editor->width() + formWidth) - 0.65) < 0.01);
+                const auto previewSize = editor->size();
+                QVERIFY(mode->width() >= viewport->width() - 25);
+                QVERIFY(mode->mapToScene({0, 0}).y() < accent->mapToScene({0, 0}).y());
+                QCOMPARE(mode->mapToScene({0, 0}).x(), accent->mapToScene({0, 0}).x());
+                accent->forceActiveFocus();
+                QTest::keyClick(session.window, Qt::Key_Down);
+                QTest::keyClick(session.window, Qt::Key_Return);
+                QTRY_COMPARE(session.theme.builtinProfile(key).value("accentSource").toString(),
+                             QString("cover"));
+                QTest::keyClick(session.window, Qt::Key_Down);
+                QTest::keyClick(session.window, Qt::Key_Return);
+                QTRY_VERIFY(session.item("customAccentAction") &&
+                            session.item("customAccentAction")->isVisible());
+                QCOMPARE(session.theme.accentSource(), QString("theme"));
+                render(session.window);
+                QCOMPARE(editor->size(), previewSize);
+                if (!captures.isEmpty())
+                    QVERIFY(session.window->grabWindow().save(captures + "/custom-accent.png"));
+                session.window->resize(800, 750);
+                for (int i = 0; i < 5; ++i)
+                    session.shell.zoomIn();
+                QTRY_VERIFY(mode->mapToScene(QPointF{}).y() < accent->mapToScene(QPointF{}).y());
+                QTRY_COMPARE(mode->mapToScene(QPointF{}).x(), accent->mapToScene(QPointF{}).x());
+                render(session.window);
+                QTRY_VERIFY(splitLayout());
+                if (!captures.isEmpty())
+                    QVERIFY(session.window->grabWindow().save(captures + "/custom-zoom.png"));
+                const auto previewOrigin = editor->mapToScene({0, 0});
+                QTRY_VERIFY(viewport->property("contentHeight").toReal() > viewport->height());
+                viewport->setProperty("contentY", viewport->property("contentHeight").toReal() -
+                                                      viewport->height());
+                render(session.window);
+                QCOMPARE(editor->mapToScene({0, 0}), previewOrigin);
+                QVERIFY(editor->width() >= mode->width());
+                if (!captures.isEmpty())
+                    QVERIFY(session.window->grabWindow().save(captures + "/custom-scroll.png"));
+                viewport->setProperty("contentY", 0);
+                session.window->resize(500, 600);
+                QTRY_VERIFY(!divider->isVisible());
+                QTRY_VERIFY(editor && editor->mapToScene({0, editor->height()}).y() <
+                                          range->mapToScene({0, 0}).y());
+                render(session.window);
+                if (!captures.isEmpty())
+                    QVERIFY(session.window->grabWindow().save(captures + "/custom-narrow.png"));
+                session.window->resize(800, 750);
+                QTRY_VERIFY(splitLayout());
+            }
+            const auto top =
+                range->mapToItem(viewport, QPointF{}).y() + viewport->property("contentY").toReal();
+            viewport->setProperty("contentY",
+                                  qBound(0., top - 50,
+                                         qMax(0., viewport->property("contentHeight").toReal() -
+                                                      viewport->height())));
+            render(session.window);
+            QVERIFY(Test::settleNativeItem(frost));
+            click(session.window, frost);
+            QTRY_VERIFY(frost->property("checked").toBool());
+            slider->forceActiveFocus();
+            for (int i = 0; i < amount; ++i)
+                QTest::keyClick(session.window, Qt::Key_Right);
+            QTRY_COMPARE(range->property("value").toInt(), amount);
+            QCOMPARE(session.theme.themeKey(), "echo");
+            QCOMPARE(session.theme.transparency(), 10);
+            QVERIFY(session.theme.windowFrosted());
+            auto *modeControl = session.item("themeColorModeControl");
+            QVERIFY(modeControl);
+            auto *options = modeControl->property("optionModel").value<EchoSelectModel *>();
+            QVERIFY(options);
+            QCOMPARE(options->count(), 4);
+            QVERIFY(options->optionForValue("default").isEmpty());
+            QTRY_COMPARE(modeControl->property("currentText").toString(), "跟随软件设置");
+            modeControl->forceActiveFocus();
+            QTest::keyClick(session.window, Qt::Key_Down);
+            QTRY_VERIFY(modeControl->property("popupActive").toBool());
+            if (!captures.isEmpty() && key == "echo") {
+                render(session.window);
+                QVERIFY(session.window->grabWindow().save(captures + "/echo-modes.png"));
+            }
+            QTest::keyClick(session.window, Qt::Key_Return);
+            QTRY_COMPARE(modeControl->property("currentText").toString(), "跟随系统");
+            QCOMPARE(session.theme.builtinProfile(key).value("colorMode").toString(), "system");
+            QCOMPARE(session.theme.mode(), ThemeStore::Dark);
+            auto *panelSlider = panel->findChild<QQuickItem *>("themeRangeSlider");
+            QVERIFY(panelSlider);
+            panelSlider->forceActiveFocus();
+            QTest::keyClick(session.window, Qt::Key_Right);
+            QTRY_COMPARE(session.theme.builtinProfile(key).value("panelOpacity").toInt(), 51);
+            QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+            QTRY_VERIFY(!dialog);
+            amount += 5;
+        }
+        amount = 10;
+        for (const auto &key : keys) {
+            const auto values = session.theme.builtinProfile(key);
+            QCOMPARE(values.value("transparency").toInt(), amount);
+            QCOMPARE(values.value("panelOpacity").toInt(), 51);
+            QVERIFY(values.value("windowFrosted").toBool());
+            session.theme.resetBuiltinProfile(key);
+            const auto defaults = session.theme.builtinProfile(key);
+            QCOMPARE(defaults.value("transparency").toInt(), 0);
+            QVERIFY(!defaults.value("windowFrosted").toBool());
+            amount += 5;
+        }
+    }
+    void independentBuiltinProfiles()
+    {
+        QTemporaryDir temp;
+        SettingsStore settings(temp.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        theme.setMode(ThemeStore::Light);
+        QVERIFY(theme.patchBuiltinProfile("solid", {{"colorMode", "dark"},
+                                                    {"seedColor", "#ff1177"},
+                                                    {"transparency", 56},
+                                                    {"windowFrosted", true},
+                                                    {"floatingFrosted", true}}));
+        QVERIFY(!theme.patchBuiltinProfile("echo", {{"transparency", 101}}));
+        QVERIFY(!theme.patchBuiltinProfile("echo", {{"windowFrosted", 1}}));
+        QVERIFY(!theme.patchBuiltinProfile("custom", {{"coverAtmosphere", true}}));
+        QVERIFY(!theme.patchBuiltinProfile("custom", {{"seedColor", "#ff1177"}}));
+        QVERIFY(!theme.selectBuiltinTheme("transparent"));
+        QVERIFY(!theme.selectBuiltinTheme("frosted"));
+        QCOMPARE(theme.themeKey(), "echo");
+        QVERIFY(!theme.dark() && !theme.colorModeOverridden());
+        QVERIFY(theme.selectBuiltinTheme("solid"));
+        QVERIFY(theme.windowFrosted() && theme.floatingFrosted() && theme.dark());
+        QCOMPARE(theme.mode(), ThemeStore::Light);
+        QCOMPARE(theme.colorModeOverrideOwner(), "纯色");
+        QCOMPARE(theme.accent(), QColor("#ff1177"));
+        QCOMPARE(theme.transparency(), 56);
+        theme.selectEcho();
+        QVERIFY(!theme.dark() && !theme.windowFrosted() && !theme.floatingFrosted());
+        QCOMPARE(theme.transparency(), 0);
+        ThemeStore restored(settings);
+        QCOMPARE(restored.builtinProfile("solid").value("transparency").toInt(), 56);
+        restored.resetBuiltinProfile("solid");
+        QCOMPARE(restored.builtinProfile("solid").value("transparency").toInt(), 0);
+        QCOMPARE(restored.themeKey(), "echo");
+        QVERIFY(!restored.selectBuiltinTheme("custom"));
+        settings.setValue(
+            "appearance/preferences",
+            QByteArray(
+                R"({"version":4,"theme":"solid","profiles":{"solid":{"transparency":-1,"panelOpacity":24}}})"));
+        ThemeStore partial(settings);
+        QCOMPARE(partial.panelOpacity(), 24);
+        QCOMPARE(partial.transparency(), 0);
+        QSignalSpy selection(partial.extensions()->themes(), &QAbstractItemModel::dataChanged);
+        partial.selectEcho();
+        QCOMPARE(selection.count(), 2);
+    }
     void preferenceOwnershipAndReset()
     {
         QTemporaryDir temp;
@@ -3948,9 +4159,9 @@ Window {
         QVERIFY(reopened.customAccent());
         reopened.resetAppearanceAdjustments();
         QCOMPARE(reopened.mode(), ThemeStore::Dark); // Original reset does not change mode or skin.
-        QCOMPARE(reopened.seedColor(), QColor("#abcdef"));
+        QCOMPARE(reopened.seedColor(), QColor("#6b9bd1"));
         QCOMPARE(reopened.themeKey(), QString("solid"));
-        QCOMPARE(reopened.accent(), QColor("#abcdef"));
+        QCOMPARE(reopened.accent(), QColor("#6b9bd1"));
         QCOMPARE(reopened.panelOpacity(), 50);
         QVERIFY(!reopened.customAccent());
         reopened.setMode(ThemeStore::System);
@@ -3975,7 +4186,11 @@ Window {
         QTRY_VERIFY((page = session.item("themeCenterPage")));
         // The item can be discoverable before asynchronous page initialization.
         QTRY_VERIFY(page->isEnabled() && page->property("pageActive").toBool());
-        page->setProperty("tab", 2);
+        QTRY_VERIFY(session.item("themeCard-custom"));
+        QVERIFY(QMetaObject::invokeMethod(session.item("themeCard-custom"), "click"));
+        QTRY_VERIFY(session.dialog() && session.dialog()->property("opened").toBool());
+        QTRY_VERIFY(session.item("importBackgroundAction"));
+        QCOMPARE(session.theme.themeKey(), "echo");
         QImage source(200, 600, QImage::Format_RGB32);
         source.fill(QColor("#3a70aa"));
         const auto file = session.directory.filePath("portrait.png");
@@ -3986,11 +4201,21 @@ Window {
         auto *reselect = session.item("reselectBackgroundAction");
         QVERIFY(whole && reselect);
         QTRY_COMPARE(whole->width(), reselect->width());
+        for (auto *action : {whole, reselect}) {
+            auto *label = visual(action, "buttonLabel");
+            QVERIFY(label);
+            QTRY_VERIFY(label->width() + .1 >= label->implicitWidth());
+        }
         auto *editor = session.item("themeImageEditor");
         auto *artwork = session.item("backgroundCropArtwork");
         auto *selection = session.item("backgroundCropSelection");
         QVERIFY(editor && artwork && selection);
         QTRY_COMPARE(artwork->property("status").toInt(), 1);
+        if (qEnvironmentVariableIsSet("ECHO_THEME_SCREENSHOTS")) {
+            render(session.window);
+            session.window->grabWindow().save(qEnvironmentVariable("ECHO_THEME_SCREENSHOTS") +
+                                              "/editor.png");
+        }
         QTRY_VERIFY(selection->width() > 0 && selection->height() > 0);
         QTRY_VERIFY(selection->isEnabled());
         render(session.window);
@@ -4002,6 +4227,12 @@ Window {
         QVERIFY(session.theme.backgroundCrop().width() > 0);
         click(session.window, session.item("applyBackgroundAction"));
         QTRY_VERIFY(!session.theme.backgroundPreview());
+        QTRY_VERIFY(!session.dialog());
+        QCOMPARE(session.theme.themeKey(), "custom");
+        QVERIFY(QMetaObject::invokeMethod(session.settingsAction("custom"), "click"));
+        QTRY_VERIFY(session.dialog() && session.dialog()->property("opened").toBool());
+        QTRY_VERIFY((editor = session.item("themeImageEditor")));
+        QTRY_VERIFY((selection = session.item("backgroundCropSelection")));
         auto *reset = session.item("resetBackgroundAction");
         QVERIFY(reset);
         auto *resetLabel = visual(reset, "buttonLabel");
@@ -4012,18 +4243,38 @@ Window {
         QTest::keyClick(session.window, Qt::Key_Left, Qt::ShiftModifier);
         QTRY_VERIFY(session.theme.backgroundPreview());
         QVERIFY(session.theme.backgroundCrop() != applied);
+        const auto pending = session.theme.backgroundCrop();
+        auto *divider = session.item("themeEditorDivider");
+        QVERIFY(divider && divider->isVisible());
+        QPointer<QQuickItem> originalSelection(selection);
+        session.window->resize(500, 600);
+        QTRY_VERIFY(!divider->isVisible());
+        session.window->resize(800, 750);
+        QTRY_VERIFY(divider->isVisible());
+        QTRY_VERIFY(originalSelection &&
+                    originalSelection == session.item("backgroundCropSelection"));
+        QCOMPARE(session.theme.backgroundCrop(), pending);
+        auto *shade = session.item("backgroundShadeControl");
+        QVERIFY(shade);
+        auto *shadeSlider = shade->findChild<QQuickItem *>("themeRangeSlider");
+        QVERIFY(shadeSlider);
+        shadeSlider->forceActiveFocus();
+        QTest::keyClick(session.window, Qt::Key_Right);
+        QTRY_COMPARE(session.theme.backgroundShade(), 1);
+        render(session.window);
         click(session.window, session.item("backgroundTextAction"));
         QPointer<QObject> picker = editor->property("textColorDialog").value<QObject *>();
         QVERIFY(picker);
         QTRY_VERIFY(picker->property("opened").toBool());
-        page->setProperty("tab", 0);
+        QVERIFY(QMetaObject::invokeMethod(session.dialog(), "close"));
         QTRY_VERIFY(picker.isNull());
         QCOMPARE(session.theme.backgroundCrop(), applied);
         QVERIFY(!session.theme.backgroundPreview());
         const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
         if (!captures.isEmpty()) {
             QDir().mkpath(captures);
-            page->setProperty("tab", 2);
+            QVERIFY(QMetaObject::invokeMethod(session.settingsAction("custom"), "click"));
+            QTRY_VERIFY(session.dialog() && session.dialog()->property("opened").toBool());
             for (auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
                 session.theme.setMode(mode);
                 render(session.window);
@@ -4034,6 +4285,63 @@ Window {
             }
         }
         QCOMPARE(warnings.count(), 0);
+    }
+    void landscapeCropToolbarAndPlayerMask()
+    {
+        ThemeSession session;
+        session.shell.setMotionEnabled(false);
+        QVERIFY(session.create());
+        session.theme.setMotionEnabled(false);
+        session.theme.setMode(ThemeStore::Dark);
+        session.window->resize(1100, 780);
+        QVERIFY(Test::prepareNativeInput(session.window));
+        QString path = qEnvironmentVariable("ECHO_THEME_LANDSCAPE");
+        if (path.isEmpty()) {
+            path = session.directory.filePath("landscape.png");
+            QImage image(1280, 720, QImage::Format_RGB32);
+            image.fill(QColor("#537aa8"));
+            QVERIFY(image.save(path));
+        }
+        session.theme.importBackground(QUrl::fromLocalFile(path));
+        QTRY_VERIFY(!session.theme.imageImporting());
+        QVERIFY(session.theme.applyBackground());
+        QTRY_VERIFY(session.settingsAction("custom"));
+        QVERIFY(QMetaObject::invokeMethod(session.settingsAction("custom"), "click"));
+        QTRY_VERIFY(session.dialog() && session.dialog()->property("opened").toBool());
+        QTRY_VERIFY(session.item("backgroundCropHint") && session.item("panelOpacityControl"));
+        auto *whole = session.item("selectWholeBackgroundAction");
+        auto *reselect = session.item("reselectBackgroundAction");
+        auto *hint = session.item("backgroundCropHint");
+        auto *art = session.item("backgroundCropArtwork");
+        QVERIFY(whole && reselect && art);
+        QTRY_COMPARE(art->property("status").toInt(), 1);
+        QVERIFY(QMetaObject::invokeMethod(whole, "click"));
+        render(session.window);
+        QVERIFY(hint->mapToScene({hint->width(), 0}).x() < whole->mapToScene({0, 0}).x());
+        QCOMPARE(whole->mapToScene({0, 0}).y(), reselect->mapToScene({0, 0}).y());
+        QVERIFY(art->mapToScene({0, art->height()}).y() < hint->mapToScene({0, 0}).y());
+        const auto captures = qEnvironmentVariable("ECHO_THEME_SCREENSHOTS");
+        if (!captures.isEmpty()) {
+            QDir().mkpath(captures);
+            QTest::qWait(200);
+            QVERIFY(session.window->grabWindow().save(captures + "/landscape.png"));
+        }
+        auto *material = session.item("themePlayerPanelMaterial");
+        auto *bar = session.item("playerPanelSurface");
+        QVERIFY(material && bar);
+        for (const int opacity : {0, 100}) {
+            session.theme.setPanelOpacity(opacity);
+            QTRY_COMPARE(material->property("color").value<QColor>().alpha(), opacity ? 255 : 0);
+            QCOMPARE(bar->opacity(), 1.);
+            QCOMPARE(session.theme.backgroundShade(), 0);
+        }
+        session.window->resize(800, 750);
+        for (int i = 0; i < 5; ++i)
+            session.shell.zoomIn();
+        QTRY_VERIFY(hint->mapToScene({0, hint->height()}).y() < whole->mapToScene({0, 0}).y());
+        render(session.window);
+        if (!captures.isEmpty())
+            QVERIFY(session.window->grabWindow().save(captures + "/landscape-zoom.png"));
     }
     void catalogActionsRemainVisibleOutsideArtwork()
     {
@@ -4121,27 +4429,27 @@ Window {
                                           QString("/card-%1-%2.png").arg(int(mode)).arg(white)));
                         }
                         card->setProperty("extension", false);
-                        QVERIFY(!preview->isVisible() && !settings->isVisible());
+                        QVERIFY(!preview->isVisible() && settings->isVisible());
                     }
             }
         }
     }
 
-    void realThemeTabsColorDialogAndDrawer()
+    void realThemeCardsAndColorDialogs()
     {
         ThemeSession session;
         QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
         QVERIFY(session.create());
         QVERIFY(Test::prepareNativeInput(session.window));
-        QQuickItem *tabs = nullptr;
-        QTRY_VERIFY((tabs = session.item("themeBrowseTabs")));
-        QTRY_COMPARE(tabs->width(), 288.0);
-        QCOMPARE(tabs->height(), 44.0);
-        QCOMPARE(tabs->property("inset").toReal(), 4.0);
-        QQuickItem *thirdTab = nullptr;
-        QTRY_VERIFY((thirdTab = visual(tabs, "tab-2")));
-        // Route items can exist before their inherited input gate is released.
-        QTRY_VERIFY(thirdTab->isEnabled());
+        QTRY_VERIFY(session.settingsAction("solid") &&
+                    session.settingsAction("solid")->isEnabled());
+        QVERIFY(!session.item("themeBrowseTabs"));
+        QVERIFY(!session.item("appearanceAction"));
+        QVERIFY(!session.item("themeCard-transparent") && !session.item("themeCard-frosted"));
+        QVERIFY(!session.dialog());
+        for (const auto &key : {"echo", "solid", "custom"}) {
+            QTRY_VERIFY(session.settingsAction(key) && session.settingsAction(key)->isVisible());
+        }
         // A selected background is insufficient: the shared check must load.
         QQuickItem *selectionCheck = nullptr;
         QTRY_VERIFY((selectionCheck = session.item("selectionCheck")));
@@ -4169,29 +4477,26 @@ Window {
             QVERIFY(captureThumbnail("/theme-thumbnail-dark.png"));
             session.theme.setMode(ThemeStore::Light);
         }
-        auto *first = visual(tabs, "tab-0");
-        QVERIFY(first);
-        first->forceActiveFocus();
-        QTest::keyClick(session.window, Qt::Key_Right);
-        QTRY_COMPARE(tabs->property("currentIndex").toInt(), 1);
-        QTest::keyClick(session.window, Qt::Key_Right);
-        QTRY_COMPARE(tabs->property("currentIndex").toInt(), 2);
-        QVERIFY(session.item("themeImageEditor")->isVisible());
-        QTest::keyClick(session.window, Qt::Key_End);
-        QTRY_COMPARE(tabs->property("currentIndex").toInt(), 2);
-        QTest::keyClick(session.window, Qt::Key_Left);
-        QTRY_COMPARE(tabs->property("currentIndex").toInt(), 1);
+        QTRY_VERIFY(Test::settleNativeItem(session.settingsAction("solid")));
+        click(session.window, session.settingsAction("solid"));
+        QTRY_VERIFY(session.dialog() && session.dialog()->property("opened").toBool());
+        QTRY_VERIFY(session.item("skinSwatch-0"));
+        const auto editedSeed = [&] {
+            return QColor(session.theme.builtinProfile("solid").value("seedColor").toString());
+        };
+        render(session.window);
         auto *swatch = session.item("skinSwatch-0");
         QVERIFY(swatch);
         QCOMPARE(swatch->height(), 32.0);
+        QVERIFY(Test::settleNativeItem(swatch));
         click(session.window, swatch);
-        QTRY_COMPARE(session.theme.seedColor(), QColor("#7da3ce"));
+        QTRY_COMPARE(editedSeed(), QColor("#7da3ce"));
         auto *customize = session.item("customSkinAction");
         QVERIFY(customize);
         click(session.window, customize);
         auto *page = session.item("themeCenterPage");
         QVERIFY(page);
-        QPointer<QObject> picker = page->property("skinColorDialog").value<QObject *>();
+        QPointer<QObject> picker = session.dialog("skinColorPicker");
         QVERIFY(picker);
         const auto presets = picker->property("presets").value<QStringList>();
         QCOMPARE(presets.size(), 18);
@@ -4214,24 +4519,24 @@ Window {
         for (const char key : QByteArray("#abc"))
             QTest::keyClick(session.window, key);
         QTRY_COMPARE(picker->property("draft").toString(), QString("#abc"));
-        QCOMPARE(session.theme.seedColor(), QColor("#7da3ce"));
+        QCOMPARE(editedSeed(), QColor("#7da3ce"));
         auto *clear = visual(hex, "clearTextAction");
         QVERIFY(clear && clear->isVisible());
         click(session.window, clear);
         QTRY_COMPARE(picker->property("draft").toString(), QString());
         QCOMPARE(picker->property("normalized").toString(), QString("#0071e3"));
-        QCOMPARE(session.theme.seedColor(), QColor("#7da3ce"));
+        QCOMPARE(editedSeed(), QColor("#7da3ce"));
         click(session.window, session.item("colorCancelAction"));
         QTRY_VERIFY(picker.isNull());
-        QCOMPARE(session.theme.seedColor(), QColor("#7da3ce"));
+        QCOMPARE(editedSeed(), QColor("#7da3ce"));
         click(session.window, customize);
-        QTRY_VERIFY((picker = page->property("skinColorDialog").value<QObject *>()));
+        QTRY_VERIFY((picker = session.dialog("skinColorPicker")));
         QTRY_VERIFY(picker->property("opened").toBool());
         render(session.window);
         picker->setProperty("draft", QString("#abc"));
         // This path uses the real confirmation button and typed command.
         click(session.window, session.item("colorConfirmAction"));
-        QTRY_COMPARE(session.theme.seedColor(), QColor("#aabbcc"));
+        QTRY_COMPARE(editedSeed(), QColor("#aabbcc"));
         QTRY_VERIFY(picker.isNull());
         session.theme.setMode(ThemeStore::Light);
         if (!screenshots.isEmpty()) {
@@ -4241,7 +4546,7 @@ Window {
             QVERIFY(session.window->grabWindow().save(screenshots + "/theme-palette-light.png"));
         }
         click(session.window, customize);
-        QTRY_VERIFY((picker = page->property("skinColorDialog").value<QObject *>()));
+        QTRY_VERIFY((picker = session.dialog("skinColorPicker")));
         QTRY_VERIFY(picker->property("opened").toBool());
         render(session.window);
         for (int i = 0; i < 5; ++i)
@@ -4263,10 +4568,17 @@ Window {
         QVERIFY(Test::prepareNativeInput(session.window));
         QTest::keyClick(session.window, Qt::Key_Escape);
         QTRY_VERIFY(picker.isNull());
+        QCOMPARE(session.theme.themeKey(), "echo");
+        QPointer<QObject> solidDialog = session.dialog();
+        click(session.window, session.item("applyBuiltinTheme"));
+        QTRY_COMPARE(session.theme.themeKey(), "solid");
+        QCOMPARE(session.theme.seedColor(), QColor("#aabbcc"));
+        QTRY_VERIFY(!solidDialog);
+        session.theme.selectEcho();
         session.theme.setMode(ThemeStore::Dark);
         session.theme.setAccent(QColor("#f59e0b"));
-        click(session.window, session.item("appearanceAction"));
-        QPointer<QObject> drawer = page->property("appearanceDrawer").value<QObject *>();
+        click(session.window, session.settingsAction());
+        QPointer<QObject> drawer = session.dialog();
         QVERIFY(drawer);
         QTRY_VERIFY(drawer->property("opened").toBool());
         render(session.window);
@@ -4289,11 +4601,11 @@ Window {
         if (!screenshots.isEmpty()) {
             session.window->update();
             QTest::qWait(220);
-            QVERIFY(session.window->grabWindow().save(screenshots + "/theme-drawer-dark.png"));
+            QVERIFY(session.window->grabWindow().save(screenshots + "/theme-settings-dark.png"));
         }
         const auto before = session.theme.customColor();
         click(session.window, session.item("customAccentAction"));
-        QPointer<QObject> accentPicker = drawer->property("colorDialog").value<QObject *>();
+        QPointer<QObject> accentPicker = session.dialog("accentColorPicker");
         QVERIFY(accentPicker);
         QTRY_VERIFY(accentPicker->property("opened").toBool());
         render(session.window);
@@ -4323,14 +4635,14 @@ Window {
         render(session.window);
         click(session.window, session.item("resetAppearanceAction"));
         QTRY_VERIFY(!session.theme.customAccent());
-        QCOMPARE(session.theme.seedColor(), QColor("#aabbcc"));
+        QCOMPARE(editedSeed(), QColor("#aabbcc"));
         QCOMPARE(session.theme.mode(), ThemeStore::Dark);
         QCOMPARE(session.theme.panelOpacity(), 50);
         // Route deactivation closes the shared in-app spectrum as well.
         session.theme.setAccent(before);
         render(session.window);
         click(session.window, session.item("customAccentAction"));
-        QTRY_VERIFY((accentPicker = drawer->property("colorDialog").value<QObject *>()));
+        QTRY_VERIFY((accentPicker = session.dialog("accentColorPicker")));
         QTRY_VERIFY(accentPicker->property("opened").toBool());
         accentContent = accentPicker->property("contentItem").value<QQuickItem *>();
         QPointer<QObject> activePicker = accentPicker;

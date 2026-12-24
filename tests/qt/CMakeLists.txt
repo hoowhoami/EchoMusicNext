@@ -1492,10 +1492,11 @@ add_test(
 add_test(
     NAME plugin-runtime-appearance
     COMMAND
-        echo-plugin-runtime-test appearanceCatalogConfigurationAndRetirement
-        appearanceProductionThemeSkinAndMini appearanceSkinRestart appearanceSkinHostBackground
-        appearanceWallpaperHostBackground appearanceNativeFallbackRetirement
-        appearanceErrorsAndActivationRollback playbackPresentationAndFloatingSdk
+        echo-plugin-runtime-test appearanceInheritedSettings
+        appearanceCatalogConfigurationAndRetirement appearanceProductionThemeSkinAndMini
+        appearanceSkinRestart appearanceSkinHostBackground appearanceWallpaperHostBackground
+        appearanceNativeFallbackRetirement appearanceErrorsAndActivationRollback
+        playbackPresentationAndFloatingSdk
 )
 
 add_test(

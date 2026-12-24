@@ -32,7 +32,7 @@
 
 歌单解析器可在 `target.query` 传入创建者 `userid` 和公开歌单 `specialid`，两者均为正整数的十进制字符串。宿主查询正式集合 ID 后打开详情。直接查询支持 `kugou.playlistSpecialId`，详见[分享指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sharing-clipboard.md)。
 
-主窗口挂载组件声明 `graphics.liquidGlass` 功能、`graphics` 和 `backdropRead` 能力并获授权后，可直接用 `LiquidGlass { anchors.fill: parent; graphics: view.plugin.graphics }` 作背景。宿主提供折射、色散、指针高光和缺少纹理时的主题色回退。按钮组在整行下方放一个 `LiquidGlass`，设 `buttonGroup: true`，即可使用两端半圆、上下平直的共用玻璃面。从 0.1.15 起，安装并启用「液态玻璃」插件后，可在「个性主题 → 主题 → 静态」预览和选用。插件主题声明 `appearance.liquidGlass` 与 `material.style = "liquidGlass"` 即可复用宿主绘制的按钮和播放栏，不获得原始画面，与「弹出层毛玻璃」和插件背景读取授权相互独立。详见[共享主题材质](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md)。
+主窗口挂载组件声明 `graphics.liquidGlass` 功能、`graphics` 和 `backdropRead` 能力并获授权后，可直接用 `LiquidGlass { anchors.fill: parent; graphics: view.plugin.graphics }` 作背景。宿主提供折射、色散、指针高光和缺少纹理时的主题色回退。按钮组在整行下方放一个 `LiquidGlass`，设 `buttonGroup: true`，即可使用两端半圆、上下平直的共用玻璃面。从 0.1.15 起，安装并启用「液态玻璃」插件后，可在「个性主题 → 静态」预览和选用。插件主题声明 `appearance.liquidGlass` 与 `material.style = "liquidGlass"` 即可复用宿主绘制的按钮和播放栏，不获得原始画面，与「弹出层毛玻璃」和插件背景读取授权相互独立。详见[共享主题材质](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/appearance.md)。
 
 自定义效果可通过 `graphics.backdropTexture` 和独立的 `backdropRead` 授权，用 `BackdropTexture.texture` 绑定 ShaderEffect 或导入 GPU 画布。浮层可采主场景，场景内挂载采主题背景层，未开放的场景返回空。详见[纹理源与回退](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/gpu-texture-sources.md)。
 
@@ -99,6 +99,65 @@
 部件属性按实例和变化组通知。`ui.parts.changes` 提供 `observeChanges`、分类信号与本地逻辑尺寸 `localSize`。共享歌曲行通过 `modelContext.values.song` 提供本行展示资料。`playback.currentTrack` 提供与 `snapshot.track` 一致的当前歌曲，播放源版本或资料变化时通知。`playback.properties` 为页面有效性、音量、模式、收藏、电台及封面色提供独立信号。`ui.parts.scrollPosition` 为滚动容器提供 `scrollPosition` 和 `scrollAtBottom`。旧的 `onPlayerChanged`、`player.changed/eventOccurred`、`page.changed`、`part.changed` 和 `ui.parts.observe` 已移除。按事件订阅使用 `player.on`，完整快照仍可按需读取。详见[公共 SDK 迁移指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/plugin-change-notifications.md)。
 
 完整作者签名及用法见[作者仓库ui.parts文档](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/ui-parts.md)。主题中心候选与完整播放页皮肤/Mini统一主题还具有独立选择及配置协议，不能把本节的局部扩展基础当作这些产品能力的完成证明。
+
+## 主题外观与设置继承
+
+在清单中声明 `theme` 能力，按需把 `appearance.themes`、`appearance.themeControls` 和 `appearance.settingsInheritance` 加进 `requires.features`，让旧宿主识别缺少的功能。内置预设由宿主提供，无需在 `dependencies` 中安装主题插件。
+
+```ts
+ctx.theme.registerTheme({
+  id: 'night',
+  title: '夜色',
+  extends: 'echo',
+  material: { windowFrosted: true },
+  colorMode: 'dark',
+  settingsSections: [
+    { id: 'transparency', default: 45, min: 15, max: 80 },
+    'accent',
+    'panelOpacity',
+    'floatingFrost',
+  ],
+  settingsOrder: 'hostFirst',
+  settingsComponent: 'Settings.qml',
+  defaults: { sparkles: true },
+  validate: (values) => typeof values.sparkles === 'boolean',
+});
+```
+
+示例固定开启窗口毛玻璃，用户可以调透明度、强调色、播放栏遮罩和弹出层毛玻璃。要让用户也能开关窗口毛玻璃，去掉 `material.windowFrosted`，在 `settingsSections` 中加入 `{ id: 'windowFrost', default: true }`。固定值会覆盖同名设置。
+
+未声明继承或标准块时，宿主不会自动添加这些控件。可仅声明 `settingsSections: ['transparency', 'windowFrost']`，也可用空列表关闭所有标准设置。可省略 `settingsComponent`、`defaults` 和 `validate`，只用标准设置。要加自己的开关，包内的 `Settings.qml` 可以这样写。
+
+```qml
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.PluginSdk
+import EchoMusic.Theme
+
+Item {
+    id: form
+    required property EchoPluginContext plugin
+    required property EchoPluginViewContext page
+    required property AppearanceConfiguration configuration
+    implicitHeight: toggle.implicitHeight
+    Switch {
+        id: toggle
+        text: "显示星光"
+        checked: form.configuration.values.sparkles
+        onToggled: form.configuration.patch({ sparkles: checked })
+    }
+}
+```
+
+背景组件从同一份 `configuration.values.sparkles` 读取开关。自定义区域作为一整块显示，默认 `pluginFirst`，也可用 `hostFirst` 将它放在标准设置下方。宿主负责滚动、分隔线、错误提示和恢复默认。每个插件主题独立保存，校验顺序是宿主字段校验、插件 `validate`、异步原子写入。
+
+- `extends` 可选 `echo` 或 `solid`，只继承默认行为，不读取用户档案。自定义壁纸和其他插件不作为父主题。
+- 省略 `settingsSections` 使用预设的全部标准块，显式列表按顺序替换，空列表只保留基础外观。也可单独声明列表。未知或重复块会被拒绝。对象的 `default` 改写首个配置键，插件 `defaults` 优先。只有两个百分比块 `transparency`、`panelOpacity` 可在 0 到 100 内指定整数 `min` 和 `max`。
+- 设置块与配置键分别为 `colorMode` → `colorMode`，`solidColor` → `seedColor`，`accent` → `accentSource/customAccent`，`atmosphere` → `coverAtmosphere/atmosphereHeight/atmosphereStrength`，`panelOpacity` 和 `transparency` 使用同名键，`windowFrost` → `windowFrosted`，`floatingFrost` → `floatingFrosted`。
+- 软件模式 `hostMode` 仅有 `system`、`light`、`dark`，对应 `appearance.mode` 的 0、1、2。当主题声明 `defaultMode` 为 `light` 或 `dark` 时，标准设置 `colorMode` 显示「主题默认」（`default`），首次使用和恢复默认时选中该项。其余主题初始跟随软件设置（`inherit`），不显示「主题默认」。用户手动选择后按主题保存。也可直接选择 `system`、`light`、`dark`。主题选择不会改写软件模式。`resolve({dark,systemDark,hostMode,coverColor,supportsWindowFrost,settings})` 改变明暗时最多重算一次。
+- 宿主依次合并继承设置、公共 `material`、明暗分支、`resolve()` 和获授权的 `setOverride()` 所提供的外观字段。覆盖使用 `ctx.appearance.setOverride(id, { colorMode, light, dark }, priority)`。分支和解析结果支持 `material.transparency/panelOpacity`（0 到 100）、`accent.source`（`theme`、`cover`、`custom`）、不透明的 `accent.color` 和 `atmosphere.enabled/height/strength`（布尔值、20 到 100、20 到 200）。
+- `ctx.appearance.snapshot` 可读取 `panelOpacity`、`accentSource`、`coverAtmosphere`、`atmosphereHeight`、`atmosphereStrength`、`supportsWindowFrost`、`windowAppearanceError`、`colorModeOverridden` 和 `effectiveColorMode`。调用 `useTheme(id)` 可选择 `echo`、`solid`、`custom`，`custom` 需要已有图片。
+- 通过宿主偏好接口修改外观时，只能写当前内置主题支持的调整项。三个内置主题各自保存 `transparency`、`windowFrosted` 和 `floatingFrosted`。插件主题可通过自己的 `material` 或 `windowFrost` 设置块控制它。
 
 ## 主题、完整皮肤与浮窗上下文
 

@@ -262,9 +262,11 @@ void PluginRuntimeTest::spectrumTypedFrames()
         QVERIFY(accepted.toBool());
     };
     verifyEmptyCopies();
+    QTRY_VERIFY_WITH_TIMEOUT(host.playback.engineReady(), 15000);
     const auto track = spectrumTone(host);
     host.playback.playTracks({track}, 0, "Typed spectrum", "spectrum-test");
-    QTRY_VERIFY_WITH_TIMEOUT(frame->source() == "player" && frame->rms() > 0., 15000);
+    QTRY_VERIFY2_WITH_TIMEOUT(frame->source() == "player" && frame->rms() > 0.,
+                              qPrintable(host.playback.errorMessage()), 15000);
     const auto seq = frame->sequence();
     auto bins = frame->copyBins();
     auto wave = frame->copyWaveform();

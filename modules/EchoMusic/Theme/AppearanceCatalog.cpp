@@ -256,7 +256,11 @@ QVariantMap AppearanceCatalog::resolveTheme(const QVariantMap &input)
     auto e = theme();
     if (!e)
         return {};
-    auto values = e->definition.value(input.value("dark").toBool() ? "dark" : "light").toMap();
+    auto values = e->schema.recipe(e->configuration()->values());
+    if (e->colorMode != "inherit")
+        values["colorMode"] = e->colorMode;
+    ThemeSettings::merge(
+        values, e->definition.value(input.value("dark").toBool() ? "dark" : "light").toMap());
     if (e->resolver) {
         QString error;
         auto state = input;
@@ -266,13 +270,7 @@ QVariantMap AppearanceCatalog::resolveTheme(const QVariantMap &input)
             fail(e, error);
             return {};
         }
-        for (auto it = extra.begin(); it != extra.end(); ++it) {
-            auto merged = values.value(it.key()).toMap();
-            const auto patch = it.value().toMap();
-            for (auto field = patch.begin(); field != patch.end(); ++field)
-                merged.insert(field.key(), field.value());
-            values.insert(it.key(), merged);
-        }
+        ThemeSettings::merge(values, extra);
     }
     return values;
 }
@@ -298,22 +296,23 @@ QVariant AppearanceListModel::data(const QModelIndex &i, int r) const
     if (!i.isValid() || i.row() < 0 || i.row() >= all.size() + builtinCount())
         return {};
     if (i.row() < builtinCount()) {
+        const auto *theme = m_kind == "theme" ? &ThemeSettings::builtins().at(i.row()) : nullptr;
         switch (r - Qt::UserRole) {
         case 1:
-            return m_kind == "theme" ? QStringLiteral("echo") : builtinSkins.at(i.row()).first;
+            return m_kind == "theme" ? theme->key : builtinSkins.at(i.row()).first;
         case 2:
-            return m_kind == "theme" ? QStringLiteral("Echo") : builtinSkins.at(i.row()).second;
+            return m_kind == "theme" ? theme->title : builtinSkins.at(i.row()).second;
         case 3:
-            return m_kind == "theme" ? QString::fromUtf8("简约清爽，让音乐成为主角。") : QString();
+            return m_kind == "theme" ? theme->description : QString();
         case 4:
             return QUrl();
         case 5:
-            return m_kind == "theme" ? selectedKey() == "echo"
+            return m_kind == "theme" ? selectedKey() == theme->key
                                      : m_catalog.selectedSkin() == builtinSkins.at(i.row()).first;
         case 6:
             return QVariant::fromValue<AppearanceEntry *>(nullptr);
         case 8:
-            return m_kind == "skin";
+            return true;
         default:
             return {};
         }
@@ -329,14 +328,13 @@ QVariant AppearanceListModel::data(const QModelIndex &i, int r) const
     case 4:
         return e->preview;
     case 5:
-        return m_kind == "theme" ? m_catalog.selectedTheme() == e->key
-                                 : m_catalog.selectedSkin() == e->key;
+        return m_kind == "theme" ? selectedKey() == e->key : m_catalog.selectedSkin() == e->key;
     case 6:
         return QVariant::fromValue(e);
     case 7:
         return e->definition;
     case 8:
-        return e->components.contains("settings");
+        return e->hasSettingsComponent() || !e->schema.sections.isEmpty();
     default:
         return {};
     }
@@ -351,7 +349,8 @@ QList<AppearanceEntry *> AppearanceListModel::filtered() const
 int AppearanceListModel::builtinCount() const
 {
     return m_typeFilter.isEmpty() || m_typeFilter == "default"
-               ? (m_kind == "skin" ? int(builtinSkins.size()) : 1)
+               ? (m_kind == "skin" ? int(builtinSkins.size())
+                                   : int(ThemeSettings::builtins().size()))
                : 0;
 }
 void AppearanceListModel::setTypeFilter(const QString &value)
@@ -377,7 +376,8 @@ QString AppearanceListModel::selectedKey() const
     // selection follows the available theme, independent of temporary previews.
     const auto key = m_catalog.selectedTheme();
     const auto *entry = m_catalog.find(key);
-    return entry && entry->kind == "theme" ? key : QStringLiteral("echo");
+    return entry && entry->kind == "theme" && entry->error.isEmpty() ? key
+                                                                     : m_catalog.builtinSelection();
 }
 void AppearanceListModel::updateSelection()
 {
@@ -391,7 +391,7 @@ void AppearanceListModel::updateSelection()
     // the former/new selection changes; keep virtual delegates and textures.
     for (int row = 0; row < builtins + entries.size(); ++row) {
         const auto key = row < builtins ? (m_kind == "skin" ? builtinSkins.at(row).first
-                                                            : QStringLiteral("echo"))
+                                                            : ThemeSettings::builtins().at(row).key)
                                         : entries.at(row - builtins)->key;
         if (key == previous || key == selected)
             emit dataChanged(index(row), index(row), {Qt::UserRole + 5});

@@ -138,6 +138,7 @@ void AppContext::mountUi()
          });
     // Store the initial appearance before the hidden Windows HWND is attached;
     // attachment applies it before publishing first-presentation readiness.
+    theme.setWindowFrostCapability(window.supportsWindowFrost(), window.appearanceError());
     window.setAppearance(theme.windowFrosted(), theme.dark(), theme.transparency());
     window.initializeSystemIntegration();
     QQmlComponent auxiliary(&engine, QUrl("qrc:/qt/qml/EchoMusic/App/AuxiliaryWindows.qml"));

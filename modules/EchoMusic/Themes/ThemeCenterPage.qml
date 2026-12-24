@@ -9,31 +9,17 @@ import EchoMusic.Controls
 RoutePage {
     id: page
     objectName: "themeCenterPage"
-    readonly property EchoColorPickerDialog skinColorDialog: skinPickerOwner.item as EchoColorPickerDialog
-    readonly property ThemeAppearanceDrawer appearanceDrawer: adjustmentsOwner.item as ThemeAppearanceDrawer
     property WindowController windowService: null
-    property int tab: 0
-    Component.onCompleted: {
-        tab = Theme.store.extensions.theme ? 0 : Theme.store.themeKey === "custom" ? 2 : Theme.store.themeKey === "solid" ? 1 : 0;
-    }
     Component.onDestruction: {
         Theme.store.endBackgroundPreview();
         Theme.store.extensions.cancelPreview();
     }
-    onTabChanged: {
-        if (tab === 2)
-            Theme.store.previewBackground();
-        else
-            Theme.store.endBackgroundPreview();
-    }
-    readonly property var solids: ["#7da3ce", "#6eafb7", "#87a793", "#9293bf", "#bd97bb", "#ce929c", "#bcaa81", "#ac9b8e", "#6b7180", "#5485ad", "#487b76", "#67765e", "#786889", "#a56d7f", "#ac7862", "#998650", "#586f82", "#536d62", "#66617b", "#866e76", "#806f62", "#73715c", "#4d5766", "#4b5350"]
     onPageActiveChanged: {
         if (!pageActive) {
             Theme.store.endBackgroundPreview();
             Theme.store.extensions.cancelPreview();
             extensionSettingsOwner.close();
-            adjustmentsOwner.close();
-            skinPickerOwner.close();
+            builtinOwner.close();
         }
     }
     ColumnLayout {
@@ -70,26 +56,11 @@ RoutePage {
                         color: Theme.accent
                     }
                     Label {
-                        text: ((Theme.store.backgroundPreview || Theme.store.extensions.previewing) ? qsTr("预览中 · ") : qsTr("正在使用 · ")) + (!Theme.store.backgroundPreview && Theme.store.extensions.theme ? Theme.store.extensions.theme.title : Theme.store.themeKey === "echo" ? "Echo" : Theme.store.themeKey === "solid" ? qsTr("纯色") : qsTr("自定义"))
+                        text: ((Theme.store.backgroundPreview || Theme.store.extensions.previewing) ? qsTr("预览中 · ") : qsTr("正在使用 · ")) + (!Theme.store.backgroundPreview && Theme.store.extensions.theme ? Theme.store.extensions.theme.title : Theme.store.extensions.builtinTitle(Theme.store.themeKey))
                         color: Theme.secondaryText
                         font: Theme.font(12, Theme.regularWeight)
                     }
                 }
-            }
-            Item {
-                Layout.fillWidth: true
-            }
-            EchoButton {
-                accent: false
-                implicitHeight: 36
-                objectName: "appearanceAction"
-                text: qsTr("外观调整")
-                glyph: "palette"
-                glyphSpacing: 7
-                font: Theme.font(13, Theme.semiboldWeight)
-                leftPadding: 12
-                rightPadding: 12
-                onClicked: adjustmentsOwner.open()
             }
         }
         RowLayout {
@@ -111,32 +82,15 @@ RoutePage {
                 onClicked: page.router.navigate("plugins")
             }
         }
-        EchoTabBar {
-            id: browseTabs
-            objectName: "themeBrowseTabs"
-            // Keep the scroll extent and the first row unchanged while the
-            // viewport extends behind this floating group.
-            readonly property real overlap: glassBackdrop ? height + 44 : 0
-            glassBackdrop: Theme.store.liquidGlass && viewport.visible && page.pageActive ? viewport.scrollView : null
-            z: 1
-            Layout.preferredWidth: 288
-            Layout.maximumWidth: page.width - Theme.pageHorizontalInset * 2
-            Layout.bottomMargin: 26 - overlap
-            labels: [qsTr("主题"), qsTr("纯色"), qsTr("自定义")]
-            currentIndex: page.tab
-            accessibleName: qsTr("主题浏览")
-            onPicked: index => page.tab = index
-        }
         EchoPageScrollContainer {
             id: viewport
             Layout.fillWidth: true
             Layout.fillHeight: true
-            visible: page.tab !== 2
             Layout.leftMargin: -Theme.pageHorizontalInset
             Layout.rightMargin: -Theme.pageHorizontalInset
             pageActive: page.pageActive
-            scrollView: page.tab === 0 ? catalog : paletteScroll
-            resetViews: [catalog, paletteScroll]
+            scrollView: catalog
+            resetViews: [catalog]
             Flickable {
                 id: catalog
                 objectName: "themeCatalogScroll"
@@ -144,15 +98,13 @@ RoutePage {
                 y: 2
                 width: Math.max(0, parent.width - Theme.pageHorizontalInset * 2)
                 height: Math.max(0, parent.height - 2)
-                visible: page.tab === 0
                 interactive: visible && page.pageActive
                 clip: true
                 contentWidth: width
-                contentHeight: groups.height + browseTabs.overlap
+                contentHeight: groups.height
                 boundsBehavior: Flickable.StopAtBounds
                 Column {
                     id: groups
-                    y: browseTabs.overlap
                     width: catalog.width
                     spacing: 24
                     Repeater {
@@ -204,12 +156,27 @@ RoutePage {
                                     extension: entry !== null
                                     objectName: "themeCard-" + entryKey
                                     hasSettings: model.hasSettings === true
-                                    selected: model.selected === true && (entryKey !== "echo" || Theme.store.themeKey === "echo")
-                                    onChosen: entryKey === "echo" ? Theme.store.selectEcho() : Theme.store.extensions.chooseTheme(entryKey)
+                                    builtinKey: extension ? "" : entryKey
+                                    selected: model.selected === true
+                                    onChosen: {
+                                        if (extension)
+                                            Theme.store.extensions.chooseTheme(entryKey);
+                                        else if (!Theme.store.selectBuiltinTheme(entryKey))
+                                            builtinOwner.open({
+                                                themeKey: entryKey
+                                            });
+                                    }
                                     onPreviewRequested: Theme.store.extensions.previewTheme(entryKey)
-                                    onSettingsRequested: extensionSettingsOwner.open({
-                                        entry: entry
-                                    })
+                                    onSettingsRequested: {
+                                        if (extension)
+                                            extensionSettingsOwner.open({
+                                                entry: entry
+                                            });
+                                        else
+                                            builtinOwner.open({
+                                                themeKey: entryKey
+                                            });
+                                    }
                                 }
                             }
                         }
@@ -221,68 +188,15 @@ RoutePage {
                     viewActive: catalog.visible
                 }
             }
-            Flickable {
-                id: paletteScroll
-                clip: Theme.store.liquidGlass
-                x: Theme.pageHorizontalInset
-                y: 2
-                width: Math.max(0, parent.width - Theme.pageHorizontalInset * 2)
-                height: Math.max(0, parent.height - 2)
-                visible: page.tab === 1
-                interactive: visible && page.pageActive
-                contentWidth: width
-                contentHeight: paletteGallery.implicitHeight + 40 + browseTabs.overlap
-                flickableDirection: Flickable.VerticalFlick
-                boundsBehavior: Flickable.StopAtBounds
-                ThemePaletteGallery {
-                    id: paletteGallery
-                    y: browseTabs.overlap
-                    width: paletteScroll.width
-                    colors: page.solids
-                    onCustomize: skinPickerOwner.open()
-                }
-                ScrollBar.vertical: EchoPageScrollBar {
-                    view: paletteScroll
-                    container: viewport
-                    viewActive: paletteScroll.visible
-                }
-            }
-        }
-        ThemeImageEditor {
-            objectName: "themeImageEditor"
-            pageActive: page.pageActive
-            visible: page.tab === 2
-            Layout.fillWidth: true
-            Layout.fillHeight: true
-            uiScale: page.settings.uiScale
-            viewport: Qt.size(page.Window.window ? page.Window.window.width : page.width, page.Window.window ? page.Window.window.height : page.height)
         }
     }
     EchoPopupLoader {
-        id: adjustmentsOwner
-        objectName: "themeAppearanceDrawerOwner"
+        id: builtinOwner
+        objectName: "builtinThemeSettingsOwner"
         hostItem: page
         sourceComponent: Component {
-            ThemeAppearanceDrawer {
-                id: adjustments
-                windowService: page.windowService
+            BuiltinThemeSettingsDialog {
                 uiScale: page.settings.uiScale
-            }
-        }
-    }
-    EchoPopupLoader {
-        id: skinPickerOwner
-        objectName: "skinColorPickerOwner"
-        hostItem: page
-        sourceComponent: Component {
-            EchoColorPickerDialog {
-                id: skinPicker
-                objectName: "skinColorPicker"
-                title: qsTr("皮肤颜色")
-                uiScale: page.settings.uiScale
-                value: Theme.store.seedColor.toString()
-                presets: ["#7da3ce", "#6eafb7", "#bd97bb", "#ce929c", "#bcaa81", "#87a793", "#9293bf", "#6b7180", "#0071e3", "#ef4444", "#ec4899", "#8b5cf6", "#6366f1", "#0ea5e9", "#14b8a6", "#22c55e", "#f59e0b", "#f97316"]
-                onConfirmed: color => Theme.store.selectSolid(color)
             }
         }
     }

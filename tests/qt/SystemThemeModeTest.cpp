@@ -13,7 +13,7 @@ private slots:
         EchoMusic::SettingsStore settings(temp.filePath("theme.ini"));
         ThemeStore theme(settings);
         theme.selectEcho();
-        theme.setMode(ThemeStore::System);
+        QCOMPARE(theme.mode(), ThemeStore::System);
         const auto saved = settings.value("appearance/preferences");
         theme.adoptSystemScheme(Qt::ColorScheme::Dark);
         QVERIFY(theme.dark());
@@ -31,9 +31,26 @@ private slots:
         QVERIFY(!theme.dark());
         theme.setMode(ThemeStore::System);
         QVERIFY(theme.dark());
-        theme.setMode(ThemeStore::ThemeDefault);
+        theme.setMode(ThemeStore::Dark);
+        QVERIFY(theme.patchBuiltinProfile("echo", {{"colorMode", "default"}}));
+        QVERIFY(theme.colorModeOverridden());
+        QCOMPARE(theme.effectiveColorMode(), "system");
+        const auto profile = settings.value("appearance/preferences");
         theme.adoptSystemScheme(Qt::ColorScheme::Light);
         QVERIFY(!theme.dark());
+        QCOMPARE(theme.mode(), ThemeStore::Dark);
+        QCOMPARE(settings.value("appearance/preferences"), profile);
+        ThemeStore restored(settings);
+        restored.adoptSystemScheme(Qt::ColorScheme::Light);
+        QCOMPARE(restored.builtinProfile("echo").value("colorMode").toString(), "default");
+        QCOMPARE(restored.mode(), ThemeStore::Dark);
+        QVERIFY(!restored.dark());
+        QVERIFY(restored.selectBuiltinTheme("solid"));
+        QVERIFY(restored.dark() && !restored.colorModeOverridden());
+        restored.selectEcho();
+        QVERIFY(!restored.dark());
+        restored.resetBuiltinProfile("echo");
+        QVERIFY(restored.dark() && !restored.colorModeOverridden());
     }
 };
 QTEST_MAIN(SystemThemeModeTest)

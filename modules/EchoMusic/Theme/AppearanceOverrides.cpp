@@ -1,5 +1,6 @@
 #include "AppearanceOverrides.h"
 #include <algorithm>
+#include "ThemeSettings.h"
 namespace EchoMusic
 {
 bool AppearanceOverrides::put(const QString &token, QVariantMap definition, int priority,
@@ -27,16 +28,31 @@ QList<AppearanceOverrides::Entry> AppearanceOverrides::ordered() const
 QVariantMap AppearanceOverrides::resolve(QVariantMap base, bool dark) const
 {
     for (const auto &entry : ordered()) {
-        const auto values = entry.definition.value(dark ? "dark" : "light").toMap();
-        for (auto group = values.begin(); group != values.end(); ++group) {
-            auto fields = base.value(group.key()).toMap();
-            const auto patch = group.value().toMap();
-            for (auto field = patch.begin(); field != patch.end(); ++field)
-                fields[field.key()] = field.value();
-            base[group.key()] = fields;
+        auto patch = entry.definition.value(dark ? "dark" : "light").toMap();
+        // Resolve both forms of temporary accent in the same priority order.
+        const auto color = patch.value("palette").toMap().value("accent");
+        if (color.isValid()) {
+            QVariantMap accent{{"source", "theme"}, {"color", color}};
+            accent.insert(patch.value("accent").toMap());
+            patch["accent"] = accent;
         }
+        ThemeSettings::merge(base, patch);
+        if (entry.definition.contains("colorMode"))
+            ThemeSettings::merge(base, {{"colorMode", entry.definition.value("colorMode")}});
     }
     return base;
+}
+QString AppearanceOverrides::colorMode(QString &owner) const
+{
+    QString mode;
+    for (const auto &entry : ordered()) {
+        const auto value = entry.definition.value("colorMode").toString();
+        if (!value.isEmpty() && value != "inherit") {
+            mode = value;
+            owner = entry.owner.value("pluginName").toString();
+        }
+    }
+    return mode;
 }
 QVariantList AppearanceOverrides::records() const
 {

@@ -318,6 +318,8 @@ QStringList PluginPackage::supportedFeatures()
                          "ui.transactions",
                          "ui.styles",
                          "appearance.themes",
+                         "appearance.themeControls",
+                         "appearance.settingsInheritance",
                          "appearance.liquidGlass",
                          "appearance.snapshot",
                          "appearance.fonts",

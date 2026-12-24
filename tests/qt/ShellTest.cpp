@@ -2590,10 +2590,10 @@ Window {
         routes.navigate("themes");
         QQuickItem *page = nullptr;
         QTRY_VERIFY((page = findVisual(window->contentItem(), "themeCenterPage")));
-        auto *heading = findVisual(page, "themeHeading"),
-             *action = findVisual(page, "appearanceAction");
-        QVERIFY(heading && action);
-        QTRY_VERIFY(qAbs(action->x() + action->width() - heading->width()) < 2);
+        QVERIFY(findVisual(page, "themeHeading"));
+        QTRY_VERIFY(findVisual(page, "themeCard-echo"));
+        QTRY_VERIFY(
+            findVisual(findVisual(page, "themeCard-echo"), "themeCardSettingsAction")->isVisible());
         QTRY_COMPARE(page->width(), mainSurface->width());
         shell.zoomIn();
         QTRY_VERIFY(qAbs(frame->width() * shell.uiScale() - window->width()) < 0.01);
@@ -2622,6 +2622,8 @@ Window {
         QTRY_VERIFY(settingsDialog->property("opened").toBool());
         QObject *mode = nullptr;
         QTRY_VERIFY((mode = root->findChild<QObject *>("appearanceMode")));
+        QCOMPARE(mode->property("currentIndex").toInt(), 1);
+        QCOMPARE(mode->property("currentText").toString(), "浅色");
         auto *modeItem = qobject_cast<QQuickItem *>(mode);
         QVERIFY(modeItem);
         QTRY_COMPARE(modeItem->implicitHeight(), 36.0);
@@ -2649,6 +2651,8 @@ Window {
         QTest::keyClick(window, Qt::Key_End);
         QTest::keyClick(window, Qt::Key_Return);
         QTRY_VERIFY(theme.dark());
+        QCOMPARE(mode->property("currentIndex").toInt(), 2);
+        QCOMPARE(theme.mode(), ThemeStore::Dark);
         QCOMPARE(routes.current()->name(), QString("themes"));
         QVERIFY(QMetaObject::invokeMethod(settingsDialog, "close"));
         QTRY_VERIFY(settingsDialog.isNull());

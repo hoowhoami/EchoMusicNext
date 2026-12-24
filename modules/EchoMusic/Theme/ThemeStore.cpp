@@ -157,7 +157,7 @@ ThemeStore::ThemeStore(EchoMusic::SettingsStore &settings, QObject *parent,
     : QObject(parent), m_settings(settings),
       m_imageDirectory(!imageDirectory.isEmpty()
                            ? imageDirectory
-                           : settings.files("theme-images", SettingsDomain::Portable))
+                           : settings.files("theme-images", SettingsDomain::Portable) + "/v4")
 {
     m_colorTransition.setStartValue(0.);
     m_colorTransition.setEndValue(1.);
@@ -177,32 +177,7 @@ ThemeStore::ThemeStore(EchoMusic::SettingsStore &settings, QObject *parent,
         QJsonDocument::fromJson(
             settings.value(EchoMusic::SettingsKeys::Appearance::Preferences).toByteArray())
             .object();
-    const auto version = object.value("version").toInt();
-    if (version >= 1 && version <= 3) {
-        const auto mode = object.value("mode").toInt();
-        if (mode >= System && mode <= ThemeDefault)
-            m_mode = Mode(mode);
-        if (object.value("theme").toString() == "solid")
-            m_key = "solid";
-        const QColor seed(object.value("seed").toString());
-        if (opaque(seed))
-            m_seed = seed;
-        const QColor accent(object.value("accent").toString());
-        if (opaque(accent))
-            m_selectedAccent = accent;
-        m_customAccent = object.value("customAccent").toBool();
-        // Upgrade only this application's own preferences.
-        m_panelOpacity = qBound(0, object.value("panelOpacity").toInt(50), 100);
-        m_coverAccent = object.value("accentSource").toString() == "cover";
-        m_coverAtmosphere = object.value("coverAtmosphere").toBool();
-        m_windowFrosted = object.value("windowFrosted").toBool();
-        m_floatingFrosted = object.value("floatingFrosted").toBool();
-        m_atmosphereHeight = qBound(20, object.value("atmosphereHeight").toInt(70), 100);
-        m_atmosphereStrength = qBound(20, object.value("atmosphereStrength").toInt(100), 200);
-        m_transparency = qBound(0, object.value("transparency").toInt(), 100);
-        if (version == 3)
-            restoreBackgroundDraft(object.value("draft").toObject());
-    }
+    restoreProfiles(object);
     const auto savedFont =
         settings.value(EchoMusic::SettingsKeys::Typography::GlobalFont, "system-ui").toString();
     if (savedFont == "system-ui" || QFontDatabase::hasFamily(savedFont))
@@ -237,6 +212,8 @@ ThemeStore::ThemeStore(EchoMusic::SettingsStore &settings, QObject *parent,
     connect(hints, &QStyleHints::colorSchemeChanged, this, &ThemeStore::adoptSystemScheme);
 #endif
     m_extensions = new AppearanceCatalog(m_settings, this);
+    m_extensions->setBuiltinSelection(m_key);
+    m_extensions->themes()->updateSelection();
     connect(&m_overrides, &AppearanceOverrides::changed, this, &ThemeStore::resolve);
     connect(m_extensions, &AppearanceCatalog::themeChanged, this, &ThemeStore::resolve);
     resolve();
@@ -465,12 +442,7 @@ QColor ThemeStore::panelBackdrop() const
 }
 void ThemeStore::setPanelOpacity(int opacity)
 {
-    opacity = qBound(0, opacity, 100);
-    if (m_panelOpacity == opacity)
-        return;
-    m_panelOpacity = opacity;
-    save();
-    resolve();
+    patchActive({{"panelOpacity", qBound(0, opacity, 100)}});
 }
 QColor ThemeStore::extensionSurface(const QString &name, const QColor &base) const
 {
@@ -485,6 +457,7 @@ void ThemeStore::resolve()
     const auto from = colorFrame();
     const auto oldTarget = m_colorTo;
     const bool wasRunning = colorTransitionActive();
+    resolveControls();
     m_tone = dark() ? Qt::white : Qt::black;
     m_coverAtmosphereColor = accentPalette(m_coverColor, dark(), {}).atmosphere;
     const bool sampleSelected =
@@ -494,7 +467,8 @@ void ThemeStore::resolve()
     else if (!m_sampleRunning && !m_sampleTimer.isActive())
         m_sampleTimer.start();
     const bool extensionSelected = catalogThemeActive();
-    m_palette = !extensionSelected && m_key == "solid" ? fromSeed(m_seed, dark()) : neutral(dark());
+    const QColor seed(m_extensionAppearance.value("seedColor").toString());
+    m_palette = seed.isValid() ? fromSeed(seed, dark()) : neutral(dark());
     if (!extensionSelected && m_key == "custom") {
         if (m_imageSample.isValid()) {
             const auto imagePalette = fromSeed(m_imageSample, dark());
@@ -505,12 +479,6 @@ void ThemeStore::resolve()
         m_palette.text = m_imageText;
         m_palette.secondary = mix(m_imageText, neutral(dark()).secondary, 0.25);
     }
-    m_extensionAppearance =
-        extensionSelected
-            ? m_extensions->resolveTheme(
-                  {{"dark", dark()}, {"coverColor", m_coverColor.name(QColor::HexArgb)}})
-            : QVariantMap();
-    m_extensionAppearance = m_overrides.resolve(m_extensionAppearance, dark());
     const auto palette = m_extensionAppearance.value("palette").toMap();
     auto applyColor = [](QColor &target, const QVariantMap &values, const QString &key) {
         const QColor value(values.value(key).toString());
@@ -537,18 +505,16 @@ void ThemeStore::resolve()
                             : dark());
     // Keep the chosen hex unchanged in preferences/swatch selection. Normalize
     // only custom accent rendering, never the raw theme seed.
-    m_accent =
-        m_coverAccent ? normalizeAccent(m_coverColor, accentDark)
-        : m_customAccent
-            ? (m_key == "custom" ? m_selectedAccent : normalizeAccent(m_selectedAccent, accentDark))
-        : !extensionSelected && m_key == "custom" ? m_imageAccent
-        : !extensionSelected && m_key == "solid"  ? m_seed
-                                                  : QColor("#0071e3");
-    if (!m_customAccent && !m_coverAccent)
+    m_accent = m_coverAccent    ? normalizeAccent(m_coverColor, accentDark)
+               : m_customAccent ? (!extensionSelected && m_key == "custom"
+                                       ? m_selectedAccent
+                                       : normalizeAccent(m_selectedAccent, accentDark))
+               : seed.isValid() ? seed
+                                : QColor("#0071e3");
+    if (!m_customAccent && !m_coverAccent) {
         applyColor(m_accent, palette, "accent");
-    // Temporary contributions sit above the current host preference, without
-    // changing its persisted custom/cover-accent selection.
-    applyColor(m_accent, m_overrides.resolve({}, dark()).value("palette").toMap(), "accent");
+        applyColor(m_accent, m_extensionAppearance.value("accent").toMap(), "color");
+    }
     m_floatingBackground = m_palette.elevated;
     applyColor(m_floatingBackground, m_extensionAppearance.value("floating").toMap(), "background");
     // Floating colors form a separate readable pair;
@@ -603,7 +569,7 @@ void ThemeStore::resolve()
     m_atmosphere = accentColors.atmosphere;
     m_palette.secondary = readableText(m_palette.secondary, contentSurfaces, m_palette.text);
     // Every source (cover, custom accent, built-in/extension theme or mode)
-    // publishes through this one palette boundary. Providers resolve only once.
+    // publishes through this one palette boundary. No provider runs during animation frames.
     m_colorTo = colorFrame();
     bool changedVisible = false;
     for (std::size_t i = 0; i < colorCount - 1; ++i)
@@ -638,20 +604,10 @@ QVariantMap ThemeStore::previewPalette(bool dark, const QColor &seed, bool solid
 void ThemeStore::save()
 {
     const QJsonObject object{
-        {"version", 3},
+        {"version", 4},
         {"mode", int(m_mode)},
-        {"theme", m_key},
-        {"seed", m_seed.name()},
-        {"accent", m_selectedAccent.name()},
-        {"customAccent", m_customAccent},
-        {"panelOpacity", m_panelOpacity},
-        {"accentSource", accentSource()},
-        {"coverAtmosphere", m_coverAtmosphere},
-        {"atmosphereHeight", m_atmosphereHeight},
-        {"atmosphereStrength", m_atmosphereStrength},
-        {"transparency", m_transparency},
-        {"windowFrosted", m_windowFrosted},
-        {"floatingFrosted", m_floatingFrosted},
+        {"theme", backgroundPreview() ? m_beforeKey : m_key},
+        {"profiles", QJsonObject::fromVariantMap(m_profiles)},
         {"draft", backgroundPreview() ? m_beforeBackground : backgroundDraft()}};
     m_settings.setValue(EchoMusic::SettingsKeys::Appearance::Preferences,
                         QJsonDocument(object).toJson(QJsonDocument::Compact));
@@ -664,12 +620,12 @@ void ThemeStore::adoptSystemScheme(Qt::ColorScheme scheme)
     if (m_systemDark == dark)
         return;
     m_systemDark = dark;
-    if (m_mode == System || m_mode == ThemeDefault)
+    if (m_effectiveMode == "system" || catalogThemeActive())
         resolve();
 }
 void ThemeStore::setMode(Mode mode)
 {
-    if (mode < System || mode > ThemeDefault || mode == m_mode)
+    if (mode < System || mode > Dark || mode == m_mode)
         return;
     m_mode = mode;
     save();
@@ -677,72 +633,30 @@ void ThemeStore::setMode(Mode mode)
 }
 void ThemeStore::selectEcho()
 {
-    if (m_extensions)
-        m_extensions->clearTheme();
-    endBackgroundPreview();
-    if (m_key == "echo")
-        return;
-    m_key = "echo";
-    save();
-    resolve();
+    selectBuiltinTheme("echo");
 }
 void ThemeStore::selectSolid(const QColor &seed)
 {
-    if (!opaque(seed))
-        return;
-    if (m_extensions)
-        m_extensions->clearTheme();
-    endBackgroundPreview();
-    if (!opaque(seed) || (m_key == "solid" && m_seed == seed))
-        return;
-    m_key = "solid";
-    m_seed = seed;
-    save();
-    resolve();
+    if (opaque(seed) && patchBuiltinProfile("solid", {{"seedColor", seed.name()}}))
+        selectBuiltinTheme("solid");
 }
 void ThemeStore::setAccent(const QColor &color)
 {
-    if (!opaque(color))
-        return;
-    m_customAccent = true;
-    m_coverAccent = false;
-    m_selectedAccent = color;
-    save();
-    resolve();
+    if (opaque(color))
+        patchActive({{"accentSource", "custom"}, {"customAccent", color.name()}});
 }
 void ThemeStore::useThemeAccent()
 {
-    if (!m_customAccent && !m_coverAccent)
-        return;
-    m_customAccent = false;
-    m_coverAccent = false;
-    save();
-    resolve();
-}
-void ThemeStore::resetAppearanceAdjustments()
-{
-    // General appearance reset preserves the selected skin and managed image.
-    m_customAccent = false;
-    m_coverAccent = false;
-    m_selectedAccent = QColor("#0071e3");
-    m_panelOpacity = 50;
-    m_coverAtmosphere = false;
-    m_atmosphereHeight = 70;
-    m_atmosphereStrength = 100;
-    m_transparency = 0;
-    m_floatingFrosted = false;
-    m_windowFrosted = false;
-    save();
-    resolve();
+    patchActive({{"accentSource", "theme"}});
 }
 void ThemeStore::useCoverAccent()
 {
-    if (m_coverAccent)
-        return;
-    m_coverAccent = true;
-    m_customAccent = false;
-    save();
-    resolve();
+    patchActive({{"accentSource", "cover"}});
+}
+void ThemeStore::resetAppearanceAdjustments()
+{
+    if (!catalogThemeActive())
+        resetBuiltinProfile(m_key);
 }
 std::array<QColor *, ThemeStore::colorCount> ThemeStore::colorMembers()
 {
@@ -834,54 +748,27 @@ QColor ThemeStore::coverAtmosphereColor() const
 }
 void ThemeStore::setCoverAtmosphere(bool enabled)
 {
-    if (m_coverAtmosphere == enabled)
-        return;
-    m_coverAtmosphere = enabled;
-    save();
-    resolve();
+    patchActive({{"coverAtmosphere", enabled}});
 }
 void ThemeStore::setAtmosphereHeight(int value)
 {
-    value = qBound(20, value, 100);
-    if (value == m_atmosphereHeight)
-        return;
-    m_atmosphereHeight = value;
-    save();
-    resolve();
+    patchActive({{"atmosphereHeight", qBound(20, value, 100)}});
 }
 void ThemeStore::setAtmosphereStrength(int value)
 {
-    value = qBound(20, value, 200);
-    if (value == m_atmosphereStrength)
-        return;
-    m_atmosphereStrength = value;
-    save();
-    resolve();
+    patchActive({{"atmosphereStrength", qBound(20, value, 200)}});
 }
 void ThemeStore::setTransparency(int value)
 {
-    value = qBound(0, value, 100);
-    if (value == m_transparency)
-        return;
-    m_transparency = value;
-    save();
-    resolve();
-}
-void ThemeStore::setWindowFrosted(bool enabled)
-{
-    if (m_windowFrosted == enabled)
-        return;
-    m_windowFrosted = enabled;
-    save();
-    emit changed();
+    patchActive({{"transparency", qBound(0, value, 100)}});
 }
 void ThemeStore::setFloatingFrosted(bool enabled)
 {
-    if (m_floatingFrosted == enabled)
-        return;
-    m_floatingFrosted = enabled;
-    save();
-    resolve();
+    patchActive({{"floatingFrosted", enabled}});
+}
+void ThemeStore::setWindowFrosted(bool enabled)
+{
+    patchActive({{"windowFrosted", enabled}});
 }
 QUrl ThemeStore::backgroundImage() const
 {
@@ -891,9 +778,7 @@ QUrl ThemeStore::backgroundImage() const
 }
 QJsonObject ThemeStore::backgroundDraft() const
 {
-    return {{"theme", m_key},
-            {"seed", m_seed.name()},
-            {"image", m_imageId},
+    return {{"image", m_imageId},
             {"width", m_imageSize.width()},
             {"height", m_imageSize.height()},
             {"cropX", m_crop.x()},
@@ -901,17 +786,10 @@ QJsonObject ThemeStore::backgroundDraft() const
             {"cropWidth", m_crop.width()},
             {"cropHeight", m_crop.height()},
             {"text", m_imageText.name()},
-            {"accent", m_imageAccent.name()},
             {"shade", m_imageShade}};
 }
 void ThemeStore::restoreBackgroundDraft(const QJsonObject &draft)
 {
-    const auto key = draft.value("theme").toString();
-    if (key == "echo" || key == "solid" || key == "custom")
-        m_key = key;
-    const QColor seed(draft.value("seed").toString());
-    if (opaque(seed))
-        m_seed = seed;
     const auto id = draft.value("image").toString();
     m_imageId = ThemeImageStore::validId(id) ? id : QString();
     m_imageSize = QSize(qBound(0, draft.value("width").toInt(), 2560),
@@ -920,22 +798,23 @@ void ThemeStore::restoreBackgroundDraft(const QJsonObject &draft)
                     draft.value("cropWidth").toDouble(), draft.value("cropHeight").toDouble());
     if (!QRectF(QPointF(), QSizeF(m_imageSize)).contains(m_crop) || m_crop.isEmpty())
         m_crop = {};
-    const QColor text(draft.value("text").toString()), accent(draft.value("accent").toString());
+    const QColor text(draft.value("text").toString());
     m_imageText = opaque(text) ? text : QColor(Qt::white);
-    m_imageAccent = opaque(accent) ? accent : QColor("#0071e3");
     m_imageShade = qBound(0, draft.value("shade").toInt(), 85);
     m_imageSample = QColor();
     m_sampleDirty = true;
 }
 void ThemeStore::beginBackground()
 {
-    if (!backgroundPreview())
+    if (!backgroundPreview()) {
+        m_beforeKey = m_key;
         m_beforeBackground = backgroundDraft();
+    }
     m_key = "custom";
 }
 void ThemeStore::previewBackground()
 {
-    if (m_imageId.isEmpty() || (m_key == "custom" && !catalogThemeActive()))
+    if (m_imageId.isEmpty() || backgroundPreview())
         return;
     beginBackground();
     if (!m_imageSample.isValid())
@@ -994,6 +873,7 @@ void ThemeStore::cancelBackground(bool stayOnCustom)
     m_imageError.clear();
     if (backgroundPreview()) {
         const auto original = m_beforeBackground;
+        m_key = m_beforeKey;
         restoreBackgroundDraft(original);
         if (stayOnCustom && !m_imageId.isEmpty())
             m_key = "custom";
@@ -1016,10 +896,10 @@ bool ThemeStore::applyBackground()
         emit changed();
         return false;
     }
-    if (m_extensions && (m_extensions->previewing() || !m_extensions->selectedTheme().isEmpty()))
-        m_extensions->clearTheme();
     m_key = "custom";
     m_beforeBackground = {};
+    m_extensions->setBuiltinSelection(m_key);
+    m_extensions->clearTheme();
     save();
     cleanImages();
     resolve();
@@ -1044,14 +924,6 @@ void ThemeStore::setBackgroundText(const QColor &color)
     m_imageText = color;
     resolve();
 }
-void ThemeStore::setBackgroundAccent(const QColor &color)
-{
-    if (!opaque(color) || color == m_imageAccent || m_imageId.isEmpty())
-        return;
-    beginBackground();
-    m_imageAccent = color;
-    resolve();
-}
 void ThemeStore::setBackgroundShade(int value)
 {
     value = qBound(0, value, 85);
@@ -1068,7 +940,6 @@ void ThemeStore::resetBackgroundAdjustments()
     beginBackground();
     m_crop = {};
     m_imageText = Qt::white;
-    m_imageAccent = QColor("#0071e3");
     m_imageShade = 0;
     ++m_sampleRevision;
     m_sampleDirty = true;

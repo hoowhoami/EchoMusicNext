@@ -6,12 +6,10 @@ qt_add_qml_module(
     QML_FILES
     ThemeCenterPage.qml
     ThemeThumbnail.qml
-    ThemePaletteGallery.qml
     ThemeCatalogCard.qml
-    ThemeAppearanceDrawer.qml
+    BuiltinThemeSettingsDialog.qml
     ThemeImageCropper.qml
     ThemeImageEditor.qml
-    ThemeAppearanceRange.qml
 )
 target_link_libraries(
     echo_themes

@@ -515,6 +515,34 @@ void PluginRuntimeTest::temporaryAppearancePriorityLiveBaseAndRevocation()
     QVERIFY(b);
     host.theme.setMode(ThemeStore::Light);
     const auto old = host.theme.main();
+    const auto originalAccent = host.theme.accent();
+    const QVariantMap tint{{"palette", QVariantMap{{"accent", "#ad1234"}}}};
+    auto *lower = calls.lease(b->appearance()->setOverride("tint", {{"dark", tint}}, 2));
+    QVERIFY(lower);
+    const QVariantMap dark{{"material", QVariantMap{{"transparency", 61}, {"panelOpacity", 45}}},
+                           {"accent", QVariantMap{{"source", "theme"}, {"color", "#1234ef"}}},
+                           {"atmosphere", QVariantMap{{"enabled", true}, {"height", 42}}}};
+    auto *pinned = calls.lease(
+        a->appearance()->setOverride("pinned", {{"colorMode", "dark"}, {"dark", dark}}, 3));
+    QVERIFY(pinned && host.theme.dark());
+    QCOMPARE(host.theme.transparency(), 61);
+    QCOMPARE(host.theme.panelOpacity(), 45);
+    QCOMPARE(host.theme.accent(), QColor("#1234ef"));
+    QVERIFY(host.theme.coverAtmosphere());
+    QCOMPARE(host.theme.atmosphereHeight(), 42);
+    auto *higher = calls.lease(b->appearance()->setOverride("other", {{"colorMode", "light"}}, 4));
+    QVERIFY(higher && !host.theme.dark());
+    higher->dispose();
+    QVERIFY(host.theme.dark());
+    pinned->dispose();
+    host.theme.setMode(ThemeStore::Dark);
+    QCOMPARE(host.theme.accent(), QColor("#ad1234"));
+    lower->dispose();
+    host.theme.setMode(ThemeStore::Light);
+    QCOMPARE(host.theme.accent(), originalAccent);
+    QVERIFY(!host.theme.dark() && !host.theme.colorModeOverridden() &&
+            !host.theme.coverAtmosphere());
+    QCOMPARE(host.theme.transparency(), 0);
     auto definition = visuals(.3, .4);
     auto light = definition.value("light").toMap();
     const QVariantMap transition{{"durationMs", 180},

@@ -14,7 +14,7 @@ SettingsSection {
     glyph: "eye"
     SettingsRow {
         heading: qsTr("深浅色模式")
-        description: qsTr("选择主题的深浅配色，自定义背景保留所选文字颜色")
+        description: Theme.store.colorModeOverridden ? qsTr("当前由「%1」控制深浅色。此设置仍适用于选择「跟随软件设置」的主题。").arg(Theme.store.colorModeOverrideOwner) : qsTr("适用于选择「跟随软件设置」的主题。自定义背景保留所选文字颜色。")
         DisplayModeControl {
             objectName: "appearanceMode"
             colors: Theme.floating

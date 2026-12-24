@@ -10,6 +10,7 @@ Rectangle {
     objectName: "themeThumbnail"
     required property bool solid
     required property color seed
+    property string builtinKey: ""
     property bool glassTheme: false
     property bool resourceActive: true
     property var paletteOverride: ({})
@@ -20,8 +21,37 @@ Rectangle {
     color: previewColors.shell
     radius: 10
     clip: true
+    Loader {
+        anchors.fill: parent
+        active: preview.visible && preview.resourceActive && preview.builtinKey === "custom"
+        sourceComponent: artwork
+    }
+    Component {
+        id: artwork
+        Item {
+            Image {
+                id: picture
+                anchors.fill: parent
+                source: Theme.store.backgroundImage
+                sourceSize.width: Math.ceil(preview.width * Screen.devicePixelRatio)
+                fillMode: Image.PreserveAspectCrop
+                asynchronous: true
+                cache: false
+                opacity: 0.62
+            }
+            EchoIcon {
+                anchors.centerIn: parent
+                width: 32
+                height: 32
+                name: "photo"
+                color: preview.previewColors.secondary
+                visible: picture.status !== Image.Ready
+            }
+        }
+    }
     Item {
         id: sidebar
+        visible: preview.builtinKey !== "custom"
         x: preview.width * 0.08
         y: preview.height * 0.16
         width: preview.width * 0.13
@@ -49,6 +79,7 @@ Rectangle {
 
     Rectangle {
         objectName: "themeThumbnailSidebarDivider"
+        visible: preview.builtinKey !== "custom"
         x: main.x - 4
         y: 12
         width: .5
@@ -59,6 +90,7 @@ Rectangle {
 
     Rectangle {
         id: main
+        visible: preview.builtinKey !== "custom"
         x: 12 + (preview.width - 24) * 0.23 + 6
         y: 12
         width: preview.width - x - 12

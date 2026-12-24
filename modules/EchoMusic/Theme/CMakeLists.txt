@@ -29,8 +29,11 @@ qt_add_qml_module(
     ItemPresentationObserver_p.h
     AppearanceHost.h
     AppearanceHost.cpp
+    ThemeSettings.h
+    ThemeSettings.cpp
     ThemeStore.h
     ThemeStore.cpp
+    ThemeProfiles.cpp
     UiTypography.h
     UiTypography.cpp
     AccentPalette.h

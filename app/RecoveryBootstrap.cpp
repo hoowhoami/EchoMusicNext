@@ -25,6 +25,10 @@ int runRecoveryFailure(QGuiApplication &app, EchoMusic::SettingsStore &settings,
     EchoMusic::ShellSettings shell(settings);
     EchoMusic::WindowController window(settings, false);
     theme.setMotionEnabled(shell.motionEnabled());
+    theme.setWindowFrostCapability(window.supportsWindowFrost(), window.appearanceError());
+    QObject::connect(&window, &EchoMusic::WindowController::changed, &theme, [&] {
+        theme.setWindowFrostCapability(window.supportsWindowFrost(), window.appearanceError());
+    });
     QObject::connect(&theme, &EchoMusic::ThemeStore::changed, &window, [&] {
         window.setAppearance(theme.windowFrosted(), theme.dark(), theme.transparency());
     });

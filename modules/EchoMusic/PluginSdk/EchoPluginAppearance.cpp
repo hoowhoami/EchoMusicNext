@@ -31,6 +31,8 @@ void EchoPluginAppearanceHandle::dispose()
 EchoPluginAppearance::EchoPluginAppearance(EchoPluginContext &s) : QObject(&s), m_scope(s)
 {
     connect(&s.host().theme, &ThemeStore::changed, this, &EchoPluginAppearance::changed);
+    connect(&s.host().theme, &ThemeStore::windowCapabilityChanged, this,
+            &EchoPluginAppearance::changed);
     auto *catalog = s.host().theme.extensions();
     connect(catalog, &AppearanceCatalog::changed, this, &EchoPluginAppearance::changed);
     connect(&s, &EchoPluginContext::sessionInvalidated, catalog,
@@ -77,7 +79,8 @@ QString EchoPluginAppearance::key(const QString &id, const QString &kind) const
 bool EchoPluginAppearance::validateVisuals(const QVariantMap &values, QString &error)
 {
     const QStringList groups{"palette", "floating",       "mini",           "background",
-                             "surface", "accentGradient", "pageTransition", "material"};
+                             "surface", "accentGradient", "pageTransition", "material",
+                             "accent",  "atmosphere"};
     const auto invalid = [&](const QString &message) {
         error = message;
         return false;
@@ -89,6 +92,8 @@ bool EchoPluginAppearance::validateVisuals(const QVariantMap &values, QString &e
                n <= high;
     };
     for (auto group = values.begin(); group != values.end(); ++group) {
+        if (group.key() == "colorMode" && ThemeSettings::validMode(group.value()))
+            continue;
         if (!groups.contains(group.key()) ||
             group.value().metaType().id() != QMetaType::QVariantMap)
             return invalid("Invalid visual group: " + group.key());
@@ -107,9 +112,19 @@ bool EchoPluginAppearance::validateVisuals(const QVariantMap &values, QString &e
                                     "border",     "accent", "accentText"}
                             .contains(name) &&
                         QColor(value.toString()).isValid();
-            else if (group.key() == "material") {
+            else if (group.key() == "accent") {
+                valid = (name == "source" && value.typeId() == QMetaType::QString &&
+                         QStringList{"theme", "cover", "custom"}.contains(value.toString())) ||
+                        (name == "color" && ThemeSettings::validColor(value));
+            } else if (group.key() == "atmosphere") {
+                valid = (name == "enabled" && value.typeId() == QMetaType::Bool) ||
+                        (name == "height" && ThemeSettings::validNumber(value, 20, 100)) ||
+                        (name == "strength" && ThemeSettings::validNumber(value, 20, 200));
+            } else if (group.key() == "material") {
                 if (name == "windowFrosted" || name == "floatingFrosted")
                     valid = value.metaType().id() == QMetaType::Bool;
+                else if (name == "transparency" || name == "panelOpacity")
+                    valid = ThemeSettings::validNumber(value, 0, 100);
                 else if (name == "blurSigma")
                     valid = number(value, 0, 64);
                 else if (name == "backdropFillOpacity")
@@ -297,6 +312,32 @@ EchoPluginAppearanceHandle *EchoPluginAppearance::add(const QJSValue &d, const Q
     if (!QStringList{"default", "solid", "dynamic"}.contains(e->type) ||
         !QStringList{"system", "light", "dark"}.contains(e->defaultMode))
         return discard("Invalid theme type or defaultMode");
+    const auto preset = d.property("extends"), sections = d.property("settingsSections"),
+               order = d.property("settingsOrder"), mode = d.property("colorMode");
+    if (kind != "theme" && (!preset.isUndefined() || !sections.isUndefined() ||
+                            !order.isUndefined() || !mode.isUndefined()))
+        return discard("Theme settings require a theme");
+    if (!preset.isUndefined() &&
+        (!preset.isString() || !AppearanceCatalog::isBuiltinTheme(preset.toString()) ||
+         preset.toString() == "custom"))
+        return discard("extends must name echo or solid");
+    if (!sections.isUndefined() && !sections.isArray())
+        return discard("settingsSections must be an array");
+    if (!order.isUndefined()) {
+        if (!order.isString() ||
+            !QStringList{"pluginFirst", "hostFirst"}.contains(order.toString()))
+            return discard("Invalid settingsOrder");
+        e->settingsOrder = order.toString();
+    }
+    if (!mode.isUndefined()) {
+        if (!ThemeSettings::validMode(mode.toVariant()))
+            return discard("Invalid colorMode");
+        e->colorMode = mode.toString();
+    }
+    const auto schemaError = e->schema.expand(preset.isString() ? preset.toString() : QString(),
+                                              sections.toVariant(), e->defaultMode);
+    if (!schemaError.isEmpty())
+        return discard(schemaError);
     const auto material = d.property("material");
     QVariantMap sharedMaterial;
     if (!material.isUndefined()) {
@@ -356,15 +397,19 @@ EchoPluginAppearanceHandle *EchoPluginAppearance::add(const QJSValue &d, const Q
     for (const auto &callback : QStringList{"validate", "resolve"})
         if (!d.property(callback).isUndefined() && !d.property(callback).isCallable())
             return discard("Appearance callbacks must be functions");
-    const auto defaults =
-        defaultsValue.isObject() ? defaultsValue.toVariant().toMap() : QVariantMap();
+    auto defaults = e->schema.defaults;
+    if (defaultsValue.isObject())
+        defaults.insert(defaultsValue.toVariant().toMap());
     if (!AppearanceConfiguration::isJson(defaults))
         return discard("Defaults must be JSON");
     const auto validator = d.property("validate");
     QPointer<EchoPluginContext> scope = &m_scope;
-    auto validate = [scope, validator](const QVariantMap &values) -> QString {
+    auto validate = [scope, validator, schema = e->schema](const QVariantMap &values) -> QString {
         if (!scope || !scope->active())
             return "Plugin context has expired";
+        const auto issue = schema.validate(values);
+        if (!issue.isEmpty())
+            return issue;
         if (!validator.isCallable())
             return {};
         QString error;
@@ -465,16 +510,14 @@ QVariantList appearanceChoices(ThemeStore &theme, const QString &kind)
         const auto index = model->index(i, 0);
         auto *entry = model->data(index, Qt::UserRole + 6).value<AppearanceEntry *>();
         const auto key = model->data(index, Qt::UserRole + 1).toString();
-        rows.append(QVariantMap{
-            {"key", key},
-            {"title", model->data(index, Qt::UserRole + 2)},
-            {"description", model->data(index, Qt::UserRole + 3)},
-            {"preview", model->data(index, Qt::UserRole + 4)},
-            {"selected", model->data(index, Qt::UserRole + 5).toBool() &&
-                             (kind != "theme" || key != "echo" || theme.themeKey() == "echo")},
-            {"builtin", !entry},
-            {"type", entry ? entry->type : "default"},
-            {"error", entry ? entry->error : QString()}});
+        rows.append(QVariantMap{{"key", key},
+                                {"title", model->data(index, Qt::UserRole + 2)},
+                                {"description", model->data(index, Qt::UserRole + 3)},
+                                {"preview", model->data(index, Qt::UserRole + 4)},
+                                {"selected", model->data(index, Qt::UserRole + 5).toBool()},
+                                {"builtin", !entry},
+                                {"type", entry ? entry->type : "default"},
+                                {"error", entry ? entry->error : QString()}});
     }
     return rows;
 }
@@ -495,10 +538,8 @@ bool EchoPluginAppearance::useTheme(const QString &id)
         m_scope.host().theme.extensions()->clearTheme();
         return true;
     }
-    if (id == "echo") {
-        m_scope.host().theme.selectEcho();
-        return true;
-    }
+    if (AppearanceCatalog::isBuiltinTheme(id))
+        return m_scope.host().theme.selectBuiltinTheme(id);
     return m_scope.host().theme.extensions()->chooseTheme(key(id, "theme"));
 }
 bool EchoPluginAppearance::useSkin(const QString &id)
@@ -566,7 +607,7 @@ QVariantMap EchoPluginAppearance::snapshot() const
 {
     const auto &t = m_scope.host().theme;
     QVariant themeMetadata;
-    if (const auto *theme = t.extensions()->theme())
+    if (const auto *theme = t.extensions()->theme(); theme && !t.backgroundPreview())
         themeMetadata =
             QVariantMap{{"key", theme->key},
                         {"title", theme->title},
@@ -611,12 +652,19 @@ QVariantMap EchoPluginAppearance::snapshot() const
              }()},
             {"motionEnabled", t.motionEnabled()},
             {"transparency", t.transparency()},
+            {"panelOpacity", t.panelOpacity()},
+            {"accentSource", t.accentSource()},
+            {"coverAtmosphere", t.coverAtmosphere()},
+            {"atmosphereHeight", t.atmosphereHeight()},
+            {"atmosphereStrength", t.atmosphereStrength()},
+            {"supportsWindowFrost", t.supportsWindowFrost()},
+            {"windowAppearanceError", t.windowAppearanceError()},
+            {"colorModeOverridden", t.colorModeOverridden()},
+            {"effectiveColorMode", t.effectiveColorMode()},
+
             {"windowFrosted", t.windowFrosted()},
             {"floatingFrosted", t.floatingFrosted()},
-            {"mode", t.mode() == ThemeStore::Dark           ? "dark"
-                     : t.mode() == ThemeStore::Light        ? "light"
-                     : t.mode() == ThemeStore::ThemeDefault ? "theme"
-                                                            : "system"},
+            {"mode", t.hostColorMode()},
             {"themeKey", t.themeKey()},
             {"previewing", t.extensions()->previewing()},
             {"previewTheme", t.extensions()->previewKey()},
