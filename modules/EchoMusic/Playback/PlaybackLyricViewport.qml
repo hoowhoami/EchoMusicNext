@@ -284,6 +284,10 @@ EchoUiPartHost {
         acceptedButtons: viewport.dragToBrowse ? Qt.LeftButton : Qt.NoButton
         EchoWheelScroll.enabled: viewport.resourceActive
         EchoWheelScroll.motionEnabled: Theme.store.motionEnabled
+        EchoWheelScroll.onDiscreteWheelHandled: {
+            if (viewport.resourceActive && viewport.playback.lyrics.scrollable)
+                browseWithWheel();
+        }
         objectName: "playbackLyricList"
         transformOrigin: Item.TopLeft
         scale: resizeSettle.factor
@@ -295,20 +299,27 @@ EchoUiPartHost {
             targetView: lines
         }
         cacheBuffer: 200
-        topMargin: height
-        bottomMargin: height
+        topMargin: Math.min(focusCenter, maxFocusMargin)
+        bottomMargin: Math.min(height - focusCenter, maxFocusMargin)
         model: viewport.resourceActive ? timeline.rows : null
         boundsBehavior: Flickable.StopAtBounds
         currentIndex: -1
         keyNavigationEnabled: false
         highlightRangeMode: ListView.NoHighlightRange
         readonly property real focusCenter: height * viewport.focusPosition
+        readonly property real maxFocusMargin: height - Math.min(height / 2, viewport.layoutFontSize + viewport.linePadding)
         property bool initialized: false
         property real focusBlockHeight: 0
         property int lastFollowIndex: -1
         onCountChanged: viewport.scheduleUpdate(false, false, true)
         property bool following: true
         property bool animateScroll: false
+        function browseWithWheel(): void {
+            viewport.browseStarted();
+            following = false;
+            if (viewport.playback.lyrics.scrollable)
+                resume.restart();
+        }
         onMovementStarted: {
             viewport.browseStarted();
             following = false;
@@ -319,10 +330,7 @@ EchoUiPartHost {
         WheelHandler {
             blocking: false
             onWheel: event => {
-                viewport.browseStarted();
-                lines.following = false;
-                if (viewport.playback.lyrics.scrollable)
-                    resume.restart();
+                lines.browseWithWheel();
                 event.accepted = false;
             }
         }

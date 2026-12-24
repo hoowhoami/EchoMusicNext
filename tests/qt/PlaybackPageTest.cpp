@@ -7026,11 +7026,17 @@ void PlaybackPageTest::manualScrollKeepsNeighboringLyricsVisible()
     QTRY_VERIFY(list->property("initialized").toBool());
     QVERIFY(Test::settleNativeItem(list));
     const auto point = list->mapToScene(list->boundingRect().center());
-    for (int delta : {-120, 120}) {
+    for (int delta : {-120, 120, -12000}) {
         const auto before = list->property("contentY").toReal();
         QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), {}, {0, delta},
                           Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
-        QCoreApplication::sendEvent(session.window, &wheel);
+        if (delta < 0) {
+            wheel.setAccepted(false);
+            QCoreApplication::sendEvent(list, &wheel);
+            QVERIFY(wheel.isAccepted());
+        } else {
+            QCoreApplication::sendEvent(session.window, &wheel);
+        }
         QTRY_VERIFY(!list->property("following").toBool());
         QTRY_VERIFY((list->property("contentY").toReal() - before) * delta < 0);
         QTest::qWait(500); // Wait out the 400 ms blur transition.
