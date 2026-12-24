@@ -285,7 +285,7 @@ EchoUiPartHost {
         EchoWheelScroll.enabled: viewport.resourceActive
         EchoWheelScroll.motionEnabled: Theme.store.motionEnabled
         EchoWheelScroll.onDiscreteWheelHandled: {
-            if (viewport.resourceActive && viewport.playback.lyrics.scrollable)
+            if (viewport.resourceActive)
                 browseWithWheel();
         }
         objectName: "playbackLyricList"
@@ -330,7 +330,8 @@ EchoUiPartHost {
         WheelHandler {
             blocking: false
             onWheel: event => {
-                lines.browseWithWheel();
+                if (!event.pixelDelta.isNull() || event.phase !== Qt.NoScrollPhase)
+                    lines.browseWithWheel();
                 event.accepted = false;
             }
         }

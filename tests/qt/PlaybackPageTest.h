@@ -112,6 +112,7 @@ private slots:
     void browsedLyricDoubleClickWaitsForConfirmedTimeline();
     void manualScrollRecoversAndLargeSeeksRemainVirtualized();
     void manualScrollKeepsNeighboringLyricsVisible();
+    void manualScrollBrowsesStaticLyrics();
     void renderThemesScaleAndNarrowViewport();
     void coverBackgroundRendersAndReleasesItsSource();
     void artworkStylesAndFullCover();
