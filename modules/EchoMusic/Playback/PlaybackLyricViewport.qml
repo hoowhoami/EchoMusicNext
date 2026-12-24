@@ -493,6 +493,14 @@ EchoUiPartHost {
                 return 1;
             const top = y + headerHeight + viewport.linePadding - (lines.following ? scrollY : lines.contentY);
             const bottom = top + textRowHeight - 2 * viewport.linePadding;
+            if (!lines.following) {
+                // While browsing, a translation can extend past the clip while
+                // the main lyric is still readable. Fade only the visible part
+                // as it leaves the viewport, even for rows taller than the list.
+                const visibleHeight = Math.min(bottom, lines.height) - Math.max(top, 0);
+                const fadeHeight = Math.min(viewport.edgeFade / lines.scale, bottom - top);
+                return fadeHeight > 0 ? Math.max(0, Math.min(1, visibleHeight / fadeHeight)) : 0;
+            }
             return Math.max(0, Math.min(1, top * lines.scale / viewport.edgeFade, (lines.height - bottom) * lines.scale / viewport.edgeFade));
         }
         width: lines.width

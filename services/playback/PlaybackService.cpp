@@ -1721,6 +1721,15 @@ void PlaybackService::refreshCurrentSource()
     m_ktvMixer.reset();
     if (!hasTrack() || m_closing || multiSource())
         return;
+    // Opening a source invalidates the native fade completion. Stop the old
+    // output now so it cannot keep advancing at zero gain. A superseded skip
+    // was playing, whereas an explicit pause must survive the reload.
+    const bool fadingOut = m_pauseFadePending;
+    if (fadingOut) {
+        m_autoplay = bool(m_afterPauseFade);
+        cancelPauseFade();
+        m_engine.command(AudioEngine::Pause);
+    }
     // Keep catalog/lyrics identity stable; retire replacement work immediately,
     // before awaiting a new URL. A separate revision rejects old switch acks.
     m_transition->clear();
@@ -1746,13 +1755,14 @@ void PlaybackService::refreshCurrentSource()
     // An MV edition may have a different timeline/codec. Load a normal source
     // through the regular transport, then restore position; a same-song PCM
     // replacement can retain the MV when its hand-off buffer is unavailable.
-    m_seamless = !hadStems && !live() && m_loaded && m_playing && !m_cast->remoteMedia() &&
-                 m_sourceKind != "mv";
+    m_seamless = !fadingOut && !hadStems && !live() && m_loaded && m_playing &&
+                 !m_cast->remoteMedia() && m_sourceKind != "mv";
     m_loading = true;
     m_startPending = false;
     if (!m_seamless) {
         m_resumePosition = live() ? -1 : m_position;
-        m_autoplay = m_playing || m_autoplay;
+        if (!fadingOut)
+            m_autoplay = m_playing || m_autoplay;
     }
     beginStartupTiming();
     m_source.resolve(m_track, apiQuality(), apiEffect(), m_privileges,

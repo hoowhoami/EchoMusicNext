@@ -2730,6 +2730,31 @@ private slots:
         QCOMPARE(fadePauses, fades ? 1 : 0);
         if (fades && durationMs == 500) {
             QTest::qWait(600);
+            // Replacing the source during fade-out must still finish the pause.
+            playback.pause();
+            QTest::qWait(100);
+            QVERIFY(PlaybackServiceTestAccess::pauseFadePending(playback));
+            playback.setQuality("higher");
+            QTRY_VERIFY_WITH_TIMEOUT(!playback.loading() &&
+                                         !PlaybackServiceTestAccess::nativePlaying(playback) &&
+                                         !PlaybackServiceTestAccess::pauseFadePending(playback),
+                                     5000);
+            QTest::qWait(200);
+            const auto pausedAt = playback.positionMs();
+            QTest::qWait(550);
+            QCOMPARE(playback.positionMs(), pausedAt);
+            playback.play();
+            QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 5000);
+            QTest::qWait(600);
+            // A source choice supersedes a skip without leaving the output muted.
+            playback.next();
+            QTest::qWait(100);
+            QVERIFY(PlaybackServiceTestAccess::pauseFadePending(playback));
+            playback.setQuality("flac");
+            QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 5000);
+            QTest::qWait(650);
+            QCOMPARE(playback.queue()->currentIndex(), 1);
+            QVERIFY(playback.playing());
             // Reversing a pause must retire its delayed completion.
             playback.pause();
             QVERIFY(!playback.playing());

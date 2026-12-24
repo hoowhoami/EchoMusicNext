@@ -6985,6 +6985,89 @@ void PlaybackPageTest::manualScrollRecoversAndLargeSeeksRemainVirtualized()
     QCOMPARE(session.page()->property("renderTime").toLongLong(), qint64(39990000));
     QVERIFY(warnings.isEmpty());
 }
+void PlaybackPageTest::manualScrollKeepsNeighboringLyricsVisible()
+{
+    Session session;
+    QVERIFY(session.theme.extensions()->chooseSkin("fullCover"));
+    session.playback.lyricAppearance()->setBackgroundStyle("solid");
+    const auto flags = Qt::Tool | Qt::FramelessWindowHint | Qt::WindowDoesNotAcceptFocus |
+                       Qt::WindowTransparentForInput;
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml",
+                           {{"flags", QVariant::fromValue(flags)}, {"opacity", .01}}));
+    QTRY_VERIFY(session.page()->property("opened").toBool());
+    QImage poster(640, 640, QImage::Format_RGB32);
+    poster.fill(Qt::darkBlue);
+    const auto path = session.directory.filePath("cover.png");
+    QVERIFY(poster.save(path));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+    const bool native =
+        session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software;
+    if (!native) {
+        // The software renderer skips the cover shader. Keep the same layout
+        // for the scroll and edge-opacity checks in headless CI.
+        auto *owner = session.item("coverPlaybackOwner");
+        QVERIFY(owner);
+        auto *body = owner->property("item").value<QQuickItem *>();
+        QVERIFY(body && body->setProperty("fullCover", true));
+    }
+    QTRY_VERIFY(session.item("fullCoverTitle") && session.item("fullCoverTitle")->isVisible());
+    auto *viewport = session.item("playbackLyricViewport");
+    auto *list = session.item("playbackLyricList");
+    QVERIFY(viewport && list);
+    auto *content = list->property("contentItem").value<QQuickItem *>();
+    QVERIFY(content);
+    // A distinct color lets the native renderer check actual inactive glyphs.
+    const QColor ink(Qt::magenta);
+    QVERIFY(viewport->setProperty("unplayedColor", ink));
+    session.window->resize(1000, 602);
+    session.playback.lyricText()->setWantRomanization(true);
+    session.playback.lyricText()->setWantTranslation(true);
+    PlaybackServiceTestAccess::playing(session.playback, true);
+    QTRY_VERIFY(list->property("initialized").toBool());
+    QVERIFY(Test::settleNativeItem(list));
+    const auto point = list->mapToScene(list->boundingRect().center());
+    for (int delta : {-120, 120}) {
+        const auto before = list->property("contentY").toReal();
+        QWheelEvent wheel(point, session.window->mapToGlobal(point.toPoint()), {}, {0, delta},
+                          Qt::NoButton, Qt::NoModifier, Qt::NoScrollPhase, false);
+        QCoreApplication::sendEvent(session.window, &wheel);
+        QTRY_VERIFY(!list->property("following").toBool());
+        QTRY_VERIFY((list->property("contentY").toReal() - before) * delta < 0);
+        QTest::qWait(500); // Wait out the 400 ms blur transition.
+        QVERIFY(!list->property("following").toBool());
+        const QImage frame = native ? session.window->grabWindow() : QImage();
+        QVERIFY(!native || !frame.isNull());
+        if (native && qEnvironmentVariableIsSet("ECHO_PLAYBACK_CAPTURE_DIR"))
+            QVERIFY(frame.save(qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR") +
+                               QString("/browse-%1.png").arg(delta)));
+        int neighbors = 0;
+        for (auto *row : content->childItems()) {
+            if (!row->isVisible() || row->property("pooled").toBool() ||
+                row->property("active").toBool() || !row->property("sourceRow").isValid())
+                continue;
+            auto *text = findVisual(row, "lyricTextRow" + row->property("sourceRow").toString());
+            QVERIFY(text);
+            const auto padding = viewport->property("linePadding").toReal();
+            const auto main = text->mapRectToItem(
+                list, {0, padding, text->width(), row->property("mainHeight").toReal()});
+            const auto visible = main.intersected(list->boundingRect());
+            if (visible.height() < viewport->property("layoutFontSize").toReal())
+                continue;
+            QVERIFY2(text->isVisible() && text->opacity() > 0, qPrintable(text->objectName()));
+            if (native) {
+                const auto region = list->mapRectToScene(visible);
+                const auto dpr = qreal(frame.width()) / session.window->width();
+                const auto pixels =
+                    QRectF(region.topLeft() * dpr, region.size() * dpr).toAlignedRect();
+                QVERIFY2(Test::renderedInkBounds(frame, pixels, ink),
+                         qPrintable(text->objectName()));
+            }
+            ++neighbors;
+        }
+        QVERIFY(neighbors > 0);
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(list->property("following").toBool(), 5000);
+}
 void PlaybackPageTest::renderThemesScaleAndNarrowViewport()
 {
     Session session;
