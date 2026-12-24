@@ -92,6 +92,7 @@ qt_add_qml_module(
     EchoBackdropRoot.cpp
     EchoEffectOwnership.h
     EchoEffectOwnership.cpp
+    EchoWindowCaption.h
     EchoPageScrollMetrics.h
     EchoPageScrollMetrics.cpp
     EchoWheelScroll.h

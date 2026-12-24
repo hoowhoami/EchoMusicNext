@@ -3113,8 +3113,9 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
                         QVERIFY(qAbs(sceneRect.height() - 34 * session.shell.uiScale()) < .6);
                         QTRY_VERIFY(qAbs(close->mapToItem(header, {34, 17}).x() -
                                          (header->width() - 12)) < .6);
+                        // Narrow headers move search to a second row below the caption.
                         QTRY_VERIFY(qAbs(close->mapToItem(header, {17, 17}).y() -
-                                         header->height() / 2) < .6);
+                                         header->property("captionHeight").toReal() / 2) < .6);
                     }
                 }
             }
@@ -3199,6 +3200,10 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
     // WindowActionGroup 背景吞掉，不得穿透到窗口拖动层。
     QVERIFY(blockedInput && mini);
     QTest::qWait(100);
+    const auto gap = actions->mapToScene({36, 17}).toPoint();
+    QTest::mousePress(session.window, Qt::RightButton, Qt::NoModifier, gap);
+    QVERIFY(blockedInput->property("pressed").toBool());
+    QTest::mouseRelease(session.window, Qt::RightButton, Qt::NoModifier, gap);
     QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier,
                       actions->mapToScene({36, 17}).toPoint());
     QVERIFY(blockedInput->property("pressed").toBool());
@@ -3301,8 +3306,12 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
     QCOMPARE(closeBackground->property("color").value<QColor>(), QColor("#c42b1c"));
     session.windows.setCloseToTray(false);
     QSignalSpy closeClicked(close, SIGNAL(clicked()));
+    // The application shutdown coordinator owns retirement after this request.
+    // This isolated session has no ShutdownWiring.
+    QSignalSpy quitRequested(&session.windows, SIGNAL(quitRequested()));
     click(close);
     QTRY_COMPARE(closeClicked.size(), 1);
-    QTRY_VERIFY(!session.window->isVisible());
+    QTRY_COMPARE(quitRequested.size(), 1);
+    QVERIFY(session.window->isVisible());
     QCOMPARE(warnings.size(), 0);
 }

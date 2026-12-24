@@ -1784,6 +1784,12 @@ elif sys.argv[1] == 'dispatch':
                     }
                 }
                 EchoIconButton {
+                    id: snap
+                    objectName: "nativeSnapAction"
+                    x: 380; y: 14; width: 34; height: 34; glyph: "square"
+                    Component.onCompleted: EchoWindowCaption.registerMaximize(snap)
+                }
+                EchoIconButton {
                     objectName: "nativeHoverAction"
                     x: 180; y: 140; glyph: "play"; text: "Native pointer hint"
                 }
@@ -1826,6 +1832,24 @@ elif sys.argv[1] == 'dispatch':
         // Use user32 delivery: QTest::mouseClick bypasses WM_NCHITTEST and
         // cannot reproduce Qt's expanded-caption synthetic button sequence.
         const auto empty = nativePoint({80, 80});
+        auto *snap = visual(window->contentItem(), "nativeSnapAction");
+        QVERIFY(snap);
+        const auto snapPoint = nativePoint({397, 31});
+        SetCursorPos(empty.x, empty.y);
+        QTest::qWait(30);
+        QCOMPARE(SendMessageW(handle, WM_NCHITTEST, 0, MAKELPARAM(snapPoint.x, snapPoint.y)),
+                 LRESULT(HTMAXBUTTON));
+        QSignalSpy snapClicks(snap, SIGNAL(clicked()));
+        for (int pass = 0; pass < 2; ++pass) {
+            SetCursorPos(snapPoint.x, snapPoint.y);
+            QTRY_VERIFY(snap->property("hovered").toBool());
+            SendMessageW(handle, WM_MOUSELEAVE, 0, 0);
+            QTest::qWait(50);
+            QVERIFY(snap->property("hovered").toBool());
+            SetCursorPos(empty.x, empty.y);
+            QTRY_VERIFY(!snap->property("hovered").toBool());
+        }
+        QCOMPARE(snapClicks.count(), 0);
         SetCursorPos(empty.x, empty.y);
         for (DWORD action : {DWORD(MOUSEEVENTF_LEFTDOWN), DWORD(MOUSEEVENTF_LEFTUP)}) {
             INPUT input{};

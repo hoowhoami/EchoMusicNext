@@ -1,4 +1,5 @@
 #include "ControlsUiTest.h"
+#include "../../../services/platform/WindowCaption.h"
 #include "ControlsUiTestFixture.h"
 #include "EchoUiContentFactory.h"
 #include "EchoActionCursor.h"
@@ -251,6 +252,7 @@ void ControlsUiTest::windowCaptionSeparatesDoubleClickFromDrag()
         import EchoMusic.Controls
         EchoWindowDragArea {
             width: 300; height: 60; scale: 1.25
+            acceptedButtons: Qt.LeftButton | Qt.RightButton
             excludedItems: [disabledControl, actionGroup]
             Item { id: disabledControl; x: 90; width: 34; height: 60; enabled: false }
             Item { id: actionGroup; x: 140; width: 80; height: 60 }
@@ -265,9 +267,52 @@ void ControlsUiTest::windowCaptionSeparatesDoubleClickFromDrag()
     area->setZ(1000);
     QSignalSpy move(area, SIGNAL(moveRequested()));
     QSignalSpy doubleClick(area, SIGNAL(doubleClickRequested()));
+    QSignalSpy menus(area, SIGNAL(menuRequested(QPointF)));
+    QVERIFY(menus.isValid());
+    // Exercise the actual weak registry and scene mapping through a scaled header.
+    {
+        QQuickItem button(area);
+        button.setPosition({90, 0});
+        button.setSize({34, 34});
+        EchoMusic::WindowCaption::registerMaximize(&button);
+        const auto hit = [&] {
+            return EchoMusic::WindowCaption::hitsMaximize(session.window,
+                                                          area->mapToScene({100, 15}));
+        };
+        QVERIFY(hit());
+        button.setEnabled(false);
+        QVERIFY(!hit());
+        button.setEnabled(true);
+        button.setVisible(false);
+        QVERIFY(!hit());
+        button.setVisible(true);
+        button.setProperty("captionBlocked", true);
+        QVERIFY(!hit());
+        button.setProperty("captionBlocked", false);
+        QQuickItem overlay(area);
+        overlay.setSize(area->size());
+        button.setProperty("captionOverlay", QVariant::fromValue(&overlay));
+        QVERIFY(!hit());
+        QQuickItem popup(&overlay);
+        popup.setSize(area->size());
+        button.setParentItem(&popup);
+        QVERIFY(hit());
+        QQuickItem blocker(&overlay);
+        blocker.setSize(area->size());
+        QVERIFY(!hit());
+        blocker.setVisible(false);
+        QVERIFY(hit());
+        button.setX(160);
+        QVERIFY(!hit());
+        button.setX(90);
+        QVERIFY(hit());
+    }
+    QVERIFY(!EchoMusic::WindowCaption::hitsMaximize(session.window, area->mapToScene({100, 15})));
     const QPoint start(50, 25);
     for (const QPointF localPoint : {QPointF(100, 25), QPointF(180, 25)}) {
         const auto clientPoint = area->mapToScene(localPoint).toPoint();
+        QTest::mouseClick(session.window, Qt::RightButton, Qt::NoModifier, clientPoint);
+        QCOMPARE(menus.count(), 0);
         QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, clientPoint);
         QTest::mouseMove(session.window, clientPoint + QPoint(20, 0));
         QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier,
@@ -276,6 +321,15 @@ void ControlsUiTest::windowCaptionSeparatesDoubleClickFromDrag()
         QTest::mouseDClick(session.window, Qt::LeftButton, Qt::NoModifier, clientPoint);
         QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, clientPoint);
         QCOMPARE(doubleClick.count(), 0);
+    }
+    if (QGuiApplication::platformName() == QStringLiteral("offscreen")) {
+        QTest::mousePress(session.window, Qt::RightButton, Qt::NoModifier, start);
+        QTest::mouseMove(session.window, start + QPoint(20, 0));
+        QTest::mouseRelease(session.window, Qt::RightButton, Qt::NoModifier, start);
+        QCOMPARE(menus.count(), 1);
+        QCOMPARE(move.count(), 0);
+        QCOMPARE(doubleClick.count(), 0);
+        menus.clear();
     }
     QTest::mouseClick(session.window, Qt::LeftButton, Qt::NoModifier, start);
     QCOMPARE(move.count(), 0);
@@ -300,6 +354,8 @@ void ControlsUiTest::windowCaptionSeparatesDoubleClickFromDrag()
     QTRY_COMPARE(session.window->visibility(), QWindow::FullScreen);
     // MouseArea's event enable property is distinct from QQuickItem::isEnabled.
     QTRY_VERIFY(!area->property("enabled").toBool());
+    QTest::mouseClick(session.window, Qt::RightButton, Qt::NoModifier, start);
+    QCOMPARE(menus.count(), 0);
     QTest::mousePress(session.window, Qt::LeftButton, Qt::NoModifier, start);
     QTest::mouseMove(session.window, dragged);
     QTest::mouseRelease(session.window, Qt::LeftButton, Qt::NoModifier, dragged);

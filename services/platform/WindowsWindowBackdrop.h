@@ -64,6 +64,7 @@ private:
     void applyFullscreenGeometry();
     void applyFullscreenGeometryNow();
     void queueRepair();
+    bool snapButtonAt(POINT screenPoint) const;
     bool hitTest(const MSG &event, qintptr *result) const;
     QMetaObject::Connection m_visibilityConnection;
     QMetaObject::Connection m_stateConnection;
@@ -80,6 +81,7 @@ private:
     bool m_enabled = false, m_dark = false, m_repairQueued = false;
     bool m_geometryQueued = false;
     bool m_restoreFullscreen = false;
+    bool m_snapHover = false;
     bool m_optimizeResizeSnap = false;
     bool m_framelessForFullscreen = false;
     // Set by every maximize entry; consumed by the first queued repair, which

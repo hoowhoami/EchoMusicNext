@@ -14,6 +14,7 @@ Control {
     padding: 0
     background: MouseArea {
         objectName: "windowActionGroupInputBlocker"
+        acceptedButtons: Qt.LeftButton | Qt.RightButton
         onDoubleClicked: mouse => mouse.accepted = true
     }
     contentItem: RowLayout {

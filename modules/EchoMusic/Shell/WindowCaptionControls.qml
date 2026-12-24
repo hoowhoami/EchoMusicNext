@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQuick.Controls as C
 import EchoMusic.Theme
 import EchoMusic.Controls
 import EchoMusic.Shell
@@ -22,10 +23,22 @@ WindowActionGroup {
         onClicked: controls.service.minimize()
     }
     EchoIconButton {
+        id: maximizeAction
         cursorShape: Qt.ArrowCursor
         hoverWhenDisabled: true
         feedbackRadius: Theme.buttonRadius(width, height)
         objectName: "windowMaximizeAction"
+        readonly property bool captionBlocked: Qt.platform.os === "windows" && EchoPopupCoordinator.interactionSuspended(maximizeAction.Window.window)
+        readonly property Item captionOverlay: Qt.platform.os === "windows" ? C.Overlay.overlay : null
+        tooltipText: EchoWindowCaption.snapLayouts ? "" : text
+        Window.onWindowChanged: {
+            if (Qt.platform.os === "windows" && Window.window)
+                EchoWindowCaption.registerMaximize(maximizeAction);
+        }
+        Component.onCompleted: {
+            if (Qt.platform.os === "windows")
+                EchoWindowCaption.registerMaximize(maximizeAction);
+        }
         colors: controls.colors
         padding: 10
         glyph: controls.service.maximized ? "copy" : "square"

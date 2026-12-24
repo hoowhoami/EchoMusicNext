@@ -16,6 +16,8 @@ add_library(
     ApplicationUrlHandler.cpp
     SceneGraphConfiguration.h
     SceneGraphConfiguration.cpp
+    WindowCaption.h
+    WindowCaption.cpp
     WindowBackdrop.h
     WindowBackdrop.cpp
     PrecisionTouchpad.h

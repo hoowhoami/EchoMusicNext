@@ -407,6 +407,7 @@ Popup {
                     height: Math.max(46, 35 / page.uiScale)
                     EchoWindowDragArea {
                         objectName: "playbackTitleDragArea"
+                        excludedItems: [collapseAction]
                         hoverEnabled: page.wallSelected
                         preventStealing: page.wallSelected
                         anchors.fill: parent

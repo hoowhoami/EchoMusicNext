@@ -5064,12 +5064,12 @@ Window {
         QVERIFY(rightZone && moreZone);
         QTRY_COMPARE(rightZone->property("count").toInt(),
                      4); // Saved placement includes an overflowing Queue.
-// Cast and wallpaper are both built-in More entries. Windows also
-// registers the taskbar lyrics action.
+        // AB loop, accompaniment, wallpaper and cast are enabled in More by default.
+        // Windows also registers the taskbar lyrics action.
 #ifdef Q_OS_WIN
-        constexpr int moreCount = 3;
+        constexpr int moreCount = 5;
 #else
-        constexpr int moreCount = 2;
+        constexpr int moreCount = 4;
 #endif
         QTRY_COMPARE(moreZone->property("count").toInt(), moreCount);
         capture("playerbar-editor");

@@ -1,4 +1,5 @@
 #include "WindowsWindowBackdrop.h"
+#include "WindowCaption.h"
 #include <QCoreApplication>
 #include <QOperatingSystemVersion>
 #include <QWindow>
@@ -209,6 +210,7 @@ void WindowsWindowBackdrop::attach(QWindow *window)
     m_restoreFullscreen = false;
     m_geometryQueued = false;
     m_maximizeSettlePending = false;
+    m_snapHover = false;
     clear();
     releaseSurface();
     disconnect(m_visibilityConnection);
@@ -389,7 +391,7 @@ void WindowsWindowBackdrop::applyWindowPolicy()
     // restores the saved bits, which now include these.
     if (!fullscreen()) {
         const LONG_PTR style = GetWindowLongPtrW(m_handle, GWL_STYLE);
-        const LONG_PTR withToggle = style | WS_SYSMENU | WS_MINIMIZEBOX;
+        const LONG_PTR withToggle = style | WS_SYSMENU | WS_MINIMIZEBOX | WS_MAXIMIZEBOX;
         if (style != withToggle) {
             SetWindowLongPtrW(m_handle, GWL_STYLE, withToggle);
             // The changed frame bits reach the window manager only after a
@@ -786,12 +788,28 @@ void WindowsWindowBackdrop::queueRepair()
         },
         Qt::QueuedConnection);
 }
+bool WindowsWindowBackdrop::snapButtonAt(POINT screenPoint) const
+{
+    if (m_build < 22000 || !m_window || !m_subclassInstalled || GetCapture() ||
+        !(GetWindowLongPtrW(m_handle, GWL_STYLE) & WS_MAXIMIZEBOX) ||
+        !ScreenToClient(m_handle, &screenPoint))
+        return false;
+    return WindowCaption::hitsMaximize(m_window, QPointF(screenPoint.x, screenPoint.y) /
+                                                     m_window->devicePixelRatio());
+}
 bool WindowsWindowBackdrop::hitTest(const MSG &event, qintptr *result) const
 {
     if (!result || !m_window)
         return false;
     if (fullscreen()) {
         *result = HTCLIENT;
+        return true;
+    }
+    // Only expose the real, unobscured Quick button to the Win11 snap flyout.
+    // Never manufacture button events while Windows is just querying geometry.
+    if (snapButtonAt(
+            {static_cast<short>(LOWORD(event.lParam)), static_cast<short>(HIWORD(event.lParam))})) {
+        *result = HTMAXBUTTON;
         return true;
     }
     if (!m_window->flags().testFlag(Qt::ExpandedClientAreaHint) ||
@@ -836,6 +854,7 @@ LRESULT CALLBACK WindowsWindowBackdrop::windowProcedure(HWND window, UINT messag
 {
     auto *self = reinterpret_cast<WindowsWindowBackdrop *>(data);
     if (message == WM_NCDESTROY) {
+        self->m_snapHover = false;
         RemoveWindowSubclass(window, windowProcedure, id);
         if (self->m_handle == window) {
             self->m_handle = nullptr;
@@ -843,6 +862,61 @@ LRESULT CALLBACK WindowsWindowBackdrop::windowProcedure(HWND window, UINT messag
             self->m_subclassInstalled = false;
         }
         return DefSubclassProc(window, message, wParam, lParam);
+    }
+    // Qt tracks client leave after entering the window. A move onto HTMAXBUTTON
+    // crosses that native boundary but stays inside Quick. User32 can post the
+    // leave before the first NC move or after Qt has rearmed its own tracking.
+    if (message == WM_MOUSELEAVE && self->m_build >= 22000 && !self->fullscreen()) {
+        POINT cursor{};
+        if (GetCursorPos(&cursor) && WindowFromPoint(cursor) == window &&
+            self->snapButtonAt(cursor)) {
+            TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_NONCLIENT | TME_LEAVE, window, 0};
+            if (TrackMouseEvent(&track)) {
+                self->m_snapHover = true;
+                return 0;
+            }
+        }
+        self->m_snapHover = false;
+    }
+    // Route a real non-client press through Quick exactly once. Qt captures
+    // the mouse on the client press, including releases outside the button.
+    if (self->m_build >= 22000 && wParam == HTMAXBUTTON && !self->fullscreen() &&
+        (message == WM_NCMOUSEMOVE || message == WM_NCLBUTTONDOWN ||
+         message == WM_NCLBUTTONDBLCLK || message == WM_NCLBUTTONUP)) {
+        POINT point{static_cast<short>(LOWORD(lParam)), static_cast<short>(HIWORD(lParam))};
+        if (ScreenToClient(window, &point)) {
+            const auto client = MAKELPARAM(point.x, point.y);
+            if (message != WM_NCMOUSEMOVE) {
+                const bool release = message == WM_NCLBUTTONUP;
+                return SendMessageW(window, release ? WM_LBUTTONUP : WM_LBUTTONDOWN,
+                                    release ? 0 : MK_LBUTTON, client);
+            }
+            // Forward below this subclass so the emulated move cannot be
+            // mistaken for the first real client move after leaving the button.
+            self->m_snapHover = true;
+            DefSubclassProc(window, WM_MOUSEMOVE, 0, client);
+            TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_NONCLIENT | TME_LEAVE, window, 0};
+            TrackMouseEvent(&track);
+            return DefWindowProcW(window, message, wParam, lParam);
+        }
+    }
+    if (self->m_snapHover && (message == WM_NCMOUSELEAVE || message == WM_MOUSEMOVE)) {
+        self->m_snapHover = false;
+        // Qt never saw the suppressed leave, so it won't start tracking again
+        // on its own. Restore it even if the NC leave arrived after a client move.
+        if (message == WM_NCMOUSELEAVE && !GetCapture()) {
+            POINT point{};
+            RECT bounds{};
+            if (!GetCursorPos(&point) || WindowFromPoint(point) != window ||
+                !ScreenToClient(window, &point) || !GetClientRect(window, &bounds) ||
+                !PtInRect(&bounds, point))
+                return DefSubclassProc(window, WM_MOUSELEAVE, 0, 0);
+            TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, window, 0};
+            TrackMouseEvent(&track);
+            return DefSubclassProc(window, WM_MOUSEMOVE, 0, MAKELPARAM(point.x, point.y));
+        }
+        TRACKMOUSEEVENT track{sizeof(TRACKMOUSEEVENT), TME_LEAVE, window, 0};
+        TrackMouseEvent(&track);
     }
     // Transient transition caption, see ensureCaption. Opaque windows carry
     // it anyway (no-op there); fullscreen belongs to the dance below. Every
