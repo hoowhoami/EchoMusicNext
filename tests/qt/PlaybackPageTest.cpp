@@ -7479,7 +7479,16 @@ void PlaybackPageTest::artworkStylesAndFullCover()
     QVERIFY(!session.item("playbackPageCover")->isVisible());
     session.window->resize(720, 800);
     QTRY_VERIFY(session.item("playbackPageCover")->isVisible());
-    QCOMPARE(background->property("materialOpacity").toReal(), 0.);
+    QCOMPARE(background->property("materialOpacity").toReal(), 1.);
+    QVERIFY(!background->property("frosted").toBool());
+    session.theme.setWindowFrosted(true);
+    QTRY_VERIFY(!background->property("frosted").toBool());
+    QCOMPARE(background->property("materialOpacity").toReal(), 1.);
+    appearance->setFullCoverOpaque(false);
+    QVERIFY(background->property("frosted").toBool());
+    QVERIFY(qAbs(background->property("materialOpacity").toReal() - .55) < .001);
+    appearance->setFullCoverOpaque(true);
+    session.theme.setWindowFrosted(false);
     session.window->resize(1280, 800);
     QTRY_VERIFY(!session.item("playbackPageCover")->isVisible());
     QCOMPARE(background->property("materialOpacity").toReal(), 1.);
