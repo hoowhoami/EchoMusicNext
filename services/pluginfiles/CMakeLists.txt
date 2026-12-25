@@ -2,6 +2,7 @@ add_library(
     echo_plugin_files STATIC
     PluginFileService.h
     PluginFileService.cpp
+    PluginFileCommit_p.h
     PluginFileWorker_p.h
     PluginFileOperations.cpp
     PluginFileMedia.cpp

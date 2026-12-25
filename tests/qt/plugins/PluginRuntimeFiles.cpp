@@ -133,6 +133,39 @@ struct DownloadServer : QTcpServer
     }
 };
 } // namespace
+void PluginRuntimeTest::privateCacheFileCommits()
+{
+    Host host;
+    auto *scope = installFiles(host);
+    QVERIFY(scope);
+    Operations ops{host.engine};
+    auto *files = scope->files();
+    const auto root = ops.success(files->privateDirectory("cache")).value("file").toMap();
+    const auto file = child(root, "session.json");
+    const auto read = [&](const QVariantMap &ref) {
+        return ops.success(files->readText(ref)).value("text").toString();
+    };
+    ops.success(files->writeText(file, "first", {{"conflict", "fail"}}));
+    QCOMPARE(read(file), "first");
+    auto *exists = ops.keep(files->writeText(file, "unexpected", {{"conflict", "fail"}}));
+    QTRY_VERIFY(exists->finished());
+    QCOMPARE(exists->errorCode(), "AlreadyExists");
+    const auto renamed = ops.success(files->writeText(file, "second", {{"conflict", "rename"}}))
+                             .value("file")
+                             .toMap();
+    QCOMPARE(renamed.value("path").toString(), "session (1).json");
+    QCOMPARE(read(renamed), "second");
+    QCOMPARE(read(file), "first");
+    const auto copy =
+        ops.success(files->copyFile(file, file, {{"conflict", "rename"}})).value("file").toMap();
+    QCOMPARE(copy.value("path").toString(), "session (2).json");
+    ops.success(files->writeText(file, "renewed", {{"conflict", "replace"}}));
+    QCOMPARE(read(file), "renewed");
+    QCOMPARE(read(copy), "first");
+    for (const auto &ref : {file, renamed, copy})
+        ops.success(files->deleteFile(ref));
+    QVERIFY(ops.success(files->listFiles(root)).value("entries").toList().isEmpty());
+}
 void PluginRuntimeTest::fileSelectionReadWriteAndIsolation()
 {
     Host host;

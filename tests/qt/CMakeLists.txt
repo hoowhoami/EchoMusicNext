@@ -1503,13 +1503,20 @@ add_test(
         playbackPresentationAndFloatingSdk
 )
 
+qt_add_executable(echo-plugin-file-commit-test PluginFileCommitTest.cpp)
+target_include_directories(
+    echo-plugin-file-commit-test PRIVATE ${PROJECT_SOURCE_DIR}/services/pluginfiles
+)
+target_link_libraries(echo-plugin-file-commit-test PRIVATE Qt6::Core)
+add_test(NAME plugin-file-commit COMMAND echo-plugin-file-commit-test)
+
 add_test(
     NAME plugin-runtime-files
     COMMAND
-        echo-plugin-runtime-test fileSelectionReadWriteAndIsolation mediaLeaseRangesAndLifecycle
-        downloadsResumeChecksumAndRetirement unifiedNetworkRequestOptionsAndCancellation
-        binaryNetworkTransferBudgetsAndCancellation fileGrantLedgerPersistenceAndIsolation
-        mediaLeaseFeedsPlaybackAndRevocationStopsIt
+        echo-plugin-runtime-test privateCacheFileCommits fileSelectionReadWriteAndIsolation
+        mediaLeaseRangesAndLifecycle downloadsResumeChecksumAndRetirement
+        unifiedNetworkRequestOptionsAndCancellation binaryNetworkTransferBudgetsAndCancellation
+        fileGrantLedgerPersistenceAndIsolation mediaLeaseFeedsPlaybackAndRevocationStopsIt
         fileDownloadTrackRevocationAndAccountCancellation fileGrantManagementDialogUsesRealLedger
 )
 

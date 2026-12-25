@@ -1,5 +1,6 @@
 #pragma once
 #include "PluginFileService.h"
+#include "PluginFileCommit_p.h"
 #include <QFile>
 #include <QNetworkAccessManager>
 #include <QPointer>
@@ -11,10 +12,6 @@
 #include <functional>
 namespace EchoMusic
 {
-struct PluginFileFailure
-{
-    QString code, message;
-};
 using FileCancellation = std::shared_ptr<std::atomic_bool>;
 struct PluginFileGrant
 {

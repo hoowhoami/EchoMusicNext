@@ -210,6 +210,7 @@ private slots:
     void sqliteValidationReadOnlyAndRollback();
     void sqliteIsolationCancellationAndRetirement();
     void sqliteUpdateFailureRestoresManagedDatabase();
+    void privateCacheFileCommits();
     void fileSelectionReadWriteAndIsolation();
     void mediaLeaseRangesAndLifecycle();
     void downloadsResumeChecksumAndRetirement();

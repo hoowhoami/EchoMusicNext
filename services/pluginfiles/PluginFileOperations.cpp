@@ -5,7 +5,6 @@
 #include <QJsonDocument>
 #include <QMimeDatabase>
 #include <QImageReader>
-#include <QTemporaryFile>
 #include <QSaveFile>
 #include <QStringConverter>
 #include <QUuid>
@@ -458,8 +457,9 @@ QVariant PluginFileWorker::files(quint64 id, const PluginFileOwner &owner, const
             resolve(owner, targetRef, true, false);
             if (!output.commit())
                 error("WriteError", output.errorString());
-        } else if (!QFile::rename(temporary.fileName(), destination))
-            error("AlreadyExists", "The destination changed before commit");
+        } else {
+            commitNewPluginFile(temporary, destination);
+        }
         return QVariantMap{{"file", targetRef}, {"bytes", double(copied)}};
     }
     error("InvalidArgument", "Unknown file operation");

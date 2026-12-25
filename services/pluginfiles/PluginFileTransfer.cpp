@@ -5,7 +5,6 @@
 #include <QNetworkRequest>
 #include <QRegularExpression>
 #include <QSaveFile>
-#include <QTemporaryFile>
 namespace EchoMusic
 {
 namespace
@@ -336,9 +335,7 @@ void PluginFileWorker::commitDownload(const std::shared_ptr<PluginDownload> &job
             if (!output.flush())
                 throw PluginFileFailure{"WriteError", output.errorString()};
             output.close();
-            if (!QFile::rename(output.fileName(), path))
-                throw PluginFileFailure{"AlreadyExists",
-                                        "Download destination changed before commit"};
+            commitNewPluginFile(output, path);
         }
         source.close();
         QFile::remove(job->partPath);
