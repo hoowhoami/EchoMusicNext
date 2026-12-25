@@ -2987,6 +2987,8 @@ void PlaybackPageTest::coverPointerPressureAndHighlight()
     session.theme.setMotionEnabled(true);
     QTRY_VERIFY(slot->property("live").toBool());
     pointer(.5, .5);
+    QTRY_COMPARE(slot->property("glare").toReal(), 1.);
+    const auto centered = capture("cover-centered");
     pointer(.92, .5);
     QTRY_COMPARE(pose().z(), 12.f);
     QTRY_VERIFY(pose().x() > 5.7f && pose().x() < 6.1f);
@@ -3000,27 +3002,33 @@ void PlaybackPageTest::coverPointerPressureAndHighlight()
     QVERIFY(!down.isNull());
     if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
         const auto dpr = down.devicePixelRatio();
-        auto light = [&](const QImage &image, qreal x) {
-            return image
-                .pixelColor(qRound((box.x() + box.width() * x) * dpr),
-                            qRound(box.center().y() * dpr))
-                .red();
-        };
-        QVERIFY(light(down, .06) > light(still, .06) + 10);
-        QVERIFY(light(down, .25) > light(still, .25) + 30);
-        QVERIFY(light(down, .25) > light(down, .75) + 20);
+        // A uniform poster exposes the embossed texture independently of
+        // artwork detail. Compare areas instead of individual specular peaks.
+        const auto center = (box.center() * dpr).toPoint();
+        int textured = 0, shifted = 0;
+        for (int y = center.y() - 40; y < center.y() + 40; ++y) {
+            for (int x = center.x() - 40; x < center.x() + 40; ++x) {
+                const int value = centered.pixelColor(x, y).red();
+                textured += qAbs(value - centered.pixelColor(x + 2, y).red()) >= 3;
+                shifted += qAbs(value - down.pixelColor(x, y).red()) >= 6;
+            }
+        }
+        QVERIFY(textured > 300);
+        QVERIFY(shifted > 600);
     }
     pointer(.92, .5, QEvent::MouseButtonRelease);
     QTRY_COMPARE(pose().z(), 12.f);
     pointer(.01, .51);
     QTRY_COMPARE(slot->property("fraction").toReal(), 1.);
-    const auto direction = slot->property("angle").toReal();
+    const auto left = pose();
     pointer(.01, .49);
     QTRY_COMPARE(slot->property("fraction").toReal(), 1.);
-    QVERIFY(qAbs(slot->property("angle").toReal() - direction) < 5);
+    QVERIFY(left.x() < -6 && pose().x() < -6);
+    QVERIFY(left.y() > 0 && pose().y() < 0);
     pointer(-.1, .5);
     QTRY_COMPARE(pose().z(), 0.f);
-    QCOMPARE(slot->property("strength").toReal(), 0.);
+    QTRY_COMPARE(slot->property("glare").toReal(), 0.);
+    QVERIFY(!slot->property("highlighted").toBool());
     const auto clip = QFINDTESTDATA("../fixtures/network/silent-video-test.mp4");
     QVERIFY(!clip.isEmpty());
     auto *controller = session.playback.dynamicCover();
@@ -3115,7 +3123,7 @@ void PlaybackPageTest::coverHandoffPreservesSurfaceAndShadow()
     QTRY_COMPARE(background->property("displayedBaseColor").value<QColor>(),
                  background->property("baseColor").value<QColor>());
     const auto after = session.window->grabWindow();
-    QCOMPARE(session.item("playbackCoverInteraction")->property("strength").toReal(), 0.);
+    QCOMPARE(session.item("playbackCoverInteraction")->property("glare").toReal(), 0.);
     QVERIFY(!after.isNull());
     const auto bounds = cover->mapRectToScene(QRectF(0, 0, cover->width(), cover->height()));
     const auto sample =

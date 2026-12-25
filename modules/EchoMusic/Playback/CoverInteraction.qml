@@ -6,20 +6,21 @@ import EchoMusic.Theme
 Item {
     id: slot
     required property bool interactive
-    // A poster can rise past its neighbours. The album cover's flight
-    // and landing geometry still use the original receding surface.
-    property bool liftOnHover: false
-    property bool suspended: false
-    property bool externalPointer: false
-    readonly property bool live: interactive && !suspended && visible && width > 0 && height > 0 && Theme.store.motionEnabled && Window.window !== null && Window.window.active && Window.window.visibility !== Window.Minimized
-    readonly property bool highlighted: live && strength > 0 && GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
+    readonly property bool live: interactive && visible && width > 0 && height > 0 && Theme.store.motionEnabled && Window.window !== null && Window.window.active && Window.window.visibility !== Window.Minimized
+    // A centred hover has no tilt, but still catches the light.
+    property real glare: live && tracking ? 1 : 0
+    Behavior on glare {
+        enabled: slot.live
+        NumberAnimation {
+            duration: Theme.coverPressDuration
+        }
+    }
+    readonly property bool highlighted: live && glare > 0 && GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
     readonly property Component highlightEffect: Component {
         ShaderEffect {
             property variant source
-            property vector2d cropScale: Qt.vector2d(1, 1)
-            property real strength: slot.strength
-            property real angle: slot.angle * Math.PI / 180
-            property vector2d tilt: Qt.vector2d(slot.pose.x / 12, slot.pose.y / 12)
+            property real strength: slot.glare
+            property vector2d tilt: Qt.vector2d(slot.pose.x, slot.pose.y).times(Math.PI / 180)
             fragmentShader: "qrc:/qt/qml/EchoMusic/Playback/shaders/cover-highlight.frag.qsb"
         }
     }
@@ -29,11 +30,7 @@ Item {
     property real fraction: 1
     property vector4d previous: Qt.vector4d(0, 0, 0, 1)
     property vector4d goal: Qt.vector4d(0, 0, 0, 1)
-    property point previousLight: Qt.point(0, 0)
-    property point goalLight: Qt.point(0, 0)
     readonly property vector4d pose: previous.times(1 - fraction).plus(goal.times(fraction))
-    readonly property real angle: previousLight.x + (goalLight.x - previousLight.x) * fraction
-    readonly property real strength: previousLight.y + (goalLight.y - previousLight.y) * fraction
     readonly property real pressure: pose.z / 12
     readonly property matrix4x4 surfaceMatrix: {
         const result = Qt.matrix4x4();
@@ -41,7 +38,7 @@ Item {
             return result;
         result.translate(Qt.vector3d(width / 2, height / 2, 0));
         const perspective = Qt.matrix4x4();
-        perspective.m43 = -1 / (liftOnHover ? Math.max(460, Math.max(width, height) * 1.6) : 900);
+        perspective.m43 = -1 / 900;
         const projected = result.times(perspective);
         projected.translate(Qt.vector3d(0, 0, -pose.z));
         projected.rotate(-pose.y, Qt.vector3d(1, 0, 0));
@@ -56,14 +53,11 @@ Item {
         projected.m34 = 0;
         return projected;
     }
-    function retarget(next: vector4d, direction: real, brightness: real, duration: int, slow: bool, orient: bool): void {
+    function retarget(next: vector4d, duration: int, slow: bool): void {
         transition.stop();
         const current = pose;
-        const light = Qt.point(orient ? direction : angle, strength);
         previous = current;
-        previousLight = light;
         goal = next;
-        goalLight = Qt.point(direction, brightness);
         fraction = duration > 0 ? 0 : 1;
         if (duration > 0) {
             transition.duration = duration;
@@ -78,7 +72,7 @@ Item {
         pressed = false;
         followAt = 0;
         // Fade at the displayed direction even if an earlier turn was interrupted.
-        retarget(Qt.vector4d(0, 0, 0, 1), angle, 0, immediate ? 0 : Theme.coverReleaseDuration, false, true);
+        retarget(Qt.vector4d(0, 0, 0, 1), immediate ? 0 : Theme.coverReleaseDuration, false);
     }
     function updatePointer(position: point, down: bool): void {
         if (!live || position.x < 0 || position.x > width || position.y < 0 || position.y > height) {
@@ -86,42 +80,20 @@ Item {
             return;
         }
         const entered = !tracking;
-        const sameGesture = tracking && down === pressed;
         const now = Date.now();
         if (entered || down !== pressed)
             followAt = now + (down ? Theme.coverPressDuration : entered ? Theme.panelDuration : 0);
         tracking = true;
         pressed = down;
-        const tilt = liftOnHover ? (down ? 15 : 11) : (down ? 12 : 7);
+        const tilt = down ? 12 : 7;
         const x = (position.x / width * 2 - 1) * tilt;
         const y = (position.y / height * 2 - 1) * tilt;
         // Qt may replay hover when the child transform changes under a
         // stationary pointer. Never restart the animation for that same pose.
         if (!entered && Math.abs(goal.x - x) < 0.0001 && Math.abs(goal.y - y) < 0.0001 && goal.z === (down ? 16 : 12))
             return;
-        const power = Math.min(1, Math.hypot(x, y) / 12);
-        let direction = angle;
-        if (power > 0.02) {
-            const delta = Math.atan2(y, x) * 180 / Math.PI - angle;
-            direction += ((delta % 360 + 540) % 360) - 180;
-        }
-        if (externalPointer) {
-            // A continuous sweep must not keep restarting the entrance.
-            // Let depth finish on its own clock while the light and tilt
-            // track each new pointer sample, including direction reversals.
-            const scale = liftOnHover ? (down ? 1 : 1.15) : (down ? .965 : .97);
-            const next = Qt.vector4d(x, y, down ? 16 : 12, scale);
-            const light = liftOnHover ? .26 + .74 * power : power;
-            if (sameGesture) {
-                goal = next;
-                goalLight = Qt.point(direction, light);
-            } else {
-                retarget(next, direction, light, down ? Theme.fastDuration : Theme.normalDuration, false, entered);
-            }
-            return;
-        }
         const slow = now < followAt;
-        retarget(Qt.vector4d(x, y, down ? 16 : 12, down ? 0.965 : 0.97), direction, power, slow ? down ? Theme.coverPressDuration : Theme.panelDuration : Theme.fastDuration, slow, entered);
+        retarget(Qt.vector4d(x, y, down ? 16 : 12, down ? 0.965 : 0.97), slow ? down ? Theme.coverPressDuration : Theme.panelDuration : Theme.fastDuration, slow);
     }
     onLiveChanged: {
         if (!live) {
@@ -140,9 +112,7 @@ Item {
     }
     HoverHandler {
         id: hover
-        // The wall supplies coordinates from its stationary viewport.
-        // A standalone cover uses its own fixed hit area.
-        enabled: !slot.externalPointer && slot.interactive && slot.visible
+        enabled: slot.interactive && slot.visible
         acceptedDevices: PointerDevice.Mouse
         onHoveredChanged: {
             if (hovered && slot.live)
@@ -155,7 +125,7 @@ Item {
     }
     PointHandler {
         id: mousePress
-        enabled: !slot.externalPointer && slot.live
+        enabled: slot.live
         acceptedDevices: PointerDevice.Mouse
         acceptedButtons: Qt.LeftButton
         onActiveChanged: {

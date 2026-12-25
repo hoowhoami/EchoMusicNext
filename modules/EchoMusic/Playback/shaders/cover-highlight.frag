@@ -6,36 +6,67 @@ layout(std140, binding = 0) uniform buf
     mat4 qt_Matrix;
     float qt_Opacity;
     float strength;
-    float angle;
     vec2 tilt;
-    vec2 cropScale;
     vec4 qt_SubRect_source;
 };
 layout(binding = 1) uniform sampler2D source;
 
+// Smooth the slopes of neighbouring glass beads, keeping the relief fixed
+// to the artwork as the light travels across it.
+vec2 relief(vec2 p)
+{
+    vec2 cell = floor(p);
+    vec2 sum = vec2(0.0);
+    float weight = 0.0;
+    for (int y = -1; y <= 1; ++y) {
+        for (int x = -1; x <= 1; ++x) {
+            vec2 id = cell + vec2(x, y);
+            vec3 h = fract(id.xyx * vec3(0.1031, 0.1030, 0.0973));
+            h += dot(h, h.yzx + 33.33);
+            vec2 jitter = fract((h.xx + h.yz) * h.zy);
+            vec2 delta = p - id - (0.22 + jitter * 0.56);
+            float w = max(0.0, 1.0 - dot(delta, delta));
+            w *= w;
+            sum += delta * (w * w);
+            weight += w * w;
+        }
+    }
+    return sum * (1.8 / max(weight, 0.001));
+}
+
+vec4 artwork(vec2 uv)
+{
+    return texture(source, qt_SubRect_source.xy + clamp(uv, 0.0, 1.0) * qt_SubRect_source.zw);
+}
+
+float lobe(float cosine, float roughness)
+{
+    float a = roughness * roughness;
+    float d = 1.0 + (a - 1.0) * cosine * cosine;
+    return a * a / (d * d);
+}
+
 void main()
 {
-    vec2 uv = (qt_TexCoord0 - 0.5) * cropScale + 0.5;
-    vec4 base = texture(source, qt_SubRect_source.xy + uv * qt_SubRect_source.zw);
-    // Invert the source's 190% highlight plane, then screen three soft lobes
-    // into the premultiplied image. Transparent rounded corners stay transparent.
-    vec2 p = (qt_TexCoord0 - 0.5) / 1.9 + tilt * 0.18;
-    float c = cos(angle), s = sin(angle);
-    p = mat2(c, -s, s, c) * p / vec2(1.0 + strength * 0.22, 1.0 - strength * 0.12);
-    float a = length(p / vec2(0.32, 0.20));
-    float b = length((p + vec2(0.10, 0.08)) / vec2(0.34, 0.24));
-    float d = length((p - vec2(0.12, 0.08)) / vec2(0.30, 0.22));
-    vec4 white =
-        mix(vec4(1, 1, 1, 0.65), vec4(245.0 / 255.0, 250.0 / 255.0, 1, 0.32), min(a / 0.30, 1.0));
-    white =
-        mix(white, vec4(215.0 / 255.0, 235.0 / 255.0, 1, 0.10), clamp((a - 0.30) / 0.28, 0.0, 1.0));
-    white.a *= clamp((0.82 - a) / 0.24, 0.0, 1.0);
-    vec4 blue = mix(vec4(145.0 / 255.0, 210.0 / 255.0, 1, 0.22),
-                    vec4(185.0 / 255.0, 225.0 / 255.0, 1, 0.08), min(b / 0.42, 1.0));
-    blue.a *= clamp((0.78 - b) / 0.36, 0.0, 1.0);
-    vec4 pink = mix(vec4(1, 200.0 / 255.0, 225.0 / 255.0, 0.18),
-                    vec4(1, 225.0 / 255.0, 240.0 / 255.0, 0.06), min(d / 0.45, 1.0));
-    pink.a *= clamp((0.80 - d) / 0.35, 0.0, 1.0);
-    vec3 light = mix(mix(pink.rgb * pink.a, blue.rgb, blue.a), white.rgb, white.a);
-    fragColor = vec4(base.rgb + (base.a - base.rgb) * light * strength * 0.6, base.a) * qt_Opacity;
+    vec2 uv = qt_TexCoord0;
+    vec4 base = artwork(uv);
+    mat2 rotation = mat2(0.8, 0.6, -0.6, 0.8);
+    vec2 grain =
+        relief(uv * 56.0) * 0.78 + mat2(0.8, -0.6, 0.6, 0.8) * relief(rotation * uv * 113.0) * 0.42;
+    vec2 slope = grain * 0.12;
+    vec2 offset = slope * 0.08 * strength;
+    vec4 red = artwork(uv + offset * 1.12);
+    vec4 green = artwork(uv + offset);
+    vec4 blue = artwork(uv + offset * 0.88);
+    // Do not refract transparent pixels into the antialiased rounded edge.
+    vec3 transmitted =
+        mix(base.rgb, vec3(red.r, green.g, blue.b), min(red.a, min(green.a, blue.a)) * base.a);
+    vec3 view = normalize(vec3((0.5 - uv) * 1.9, 2.35));
+    vec3 light = normalize(vec3(-0.24, -0.28, 1.0));
+    vec3 normal = normalize(vec3(slope + tilt * 1.9, 1.0));
+    float nh = max(0.0, dot(normal, normalize(view + light)));
+    float glare = 0.08 * (1.55 * lobe(nh, 0.34) + 2.35 * lobe(nh, 0.085));
+    vec3 sheen = vec3(0.92, 0.97, 1.0) * glare + dot(slope, light.xy) * 0.65;
+    vec3 rgb = transmitted + (base.a - transmitted) * sheen * strength;
+    fragColor = vec4(clamp(rgb, vec3(0.0), vec3(base.a)), base.a) * qt_Opacity;
 }
