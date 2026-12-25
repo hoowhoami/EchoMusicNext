@@ -1,4 +1,5 @@
 #include "PlaybackRepository_p.h"
+#include "SongIdentity.h"
 #include "DatabaseRecovery.h"
 #include "EmbeddedCoverPresentation.h"
 #include "ArtistCoverPresentation.h"
@@ -997,9 +998,8 @@ void PlaybackStorageWorker::loadHistory(quint64 account, quint64 revision, bool 
                 q.value(1).toLongLong(), q.value(2).toLongLong(), q.value(3).toLongLong()};
         const auto object = snapshot.object();
         const auto hash = object.value("hash").toString().toLower();
-        bool numeric = false;
-        const auto catalogId = object.value("id").toString().toULongLong(&numeric);
-        const auto mergeable = !hash.isEmpty() && !(numeric && catalogId);
+        const auto mergeable = !hash.isEmpty() && !songVersionId(object) &&
+                               object.value("local_path").toString().isEmpty();
         const auto known = mergeable ? canonical.constFind(hash) : canonical.cend();
         if (known == canonical.cend()) {
             if (mergeable)

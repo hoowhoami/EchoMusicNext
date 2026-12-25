@@ -9,12 +9,30 @@ namespace EchoMusic
 {
 namespace
 {
-const QStringList routes{"home",          "ranking",           "free-listen", "recommend-songs",
-                         "discover-flow", "personal-fm",       "explore",     "recognize",
-                         "search",        "song-detail",       "mv-detail",   "artist-detail",
-                         "album-detail",  "playlist-detail",   "favorites",   "history",
-                         "cloud",         "purchased",         "profile",     "listen-together",
-                         "themes",        "plugin-management", "settings"};
+const QStringList routes{"home",
+                         "ranking",
+                         "free-listen",
+                         "recommend-songs",
+                         "discover-flow",
+                         "personal-fm",
+                         "explore",
+                         "recognize",
+                         "search",
+                         "song-detail",
+                         "song-comments",
+                         "mv-detail",
+                         "artist-detail",
+                         "album-detail",
+                         "playlist-detail",
+                         "favorites",
+                         "history",
+                         "cloud",
+                         "purchased",
+                         "profile",
+                         "listen-together",
+                         "themes",
+                         "plugin-management",
+                         "settings"};
 }
 EchoPluginNavigation::EchoPluginNavigation(EchoPluginContext &s) : QObject(&s), m_scope(s) {}
 QStringList EchoPluginNavigation::available() const

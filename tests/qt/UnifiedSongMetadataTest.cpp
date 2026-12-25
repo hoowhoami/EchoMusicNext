@@ -963,6 +963,30 @@ private slots:
         service.shutdown();
         api.shutdown();
     }
+    void explicitVersionSurvivesCatalogAndObservationProjection()
+    {
+        PlaybackTrack track;
+        track.hash = QString(32, 'a');
+        track.id = "kugou:" + track.hash;
+        track.songId = 9007199254740993ULL;
+        const auto song = track.toCatalog();
+        const auto view = SongMetadataService::observationInput(song);
+        QCOMPARE(PlaybackTrack::fromDomain(song).songId, track.songId);
+        QCOMPARE(PlaybackTrack::fromDomain(view).stableKey(), track.stableKey());
+        QCOMPARE(SongMetadataService::completionId(view), QString::number(track.songId));
+        auto other = song;
+        other["id"] = "42";
+        QCOMPARE(PlaybackTrack::fromDomain(other).songId, track.songId);
+        other["song_id"] = "0";
+        QCOMPARE(PlaybackTrack::fromDomain(other).songId, quint64(42));
+        other["metadata"] = QJsonObject{{"cloud_source", QJsonObject{{"song_id", 77}}}};
+        QCOMPARE(PlaybackTrack::fromDomain(other).songId, quint64(77));
+        track.catalogMetadata["plugin_source"] = "private/source";
+        QVERIFY(SongMetadataService::completionId(track.toCatalog()).isEmpty());
+        track.catalogMetadata = {};
+        track.localPath = "/music/file.flac";
+        QVERIFY(SongMetadataService::completionId(track.toCatalog()).isEmpty());
+    }
     void localPathsAndProvisionalNamesKeepTheirIdentity()
     {
         ApiClient api(DeviceIdentity::temporary());

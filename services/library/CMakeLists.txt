@@ -3,6 +3,7 @@ add_library(
     PlaybackTrack.cpp
     PlaybackTrack.h
     PlaybackPayloadLease.h
+    SongIdentity.h
     SongRowFacts.cpp
     SongRowFacts.h
     SongRightsFacts.h

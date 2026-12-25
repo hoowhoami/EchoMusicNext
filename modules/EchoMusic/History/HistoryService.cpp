@@ -1,4 +1,5 @@
 #include "HistoryService.h"
+#include "SongIdentity.h"
 #include "PlaybackService.h"
 #include "SongPresentation.h"
 #include <QDate>
@@ -22,6 +23,7 @@ QJsonObject historyTrackSong(const QJsonObject &track)
         artists.append(QJsonObject{{"name", track["artist"]}});
     }
     return {{"id", track["id"]},
+            {"song_id", track["song_id"]},
             {"hash", track["hash"]},
             {"local_path", track["local_path"]},
             {"title", track["title"]},
@@ -50,10 +52,7 @@ QJsonObject historySong(const QJsonObject &entry)
 QJsonObject normalizeHistoryEntry(QJsonObject entry)
 {
     auto track = entry["track"].toObject();
-    const auto id = track["id"].toString();
-    bool numeric = false;
-    const auto catalogId = id.toULongLong(&numeric);
-    if ((numeric && catalogId) || !track["local_path"].toString().isEmpty())
+    if (songVersionId(track) || !track["local_path"].toString().isEmpty())
         return entry;
     const auto hash = track["hash"].toString().trimmed().toLower();
     if (hash.isEmpty())
@@ -466,6 +465,8 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
                 view = SongPresentation::value(song);
             auto projectedSong = view.value("song").toObject();
             projectedSong.insert("id", song.value("id"));
+            // Older persisted presentations omitted the version held by their snapshot.
+            projectedSong.insert("song_id", song.value("song_id"));
             auto metadata = projectedSong.value("metadata").toObject();
             const auto history = song.value("metadata").toObject();
             for (const auto *key : {"history_key", "played_at", "play_count", "listened_ms"})

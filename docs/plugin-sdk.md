@@ -217,6 +217,8 @@ HTTP Icecast 广播复用同一音源接口，由宿主根据实际 ICY 响应�
 
 自定义曲目的 `sourceId` 由宿主添加插件所有者限定：例如本插件入队 `local:folder:song`，音源/歌词回调接收 `<插件ID>/local:folder:song`。匹配和解析须处理该限定身份；需要解析内部格式时只剥离自身插件前缀，不能把其它插件的来源当成本插件曲目。
 
+曲库歌曲的队列 `id` 可用稳定的自定义字符串。已知酷狗歌曲版本号时，在曲目顶层用十进制字符串传入 `songId`（MixSongID）。最近播放据此合并本机与云端记录，移除时按同一版本号处理云端记录。不要把插件私有编号放入 `songId`。
+
 `ctx.playlist.replace/append` 的每批曲目最多10000条、紧凑 JSON 总量4MiB；单曲 `cover` 最多16384个 UTF-16 字符，`title/artist/album` 各最多1024。输入校验失败返回 `InvalidArgument`，曲目错误包含从0开始的索引和字段，例如 `tracks[4].cover length 808887 exceeds limit 16384`；整次命令不修改队列，不跳过歌曲或调整播放索引。队列应保存较短的图片地址，避免把大幅 Base64 内嵌图直接写进 cover。界面的空/失败封面可使用已有 `ctx.cover.setFallback` 返回至多1MiB字符的图片地址或 data:image URL；这是共享封面控件的呈现兜底，不会把图片写回队列 cover。
 
 `ctx.lyrics`支持LRC/KRC/YRC resolver、来源预览、类型化快照与临时写入。手动来源优先，切歌/账号取消，停用撤回写入与来源结果；作者用法见[歌词接口](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/lyrics.md)。
@@ -305,6 +307,8 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 包内程序用 `ctx.process.launch/terminate`，声明 `process`；首次启动按可执行内容授权，进程随 scope、账号和停用清理。`ctx.server.intercept` 声明 `serverIntercept`，支持签名前参数和 Wire 转换前原始传输两个阶段、优先级与一次性转发。管理页“插件授权”支持撤销；类型与使用边界见[作者 SDK](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sdk.md#包内程序与宿主请求)。
 
 ## 宿主导航、偏好、操作与封面
+
+声明 `ui.navigation` 和 `navigation` 后，先用 `ctx.ui.navigation.available().includes("song-comments")` 检查支持情况。歌曲评论页使用 `ctx.ui.navigation.navigate({ name: "song-comments", resourceId: songId, query: { type: "music", mixSongId: songId, hash } })`，其中 `songId` 为十进制 MixSongID 字符串，未知的 `hash` 可省略。歌曲资料页使用 `song-detail`。
 
 `ctx.ui.navigation` 接入真实 RouteController 的内置页面、当前首页、设置入口、参数、历史与观察；原 `ui.navigate` 保留本插件注册页语义。`ctx.settings` 提供 playback/shell/appearance/lyrics/mini/desktop/network 和歌词皮肤样式的有限目录、分域类型化读写及合并快照订阅，调用原状态所有者保存，不访问任意 QSettings 或凭证。 `playback.compatibilityMode` 固定为 `true`，目录标记为只读；更新只读项会以 `InvalidArgument` 拒绝整个补丁。`volumeFadeMs` 接受 0–3000 毫秒；`defaultMvQuality` 为 `fhd/hd/qhd/sd/ld`，分别对应1080P/720P/540P/432P/270P，默认1080P。
 

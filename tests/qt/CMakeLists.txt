@@ -1452,9 +1452,9 @@ set_tests_properties(
 add_test(
     NAME plugin-runtime-host-settings
     COMMAND
-        echo-plugin-runtime-test hostSettingsPersistenceSubscriptionsAndRevocation
-        lyricControlsAndProgressSnapping lyricSpacingPerSkin
-        hostNetworkSettingsPersistencePermissionsAndRetirement
+        echo-plugin-runtime-test hostNavigationRoutesHistoryCancellationAndAccount
+        hostSettingsPersistenceSubscriptionsAndRevocation lyricControlsAndProgressSnapping
+        lyricSpacingPerSkin hostNetworkSettingsPersistencePermissionsAndRetirement
         builtGithubAccelerateStartupAndTakeover
 )
 set_tests_properties(

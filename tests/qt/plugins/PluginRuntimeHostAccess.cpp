@@ -91,6 +91,24 @@ void PluginRuntimeTest::hostNavigationRoutesHistoryCancellationAndAccount()
     auto *missing = nav->navigate({{"name", "album-detail"}});
     auto keepMissing = host.engine.newQObject(missing);
     QTRY_COMPARE(missing->state(), EchoPluginOperation::Failed);
+    QVERIFY(!nav->available().contains("song-comments"));
+    QVERIFY(host.router.registerPage({"song-comments",
+                                      "/main/comments/:id",
+                                      QUrl("qrc:/qt/qml/EchoMusic/Details/SongDetailPage.qml"),
+                                      {"commentTab"},
+                                      false,
+                                      true,
+                                      false,
+                                      {}}));
+    QVERIFY(nav->available().contains("song-comments"));
+    const QVariantMap query{{"type", "music"}, {"hash", QString(32, 'a')}, {"mixSongId", "123"}};
+    auto *comments =
+        nav->navigate({{"name", "song-comments"}, {"resourceId", "123"}, {"query", query}});
+    auto keepComments = host.engine.newQObject(comments);
+    QTRY_COMPARE(comments->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(host.router.current()->name(), "song-comments");
+    QCOMPARE(host.router.current()->resourceId(), "123");
+    QCOMPARE(host.router.current()->query(), query);
     auto *observer =
         registration(host, nav->observe("route", js(host, "(function(v){probe.lastRoute=v;})")));
     QVERIFY(observer);

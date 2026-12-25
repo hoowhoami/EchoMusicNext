@@ -1268,6 +1268,79 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
+    void pluginHistoryMergesAndDeletesBySongId_data()
+    {
+        QTest::addColumn<bool>("sql");
+        QTest::newRow("session-sql") << true;
+        QTest::newRow("memory") << false;
+    }
+    void pluginHistoryMergesAndDeletesBySongId()
+    {
+        QFETCH(bool, sql);
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QTcpServer transport;
+        QVERIFY(transport.listen(QHostAddress::LocalHost));
+        QVERIFY(api.setNetworkTransport(transport.serverPort()));
+        QVERIFY(api.setAccount(900001, "isolated-plugin-history"));
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
+        SessionDatabase database(dir.filePath("session"));
+        SongMetadataService metadata(api);
+        if (sql) {
+            metadata.enableSqlIndex(database);
+            playback.attachMetadata(metadata);
+        }
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, true);
+        auto *repository = PlaybackServiceTestAccess::repository(playback);
+        auto track = historyTrack("kugou:" + QString(32, 'a'), "插件歌曲");
+        track.hash = QString(32, 'A');
+        track.songId = 123;
+        track.catalogMetadata["plugin_data"] = QJsonObject{{"song_id", "999"}};
+        repository->record(900001, track, 1000);
+        repository->record(900001, track, 2000);
+        service.refresh();
+        auto &recent = *service.recent();
+        QTRY_COMPARE(service.stats().value("totalPlays").toInt(), 2);
+        QTRY_COMPARE(recent.songs()->totalCount(), 1);
+        const auto ledger = service.stats();
+        const QJsonObject cloud{
+            {"id", "123"},
+            {"hash", track.hash.toLower()},
+            {"title", track.title},
+            {"metadata", QJsonObject{{"cloud_operation", 1},
+                                     {"played_at", QDateTime::currentMSecsSinceEpoch()},
+                                     {"play_count", 90}}}};
+        HistoryOnlineSourceTestAccess::finish(*service.cloudHistory(),
+                                              {{"items", QJsonArray{cloud}}, {"has_more", false}});
+        QTRY_COMPARE(service.cloudHistory()->songs()->totalCount(), 1);
+        QCOMPARE(recent.songs()->totalCount(), 1);
+        QCOMPARE(service.stats(), ledger);
+        const auto tracks = readCatalogTracks(recent.songs());
+        QCOMPARE(tracks.size(), 1);
+        QCOMPARE(tracks.first().songId, track.songId);
+        QCOMPARE(tracks.first().stableKey(), track.stableKey());
+        QCOMPARE(tracks.first().catalogMetadata.value("history_key").toString(), track.stableKey());
+        QCOMPARE(tracks.first().catalogMetadata.value("play_count").toInt(), 2);
+        QCOMPARE(tracks.first().catalogMetadata.value("plugin_data"),
+                 track.catalogMetadata.value("plugin_data"));
+        using A = HistoryRecentSourceTestAccess;
+        recent.remove(track.id);
+        const auto request = ApiClientTestAccess::request(api, A::pending(recent));
+        QCOMPARE(request.value("query").toObject().value("song_ids").toArray(), QJsonArray{123});
+        QCOMPARE(service.songs()->totalCount(), 1);
+        A::finish(recent);
+        QTRY_VERIFY(!recent.deleting());
+        QTRY_COMPARE(service.songs()->totalCount(), 0);
+        QCOMPARE(service.cloudHistory()->songs()->totalCount(), 0);
+        QCOMPARE(recent.songs()->totalCount(), 0);
+        service.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void mergedHistorySharesSqlOrdersByNewestAndKeepsLocalLedger()
     {
         QTemporaryDir dir;

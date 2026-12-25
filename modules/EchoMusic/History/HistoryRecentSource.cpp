@@ -8,11 +8,10 @@ namespace EchoMusic
 {
 namespace
 {
-QString groupKey(const SongDatasetStore::Identity &identity, const QJsonObject &song,
-                 const QString &fallback)
+QString groupKey(quint64 catalog, const SongDatasetStore::Identity &identity,
+                 const QJsonObject &song, const QString &fallback)
 {
     const auto id = identity.id.isEmpty() ? song.value("id").toString() : identity.id;
-    const auto catalog = identity.songId ? identity.songId : id.toULongLong();
     if (catalog)
         return QStringLiteral("catalog:%1").arg(catalog);
     const auto path = identity.path.isEmpty() ? song.value("local_path").toString() : identity.path;
@@ -102,9 +101,12 @@ void HistoryRecentSource::setLocal(const QList<SongDatasetStore::CachedRow> &row
         else
             record.fallback = fallback[i].toObject();
         record.id = m_sql ? record.row.reference.id : track.value("id").toString();
-        record.songId =
-            record.row.identity.songId ? record.row.identity.songId : record.id.toULongLong();
-        record.group = groupKey(record.row.identity, m_sql ? track : record.fallback,
+        // Use the same public catalog identity for grouping and deletion. Private
+        // plugin sources and local files must never target a cloud history write.
+        record.songId = (m_sql ? record.row.identity.completionId
+                               : SongMetadataService::completionId(record.fallback))
+                            .toULongLong();
+        record.group = groupKey(record.songId, record.row.identity, m_sql ? track : record.fallback,
                                 QStringLiteral("local:%1").arg(entry.value("key").toString()));
         record.at = entry.value("played_at").toInteger(-1);
         record.local.insert(entry.value("key").toString(), record.at);
@@ -132,8 +134,9 @@ void HistoryRecentSource::rebuild()
     const auto &cloud = m_cloud.records();
     for (auto it = cloud.cbegin(); it != cloud.cend(); ++it) {
         const auto &online = it.value();
-        const auto group =
-            groupKey(online.cached.identity, online.song, QStringLiteral("cloud:%1").arg(it.key()));
+        const auto songId = it.key().toULongLong();
+        const auto group = groupKey(songId, online.cached.identity, online.song,
+                                    QStringLiteral("cloud:%1").arg(it.key()));
         auto found = groups.find(group);
         if (found != groups.end()) {
             found->at = std::max(found->at, online.playedAt);
@@ -144,8 +147,7 @@ void HistoryRecentSource::rebuild()
         record.fallback = online.song;
         record.group = group;
         record.id = m_sql ? online.cached.reference.id : it.key();
-        record.songId =
-            record.row.identity.songId ? record.row.identity.songId : record.id.toULongLong();
+        record.songId = songId;
         record.at = online.playedAt;
         groups.insert(group, std::move(record));
     }

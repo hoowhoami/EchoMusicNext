@@ -1,4 +1,5 @@
 #include "PlaybackTrack.h"
+#include "SongIdentity.h"
 #include "EmbeddedCoverPresentation.h"
 #include "ArtistCoverPresentation.h"
 #include <QRegularExpression>
@@ -94,11 +95,7 @@ PlaybackTrack PlaybackTrack::fromDomain(const QJsonObject &s)
     t.album = s.value("album_title").toString();
     t.cover = s.value("cover_url").toString();
     t.albumId = s.value("album_id").toString().toULongLong();
-    // SongSummary.id is MixSongID, the album-audio identity.
-    t.songId = t.id.toULongLong();
-    const auto cloud = t.catalogMetadata.value("cloud_source").toObject();
-    if (!cloud.isEmpty())
-        t.songId = quint64(cloud.value("song_id").toInteger());
+    t.songId = songVersionId(s);
     t.catalogMetadata.insert("catalog_duration_ms", s.value("duration_ms").isUndefined()
                                                         ? QJsonValue(QJsonValue::Null)
                                                         : s.value("duration_ms"));
@@ -195,6 +192,7 @@ QJsonObject PlaybackTrack::toCatalog() const
     if (artists.isEmpty() && !artist.isEmpty())
         artists.append(QJsonObject{{"name", artist}});
     return {{"id", id},
+            {"song_id", QString::number(songId)},
             {"hash", hash},
             {"local_path", localPath},
             {"title", title},

@@ -1,4 +1,5 @@
 #include "SongMetadataService.h"
+#include "SongIdentity.h"
 #include "CacheCost.h"
 #include "SongObservationIndex.h"
 #include "EmbeddedCoverCache.h"
@@ -190,13 +191,8 @@ QString catalogId(const QJsonObject &song)
     const auto meta = song["metadata"].toObject();
     if (!song["local_path"].toString().isEmpty() || !meta["plugin_source"].toString().isEmpty())
         return {};
-    const auto cloud = meta["cloud_source"].toObject();
-    if (const auto id = cloud["song_id"].toInteger(); id > 0)
-        return QString::number(id);
-    const auto id = song["id"].toString();
-    bool ok = false;
-    const auto numeric = id.toULongLong(&ok);
-    return ok && numeric ? QString::number(numeric) : QString();
+    const auto id = songVersionId(song);
+    return id ? QString::number(id) : QString();
 }
 QStringList songCoverKeys(const QJsonObject &song)
 {
@@ -311,8 +307,8 @@ QStringList SongMetadataService::identityKeys(const QJsonObject &song)
 QJsonObject SongMetadataService::observationInput(const QJsonObject &song)
 {
     QJsonObject result;
-    for (const auto *key : {"id", "hash", "local_path", "title", "artists", "album_title",
-                            "cover_url", "album_id", "duration_ms"})
+    for (const auto *key : {"id", "song_id", "hash", "local_path", "title", "artists",
+                            "album_title", "cover_url", "album_id", "duration_ms"})
         if (song.contains(key))
             result.insert(key, song.value(key));
     // Some sources carry avatars in metadata.artists rather than artist_refs.

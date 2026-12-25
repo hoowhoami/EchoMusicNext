@@ -298,6 +298,11 @@ private slots:
             Database database(path);
             QVERIFY(database.db.open());
             QSqlQuery query(database.db);
+            // Reconstruct the pre-v8 schema, including the pre-v9 history table.
+            QVERIFY(query.exec("DROP TABLE playback_resume"));
+            QVERIFY(query.exec("DROP TABLE playback_fm_profile"));
+            QVERIFY(query.exec("DROP TABLE playback_fm_garbage"));
+            QVERIFY(query.exec("ALTER TABLE playback_history DROP COLUMN source"));
             QVERIFY(query.exec("DROP TABLE playback_queue_usage"));
             QVERIFY(query.exec("PRAGMA user_version=7"));
         }
@@ -318,7 +323,7 @@ private slots:
         QSqlQuery query(database.db);
         QVERIFY(query.exec("PRAGMA user_version"));
         QVERIFY(query.next());
-        QCOMPARE(query.value(0).toInt(), 8);
+        QCOMPARE(query.value(0).toInt(), PlaybackStorageWorker::CurrentSchemaVersion);
         storage.close();
         QVERIFY(records.isEmpty());
     }
@@ -404,12 +409,14 @@ private slots:
             worker.close();
         }
         QVERIFY(message.contains("999"));
-        QVERIFY(message.contains(playback ? "8" : "6"));
+        const int supported = playback ? PlaybackStorageWorker::CurrentSchemaVersion
+                                       : DatabaseWorker::CurrentSchemaVersion;
+        QVERIFY(message.contains(QString::number(supported)));
         QCOMPARE(records.size(), 1);
         QCOMPARE(records.first()["database"].toString(), filename);
         QCOMPARE(records.first()["operation"].toString(), QString("check_user_version"));
         QCOMPARE(records.first()["actual_version"].toInt(), 999);
-        QCOMPARE(records.first()["supported_version"].toInt(), playback ? 8 : 6);
+        QCOMPARE(records.first()["supported_version"].toInt(), supported);
         Database database(path);
         QVERIFY(database.db.open());
         QSqlQuery query(database.db);
@@ -565,6 +572,34 @@ private slots:
         music.close();
         playback.close();
     }
+    void historyKeepsDistinctCatalogVersionsWithTheSameHash()
+    {
+        QTemporaryDir directory;
+        PlaybackStorageWorker playback;
+        playback.initialize(directory.filePath("playback.sqlite"));
+        auto track = sampleTrack();
+        track.id = "kugou:" + track.hash;
+        track.songId = 123;
+        playback.record(42, track, 1000);
+        track.id = "other:" + track.hash;
+        track.songId = 456;
+        playback.record(42, track, 2000);
+        QSignalSpy history(&playback, &PlaybackStorageWorker::historyLoaded);
+        for (const bool projectionsOnly : {true, false}) {
+            playback.loadHistory(42, 1, projectionsOnly);
+            QCOMPARE(history.size(), 1);
+            const auto entries = history.takeFirst()[2].toJsonArray();
+            QCOMPARE(entries.size(), 2);
+            QHash<QString, qint64> durations;
+            for (const auto &value : entries) {
+                const auto entry = value.toObject();
+                durations.insert(entry.value("track").toObject().value("song_id").toString(),
+                                 entry.value("listened_ms").toInteger());
+            }
+            QCOMPARE(durations.value("123"), 1000);
+            QCOMPARE(durations.value("456"), 2000);
+        }
+    }
     void historyMergeFailureKeepsTheQueryErrorBeforeRollback()
     {
         QTemporaryDir directory;
@@ -580,9 +615,10 @@ private slots:
             QSqlQuery query(database.db);
             // Seed a legacy alias of the same unmatched upload. A trigger
             // rejects the merge's UPDATE while allowing the original read.
-            QVERIFY(query.exec("INSERT INTO playback_history SELECT account_id,'legacy-alias',"
-                               "catalog_id,hash,title,artist,cover,played_at-1,listened_ms,"
-                               "play_count,track_snapshot,payload_key FROM playback_history"));
+            QVERIFY(
+                query.exec("INSERT INTO playback_history SELECT account_id,'legacy-alias',"
+                           "catalog_id,hash,title,artist,cover,played_at-1,listened_ms,"
+                           "play_count,track_snapshot,payload_key,source FROM playback_history"));
             QVERIFY(query.exec("CREATE TRIGGER reject_merge BEFORE UPDATE ON playback_history "
                                "BEGIN SELECT RAISE(ABORT,'merge blocked'); END"));
         }
