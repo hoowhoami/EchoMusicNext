@@ -156,8 +156,8 @@ RoutePage {
         id: dailyMore
         EchoSoftButton {
             objectName: "dailyMore"
-            text: qsTr("VIP +30")
-            Accessible.name: qsTr("加载 VIP 额外 30 首每日推荐")
+            text: page.moreState === DiscoveryService.Ready ? qsTr("已追加") : qsTr("VIP +30")
+            Accessible.name: page.moreState === DiscoveryService.Ready ? text : qsTr("加载 VIP 额外 30 首每日推荐")
             accent: true
             plain: catalog.pinnedActions
             hoverBackground: true

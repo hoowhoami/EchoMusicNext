@@ -774,10 +774,25 @@ void DiscoveryService::succeeded(quint64 id, const QByteArray &bytes)
             // This batch belongs to today's existing catalog. Its count and
             // load errors never replace the base daily snapshot or its date.
             const auto rows = o["songs"].toArray();
+            QSet<QString> seen;
+            QJsonArray additions;
+            for (const auto &row : rows) {
+                const auto key = row.toObject().value("id").toVariant().toString().trimmed();
+                if (!key.isEmpty()) {
+                    if (seen.contains(key) || m_dailySongs.sourceIndexOf(key) >= 0)
+                        continue;
+                    seen.insert(key);
+                }
+                additions.append(row);
+            }
             if (rows.isEmpty())
                 emit notice(tr("今天暂无更多 VIP 推荐"), 0);
-            else
-                m_dailySongs.appendSongs(rows);
+            else if (additions.isEmpty())
+                emit notice(tr("推荐歌曲已在列表中"), 0);
+            else {
+                m_dailySongs.appendSongs(additions);
+                emit notice(tr("已追加 %1 首 VIP 推荐").arg(additions.size()), 1);
+            }
             break;
         }
         case DailyHistoryDates:

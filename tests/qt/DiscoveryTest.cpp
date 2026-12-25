@@ -3304,11 +3304,13 @@ ApplicationWindow {
         QVERIFY(more);
         click("dailyMore");
         QTRY_COMPARE(requests.size(), 17);
-        reply(16, {{"songs", QJsonArray{domainSong(46), domainSong(47)}}});
+        reply(16, {{"songs",
+                    QJsonArray{domainSong(43), domainSong(46), domainSong(46), domainSong(47)}}});
         QTRY_COMPARE(today->totalCount(), 3);
         QCOMPARE(service.dailyDate(), "2026-12-23");
         QTRY_VERIFY(more && more->isVisible() && !more->isEnabled());
-        QCOMPARE(more->property("text").toString(), "VIP +30");
+        QCOMPARE(more->property("text").toString(), "已追加");
+        QCOMPARE(notices.last().first().toString(), "已追加 2 首 VIP 推荐");
         QVERIFY(!more->property("loading").toBool());
         capture("daily-more-disabled");
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
@@ -3368,6 +3370,10 @@ ApplicationWindow {
                 operations.append(op);
                 QJsonArray rows;
                 const int first = op == "everyday_more" ? 31 : 1;
+                if (first == 31) {
+                    rows.append(domainSong(7));
+                    rows.append(domainSong(31));
+                }
                 for (int i = first; i < first + 30; ++i)
                     rows.append(domainSong(i));
                 const auto payload = QJsonDocument(QJsonObject{{"songs", rows}}).toJson();
