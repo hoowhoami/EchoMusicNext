@@ -116,7 +116,7 @@ FavoriteSongIndex::FavoriteSongIndex(ApiClient &api, UserPlaylistModel &library)
             m_waitingLibrary = false;
             ensureLoaded();
         } else if (m_library.state() != UserPlaylistModel::State::Loading) {
-            if (m_library.canFetchMore({}))
+            if (m_library.state() == UserPlaylistModel::State::Ready && m_library.canFetchMore({}))
                 m_library.fetchMore({});
             else
                 fail(m_library.errorMessage().isEmpty() ? tr("未找到收藏歌单，请刷新歌单后重试")
@@ -512,10 +512,15 @@ void FavoriteSongIndex::ensureLoaded(bool force)
         return;
     const auto list = m_library.cloudIdAt(m_library.likedRow());
     if (!list) {
-        m_waitingLibrary = true;
-        if (m_library.state() == UserPlaylistModel::State::Idle)
+        // An explicit retry can rediscover a missing liked playlist even
+        // after the last page. reload() may synchronously publish Idle.
+        if (force && m_library.state() == UserPlaylistModel::State::Ready &&
+            !m_library.canFetchMore({})) {
             m_library.reload();
-        else if (m_library.canFetchMore({}))
+        }
+        m_waitingLibrary = true;
+        m_error.clear();
+        if (m_library.canFetchMore({}))
             m_library.fetchMore({});
         else if (m_library.state() != UserPlaylistModel::State::Loading)
             fail(tr("未找到收藏歌单，请刷新歌单后重试"));

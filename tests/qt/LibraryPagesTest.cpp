@@ -133,6 +133,19 @@ public:
         emit model.dataChanged(model.index(0), model.index(0), {UserPlaylistModel::CoverUrlRole});
         emit model.changed();
     }
+    static void exhaust(UserPlaylistModel &model)
+    {
+        model.m_state = UserPlaylistModel::State::Ready;
+        model.m_exhausted = true;
+    }
+    static quint64 request(const UserPlaylistModel &model)
+    {
+        return model.m_request;
+    }
+    static void reject(UserPlaylistModel &model, quint64 request)
+    {
+        model.fail(request, "{}");
+    }
     static void ready(UserPlaylistModel &model)
     {
         model.m_state = UserPlaylistModel::State::Ready;
@@ -376,6 +389,18 @@ public:
                                                                     {"items", items}}},
                                                {"revision", 1}})
                          .toJson(QJsonDocument::Compact));
+    }
+    static void rejectAfterCancellation(FavoritesService &s)
+    {
+        s.m_categoryRequest = 98763;
+        s.m_categoryBatch = {"555"};
+        s.cancelCategories();
+        s.m_categoryRequest = 98764;
+        s.m_categoryBatch = {"555"};
+        s.accept(98763, R"({"555":2})");
+        QCOMPARE(s.m_categoryRequest, 98764u);
+        QVERIFY(!s.albumCountsReady());
+        s.fail(98764, "{}");
     }
     static void classify(FavoritesService &s)
     {
@@ -805,6 +830,27 @@ class LibraryPagesTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void favoriteRetryReloadsMissingListOnce()
+    {
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        QVERIFY(api.setAccount(100, "library-pages-token"));
+        UserPlaylistModel library(api);
+        UserPlaylistModelTestAccess::exhaust(library);
+        auto *songs = library.favoriteSongs();
+        songs->ensureLoaded();
+        QVERIFY(!songs->loading());
+        QVERIFY(!songs->errorMessage().isEmpty());
+        songs->refresh();
+        const auto request = UserPlaylistModelTestAccess::request(library);
+        QVERIFY(request);
+        QVERIFY(songs->loading());
+        api.cancel(request);
+        UserPlaylistModelTestAccess::reject(library, request);
+        QVERIFY(!songs->loading());
+        QVERIFY(!songs->errorMessage().isEmpty());
+        QCOMPARE(UserPlaylistModelTestAccess::request(library), 0u);
+    }
     void favoriteClassificationRequestsAndIsolation()
     {
         ApiClient api(DeviceIdentity::temporary());
@@ -5821,12 +5867,19 @@ Window {
         favorites.registerRoutes(router);
         QVERIFY(router.available("favorites"));
 
+        UserPlaylistModelTestAccess::ready(library);
         // Album cards: only source_code == 2 rows project, id = creatorListId.
         UserPlaylistModelTestAccess::seed(library, api, QStringLiteral("收藏专辑"), 2, 555);
         FavoritesServiceTestAccess::projectAlbums(favorites);
         QCOMPARE(favorites.albums()->count(), 1);
         QCOMPARE(favorites.albums()->item(0).value("resourceId").toString(), QString("555"));
+        QVERIFY(!favorites.albumCountsReady());
+        FavoritesServiceTestAccess::rejectAfterCancellation(favorites);
+        QVERIFY(favorites.albumCountsReady());
+        QCOMPARE(favorites.albums()->count(), 1);
+        QCOMPARE(favorites.audiobooks()->count(), 0);
         FavoritesServiceTestAccess::classify(favorites);
+        QVERIFY(favorites.albumCountsReady());
         QCOMPARE(favorites.albums()->count(), 0);
         QCOMPARE(favorites.audiobooks()->count(), 1);
         QCOMPARE(favorites.audiobooks()->item(0).value("resourceId").toString(), QString("555"));
@@ -5867,6 +5920,7 @@ Window {
 
         favorites.setUserQuery("missing");
         QCOMPARE(favorites.users()->count(), 0);
+        QCOMPARE(favorites.userTotal(), 1);
         QCOMPARE(favorites.singers()->count(), 2);
         favorites.setUserQuery("用户");
         QCOMPARE(favorites.users()->count(), 1);
@@ -5884,7 +5938,8 @@ Window {
                         {"cover_url", ""},
                         {"duration_ms", 0}},
         };
-        FavoritesServiceTestAccess::acceptVideos(favorites, videos, 2);
+        FavoritesServiceTestAccess::acceptVideos(favorites, videos, 42);
+        QCOMPARE(favorites.videoTotal(), 42u);
         QCOMPARE(favorites.videos()->count(), 2);
         QCOMPARE(favorites.videos()->item(0).value("durationText").toString(), QString("3:44"));
         QVERIFY(!favorites.hasMore());

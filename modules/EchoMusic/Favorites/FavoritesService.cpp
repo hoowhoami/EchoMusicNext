@@ -392,8 +392,9 @@ void FavoritesService::refresh()
     case 5:
         cancelCategories();
         m_categories.clear();
-        projectAlbums();
+        m_albumCountsReady = false;
         m_library.reload();
+        projectAlbums();
         break;
     case 4:
         m_videosLoaded = false;
@@ -449,10 +450,19 @@ void FavoritesService::projectAlbums()
     }
     m_albums.replaceCards(sortedCards(cards, 3));
     m_audiobooks.replaceCards(sortedCards(audio, 5));
-    if (!m_categoryRequest && !missing.isEmpty() && m_active && !m_closed && m_network &&
-        signedIn() && (m_tab == 3 || m_tab == 5)) {
+    // Publish both counts together after the first complete classification.
+    // Later additions keep the existing badges while missing IDs are resolved.
+    if (m_library.state() != UserPlaylistModel::State::Ready || m_categoryRequest)
+        return;
+    if (missing.isEmpty()) {
+        m_albumCountsReady = true;
+    } else if (m_active && !m_closed && m_network && signedIn()) {
         m_categoryBatch = missing;
         m_categoryRequest = m_api.albumCategories(missing);
+        if (!m_categoryRequest) {
+            m_categoryBatch.clear();
+            m_albumCountsReady = true;
+        }
     }
 }
 void FavoritesService::cancelCategories()
@@ -923,10 +933,11 @@ void FavoritesService::reset()
     m_sorts.clear();
     cancelCategories();
     m_categories.clear();
+    const bool hadCounts = std::exchange(m_albumCountsReady, false);
     m_audiobooks.replaceCards({});
     m_albums.replaceCards({});
     m_songs.finishCacheRecovery();
-    if (m_pending.isEmpty() && !m_likedLoaded && !m_followLoaded && !m_videosLoaded &&
+    if (!hadCounts && m_pending.isEmpty() && !m_likedLoaded && !m_followLoaded && !m_videosLoaded &&
         m_songRows.isEmpty() && !m_songs.totalCount() && m_metadataRequests.isEmpty() &&
         m_singerQuery.isEmpty() && m_videoRows.isEmpty() && m_followRows.isEmpty())
         return;
@@ -1078,6 +1089,7 @@ void FavoritesService::fail(quint64 id, const QByteArray &bytes)
     }
     if (id && id == m_categoryRequest) {
         // Keep unclassified rows accessible in Albums. Retry on a later visit.
+        m_albumCountsReady = true;
         m_categoryRequest = 0;
         m_categoryBatch.clear();
         emit changed();

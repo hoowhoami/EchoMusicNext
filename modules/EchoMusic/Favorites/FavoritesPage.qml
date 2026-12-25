@@ -217,8 +217,8 @@ RoutePage {
                         Layout.minimumWidth: 0
                         Layout.preferredHeight: 56
                         labels: [qsTr("歌曲"), qsTr("歌手"), qsTr("用户"), qsTr("专辑"), qsTr("有声"), qsTr("视频")]
-                        // Always show the song count; other badges appear once their models have rows.
-                        counts: [String(page.service.songs.totalCount), page.service.singers.count > 0 ? String(page.service.singers.count) : "", page.service.users.count > 0 ? String(page.service.users.count) : "", page.service.albums.count > 0 ? String(page.service.albums.count) : "", page.service.audiobooks.count > 0 ? String(page.service.audiobooks.count) : "", page.service.videos.count > 0 ? String(page.service.videos.count) : ""]
+                        // Filtering the visible models must not change collection totals.
+                        counts: [String(page.service.songs.totalCount), page.service.singerTotal || "", page.service.userTotal || "", page.service.albumCountsReady && page.service.albums.totalCount || "", page.service.albumCountsReady && page.service.audiobooks.totalCount || "", page.service.videoTotal || ""]
                         objectNames: ["favoritesTabSongs", "favoritesTabSingers", "favoritesTabUsers", "favoritesTabAlbums", "favoritesTabAudiobooks", "favoritesTabVideos"]
                         currentIndex: page.tabOrder.indexOf(page.activeTab)
                         onPicked: index => page.service.selectTab(page.tabOrder[index])

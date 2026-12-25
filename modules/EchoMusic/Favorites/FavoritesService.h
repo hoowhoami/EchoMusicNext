@@ -52,11 +52,26 @@ class FavoritesService final : public QObject
     Q_PROPERTY(bool hasMore READ hasMore NOTIFY changed)
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY changed)
     Q_PROPERTY(QString singerQuery READ singerQuery NOTIFY changed)
+    Q_PROPERTY(bool albumCountsReady READ albumCountsReady NOTIFY changed)
+    Q_PROPERTY(int userTotal READ userTotal NOTIFY changed)
+    Q_PROPERTY(quint64 videoTotal READ videoTotal NOTIFY changed)
     Q_PROPERTY(int singerTotal READ singerTotal NOTIFY changed)
 public:
     QString singerQuery() const
     {
         return m_singerQuery;
+    }
+    bool albumCountsReady() const
+    {
+        return m_albumCountsReady;
+    }
+    int userTotal() const
+    {
+        return int(m_followRows.size()) - m_singerTotal;
+    }
+    quint64 videoTotal() const
+    {
+        return m_videoTotal ? m_videoTotal : m_videoReceived;
     }
     int singerTotal() const
     {
@@ -241,6 +256,7 @@ private:
     SongCatalogModel m_songs, m_albums, m_audiobooks, m_videos;
     QHash<QString, int> m_categories;
     QStringList m_categoryBatch;
+    bool m_albumCountsReady = false;
     quint64 m_categoryRequest = 0;
     void cancelCategories();
     FavoriteClassifications m_classifications;
