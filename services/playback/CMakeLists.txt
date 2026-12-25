@@ -129,6 +129,8 @@ add_library(
     cast/CastService.cpp
     cast/DlnaSession.h
     cast/DlnaSession.cpp
+    cast/RemoteOutputSession.h
+    cast/RemoteOutputSession.cpp
 )
 target_include_directories(
     echo_playback_service

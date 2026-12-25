@@ -464,6 +464,7 @@ void DesktopPagesTest::mainWindowBackgroundAutoTrackCanChangeQuality()
     }
     QVERIFY2(failures.isEmpty(), qPrintable(playback.errorMessage()));
     QCOMPARE(playback.quality(), QString("higher"));
+    QCOMPARE(playback.preferences()->defaultQuality(), QString("higher"));
     // Synthetic WAV has no catalog bitrate/codec facts; do not present it as HQ.
     QCOMPARE(playback.resolvedQuality(), QString("unknown"));
     QCOMPARE(playback.audioSequence(), adoptedSequence);

@@ -12,13 +12,6 @@ layout(std140, binding = 0) uniform buf
     vec4 qt_SubRect_source;
 };
 layout(binding = 1) uniform sampler2D source;
-vec3 srgbToLinear(vec3 c)
-{
-    vec3 lo = c / 12.92;
-    vec3 hi = pow(max((c + 0.055) / 1.055, vec3(0.0)), vec3(2.4));
-    return mix(lo, hi, step(vec3(0.04045), c));
-}
-
 void main()
 {
 
@@ -26,5 +19,7 @@ void main()
     vec2 uv = (vec2(qt_TexCoord0.x, 1.0 - qt_TexCoord0.y) - 0.5) * cropScale + 0.5;
     vec4 sampleColor = texture(source, qt_SubRect_source.xy + uv * qt_SubRect_source.zw);
     vec3 rgb = sampleColor.a > 0.0 ? sampleColor.rgb / sampleColor.a : vec3(0.0);
-    fragColor = vec4(srgbToLinear(rgb), 1.0);
+    // Keep the RGBA8 pyramid in display space to retain shadow precision.
+    // The composite decodes the transmitted color once, before lighting.
+    fragColor = vec4(rgb, 1.0);
 }

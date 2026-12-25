@@ -242,6 +242,7 @@ QStringList PluginPackage::supportedFeatures()
                          "cover.themed",
                          "ui.cover",
                          "process.launch",
+                         "process.messages",
                          "server.intercept",
                          "files.references",
                          "files.dialogs",
@@ -252,6 +253,7 @@ QStringList PluginPackage::supportedFeatures()
                          "lyrics.candidates",
                          "lyrics.write",
                          "playback.audioSource",
+                         "playback.remoteOutput",
                          "playback.favorites",
                          "playback.queues",
                          "lifecycle",
@@ -362,14 +364,23 @@ QStringList PluginPackage::supportedFeatures()
 }
 QStringList PluginPackage::supportedCapabilities()
 {
-    return {"graphics",      "localFiles",      "downloads",   "unrestrictedNetwork",
-            "audioSpectrum", "audioSource",     "mediaRead",   "lyrics",
-            "lyricEffects",  "kugouApi",        "kugouAuth",   "kugouVerification",
-            "backups",       "sqlite",          "theme",       "lyricsPage",
-            "tcp",           "webServer",       "webSocket",   "windows",
-            "process",       "serverIntercept", "navigation",  "hostSettings",
-            "cover",         "appearance",      "appIcons",    "clipboardRead",
-            "backdropRead",  "sharing",         "pluginsRead", "pluginsControl",
+    return {"graphics",      "localFiles",
+            "downloads",     "unrestrictedNetwork",
+            "audioSpectrum", "audioSource",
+            "remoteOutput",  "remoteDirect",
+            "mediaRead",     "lyrics",
+            "lyricEffects",  "kugouApi",
+            "kugouAuth",     "kugouVerification",
+            "backups",       "sqlite",
+            "theme",         "lyricsPage",
+            "tcp",           "webServer",
+            "webSocket",     "windows",
+            "process",       "serverIntercept",
+            "navigation",    "hostSettings",
+            "cover",         "appearance",
+            "appIcons",      "clipboardRead",
+            "backdropRead",  "sharing",
+            "pluginsRead",   "pluginsControl",
             "nativeTouchpad"};
 }
 namespace

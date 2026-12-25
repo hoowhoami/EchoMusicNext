@@ -21,6 +21,7 @@ class SongDetailContext final : public QObject
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QString songId READ songId NOTIFY changed)
+    Q_PROPERTY(QString songHash READ songHash NOTIFY changed)
     Q_PROPERTY(QVariantList artistLinks READ artistLinks NOTIFY changed)
     Q_PROPERTY(QString albumNavigationId READ albumNavigationId NOTIFY changed)
     Q_PROPERTY(EchoMusic::SongCatalogActions *actions READ actions CONSTANT)
@@ -69,6 +70,10 @@ public:
     QString songId() const
     {
         return m_mix ? QString::number(m_mix) : QString();
+    }
+    QString songHash() const
+    {
+        return m_hash;
     }
     QString errorMessage() const
     {

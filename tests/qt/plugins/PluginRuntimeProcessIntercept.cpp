@@ -1,6 +1,7 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeEcosystemFixture.h"
 #include "EchoPluginProcess.h"
+#include "EchoPluginPlayer.h"
 #include "EchoPluginServer.h"
 #ifdef Q_OS_UNIX
 #include <signal.h>
@@ -20,7 +21,8 @@ EchoPluginContext *extensions(Host &host, bool approve = true)
                          });
     const auto directory =
         pluginPackage(host.temporary.path(), "native-extensions", "export function activate(c){}",
-                      {{"capabilities", QJsonArray{"process", "serverIntercept", "kugouApi"}}});
+                      {{"capabilities", QJsonArray{"process", "serverIntercept", "kugouApi",
+                                                   "remoteOutput", "remoteDirect"}}});
     const auto name = QFileInfo(QString::fromUtf8(ECHO_PLUGIN_PROCESS_FIXTURE)).fileName();
     if (!QFile::copy(QString::fromUtf8(ECHO_PLUGIN_PROCESS_FIXTURE), directory + '/' + name))
         return nullptr;
@@ -106,6 +108,237 @@ public:
     }
 };
 } // namespace
+void PluginRuntimeTest::builtRemoteOutputSettings()
+{
+    const auto path = qEnvironmentVariable("ECHO_OUTPUT_PLUGIN_PACKAGE");
+    if (path.isEmpty())
+        QSKIP("Set ECHO_OUTPUT_PLUGIN_PACKAGE to a remote output package");
+    Host host;
+    host.runtime.importDirectory(path);
+    const auto id = qEnvironmentVariable("ECHO_OUTPUT_PLUGIN_ID");
+    QTRY_COMPARE(host.runtime.state(host.runtime.installationForId(id)), PluginRuntime::Active);
+    auto *scope = host.runtime.context(host.runtime.installationForId(id));
+    QVERIFY(scope);
+    QVERIFY(scope->process()->running().isEmpty());
+    QVERIFY(!scope->ui()->settingsComponent().isEmpty());
+    QQmlComponent settings(&host.engine, scope->ui()->settingsComponent());
+    for (int i = 0; i < 2; ++i) {
+        QScopedPointer<QObject> view(
+            settings.createWithInitialProperties({{"plugin", QVariant::fromValue(scope)}}));
+        QVERIFY2(view, qPrintable(settings.errorString()));
+        QVERIFY(scope->process()->running().isEmpty());
+    }
+    QCOMPARE(host.playback.cast()->deviceCount(), 0);
+    QVERIFY(host.runtime.permissions()->records().isEmpty());
+    // Optional package UI fixture. Exercise the real host dialog and commands
+    // without logging in, publishing devices or persisting a real address.
+    const auto artifacts = qEnvironmentVariable("ECHO_OUTPUT_UI_ARTIFACTS");
+    if (!artifacts.isEmpty()) {
+        QVERIFY(QDir().mkpath(artifacts));
+        host.theme.setMotionEnabled(false);
+        const auto initial = scope->ui()->state();
+        auto root = ecosystemWindow(host, R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Controls
+import EchoMusic.Theme
+import EchoMusic.Plugins
+import EchoMusic.PluginSdk
+ApplicationWindow {
+    id: win
+    required property PluginRuntime runtime
+    required property EchoPluginContext scope
+    property real uiScale: 1
+    width: 920; height: 840; visible: true; color: Theme.main
+    EchoPopupLoader {
+        id: owner
+        hostItem: win.contentItem
+        sourceComponent: PluginSettingsDialog {
+            runtime: win.runtime; scope: win.scope
+            installationId: win.scope.installationId; uiScale: win.uiScale
+        }
+    }
+    function showSettings() { owner.open(); }
+    function hideSettings() { owner.close(); }
+})",
+                                    {{"runtime", QVariant::fromValue(&host.runtime)},
+                                     {"scope", QVariant::fromValue(scope)}});
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        const auto capture = [&](const QString &name) {
+            QTest::qWait(90);
+            QVERIFY(window->grabWindow().save(artifacts + "/" + name + ".png"));
+        };
+        for (const auto theme : {ThemeStore::Light, ThemeStore::Dark}) {
+            const bool light = theme == ThemeStore::Light;
+            host.theme.setMode(theme);
+            window->setProperty("uiScale", light ? 1.0 : 1.25);
+            QVERIFY(QMetaObject::invokeMethod(window, "showSettings"));
+            QPointer<QQuickItem> mode;
+            QTRY_VERIFY((mode = ecosystemVisual(window->contentItem(), "deliveryMode")));
+            QTRY_VERIFY(mode->width() > 0);
+            capture(light ? "login" : "login-dark");
+            const auto testQr = qEnvironmentVariable("ECHO_OUTPUT_TEST_QR");
+            if (!testQr.isEmpty()) {
+                // Use a local fixture only. Never capture a real account login code.
+                QFile fixture(testQr);
+                QVERIFY(fixture.open(QIODevice::ReadOnly));
+                auto preview = initial;
+                preview["busy"] = true;
+                preview["image"] =
+                    "data:image/png;base64," + QString::fromLatin1(fixture.readAll().toBase64());
+                preview["loginPhase"] = "scan";
+                QVERIFY(scope->ui()->setState(preview));
+                QPointer<QQuickItem> code;
+                QTRY_VERIFY((code = ecosystemVisual(window->contentItem(), "loginQrImage")) &&
+                            code->isVisible() && code->property("status").toInt() == 1);
+                capture(light ? "scan" : "scan-dark");
+                const auto position = code->mapToScene(code->boundingRect().center());
+                preview["loginPhase"] = "confirm";
+                QVERIFY(scope->ui()->setState(preview));
+                capture(light ? "confirm" : "confirm-dark");
+                QVERIFY(code);
+                QCOMPARE(code->mapToScene(code->boundingRect().center()), position);
+                preview["loginPhase"] = "error";
+                preview["message"] = "二维码已失效，请重新扫码。";
+                preview["busy"] = false;
+                preview["image"] = "";
+                QVERIFY(scope->ui()->setState(preview));
+                capture(light ? "retry" : "retry-dark");
+                QVERIFY(scope->ui()->setState(initial));
+                QTRY_VERIFY(mode->isVisible());
+                window->grabWindow();
+            }
+            const QStringList modes{"auto", "relay", "direct"};
+            for (const auto index : {2, 1, 0}) {
+                QTest::mouseClick(window, Qt::LeftButton, {},
+                                  mode->mapToScene(mode->boundingRect().center()).toPoint());
+                QTRY_VERIFY(mode->property("popupActive").toBool());
+                QQuickItem *option = nullptr;
+                QTRY_VERIFY((option = ecosystemVisual(window->contentItem(),
+                                                      QString("selectOption-%1").arg(index))) &&
+                            option->isVisible() && option->width() > 0);
+                if (index == 2)
+                    capture(light ? "modes" : "modes-dark");
+                QTest::mouseClick(window, Qt::LeftButton, {},
+                                  option->mapToScene(option->boundingRect().center()).toPoint());
+                QTRY_VERIFY(!mode->property("popupActive").toBool());
+                QTRY_COMPARE(scope->ui()->state().value("mode").toString(), modes[index]);
+                QTRY_COMPARE(mode->property("currentIndex").toInt(), index);
+                QTRY_VERIFY(!scope->ui()->state().value("busy").toBool());
+            }
+            auto state = initial;
+            state["signedIn"] = true;
+            state["devices"] = QVariantList{QVariantMap{{"title", "客厅音箱"},
+                                                        {"model", "L05C"},
+                                                        {"route", "局域网中转"},
+                                                        {"address", "192.168.1.24"},
+                                                        {"manual", false}},
+                                            QVariantMap{{"title", "书房音箱"},
+                                                        {"model", "LX06"},
+                                                        {"route", "公网直链"},
+                                                        {"address", ""},
+                                                        {"manual", false}}};
+            QVERIFY(scope->ui()->setState(state));
+            QQuickItem *edit = nullptr;
+            QTRY_VERIFY((edit = ecosystemVisual(window->contentItem(), "editAddress-1")));
+            QTRY_VERIFY(edit->width() > 0);
+            capture(light ? "light" : "dark");
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              edit->mapToScene(edit->boundingRect().center()).toPoint());
+            QTRY_VERIFY(ecosystemVisual(window->contentItem(), "speakerAddress-1") &&
+                        ecosystemVisual(window->contentItem(), "speakerAddress-1")->isVisible());
+            capture(light ? "edit-light" : "edit-dark");
+            QVERIFY(QMetaObject::invokeMethod(window, "hideSettings"));
+            QTRY_VERIFY(mode.isNull());
+            QVERIFY(scope->ui()->setState(initial));
+        }
+        QVERIFY(scope->process()->running().isEmpty());
+        QVERIFY(host.runtime.permissions()->records().isEmpty());
+    }
+    // Explicit opt-in for a trusted test package. Stop before any account is linked.
+    const auto button = qEnvironmentVariable("ECHO_OUTPUT_QR_BUTTON");
+    if (button.isEmpty())
+        return;
+    connect(host.runtime.permissions(), &PluginPermissionStore::confirmationRequested,
+            host.runtime.permissions(), [&host](const QString &key, const QVariantMap &details) {
+                host.runtime.permissions()->decide(key, details.value("capability") == "process");
+            });
+    QScopedPointer<QObject> view(
+        settings.createWithInitialProperties({{"plugin", QVariant::fromValue(scope)}}));
+    QVERIFY(view);
+    auto *login = view->findChild<QObject *>(button);
+    QVERIFY(login);
+    QVERIFY(QMetaObject::invokeMethod(login, "clicked"));
+    QTRY_VERIFY_WITH_TIMEOUT(!scope->process()->running().isEmpty(), 10000);
+    QTRY_VERIFY_WITH_TIMEOUT(
+        scope->ui()->state().value("image").toString().startsWith("data:image/"), 35000);
+    auto *image = view->findChild<QObject *>("loginQrImage");
+    QVERIFY(image);
+    QTRY_COMPARE(image->property("status").toInt(), 1);
+    view.reset();
+    host.runtime.setEnabled(scope->installationId(), false);
+    QTRY_COMPARE(host.runtime.state(host.runtime.installationForId(id)), PluginRuntime::Disabled);
+}
+void PluginRuntimeTest::remoteOutputAuthorizationAndProcessMessages()
+{
+    Host host;
+    auto *scope = extensions(host);
+    QVERIFY(scope);
+    auto *process = scope->process();
+    auto *launch = process->launch(
+        {{"executable", executable()}, {"messages", true}, {"args", QStringList{"--echo-json"}}});
+    auto keep = host.engine.newQObject(launch);
+    QTRY_COMPARE(launch->state(), EchoPluginOperation::Succeeded);
+    const auto id = launch->result().toMap().value("id").toString();
+    QSignalSpy messages(process, &EchoPluginProcess::message);
+    QVERIFY(!process->send("other", {}));
+    QVERIFY(!process->send(id, {{"text", QString(300000, 'x')}}));
+    QVERIFY(process->send(id, {{"text", "投放"}}));
+    QTRY_COMPARE(messages.size(), 1);
+    QCOMPARE(messages.first().last().toMap().value("text").toString(), QStringLiteral("投放"));
+    auto *cast = host.playback.cast();
+    auto *player = scope->player();
+    auto *blocked =
+        player->setRemoteDevices({QVariantMap{{"id", "one"}, {"title", "Test"}, {"direct", true}}});
+    QCOMPARE(blocked->errorCode(), "CapabilityDenied");
+    const auto publish = host.engine.evaluate(R"JS(
+        (player => player.setRemoteDevices([{id:"one", title:"Test", address:"127.0.0.1",
+                                             seek:"relay", audioFormats:["mp3", "FLAC"]}]))
+    )JS");
+    const auto opRoot = publish.call({host.engine.newQObject(player)});
+    QVERIFY2(!opRoot.isError(), qPrintable(opRoot.toString()));
+    auto *op = qobject_cast<EchoPluginOperation *>(opRoot.toQObject());
+    QVERIFY(op);
+    QTRY_COMPARE(op->state(), EchoPluginOperation::Succeeded);
+    QTRY_COMPARE(cast->deviceCount(), 1);
+    QCOMPARE(cast->index(0).data(CastService::SourceLabel).toString(), scope->package().name);
+    QSignalSpy commands(player, &EchoPluginPlayer::remoteCommand);
+    cast->setEnabled(true);
+    cast->connectTarget(cast->index(0).data(CastService::Id).toString());
+    QTRY_COMPARE(commands.size(), 1);
+    auto event = commands.first().first().toMap();
+    QCOMPARE(event.value("action").toString(), "connect");
+    event["event"] = "connected";
+    QVERIFY(player->reportRemoteEvent(event));
+    QVERIFY(cast->remoteMedia());
+    QCOMPARE(cast->audioFormats(), QStringList({"mp3", "flac"}));
+    QString grant;
+    for (const auto &r : host.runtime.permissions()->records())
+        if (r.toMap().value("capability") == "remoteOutput")
+            grant = r.toMap().value("id").toString();
+    QVERIFY(!grant.isEmpty());
+    QVERIFY(host.runtime.permissions()->revoke(grant));
+    QVERIFY(!cast->remoteMedia());
+    QVERIFY(cast->audioFormats().isEmpty());
+    QCOMPARE(cast->deviceCount(), 0);
+    QVERIFY(!player->reportRemoteEvent(event));
+    QTRY_COMPARE(commands.last().first().toMap().value("action").toString(), QString("disconnect"));
+    host.runtime.setEnabled(scope->installationId(), false);
+    QTRY_VERIFY_WITH_TIMEOUT(host.runtime.state(host.runtime.installationForId(
+                                 "native-extensions")) == PluginRuntime::Disabled,
+                             5000);
+}
 void PluginRuntimeTest::processAuthorizationOwnershipAndTreeRetirement()
 {
     Host host;

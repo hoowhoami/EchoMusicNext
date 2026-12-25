@@ -9,11 +9,16 @@ Item {
     required property bool interactive
     readonly property bool live: interactive && enabled && visible && width > 0 && height > 0 && Theme.store.motionEnabled && Window.window !== null && Window.window.active && Window.window.visibility !== Window.Minimized
     // A centred hover has no tilt, but still catches the light.
-    property real glare: live && tracking ? 1 : 0
-    Behavior on glare {
-        enabled: slot.live
-        NumberAnimation {
-            duration: Theme.coverPressDuration
+    property real glare: 0
+    NumberAnimation on glare {
+        id: fade
+        running: false
+        duration: Theme.coverPressDuration
+    }
+    onTrackingChanged: {
+        if (live) {
+            fade.to = tracking ? 1 : 0;
+            fade.restart();
         }
     }
     readonly property bool glassSupported: GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
@@ -88,6 +93,9 @@ Item {
     }
     onLiveChanged: {
         if (!live) {
+            // A material disabled mid-fade must not carry its light into the next mount.
+            fade.stop();
+            glare = 0;
             if (tracking || transition.running || pose.z !== 0)
                 reset(true);
         } else {

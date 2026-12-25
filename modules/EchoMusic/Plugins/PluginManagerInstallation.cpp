@@ -218,7 +218,7 @@ void PluginManager::decideReplacement(const QString &requestId, bool accept)
 }
 bool PluginManager::installLocalBatch(const QList<QUrl> &urls)
 {
-    if (urls.isEmpty() || urls.size() > 128 || m_catalogLoading || m_closing)
+    if (urls.isEmpty() || urls.size() > 128 || m_closing)
         return false;
     if (m_localBatch) {
         if (m_localTotal + urls.size() > 128)
@@ -243,12 +243,16 @@ bool PluginManager::installLocalBatch(const QList<QUrl> &urls)
 }
 void PluginManager::startLocalNext()
 {
-    if (m_closing)
+    if (m_closing || m_localQueue.isEmpty())
         return;
     if (m_runtime.loading() || m_catalogLoading) {
         m_busy = true;
+        m_localWaiting = true;
+        qCInfo(pluginMarketplaceLog)
+            << "local install queued count=" << m_localQueue.size()
+            << "catalogLoading=" << m_catalogLoading << "runtimeLoading=" << m_runtime.loading();
+        emit notice(tr("插件列表刷新完成后将自动安装"), false, true);
         rebuild();
-        QTimer::singleShot(25, this, &PluginManager::startLocalNext);
         return;
     }
     m_busy = false;

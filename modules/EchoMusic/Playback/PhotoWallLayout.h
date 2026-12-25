@@ -100,6 +100,7 @@ private:
         bool selected = false;
         bool hovered = false;
         QRectF bounds; // Delegate coordinates before the shared card transform.
+        qreal posterEdge = 0;
     };
     enum Role
     {
@@ -107,7 +108,8 @@ private:
         Address,
         Song,
         Selected,
-        Hovered
+        Hovered,
+        PosterEdge
     };
     void changeMode(QPoint anchor, bool compact, bool inPlace);
     void publish(QList<Tile> &tiles);

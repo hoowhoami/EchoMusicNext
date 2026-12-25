@@ -70,6 +70,10 @@ QString label(const QString &cap)
 {
     if (cap == "backdropRead")
         return QObject::tr("读取插件所在区域下方的主窗口画面，可能包含个人信息");
+    if (cap == "remoteOutput")
+        return QObject::tr("注册投放设备，向选中的设备传输音频并同步播放状态");
+    if (cap == "remoteDirect")
+        return QObject::tr("向插件及设备服务提供可直接播放的公开音源链接，链接发出后无法撤回");
     if (cap == "mediaRead")
         return QObject::tr("读取当前播放的音频文件");
     if (cap == "clipboardRead")
@@ -107,10 +111,10 @@ QString label(const QString &cap)
 bool supported(const QString &cap)
 {
     return QStringList{
-        "webSocket",       "tcp",         "webServer",     "windows",       "process",
-        "serverIntercept", "navigation",  "hostSettings",  "cover",         "appearance",
-        "appIcons",        "kugouAuth",   "mediaRead",     "clipboardRead", "sharing",
-        "backdropRead",    "pluginsRead", "pluginsControl"}
+        "webSocket",       "tcp",          "webServer",    "windows",     "process",
+        "serverIntercept", "navigation",   "hostSettings", "cover",       "appearance",
+        "remoteOutput",    "remoteDirect", "appIcons",     "kugouAuth",   "mediaRead",
+        "clipboardRead",   "sharing",      "backdropRead", "pluginsRead", "pluginsControl"}
         .contains(cap);
 }
 } // namespace

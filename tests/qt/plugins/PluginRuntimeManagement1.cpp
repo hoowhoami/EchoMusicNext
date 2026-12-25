@@ -1260,6 +1260,46 @@ void PluginRuntimeTest::localBatchContinuesAfterInvalidPackage()
     QCOMPARE(host.runtime.state(host.installation()), PluginRuntime::Active);
 }
 
+void PluginRuntimeTest::localReplacementDuringCatalogRefresh()
+{
+    Host host;
+    PluginManager manager(host.runtime, host.settings);
+    const auto local =
+        QUrl::fromLocalFile(QFINDTESTDATA("../fixtures/plugins/marketplace/archive.echomod"));
+    QVERIFY(manager.installLocalBatch({local}));
+    QTRY_VERIFY(!manager.busy() && !host.runtime.loading());
+    const auto installation = host.runtime.installationForId("org.test.catalog");
+    QVERIFY(!installation.isEmpty());
+    const auto generation = host.runtime.context(installation)->activationGeneration();
+    QSignalSpy finished(&host.runtime, &PluginRuntime::managementFinished);
+    QSignalSpy notices(&manager, &PluginManager::notice);
+
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    manager.m_resolveUrl = [&](const QUrl &) {
+        return QUrl("http://127.0.0.1:" + QString::number(server.serverPort()) +
+                    "/echo-plugins.json");
+    };
+    manager.refreshCatalog(true);
+    QTRY_VERIFY(server.hasPendingConnections());
+    QVERIFY(manager.catalogLoading());
+    QVERIFY(manager.installLocalBatch({local}));
+    QVERIFY(manager.busy());
+    QVERIFY(!notices.isEmpty() && notices.first()[2].toBool());
+    QCOMPARE(finished.count(), 0);
+    auto *socket = server.nextPendingConnection();
+    const QByteArray body = R"({"schemaVersion":2,"plugins":[]})";
+    socket->write("HTTP/1.1 200 OK\r\nContent-Length: " + QByteArray::number(body.size()) +
+                  "\r\nConnection: close\r\n\r\n" + body);
+    socket->disconnectFromHost();
+    QTRY_VERIFY(!manager.catalogLoading() && !manager.busy() && !host.runtime.loading());
+    QCOMPARE(finished.count(), 1);
+    QVERIFY(finished.first()[1].toBool());
+    QCOMPARE(host.runtime.installationForId("org.test.catalog"), installation);
+    QCOMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    QVERIFY(host.runtime.context(installation)->activationGeneration() != generation);
+}
+
 void PluginRuntimeTest::arrivingInstallFilesCompleteDependencyBatch()
 {
     Host host;

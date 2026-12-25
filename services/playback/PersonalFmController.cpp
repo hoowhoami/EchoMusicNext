@@ -21,6 +21,8 @@ PersonalFmController::PersonalFmController(PlaybackService &playback, ApiClient 
                                            EchoMusic::SettingsStore &settings)
     : QObject(&playback), m_playback(playback), m_api(api), m_settings(settings)
 {
+    connect(playback.songCommands(), &SongCommands::changed, this,
+            &PersonalFmController::blacklistChanged);
     connect(&playback, &PlaybackService::metadataServiceChanged, this, [this] {
         if (auto *metadata = m_playback.metadata())
             connect(metadata, &SongMetadataService::cacheCleared, this,
@@ -180,6 +182,13 @@ QVariantMap PersonalFmController::current() const
 QVariantList PersonalFmController::sideTracks() const
 {
     QVariantList result;
+    for (const auto *track : sideDiscs())
+        result.append(presentation(*track));
+    return result;
+}
+QList<const PlaybackTrack *> PersonalFmController::sideDiscs() const
+{
+    QList<const PlaybackTrack *> result;
     QSet<QString> seen;
     if (const auto *track = presentationTrack())
         seen.insert(identity(*track));
@@ -188,7 +197,7 @@ QVariantList PersonalFmController::sideTracks() const
         if (seen.contains(key) || result.size() >= 3)
             return;
         seen.insert(key);
-        result.append(presentation(track));
+        result.append(&track);
     };
     for (const auto &track : m_buffer) {
         if (result.size() >= 3)
@@ -856,6 +865,74 @@ void PersonalFmController::dislike()
         resetPreview(m_mode, m_pool, ApiClient::FmAction::Login, false);
     else
         advance(false, true);
+}
+const PlaybackTrack *PersonalFmController::discTrack(const QString &id) const
+{
+    if (m_closed || !signedIn() || id.isEmpty())
+        return nullptr;
+    if (const auto *current = presentationTrack(); current && current->id == id)
+        return current;
+    for (const auto *track : sideDiscs())
+        if (track->id == id)
+            return track;
+    return nullptr;
+}
+QVariantMap PersonalFmController::discActions(const QString &id) const
+{
+    // Menu availability is local UI state, not part of the plugin FM snapshot.
+    const auto *track = discTrack(id);
+    if (!track)
+        return {};
+    return {{"canOpen", track->songId > 0 || track->id.toULongLong() > 0},
+            {"canBlacklist", m_playback.songCommands()->blacklistAvailable(*track)}};
+}
+void PersonalFmController::openDiscDetails(const QString &id, bool comments)
+{
+    const auto *track = discTrack(id);
+    if (!track || (!track->songId && !track->id.toULongLong()))
+        return;
+    const auto target = *track;
+    if (comments)
+        m_playback.songCommands()->openComments(target);
+    else
+        m_playback.songCommands()->openDetails(target);
+}
+bool PersonalFmController::blacklistBusy() const
+{
+    return m_playback.songCommands()->busy();
+}
+void PersonalFmController::blacklistDisc(const QString &id)
+{
+    auto *commands = m_playback.songCommands();
+    if (const auto *track = discTrack(id); track && !commands->busy())
+        commands->addToBlacklist(*track);
+}
+void PersonalFmController::dislikeDisc(const QString &id, bool current)
+{
+    const auto *track = discTrack(id);
+    if (!track || busy() || current != (track == presentationTrack()))
+        return;
+    if (current) {
+        if (track == displayTrack())
+            dislike();
+        return;
+    }
+    // A side disc has no listening session to report. Remove the recommendation
+    // and any retained FM row without touching the playing slot or ordinary queues.
+    if (active() && (id == m_playback.trackId() || (m_pendingTrack && m_pendingTrack->id == id)))
+        return;
+    if (m_repository)
+        m_repository->setFmGarbage(m_api.currentAccountUserId(), *track);
+    m_buffer.removeIf([&](const auto &entry) { return entry.id == id; });
+    if (auto *queue = model())
+        for (int row = queue->rowCount() - 1; row >= 0; --row)
+            if (row != queue->currentIndex() && queue->at(row)->id == id)
+                queue->remove(row);
+    watchMetadata();
+    if (active())
+        m_playback.transition()->queueChanged();
+    emit changed();
+    emit m_playback.notice(tr("已标记不喜欢"), 1);
 }
 void PersonalFmController::shutdown()
 {

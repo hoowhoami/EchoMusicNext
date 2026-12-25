@@ -38,6 +38,7 @@ class LyricAppearance final : public LyricSkinStyle
     Q_PROPERTY(bool fullCoverOpaque READ fullCoverOpaque WRITE setFullCoverOpaque NOTIFY changed)
     Q_PROPERTY(
         bool dynamicAlbumCover READ dynamicAlbumCover WRITE setDynamicAlbumCover NOTIFY changed)
+    Q_PROPERTY(bool coverInteraction READ coverInteraction WRITE setCoverInteraction NOTIFY changed)
     Q_PROPERTY(QString backgroundStyle READ backgroundStyle WRITE setBackgroundStyle NOTIFY changed)
     Q_PROPERTY(int backgroundFps READ backgroundFps WRITE setBackgroundFps NOTIFY changed)
     Q_PROPERTY(bool freezeOnPause READ freezeOnPause WRITE setFreezeOnPause NOTIFY changed)
@@ -156,6 +157,11 @@ public:
     void setWallImages(const QString &);
     bool fullCoverCustomized() const;
     Q_INVOKABLE void resetFullCover();
+    bool coverInteraction() const
+    {
+        return m_coverInteraction;
+    }
+    void setCoverInteraction(bool value);
     bool dynamicAlbumCover() const
     {
         return m_dynamicAlbumCover;
@@ -218,6 +224,7 @@ private:
     int m_ktvQuality = 2;
     QString m_playedColor, m_unplayedColor;
     bool m_followCoverColor = false, m_unplayedFollowCoverColor = false;
+    bool m_coverInteraction = false;
     bool m_dynamicAlbumCover = false;
     QString m_backgroundStyle = QStringLiteral("solid");
     int m_backgroundFps = 60;

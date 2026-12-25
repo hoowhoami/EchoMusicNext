@@ -140,6 +140,8 @@ public:
     {
         return &m_climax;
     }
+    Q_INVOKABLE EchoMusic::EchoPluginOperation *setRemoteDevices(const QVariantList &devices);
+    Q_INVOKABLE bool reportRemoteEvent(const QVariantMap &event);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *play();
     Q_INVOKABLE EchoMusic::EchoPluginOperation *pause();
     Q_INVOKABLE EchoMusic::EchoPluginOperation *toggle();
@@ -155,6 +157,7 @@ public:
     Q_INVOKABLE EchoMusic::EchoPluginOperation *move(int from, int to);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *clear();
 signals:
+    void remoteCommand(const QVariantMap &command);
     void lyricChanged();
     void coverColorChanged();
     void playModeChanged();
@@ -190,6 +193,9 @@ private:
     QPointer<QObject> m_library;
     QMetaObject::Connection m_libraryConnection;
     EchoPluginContext &m_scope;
+    QString outputOwner() const;
+    void retireOutput();
+    quint64 m_outputRevision = 0;
     PlaybackService &m_host;
     EchoPluginAudioSource m_audioSource;
     EchoPluginFavorites m_favorites;

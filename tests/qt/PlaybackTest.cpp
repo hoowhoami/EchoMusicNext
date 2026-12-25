@@ -417,6 +417,27 @@ class PlaybackTest : public QObject
         t.durationMs = 4000;
         return t;
     }
+    static void writeTone(const QString &path, int seconds, int hz, int amplitude)
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QDataStream stream(&file);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        const quint32 bytes = 48000 * seconds * 2 * 2;
+        stream.writeRawData("RIFF", 4);
+        stream << quint32(36 + bytes);
+        stream.writeRawData("WAVEfmt ", 8);
+        stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000)
+               << quint16(4) << quint16(16);
+        stream.writeRawData("data", 4);
+        stream << bytes;
+        for (int i = 0; i < 48000 * seconds; ++i) {
+            const auto sample =
+                qint16(std::sin(double(i) * 2. * 3.141592653589793 * hz / 48000) * amplitude);
+            stream << sample << sample;
+        }
+        file.close();
+    }
     static void completeLyricPreview(LyricSourceController &sources, ApiClient &api,
                                      const QByteArray &lyrics)
     {
@@ -2462,12 +2483,13 @@ private slots:
         ApiClient api;
         QVERIFY(api.setAccount(900001, "domain-only-test"));
         PlaybackService playback(api, settings);
+        playback.preferences()->setViperQualityEnabled(true);
         playback.setQuality("viper_tape");
         QCOMPARE(playback.effectiveQuality(), QString("viper_tape"));
         PlaybackServiceTestAccess::resolvedQuality(playback, "hi_res");
         QCOMPARE(playback.effectiveQuality(), QString("hi_res"));
         QCOMPARE(playback.quality(), QString("viper_tape"));
-        QCOMPARE(playback.preferences()->defaultQuality(), QString("hi_res"));
+        QCOMPARE(playback.preferences()->defaultQuality(), QString("viper_tape"));
         auto &membership = *playback.memberships();
         auto &transition = *playback.transition();
         const QJsonObject superVip{{"user_id", 900001},
@@ -2567,7 +2589,7 @@ private slots:
             PlaybackSourcePlan::catalog({}, privileges, Quality::HiRes, Effect::None, true, true)
                 .isEmpty());
     }
-    void playbackPreferencesSeparateSelectionAndDefaultQuality()
+    void playbackAndSettingsShareQualityPreference()
     {
         QTemporaryDir directory;
         EchoMusic::SettingsStore settings(directory.filePath("preferences.ini"));
@@ -2593,14 +2615,19 @@ private slots:
         QCOMPARE(playback.queue()->rowCount(), 1);
         QCOMPARE(playback.currentTrack().key(), track(1).key());
         QCOMPARE(playback.quality(), QString("flac"));
-        playback.setQuality("higher");
-        QCOMPARE(preferences->defaultQuality(), QString("flac"));
-        preferences->setDefaultQuality("hi_res");
-        QCOMPARE(playback.quality(), QString("higher"));
-        preferences->setDefaultQuality("flac");
+        QSignalSpy savedQuality(preferences, &PlaybackPreferences::defaultQualityChanged);
+        playback.setQuality("standard");
+        QCOMPARE(savedQuality.count(), 1);
+        QCOMPARE(preferences->defaultQuality(), QString("standard"));
         playback.playFromSelection({track(0), track(1), track(2)}, 0, "All", "all", false);
         QCOMPARE(playback.queue()->rowCount(), 3);
-        QCOMPARE(playback.quality(), QString("flac"));
+        QCOMPARE(playback.quality(), QString("standard"));
+        preferences->setDefaultQuality("hi_res");
+        QCOMPARE(playback.quality(), QString("hi_res"));
+        QCOMPARE(savedQuality.count(), 2);
+        playback.setQuality("bogus");
+        playback.setQuality("viper_tape");
+        QCOMPARE(savedQuality.count(), 2);
         preferences->setViperQualityEnabled(true);
         preferences->setDefaultQuality("viper_tape");
         QCOMPARE(preferences->defaultQuality(), QString("viper_tape"));
@@ -2621,16 +2648,19 @@ private slots:
         preferences->setVolumeFadeMs(3001);
         QCOMPARE(preferences->volumeFadeMs(), 3000);
         preferences->setVolumeFadeMs(100);
+        playback.setQuality("standard");
         QSignalSpy closed(&playback, &PlaybackService::closed), apiClosed(&api, &ApiClient::closed);
         playback.shutdown();
         api.shutdown();
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         QTRY_COMPARE_WITH_TIMEOUT(apiClosed.size(), 1, 15000);
-        PlaybackPreferences reopened(settings);
+        settings.sync();
+        EchoMusic::SettingsStore restored(directory.filePath("preferences.ini"));
+        PlaybackPreferences reopened(restored);
         QVERIFY(reopened.volumeFade());
         QCOMPARE(reopened.volumeFadeMs(), 100);
         QCOMPARE(reopened.queueMode(), QString("single"));
-        QCOMPARE(reopened.defaultQuality(), QString("hi_res"));
+        QCOMPARE(reopened.defaultQuality(), QString("standard"));
         QVERIFY(!reopened.viperQualityEnabled());
         QVERIFY(reopened.compatibilityMode());
         QVERIFY(!settings.contains("playback/compatibilityMode"));
@@ -2843,6 +2873,95 @@ private slots:
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         QTRY_COMPARE_WITH_TIMEOUT(apiClosed.size(), 1, 15000);
     }
+    void resumeKeepsOutputVolume_data()
+    {
+        QTest::addColumn<bool>("fade");
+        QTest::newRow("playback-fade") << true;
+        QTest::newRow("15s-transition-only") << false;
+    }
+    void resumeKeepsOutputVolume()
+    {
+        QFETCH(bool, fade);
+        QTemporaryDir dir;
+        PlaybackTracks tracks;
+        for (int i = 0; i < (fade ? 1 : 2); ++i) {
+            auto song = track(i);
+            song.localPath = dir.filePath(QString("tone%1.wav").arg(i));
+            song.durationMs = 45000;
+            // Very low levels. The louder second tone makes the overlap observable.
+            writeTone(song.localPath, 45, i ? 660 : 440, i ? 16 : 4);
+            tracks.append(song);
+        }
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        api.addInterceptor(100, [](const QJsonObject &, ApiInterceptNext, ApiInterceptDone) {
+            return std::function<void()>([] {});
+        });
+        PlaybackService playback(api, settings, nullptr, dir.filePath("playback.sqlite"));
+        QSignalSpy closed(&playback, &PlaybackService::closed), apiClosed(&api, &ApiClient::closed);
+        QVERIFY(!playback.preferences()->volumeFade());
+        if (fade)
+            playback.preferences()->setVolumeFade(true);
+        else {
+            playback.transition()->setMode("fade");
+            playback.transition()->setFadeSeconds(15);
+        }
+        playback.setVolume(10);
+        QSignalSpy notices(playback.transition(), &TrackTransitionController::notice);
+        double rms = -1, maxRms = 0;
+        QObject listener;
+        connect(playback.spectrum(), &PlayerSpectrum::frameReady, &listener,
+                [&](quint64, const SpectrumFrameData &frame) {
+                    if (frame.state == "playing" && frame.sampleRate > 0) {
+                        rms = frame.rms;
+                        maxRms = qMax(maxRms, rms);
+                    }
+                });
+        QVERIFY(playback.spectrum()->subscribe(&listener, {}));
+        playback.playTracks(tracks, 0, "Resume", "resume-volume");
+        QTRY_VERIFY_WITH_TIMEOUT(playback.positionMs() > 650 && rms > 0, 15000);
+        if (!fade) {
+            playback.seek(26000);
+            QTRY_VERIFY_WITH_TIMEOUT(playback.positionMs() >= 26500, 5000);
+        }
+        const double initial = rms;
+        const auto resume = [&] {
+            playback.toggle();
+            QTRY_VERIFY_WITH_TIMEOUT(!PlaybackServiceTestAccess::nativePlaying(playback), 5000);
+            const auto paused = playback.positionMs();
+            maxRms = 0;
+            rms = -1;
+            playback.toggle();
+            QTRY_VERIFY_WITH_TIMEOUT(playback.positionMs() > paused + 650 && rms >= 0, 5000);
+        };
+        resume();
+        qInfo() << "initial, resumed and maximum RMS" << initial << rms << maxRms;
+        QVERIFY(maxRms < initial * 1.1);
+        QVERIFY(std::abs(rms / initial - 1) < .1);
+        if (fade) {
+            playback.setVolume(0);
+            QTRY_COMPARE(rms, 0.);
+            resume();
+            QCOMPARE(maxRms, 0.);
+        } else {
+            // The incoming track owns the clock from the first mixed frame.
+            QTRY_COMPARE_WITH_TIMEOUT(notices.size(), 1, 8000);
+            QCOMPARE(notices.first().first().toString(), QString("淡入淡出 · 15 秒"));
+            QTRY_VERIFY_WITH_TIMEOUT(playback.positionMs() >= 7000 && rms > initial * 1.5, 10000);
+            const auto mixed = rms;
+            resume();
+            qInfo() << "mixed, resumed and maximum RMS" << mixed << rms << maxRms;
+            QCOMPARE(playback.queue()->currentIndex(), 1);
+            QVERIFY(playback.positionMs() < 15000);
+            // The louder incoming signal keeps rising during the measurement.
+            QVERIFY(maxRms < mixed * 1.25);
+            QVERIFY(rms > mixed * .9);
+        }
+        playback.shutdown();
+        api.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        QTRY_COMPARE_WITH_TIMEOUT(apiClosed.size(), 1, 15000);
+    }
     void nativePreparedBoundaryRetainsQueueUntilCommit_data()
     {
         QTest::addColumn<QString>("mode");
@@ -2860,25 +2979,8 @@ private slots:
         PlaybackTracks tracks;
         for (int j = 0; j < 2; ++j) {
             const auto path = dir.filePath(QString("tone%1.wav").arg(j));
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QDataStream stream(&file);
-            stream.setByteOrder(QDataStream::LittleEndian);
             const int seconds = overlap ? 45 : 10;
-            const quint32 bytes = 48000 * seconds * 2 * 2;
-            stream.writeRawData("RIFF", 4);
-            stream << quint32(36 + bytes);
-            stream.writeRawData("WAVEfmt ", 8);
-            stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000)
-                   << quint16(4) << quint16(16);
-            stream.writeRawData("data", 4);
-            stream << bytes;
-            for (int i = 0; i < 48000 * seconds; ++i) {
-                const auto sample = qint16(
-                    std::sin(double(i) * 2. * 3.141592653589793 * (220 + j * 110) / 48000) * 1000);
-                stream << sample << sample;
-            }
-            file.close();
+            writeTone(path, seconds, 220 + j * 110, 1000);
             auto t = track(j);
             t.localPath = path;
             // Like a cloud URL, the second source has no declared length.
@@ -4803,12 +4905,13 @@ private slots:
         // membership gating must skip Viper before tracker requests and resolve
         // a real Hi-Res source, keeping the explicit preference unchanged.
         const auto failuresBeforeFallback = failures.size();
+        playback.preferences()->setViperQualityEnabled(true);
         playback.setQuality("viper_tape");
         QTRY_VERIFY_WITH_TIMEOUT(!playback.loading(), 45000);
         QVERIFY2(playback.errorMessage().isEmpty(), "Catalog compatibility fallback failed");
         QCOMPARE(playback.quality(), QString("viper_tape"));
         QCOMPARE(playback.resolvedQuality(), QString("hi_res"));
-        QCOMPARE(playback.preferences()->defaultQuality(), QString("hi_res"));
+        QCOMPARE(playback.preferences()->defaultQuality(), QString("viper_tape"));
         QCOMPARE(failures.size(), failuresBeforeFallback);
         QVERIFY(playback.playing());
         QVERIFY(playback.positionMs() > 14000);

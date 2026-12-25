@@ -20,6 +20,8 @@ Item {
     required property int quality
     required property bool motion
     required property real decodeSize
+    required property Item decodeReference
+    required property bool remapping
     required property real radius
     signal photoFailed(string url)
     readonly property bool raised: hovered && !enlarged
@@ -63,8 +65,7 @@ Item {
         id: artwork
         anchors.fill: parent
         alignToPixels: false
-        // Cards use the same square thumbnail bucket even when their crops
-        // differ, so multiple occurrences can share one Qt pixmap request.
+        decodeReference: tile.decodeReference
         minimumDecodeSize: tile.decodeSize
         property url loadedSource
         retainWhileLoading: loadedSource === source
@@ -72,7 +73,11 @@ Item {
         placeholderColor: "transparent"
         placeholderOpacity: 0
         property string failedPhoto
-        source: tile.photo && tile.photo !== failedPhoto ? tile.photo : tile.cover
+        Binding on source {
+            when: !tile.remapping
+            value: tile.photo && tile.photo !== artwork.failedPhoto ? tile.photo : tile.cover
+            restoreMode: Binding.RestoreNone
+        }
         onStatusChanged: {
             if (status === Image.Ready)
                 loadedSource = source;

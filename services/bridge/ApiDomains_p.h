@@ -194,7 +194,8 @@ struct ApiClient::MediaClient
                                       bool allCandidates);
     quint64 playbackSource(const QString &hash, quint64 albumId, quint64 songId,
                            PlaybackQuality quality, const QString &authorization,
-                           RequestOptions options, SoundEffect effect, const QString &originPage);
+                           RequestOptions options, SoundEffect effect, const QString &originPage,
+                           bool omitOgg);
     quint64 songPrivileges(const QList<PrivilegeResource> &resources, RequestOptions options);
 
 private:

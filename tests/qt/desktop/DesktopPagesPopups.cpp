@@ -8,6 +8,17 @@ namespace EchoMusic
 class CastServiceTestAccess
 {
 public:
+    static void enableFixture(CastService &service, bool enabled)
+    {
+        // Exercise the production delegates without scheduling LAN discovery.
+        service.m_enabled = enabled;
+        emit service.changed();
+    }
+    static void addSources(CastService &service)
+    {
+        service.upsert({"renderer", "dlna", "客厅", "Stereo · 192.168.1.18", false, true, {}});
+        service.upsert({"receiver", "airplay", "书房", "Wireless Audio", true, true, {}});
+    }
     static void setRemoteForVolumeUi(CastService &service, bool remote)
     {
         service.m_active = remote ? QStringLiteral("volume-ui-fixture") : QString();
@@ -209,11 +220,183 @@ void DesktopPagesTest::productionPopoverButtonsToggleAcrossThemesAndZoom()
     QCOMPARE(warnings.size(), 0);
 }
 
+void DesktopPagesTest::productionCastPopupUnifiesDeviceSources()
+{
+    Session session;
+    session.shell.setMotionEnabled(false);
+    PlaybackService playback(session.api, session.preferences);
+    auto &cast = *playback.cast();
+    QSignalSpy warnings(&session.engine, &QQmlEngine::warnings);
+    QVERIFY(session.create(&playback));
+    const auto cleanup = qScopeGuard([&session] {
+        session.root.reset();
+        session.window = nullptr;
+    });
+    session.theme.setFloatingFrosted(false);
+    session.window->resize(1280, 900);
+    const auto captures = qEnvironmentVariable("ECHO_CAST_CAPTURES");
+    if (!captures.isEmpty())
+        QVERIFY(QDir().mkpath(captures));
+    auto *root = session.window->contentItem();
+    QQuickItem anchor(root);
+    anchor.setSize(QSizeF(32, 32));
+    anchor.setPosition(QPointF(810, 800));
+    const auto open = [&] {
+        return session.openOwnedPopup("playbackCastPopupOwner",
+                                      {{"anchorItem", QVariant::fromValue(&anchor)}});
+    };
+    auto popup = open();
+    QVERIFY(popup);
+    auto *empty = visual(root, "playbackCastDevices");
+    QVERIFY(empty);
+    QCOMPARE(empty->property("count").toInt(), 0);
+    QVERIFY(QMetaObject::invokeMethod(popup, "close"));
+    QTRY_VERIFY(!popup);
+    EchoMusic::CastServiceTestAccess::addSources(cast);
+    QVariantMap row{{"id", "speaker"},           {"title", "客厅"},
+                    {"detail", "S2 · 局域网"},   {"address", "192.168.1.21"},
+                    {"sourceLabel", "家庭音箱"}, {"sourceColor", "#d97706"}};
+    QVariantMap command;
+    const auto send = [&](const QVariantMap &value) { command = value; };
+    QVERIFY(cast.publishDevices("fixture", {row}, send));
+    const auto verifySources = [&](QQuickItem *view) {
+        QTRY_COMPARE(view->property("count").toInt(), 3);
+        const QStringList labels{"DLNA", "AirPlay", "家庭音箱"};
+        for (int i = 0; i < labels.size(); ++i) {
+            const auto id = cast.index(i).data(CastService::Id).toString();
+            QQuickItem *tag = nullptr;
+            QTRY_VERIFY(visual(view, "castDevice-" + id));
+            auto *item = visual(view, "castDevice-" + id);
+            QTRY_VERIFY((tag = visual(item, "castSourceTag")));
+            QTRY_COMPARE(tag->property("text").toString(), labels[i]);
+            QVERIFY(tag->isVisible());
+            QVERIFY(tag->width() > 0 && tag->width() < item->width() / 2);
+        }
+    };
+    for (const auto theme : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(theme);
+        for (const auto zoom : {100, 125}) {
+            session.shell.resetZoom();
+            if (zoom == 125)
+                for (int i = 0; i < 5; ++i)
+                    session.shell.zoomIn();
+            popup = open();
+            QVERIFY(popup);
+            EchoMusic::CastServiceTestAccess::enableFixture(cast, true);
+            QVERIFY(session.settleScene());
+            auto *list = visual(root, "playbackCastDevices");
+            QVERIFY(list);
+            verifySources(list);
+            const auto capture = [&](const QString &name) {
+                if (captures.isEmpty())
+                    return;
+                // Let switch and hover feedback finish before recording the frame.
+                QTest::qWait(240);
+                QVERIFY(session.settleScene());
+                const auto *surface =
+                    popup ? popup.data() : session.root->findChild<QObject *>("settingsDialog");
+                QVERIFY(surface);
+                auto *item = surface->property("contentItem").value<QQuickItem *>();
+                QVERIFY(item && item->parentItem());
+                auto *frame = item->parentItem();
+                const auto area =
+                    frame->mapRectToScene(frame->boundingRect()).adjusted(-10, -10, 10, 10);
+                const auto image = session.window->grabWindow();
+                const auto ratio = image.devicePixelRatio();
+                const auto pixels =
+                    QRectF(area.topLeft() * ratio, area.size() * ratio).toAlignedRect();
+                QVERIFY(image.copy(pixels.intersected(image.rect()))
+                            .save(captures +
+                                  QString("/%1-%2-%3.png")
+                                      .arg(name, theme == ThemeStore::Light ? "light" : "dark")
+                                      .arg(zoom)));
+            };
+            capture("popup");
+            auto *receiver = visual(list, "castDevice-receiver");
+            QVERIFY(receiver);
+            QVERIFY(QMetaObject::invokeMethod(receiver, "clicked"));
+            QTRY_VERIFY(receiver->property("expanded").toBool());
+            QVERIFY(visual(receiver, "castPinInput"));
+            QTRY_VERIFY(visual(receiver, "castPinInput")->isVisible());
+            capture("pin");
+            auto *speaker = visual(list, "castDevice-plugin:fixture:speaker");
+            QVERIFY(speaker);
+            QVERIFY(QMetaObject::invokeMethod(speaker, "clicked"));
+            QCOMPARE(command.value("action").toString(), QString("connect"));
+            QCOMPARE(command.value("device").toString(), QString("speaker"));
+            command["event"] = "connected";
+            QVERIFY(cast.reportOutput("fixture", command));
+            QTRY_VERIFY(!popup);
+            EchoMusic::CastServiceTestAccess::enableFixture(cast, false);
+            popup = open();
+            QVERIFY(popup);
+            EchoMusic::CastServiceTestAccess::enableFixture(cast, true);
+            auto *current = visual(root, "playbackCastActiveSource");
+            QVERIFY(current);
+            QCOMPARE(current->property("text").toString(), QStringLiteral("家庭音箱 投放"));
+            capture("active");
+            cast.useLocal();
+            EchoMusic::CastServiceTestAccess::enableFixture(cast, false);
+            auto *settings = visual(root, "playbackCastSettings");
+            QVERIFY(settings);
+            QVERIFY(QMetaObject::invokeMethod(settings, "clicked"));
+            QTRY_VERIFY(!popup);
+            QTRY_VERIFY(visual(root, "settingsCastDevices"));
+            QVERIFY(session.settingsSectionReady());
+            EchoMusic::CastServiceTestAccess::enableFixture(cast, true);
+            auto *devices = visual(root, "settingsCastDevices");
+            QVERIFY(devices);
+            verifySources(devices);
+            capture("settings");
+            auto longRow = row;
+            longRow["sourceLabel"] = QString(32, 'W');
+            longRow["title"] = QString(128, 'M');
+            QVariantList rows{longRow};
+            for (int i = 0; i < 12; ++i) {
+                auto extra = row;
+                extra["id"] = QString::number(i);
+                rows.append(extra);
+            }
+            QVERIFY(cast.publishDevices("fixture", rows, send));
+            QTRY_COMPARE(devices->property("count").toInt(), 15);
+            QTRY_VERIFY(devices->property("contentHeight").toReal() > devices->height());
+            auto *longSpeaker = visual(devices, "castDevice-plugin:fixture:speaker");
+            QVERIFY(longSpeaker);
+            auto *longTag = visual(longSpeaker, "castSourceTag");
+            QVERIFY(longTag);
+            QTRY_VERIFY(longTag->width() <= 121);
+            capture("long");
+            QVERIFY(QMetaObject::invokeMethod(devices, "positionViewAtEnd"));
+            QTRY_VERIFY(devices->property("contentY").toReal() >
+                        devices->property("originY").toReal());
+            QTRY_VERIFY(visual(devices, "castDevice-plugin:fixture:11"));
+            QVERIFY(QMetaObject::invokeMethod(devices, "positionViewAtBeginning"));
+            QTRY_VERIFY(visual(devices, "castDevice-receiver"));
+            auto *pairing = visual(devices, "castDevice-receiver");
+            QVERIFY(QMetaObject::invokeMethod(pairing, "clicked"));
+            QTRY_VERIFY(pairing->property("expanded").toBool());
+            QVERIFY(visual(pairing, "castPinInput"));
+            QTRY_VERIFY(visual(pairing, "castPinInput")->isVisible());
+            cast.withdrawDevices("fixture");
+            QTRY_COMPARE(devices->property("count").toInt(), 2);
+            QVERIFY(cast.publishDevices("fixture", {row}, send));
+            EchoMusic::CastServiceTestAccess::enableFixture(cast, false);
+            QPointer<QObject> dialog = session.root->findChild<QObject *>("settingsDialog");
+            QVERIFY(dialog);
+            QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+            QTRY_VERIFY(!dialog);
+        }
+    }
+    cast.withdrawDevices("fixture");
+    QCOMPARE(warnings.size(), 0);
+}
+
 void DesktopPagesTest::productionQualityPopupContainsAndScrollsAllOptions()
 {
     Session session;
     // 蝰蛇音质默认关闭：本测试校验完整音质列表，显式开启。
     session.preferences.setValue("playback/viperQualityEnabled", true);
+    session.preferences.setValue("playback/defaultQuality", "viper_tape");
     session.preferences.setValue("playback/volume", 0);
     PlaybackService playback(session.api, session.preferences);
     // The production quality command is enabled only for an actual track.

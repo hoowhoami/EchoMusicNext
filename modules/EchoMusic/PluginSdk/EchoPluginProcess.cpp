@@ -6,6 +6,8 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QFileInfo>
 #include <QFutureWatcher>
 #include <QProcess>
@@ -77,6 +79,8 @@ public:
     QString id, executable, cwd, grant;
     qint64 pid = 0;
     quint64 epoch = 0;
+    QByteArray input;
+    bool messaging = false;
     bool stopping = false;
     QVariantMap info;
 #ifdef Q_OS_WIN
@@ -90,8 +94,7 @@ public:
         deadline.setSingleShot(true);
         deadline.setInterval(2000);
         connect(&deadline, &QTimer::timeout, this, [this] { killTree(true); });
-        process.setStandardInputFile(QProcess::nullDevice());
-        process.setStandardOutputFile(QProcess::nullDevice());
+
         process.setStandardErrorFile(QProcess::nullDevice());
 #ifdef Q_OS_UNIX
         process.setUnixProcessParameters(QProcess::UnixProcessFlag::CreateNewSession |
@@ -171,7 +174,12 @@ public:
         if (stopping)
             return;
         stopping = true;
-        killTree(false);
+        // A managed protocol helper can stop its device on EOF. Keep the
+        // same bounded job/process-group deadline even if it ignores EOF.
+        if (messaging)
+            process.closeWriteChannel();
+        else
+            killTree(false);
         deadline.start();
     }
 };
@@ -234,9 +242,12 @@ EchoPluginOperation *EchoPluginProcess::launch(const QVariantMap &options)
         if (blocked(key))
             environment.remove(key);
     const auto custom = options.value("env").toMap();
-    bool shape = true;
+    const bool messages = options.value("messages").toBool();
+    bool shape = !options.contains("messages") ||
+                 options.value("messages").metaType().id() == QMetaType::Bool;
     for (auto it = options.begin(); it != options.end(); ++it)
-        shape = shape && QStringList{"executable", "args", "cwd", "env"}.contains(it.key());
+        shape =
+            shape && QStringList{"executable", "args", "cwd", "env", "messages"}.contains(it.key());
     if (options.contains("args")) {
         shape = shape && (options.value("args").metaType() == QMetaType::fromType<QStringList>() ||
                           options.value("args").metaType() == QMetaType::fromType<QVariantList>());
@@ -286,7 +297,7 @@ EchoPluginOperation *EchoPluginProcess::launch(const QVariantMap &options)
     auto *watcher = new QFutureWatcher<QByteArray>(this);
     connect(
         watcher, &QFutureWatcher<QByteArray>::finished, this,
-        [this, watcher, op, epoch, exe, cwd, args, environment, root, cancelled] {
+        [this, watcher, op, epoch, exe, cwd, args, messages, environment, root, cancelled] {
             const auto hash = watcher->result();
             watcher->deleteLater();
             --m_workers;
@@ -306,13 +317,14 @@ EchoPluginOperation *EchoPluginProcess::launch(const QVariantMap &options)
             m_scope.host().permissions->authorize(
                 m_scope, "process",
                 tr("程序：%1\n工作目录：%2\n此程序以当前用户的系统权限运行。").arg(exe, cwd), op,
-                [this, op, epoch, exe, cwd, args, environment, root, hash, resource, cancelled] {
+                [this, op, epoch, exe, cwd, args, messages, environment, root, hash, resource,
+                 cancelled] {
                     // Rehash on a worker after consent; file changes require new consent.
                     ++m_workers;
                     auto *verify = new QFutureWatcher<QByteArray>(this);
                     connect(
                         verify, &QFutureWatcher<QByteArray>::finished, this,
-                        [this, verify, op, epoch, exe, cwd, args, environment, root, hash,
+                        [this, verify, op, epoch, exe, cwd, args, messages, environment, root, hash,
                          resource] {
                             const auto current = verify->result();
                             verify->deleteLater();
@@ -334,6 +346,38 @@ EchoPluginOperation *EchoPluginProcess::launch(const QVariantMap &options)
                                 return;
                             }
                             auto *r = new PluginProcessResource(this);
+                            r->messaging = messages;
+                            if (!messages) {
+                                r->process.setStandardInputFile(QProcess::nullDevice());
+                                r->process.setStandardOutputFile(QProcess::nullDevice());
+                            } else {
+                                connect(
+                                    &r->process, &QProcess::readyReadStandardOutput, r, [this, r] {
+                                        r->input += r->process.readAllStandardOutput();
+                                        if (r->input.size() > 512 * 1024) {
+                                            r->stop();
+                                            return;
+                                        }
+                                        int count = 0;
+                                        for (auto end = r->input.indexOf('\n'); end >= 0;
+                                             end = r->input.indexOf('\n')) {
+                                            if (++count > 128 || end > 256 * 1024) {
+                                                r->stop();
+                                                return;
+                                            }
+                                            const auto doc =
+                                                QJsonDocument::fromJson(r->input.first(end));
+                                            r->input.remove(0, end + 1);
+                                            if (!doc.isObject()) {
+                                                r->stop();
+                                                return;
+                                            }
+                                            if (!r->stopping && m_scope.active() &&
+                                                r->epoch == m_scope.accountEpoch())
+                                                emit message(r->id, doc.object().toVariantMap());
+                                        }
+                                    });
+                            }
                             if (!r->prepare()) {
                                 delete r;
                                 op->fail("Unavailable", "Cannot establish process tree ownership");
@@ -401,6 +445,17 @@ EchoPluginOperation *EchoPluginProcess::launch(const QVariantMap &options)
         });
     watcher->setFuture(QtConcurrent::run([exe, cancelled] { return digest(exe, cancelled); }));
     return op;
+}
+bool EchoPluginProcess::send(const QString &id, const QVariantMap &message)
+{
+    auto *r = m_processes.value(id);
+    if (!r || !r->messaging || r->stopping || !m_scope.active() ||
+        r->epoch != m_scope.accountEpoch() || r->process.state() != QProcess::Running)
+        return false;
+    const auto bytes = QJsonDocument::fromVariant(message).toJson(QJsonDocument::Compact) + '\n';
+    if (bytes.size() > 256 * 1024 || r->process.bytesToWrite() + bytes.size() > 512 * 1024)
+        return false;
+    return r->process.write(bytes) == bytes.size();
 }
 EchoPluginOperation *EchoPluginProcess::terminate(const QString &id)
 {

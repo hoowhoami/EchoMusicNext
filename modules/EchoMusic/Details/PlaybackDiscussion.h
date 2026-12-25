@@ -29,6 +29,7 @@ public:
         return &m_barrage;
     }
     Q_INVOKABLE void openComments();
+    void openCommentsFor(PlaybackTrack);
     Q_INVOKABLE void closeComments();
     Q_INVOKABLE void setPresented(bool);
     void shutdown();

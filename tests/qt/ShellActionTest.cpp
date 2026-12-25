@@ -235,6 +235,18 @@ private slots:
         QTRY_VERIFY(toasts->visible()); // Recovery allows a new failure on the same song.
         toasts->dismiss(toasts->noticeId());
         PlaybackServiceTestAccess::prepare(player);
+        PlaybackServiceTestAccess::fail(
+            player,
+            "Error invoking remote method 'play': TypeError: 音源已下架 (204)\n    at plugin.js:3");
+        QTRY_VERIFY(toasts->visible());
+        QCOMPARE(toasts->message(), QString("音源已下架 (204)"));
+        toasts->dismiss(toasts->noticeId());
+        PlaybackServiceTestAccess::prepare(player);
+        PlaybackServiceTestAccess::fail(player, "播放异常: Error: EADDRNOTAVAIL");
+        QTRY_VERIFY(toasts->visible());
+        QCOMPARE(toasts->message(), QString("网络地址不可用，请检查网络后重试"));
+        toasts->dismiss(toasts->noticeId());
+        PlaybackServiceTestAccess::prepare(player);
         PlaybackServiceTestAccess::fail(player, "decoder: invalid data");
         QTRY_VERIFY(toasts->visible());
         QCOMPARE(toasts->message(), QString("音频解码失败"));

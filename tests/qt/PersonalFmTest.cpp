@@ -7,6 +7,7 @@
 #include "DiscoveryService.h"
 #include "DiscoveryRouteCoordinator.h"
 #include "AccountService.h"
+#include "ContentBlacklistService.h"
 #include "NetworkPreferences.h"
 #include "RouteController.h"
 #include "ShellSettings.h"
@@ -511,8 +512,12 @@ private slots:
             QSKIP("Nonintrusive FM composition regression");
         QFETCH(int, testWidth);
         Fixture f;
-        f.preview();
         AccountService account(f.api);
+        QVERIFY(account.adoptLoginAuthorization(
+            R"({"user_id":900001,"token":"offline-domain-fixture"})"));
+        ContentBlacklistService blacklist(f.api, account);
+        f.playback->songCommands()->attach(blacklist, account);
+        f.preview();
         DiscoveryService service(f.api, *f.playback, account);
         RouteController router;
         DiscoveryRouteCoordinator routes(service, router, false);
@@ -535,6 +540,12 @@ Window {
  required property int testWidth
  required property RouteController router
  required property ShellSettings settings
+ // Mirror Main.qml's fallback for unhandled right clicks behind the shell.
+ MouseArea {
+     anchors.fill: parent
+     acceptedButtons: Qt.RightButton
+     onPressed: mouse => mouse.accepted = true
+ }
  RouteHost { anchors.fill: parent; router: host.router; settings: host.settings }
 })",
                           QUrl("qrc:/fm-home-composition.qml"));
@@ -599,9 +610,6 @@ Window {
             const auto output = qEnvironmentVariable("ECHO_FM_BLOCK_ARTIFACTS");
             if (!output.isEmpty()) {
                 QVERIFY(QDir().mkpath(output));
-                QSignalSpy frames(window, &QQuickWindow::frameSwapped);
-                window->requestUpdate();
-                QTRY_VERIFY(!frames.isEmpty());
                 QVERIFY(
                     window->grabWindow().save(output + QString("/hint-%1-%2-%3.png")
                                                            .arg(router.current()->name(), discName)
@@ -610,6 +618,67 @@ Window {
             QTest::mouseMove(window, QPoint(window->width() - 2, window->height() - 2));
             QTRY_VERIFY(popup.isNull());
         };
+        const auto verifyMenu = [&](const QString &targetName, bool isDisc, const QString &action) {
+            auto *target = visual(window->contentItem(), targetName);
+            auto *owner = visual(window->contentItem(), "personalFmHero")
+                              ->findChild<QObject *>("personalFmMenuLoader");
+            QVERIFY(target && owner);
+            QVERIFY(!owner->property("item").value<QObject *>());
+            const auto at = target
+                                ->mapToScene(QPointF(target->width() * (isDisc ? .8 : .5),
+                                                     target->height() / 2))
+                                .toPoint();
+            QTest::mouseMove(window, at);
+            QTest::mouseClick(window, Qt::RightButton, Qt::NoModifier, at);
+            QPointer<QObject> popup;
+            QTRY_VERIFY_WITH_TIMEOUT((popup = owner->property("item").value<QObject *>()), 1000);
+            QTRY_VERIFY(popup->property("opened").toBool());
+            // With motion disabled opened() can precede the ListView's first polish.
+            // Render the actual rows before choosing the click coordinates.
+            const auto frame = window->grabWindow();
+            QVERIFY(!frame.isNull());
+            auto *scene = window->contentItem();
+            QVERIFY(visual(scene, "personalFmMarkDisliked"));
+            auto *blacklistAction = visual(scene, "personalFmBlacklist");
+            QVERIFY(blacklistAction && blacklistAction->isEnabled());
+            QCOMPARE(blacklistAction->property("text").toString(), QStringLiteral("不感兴趣"));
+            for (const auto &name : {"personalFmDetails", "personalFmComments"}) {
+                auto *row = visual(scene, name);
+                QCOMPARE(row && row->isVisible(), isDisc);
+            }
+            if (isDisc)
+                QCOMPARE(visual(scene, "personalFmDetails")->property("text").toString(),
+                         QStringLiteral("歌曲详情"));
+            const auto output = qEnvironmentVariable("ECHO_FM_BLOCK_ARTIFACTS");
+            if (!output.isEmpty()) {
+                QVERIFY(QDir().mkpath(output));
+                QVERIFY(frame.save(output + QString("/menu-%1-%2-%3.png")
+                                                .arg(router.current()->name(), targetName)
+                                                .arg(testWidth)));
+            }
+            if (action.isEmpty()) {
+                QTest::keyClick(window, Qt::Key_Escape);
+            } else {
+                auto *row = visual(scene, action);
+                QVERIFY(row && row->isEnabled());
+                QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                                  row->mapToScene(row->boundingRect().center()).toPoint());
+            }
+            QTRY_VERIFY(popup.isNull());
+            // A press dismisses the tooltip for the rest of this hover.
+            QTest::mouseMove(window, QPoint(window->width() - 2, window->height() - 2));
+        };
+        verifyMenu("personalFmDislike", false, {});
+        QSignalSpy details(f.playback->songCommands(), &SongCommands::detailsRequested);
+        verifyMenu("personalFmCurrentDisc", true, "personalFmDetails");
+        QCOMPARE(details.count(), 1);
+        QCOMPARE(details.first().first().value<PlaybackTrack>().id, current.value("id").toString());
+        if (testWidth > 1000) {
+            QSignalSpy comments(f.playback->songCommands(), &SongCommands::commentsRequested);
+            verifyMenu("personalFmSideDisc-0", true, "personalFmComments");
+            QCOMPARE(comments.count(), 1);
+            QCOMPARE(comments.first().first().value<PlaybackTrack>().id, QString("32112295"));
+        }
         verifyTrackHint("personalFmCurrentDisc", "私人 FM 曲目 1 - 领域测试歌手");
         if (testWidth > 1000)
             verifyTrackHint("personalFmSideDisc-0", "私人 FM 曲目 2 - 领域测试歌手");
@@ -631,6 +700,11 @@ Window {
                           more->mapToScene(more->boundingRect().center()).toPoint());
         QTRY_COMPARE(router.current()->name(), QString("personal-fm"));
         QTRY_VERIFY(visual(window->contentItem(), "personalFmPage"));
+        QTRY_VERIFY(visual(window->contentItem(), "personalFmCurrentDisc"));
+        verifyMenu("personalFmDislike", false, {});
+        verifyMenu("personalFmCurrentDisc", true, {});
+        if (testWidth > 1000)
+            verifyMenu("personalFmSideDisc-0", true, {});
         verifyTrackHint("personalFmCurrentDisc", "私人 FM 曲目 1 - 领域测试歌手");
         auto *independentPool = visual(window->contentItem(), "personalFmPoolSwitch");
         QVERIFY(independentPool);
@@ -655,9 +729,6 @@ Window {
         if (!output.isEmpty()) {
             QVERIFY(QDir().mkpath(output));
             QVERIFY(visual(window->contentItem(), "personalFmPosterPaint"));
-            QSignalSpy frames(window, &QQuickWindow::frameSwapped);
-            window->requestUpdate();
-            QTRY_VERIFY(!frames.isEmpty());
             QVERIFY(window->grabWindow().save(output + QString("/fm-home-%1.png").arg(testWidth)));
         }
         root.reset();
@@ -1184,6 +1255,50 @@ Window {
         QVERIFY(f.fm().current().isEmpty());
         QVERIFY(!f.fm().signedIn());
         QCOMPARE(PersonalFmControllerTestAccess::requestCount(f.fm()), 0);
+    }
+    void discCommandsKeepFeedbackSeparateFromPlaybackAndBlacklist()
+    {
+        Fixture f;
+        AccountService account(f.api);
+        QVERIFY(account.adoptLoginAuthorization(
+            R"({"user_id":900001,"token":"offline-domain-fixture"})"));
+        ContentBlacklistService blacklist(f.api, account);
+        auto *commands = f.playback->songCommands();
+        commands->attach(blacklist, account);
+        f.preview();
+        f.fm().play();
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        const auto first = f.playback->trackId();
+        const auto side = f.fm().nextTrack()->id;
+        const auto requests = PersonalFmControllerTestAccess::requestCount(f.fm());
+        QVERIFY(f.fm().discActions(side).value("canBlacklist").toBool());
+        f.fm().blacklistDisc(side);
+        QVERIFY(blacklist.menuBusy());
+        QCOMPARE(f.fm().nextTrack()->id, side);
+        QCOMPARE(f.playback->trackId(), first);
+        f.fm().dislikeDisc(side, false);
+        QVERIFY(f.fm().nextTrack()->id != side);
+        QCOMPARE(f.playback->trackId(), first);
+        QCOMPARE(f.playback->queue()->rowCount(), 1);
+        QCOMPARE(PersonalFmControllerTestAccess::requestCount(f.fm()), requests);
+        QSignalSpy details(commands, &SongCommands::detailsRequested);
+        f.fm().openDiscDetails(side, false);
+        QVERIFY(details.isEmpty());
+        f.fm().dislikeDisc(first, false);
+        QCOMPARE(f.playback->trackId(), first);
+        f.fm().play(f.fm().nextTrack()->id);
+        PlaybackServiceTestAccess::loaded(*f.playback);
+        const auto next = f.playback->trackId();
+        QVERIFY(first != next);
+        QCOMPARE(f.playback->queue()->rowCount(), 2);
+        f.fm().dislikeDisc(first, true);
+        QCOMPARE(f.playback->queue()->rowCount(), 2);
+        f.fm().dislikeDisc(first, false);
+        QCOMPARE(f.playback->queue()->rowCount(), 1);
+        QCOMPARE(f.playback->trackId(), next);
+        QCOMPARE(f.playback->queue()->currentIndex(), 0);
+        f.fm().dislikeDisc(next, true);
+        QVERIFY(f.playback->trackId() != next);
     }
     void queuedNextAndDislikeUseTheSharedPlayer()
     {

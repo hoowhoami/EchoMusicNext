@@ -1034,10 +1034,10 @@ quint64 ApiClient::deletePlaylist(CloudPlaylistId id)
 quint64 ApiClient::playbackSource(const QString &hash, quint64 albumId, quint64 songId,
                                   PlaybackQuality quality, const QString &authorization,
                                   RequestOptions options, SoundEffect effect,
-                                  const QString &originPage)
+                                  const QString &originPage, bool omitOgg)
 {
     return m_media->playbackSource(hash, albumId, songId, quality, authorization, options, effect,
-                                   originPage);
+                                   originPage, omitOgg);
 }
 quint64 ApiClient::songPrivileges(const QList<PrivilegeResource> &resources, RequestOptions options)
 {

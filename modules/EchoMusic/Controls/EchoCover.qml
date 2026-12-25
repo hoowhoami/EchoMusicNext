@@ -53,6 +53,9 @@ Item {
     // An existing visible image may also supply a larger compositor transition.
     // Reserve only that bounded destination, without creating another surface.
     property real minimumDecodeSize: 0
+    // A transformed view can supply a stable coordinate space and reserve
+    // its final logical size via minimumDecodeSize, independently of the crop.
+    property Item decodeReference: control
     // Physical pixels. Zero keeps ordinary artwork on the display-sized path.
     property alias fixedDecodeSize: metrics.fixedDecodeSize
     property ThemeColors colors: Theme.colors
@@ -67,7 +70,7 @@ Item {
         context: ({
                 scope: control.coverScope,
                 alt: control.coverAlt,
-                size: control.fixedDecodeSize || Math.ceil(Math.max(control.width, control.height) / 32) * 32,
+                size: control.fixedDecodeSize || Math.ceil((control.decodeReference === control ? Math.max(control.width, control.height) : control.minimumDecodeSize) / 32) * 32,
                 accentColor: control.colors.accent.toString(),
                 accentColorRgb: [Math.round(control.colors.accent.r * 255), Math.round(control.colors.accent.g * 255), Math.round(control.colors.accent.b * 255)]
             })
@@ -76,7 +79,7 @@ Item {
         id: metrics
         objectName: "coverMetrics"
         deferRequests: true
-        item: control
+        item: control.decodeReference
         active: control.resourceActive && (control.visible || control.transitionSourceActive)
         source: coverSource.resolvedSource
         minimumSize: Qt.size(control.minimumDecodeSize, control.minimumDecodeSize)

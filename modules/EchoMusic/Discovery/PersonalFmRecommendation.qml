@@ -99,6 +99,7 @@ Item {
         PersonalFmHero {
             width: parent.width
             fm: panel.fm
+            uiScale: panel.uiScale
             boundedPreview: true
             hoverPlayback: true
             resourceActive: panel.resourceActive

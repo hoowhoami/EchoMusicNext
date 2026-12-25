@@ -44,6 +44,8 @@ pub struct Query {
     pub song_id: u64,
     pub quality: Quality,
     #[serde(default)]
+    pub omit_ogg: bool,
+    #[serde(default)]
     pub effect: SoundEffect,
     #[serde(default)]
     pub authorization: Option<String>,

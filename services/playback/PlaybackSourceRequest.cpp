@@ -1,6 +1,7 @@
 #include "PlaybackSourceRequest.h"
 #include "MvAudioSourcePlan.h"
 #include "NativeBridge.h"
+#include <QDir>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QLoggingCategory>
@@ -78,6 +79,7 @@ void PlaybackSourceRequest::cancel()
     ++m_generation;
     delete m_ranking.data();
     m_network.reset();
+    m_catalogUrls.clear();
     m_candidatesForScoring = {};
     cancelMvProbe();
     m_mvCandidates = {};
@@ -234,7 +236,8 @@ bool PlaybackSourceRequest::refreshMissingCatalogResource()
         return false;
     m_catalogRefreshTried = true;
     m_catalogRefreshRequest = m_api.playbackSource(m_catalogHash, m_track.albumId, m_track.songId,
-                                                   ApiClient::PlaybackQuality::Automatic);
+                                                   ApiClient::PlaybackQuality::Automatic, {}, {},
+                                                   ApiClient::SoundEffect::None, {}, omitOgg());
     logCatalogRefresh("locator-start", m_catalogRefreshRequest, {{"resource_error", 6}});
     if (!m_catalogRefreshRequest) {
         logCatalogRefresh("locator-not-started", 0, {}, true);
@@ -276,6 +279,11 @@ void PlaybackSourceRequest::preparePlan()
                                                           m_viperEnabled, m_privileges);
     m_candidateIndex = -1;
 }
+bool PlaybackSourceRequest::omitOgg() const
+{
+    const auto formats = m_outputFormats ? m_outputFormats() : QStringList{};
+    return !formats.isEmpty() && !formats.contains("ogg");
+}
 void PlaybackSourceRequest::requestSource()
 {
     while (++m_candidateIndex < m_candidates.size()) {
@@ -288,7 +296,7 @@ void PlaybackSourceRequest::requestSource()
         m_candidateTimer.start();
         m_sourceRequest =
             m_api.playbackSource(candidate.hash, m_track.albumId, m_track.songId, candidate.quality,
-                                 {}, {}, candidate.effect, candidate.originPage);
+                                 {}, {}, candidate.effect, candidate.originPage, omitOgg());
         logTiming("candidate_started", m_sourceRequest);
         if (m_sourceRequest)
             return;
@@ -569,7 +577,8 @@ void EchoMusic::PlaybackSourceRequest::publish(QJsonObject source, const QString
                                                const QString &quality)
 {
     m_candidatesForScoring = {};
-    if (m_network && (kind == "catalog" || kind == "cloud") &&
+    m_catalogUrls.clear();
+    if ((kind == "catalog" || (m_network && kind == "cloud")) &&
         source.value("source_kind").toString(kind) == kind) {
         QStringList urls;
         for (const auto &item : source.value("sources").toArray()) {
@@ -580,8 +589,11 @@ void EchoMusic::PlaybackSourceRequest::publish(QJsonObject source, const QString
         for (const auto &url : usableUrls(source))
             if (!urls.contains(url))
                 urls.append(url);
-        m_candidatesForScoring = {m_network, urls};
-        if (m_affinity->shouldWait(m_candidatesForScoring)) {
+        if (kind == "catalog")
+            m_catalogUrls = urls;
+        if (m_network)
+            m_candidatesForScoring = {m_network, urls};
+        if (m_network && m_affinity->shouldWait(m_candidatesForScoring)) {
             // The first completion wins. Cancellation destroys both connections,
             // while a timeout still lets the original probe participate in scoring.
             auto *timer = new QTimer(this);
@@ -604,6 +616,32 @@ void EchoMusic::PlaybackSourceRequest::publish(QJsonObject source, const QString
     }
     transform(source, kind, quality);
 }
+// Apply the device declaration after ranking and source hooks. Keep the signed
+// strings and stream selectors intact, including when only a backup matches.
+static bool keepSupportedCatalogUrls(QJsonObject &source, const QStringList &formats)
+{
+    if (formats.isEmpty())
+        return true;
+    bool found = false;
+    for (const auto key : {"sources", "urls", "backup_urls"}) {
+        if (!source.contains(key))
+            continue;
+        QJsonArray accepted;
+        for (const auto &entry : source.value(key).toArray()) {
+            const auto text =
+                entry.isObject() ? entry.toObject().value("url").toString() : entry.toString();
+            const auto url = QUrl(text.trimmed());
+            if (url.isValid() &&
+                (url.scheme() == "http" || url.scheme() == "https" || url.isLocalFile() ||
+                 QDir::isAbsolutePath(text)) &&
+                formats.contains(QFileInfo(url.path()).suffix().toLower()))
+                accepted.append(entry);
+        }
+        found = found || !accepted.isEmpty();
+        source.insert(key, accepted);
+    }
+    return found;
+}
 void EchoMusic::PlaybackSourceRequest::transform(QJsonObject source, const QString &kind,
                                                  const QString &quality)
 {
@@ -619,6 +657,12 @@ void EchoMusic::PlaybackSourceRequest::transform(QJsonObject source, const QStri
                   source.value("effect").toString(effects.value(int(nativeEffect), "none")));
     const auto complete = [this, kind, quality](QJsonObject candidate) {
         m_extensionJob = nullptr;
+        if (kind == "catalog" && !candidate.isEmpty() && m_outputFormats &&
+            !keepSupportedCatalogUrls(candidate, m_outputFormats())) {
+            m_lastError = tr("没有适合当前投放设备的音频格式");
+            requestSource();
+            return;
+        }
         if (candidate.isEmpty()) {
             if (kind == "catalog")
                 requestSource();

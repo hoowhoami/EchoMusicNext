@@ -407,6 +407,7 @@ Item {
                 }
             }
             Label {
+                objectName: "commentListStatus"
                 visible: (!root.compact || root.controller.errorMessage.length) && !root.listLoading
                 Layout.fillWidth: true
                 Layout.topMargin: 18
@@ -427,6 +428,7 @@ Item {
             }
             EchoSoftButton {
                 Layout.alignment: Qt.AlignHCenter
+                objectName: "commentListRetry"
                 visible: root.controller.errorMessage.length > 0
                 text: qsTr("重试")
                 onClicked: root.controller.reload()

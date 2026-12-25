@@ -157,7 +157,6 @@ public:
     static void downshiftedSelection(PlaybackService &p)
     {
         // Domain presentation state of an HQ preference currently playing SD.
-        p.m_quality = "higher";
         p.m_resolvedQuality = "standard";
         p.m_sourceKind = p.m_sourcePreference = "catalog";
     }
@@ -1438,7 +1437,9 @@ private slots:
         const auto restore =
             qScopeGuard([&] { PlaybackServiceTestAccess::nativeNotifications(playback); });
         QSignalSpy failure(&playback, &PlaybackService::sourceOperationFailed);
+        const auto before = PlaybackServiceTestAccess::sourceRevision(playback);
         playback.setQuality("higher");
+        QCOMPARE(PlaybackServiceTestAccess::sourceRevision(playback), before + 1);
         quint64 request = 0;
         QTRY_VERIFY((request = ApiClientTestAccess::pending(f.api, "song_url_auth_merge")));
         auto candidate = source("https://example.invalid/prepared-hq");
@@ -1477,12 +1478,15 @@ private slots:
             QCOMPARE(playback.effectiveQuality(), QString("standard"));
             QVERIFY(playback.playing());
         }
+        QCOMPARE(playback.preferences()->defaultQuality(), QString("higher"));
+        QCOMPARE(settings.value("playback/defaultQuality").toString(), QString("higher"));
     }
     void selectingQualityDifferentFromActualSourceDoesNotShortCircuit()
     {
         Fixture f;
         QTemporaryDir directory;
         SettingsStore settings(directory.filePath("settings.ini"));
+        settings.setValue("playback/defaultQuality", "higher");
         PlaybackService playback(f.api, settings);
         PlaybackTrack track;
         track.id = "downshifted-selection";
@@ -1493,11 +1497,19 @@ private slots:
         PlaybackServiceTestAccess::seedCatalogSelection(playback, track, rights);
         PlaybackServiceTestAccess::downshiftedSelection(playback);
         QCOMPARE(playback.effectiveQuality(), QString("standard"));
+        QCOMPARE(playback.quality(), QString("higher"));
+        QSignalSpy preferenceChanges(playback.preferences(),
+                                     &PlaybackPreferences::defaultQualityChanged);
         playback.setQuality("higher");
         quint64 id = 0;
         QTRY_VERIFY((id = ApiClientTestAccess::pending(f.api, "song_url_auth_merge")));
         QCOMPARE(ApiClientTestAccess::query(f.api, id).value("quality").toString(),
                  QString("higher"));
+        QVERIFY(preferenceChanges.isEmpty());
+        // Explicitly choosing the currently audible fallback should save it.
+        playback.setQuality("standard");
+        QCOMPARE(preferenceChanges.count(), 1);
+        QCOMPARE(settings.value("playback/defaultQuality").toString(), QString("standard"));
         playback.shutdown();
     }
     void automaticFallbackUsesReturnedFileQuality_data()
@@ -1708,16 +1720,16 @@ private slots:
         QCOMPARE(playback.resolvedQuality(), actualQuality);
         QCOMPARE(playback.effectiveQuality(), actualQuality);
         QCOMPARE(playback.sourceKind(), QString("catalog"));
-        QCOMPARE(playback.preferences()->defaultQuality(), manual ? initialQuality : targetQuality);
+        QCOMPARE(playback.preferences()->defaultQuality(), targetQuality);
     }
 
-    void changingDefaultUsesLadderUnlessCurrentQualityWasChosen_data()
+    void changingDefaultSupersedesEarlierQualityAndUsesLadder_data()
     {
         QTest::addColumn<bool>("manual");
         QTest::newRow("follow-new-default") << false;
-        QTest::newRow("preserve-current-choice") << true;
+        QTest::newRow("supersede-previous-choice") << true;
     }
-    void changingDefaultUsesLadderUnlessCurrentQualityWasChosen()
+    void changingDefaultSupersedesEarlierQualityAndUsesLadder()
     {
         QFETCH(bool, manual);
         Fixture f;
@@ -1744,24 +1756,136 @@ private slots:
         }
         playback.preferences()->setDefaultQuality("hi_res");
         QCOMPARE(playback.preferences()->defaultQuality(), QString("hi_res"));
-        QCOMPARE(playback.quality(), manual ? QString("higher") : QString("hi_res"));
-        quint64 id = 0;
-        QTRY_VERIFY((id = ApiClientTestAccess::pending(f.api, "song_url_auth_merge")));
-        if (manual) {
-            QCOMPARE(id, previous);
-            QCOMPARE(ApiClientTestAccess::query(f.api, id).value("quality").toString(),
-                     QString("higher"));
-        } else {
-            for (const auto &quality : {QString("flac"), QString("higher"), QString("standard")}) {
-                id = ApiClientTestAccess::pending(f.api, "song_url_auth_merge");
-                QVERIFY(id);
-                QCOMPARE(ApiClientTestAccess::query(f.api, id).value("quality").toString(),
-                         quality);
-                ApiClientTestAccess::fail(f.api, id);
-            }
+        QCOMPARE(playback.quality(), QString("hi_res"));
+        for (const auto &quality : {QString("flac"), QString("higher"), QString("standard")}) {
+            quint64 id = 0;
+            QTRY_VERIFY((id = ApiClientTestAccess::pending(f.api, "song_url_auth_merge")));
+            QVERIFY(id != previous);
+            QCOMPARE(ApiClientTestAccess::query(f.api, id).value("quality").toString(), quality);
+            ApiClientTestAccess::fail(f.api, id);
         }
+        QCOMPARE(playback.preferences()->defaultQuality(), QString("hi_res"));
         QVERIFY(!playback.playing());
         playback.shutdown();
+    }
+    void castFormatsChooseBackupBeforeDroppingQuality_data()
+    {
+        QTest::addColumn<int>("drops");
+        QTest::newRow("lossless-backup") << 0;
+        QTest::newRow("fallback-higher") << 1;
+        QTest::newRow("fallback-standard") << 2;
+    }
+    void castFormatsChooseBackupBeforeDroppingQuality()
+    {
+        QFETCH(int, drops);
+        Fixture f;
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("settings.ini"));
+        settings.setValue("playback/defaultQuality", "standard");
+        QVariantMap connectCommand;
+        QList<QVariantMap> loads;
+        PlaybackService playback(f.api, settings, nullptr, directory.filePath("playback.sqlite"));
+        QTRY_VERIFY(PlaybackServiceTestAccess::engineReady(playback));
+        auto *cast = playback.cast();
+        cast->setEnabled(true);
+        QVariantMap device{{"id", "one"},
+                           {"title", "Receiver"},
+                           {"direct", true},
+                           {"maxQuality", 2},
+                           {"audioFormats", QStringList{"mp3", "flac"}}};
+        QVERIFY(cast->publishDevices("output", {device}, [&](const QVariantMap &cmd) {
+            if (cmd.value("action") == "connect")
+                connectCommand = cmd;
+            if (cmd.value("action") == "load")
+                loads.append(cmd);
+        }));
+        cast->connectTarget("plugin:output:one");
+        connectCommand["event"] = "connected";
+        QVERIFY(cast->reportOutput("output", connectCommand));
+        PlaybackTrack track;
+        track.id = "remote-format";
+        track.hash = hashA;
+        const QJsonObject rights{
+            {"variants", QJsonArray{QJsonObject{{"quality", "128"}, {"hash", hashA}},
+                                    QJsonObject{{"quality", "320"}, {"hash", hashB}},
+                                    QJsonObject{{"quality", "flac"}, {"hash", hashC}}}}};
+        PlaybackServiceTestAccess::seedCatalogSelection(playback, track, rights);
+        playback.preferences()->setDefaultQuality("hi_res");
+        const QStringList grades{"flac", "higher", "standard"};
+        const QString backup = drops ? "http://fs.kugou.com/audio.Mp3?sign=a%2fb&name=.ogg"
+                                     : "https://fs.kugou.com/audio.FLAC?sign=a%2Fb";
+        for (int i = 0; i <= drops; ++i) {
+            quint64 id = 0;
+            QTRY_VERIFY((id = ApiClientTestAccess::pending(f.api, "song_url_auth_merge")));
+            const auto query = ApiClientTestAccess::query(f.api, id);
+            QCOMPARE(query.value("quality").toString(), grades[i]);
+            QVERIFY(query.value("omit_ogg").toBool());
+            QVERIFY(loads.isEmpty());
+            auto result = source("https://fs.kugou.com/a.ogg?name=.mp3");
+            result["backup_urls"] =
+                QJsonArray{"https://fs.kugou.com/b.mkv",
+                           i == drops ? backup : QString("https://fs.kugou.com/unknown")};
+            ApiClientTestAccess::finish(f.api, id, result);
+        }
+        QTRY_COMPARE(loads.size(), 1);
+        QCOMPARE(loads.first().value("url").toString(), backup);
+        auto ready = loads.first();
+        ready["event"] = "ready";
+        QVERIFY(cast->reportOutput("output", ready));
+        QTRY_COMPARE(playback.resolvedQuality(), grades[drops]);
+        QCOMPARE(playback.quality(), QString("hi_res"));
+        QCOMPARE(settings.value("playback/defaultQuality").toString(), QString("hi_res"));
+        playback.shutdown();
+    }
+    void catalogOutputFormatsApplyToSelectorsAndClearOnReturn()
+    {
+        QStringList formats{"ogg"};
+        Fixture f;
+        f.request.setOutputFormatsProvider([&] { return formats; });
+        QSignalSpy resolved(&f.request, &PlaybackSourceRequest::resolved);
+        const QString first = "https://example.invalid/a.mkv";
+        const QString second = "https://example.invalid/b.OGG?ref=.mp3";
+        const QJsonObject selected{{"url", second}, {"audioTrackId", 2}};
+        const QJsonObject result{{"sources", QJsonArray{QJsonObject{{"url", first}}, selected}},
+                                 {"urls", QJsonArray{first, second}}};
+        PlaybackSourceRequestTestAccess::publishCatalog(f.request, {}, result);
+        QCOMPARE(resolved.size(), 1);
+        const auto filtered = resolved.first()[2].toJsonObject();
+        QCOMPARE(filtered.value("sources").toArray(), QJsonArray{selected});
+        QCOMPARE(PlaybackSourceRequest::usableUrls(filtered), QStringList{second});
+        formats.clear();
+        PlaybackSourceRequestTestAccess::publishCatalog(f.request, {}, result);
+        QCOMPARE(resolved.size(), 2);
+        QCOMPARE(PlaybackSourceRequest::usableUrls(resolved.last()[2].toJsonObject()),
+                 QStringList({first, second}));
+    }
+    void incompatibleAutomaticCandidatesStopWithoutDeliveringAnUnsupportedUrl()
+    {
+        Fixture f;
+        PlaybackSourceRequest request(f.api, f.membership);
+        request.setOutputFormatsProvider([] { return QStringList{"ogg"}; });
+        QSignalSpy resolved(&request, &PlaybackSourceRequest::resolved);
+        QSignalSpy failed(&request, &PlaybackSourceRequest::failed);
+        PlaybackTrack track;
+        track.id = "format-exhaustion";
+        track.hash = hashA;
+        request.resolve(
+            track, ApiClient::PlaybackQuality::Standard, ApiClient::SoundEffect::None,
+            {{"variants", QJsonArray{QJsonObject{{"quality", "128"}, {"hash", hashA}}}}});
+        for (const auto &grade : {"standard", "automatic", "automatic"}) {
+            const auto id = ApiClientTestAccess::pending(f.api, "song_url_auth_merge");
+            QVERIFY(id);
+            const auto query = ApiClientTestAccess::query(f.api, id);
+            QCOMPARE(query.value("quality").toString(), QString(grade));
+            QVERIFY(!query.contains("omit_ogg"));
+            auto result = source("https://example.invalid/file.mp3?sign=.ogg");
+            result["backup_urls"] = QJsonArray{"https://example.invalid/file#x.ogg", "invalid.ogg"};
+            ApiClientTestAccess::finish(f.api, id, result);
+        }
+        QCOMPARE(resolved.size(), 0);
+        QCOMPARE(failed.size(), 1);
+        QCOMPARE(failed.first().first().toString(), QString("没有适合当前投放设备的音频格式"));
+        QVERIFY(!ApiClientTestAccess::pending(f.api, "song_url_auth_merge"));
     }
     void missingPreferredQualityDescendsBeforeAutomaticFallback_data()
     {
@@ -1805,6 +1929,7 @@ private slots:
             const auto query = ApiClientTestAccess::query(f.api, id);
             QCOMPARE(query.value("quality").toString(), qualities[index]);
             QCOMPARE(query.value("hash").toString(), hashes[index]);
+            QVERIFY(!query.contains("omit_ogg"));
             QVERIFY(!query.contains("origin_page"));
             if (index < failures)
                 ApiClientTestAccess::fail(f.api, id);

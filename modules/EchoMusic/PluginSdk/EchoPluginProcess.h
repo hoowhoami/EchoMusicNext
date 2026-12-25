@@ -18,10 +18,12 @@ public:
     QVariantList running() const;
     Q_INVOKABLE EchoMusic::EchoPluginOperation *launch(const QVariantMap &options);
     Q_INVOKABLE EchoMusic::EchoPluginOperation *terminate(const QString &id);
+    Q_INVOKABLE bool send(const QString &id, const QVariantMap &message);
     void shutdown();
     bool isDrained() const;
 signals:
     void changed();
+    void message(const QString &id, const QVariantMap &message);
     void exited(const QVariantMap &process);
     void drained();
 

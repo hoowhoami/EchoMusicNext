@@ -38,6 +38,36 @@ QByteArray authority(const QUrl &url)
         host = '[' + host + ']';
     return host + ':' + QByteArray::number(url.port(443));
 }
+QHostAddress castAddress(const QHostAddress &receiver, const QHostAddress &unavailable = {})
+{
+    if (receiver.isLoopback())
+        return QHostAddress::LocalHost;
+    QHostAddress address;
+    for (bool virtualInterfaces : {false, true}) {
+        for (const auto &iface : QNetworkInterface::allInterfaces()) {
+            if (!iface.flags().testFlag(QNetworkInterface::IsUp) ||
+                iface.flags().testFlag(QNetworkInterface::IsLoopBack) ||
+                (iface.type() == QNetworkInterface::Virtual) != virtualInterfaces)
+                continue;
+            for (const auto &entry : iface.addressEntries()) {
+                if (entry.ip().protocol() != QAbstractSocket::IPv4Protocol ||
+                    entry.ip() == unavailable)
+                    continue;
+                if (!receiver.isNull() && receiver.isInSubnet(entry.ip(), entry.prefixLength())) {
+                    address = entry.ip();
+                    break;
+                }
+                if (address.isNull() && (entry.ip().isInSubnet(QHostAddress("10.0.0.0"), 8) ||
+                                         entry.ip().isInSubnet(QHostAddress("172.16.0.0"), 12) ||
+                                         entry.ip().isInSubnet(QHostAddress("192.168.0.0"), 16)))
+                    address = entry.ip();
+            }
+        }
+        if (!address.isNull())
+            break;
+    }
+    return address;
+}
 class TransportConnection final : public QObject
 {
 public:
@@ -568,7 +598,14 @@ public:
                 }
                 auto *connection = new NetworkMediaConnection(
                     socket, m_mediaNetwork,
-                    [this](const QString &token) { return m_castSources.value(token); },
+                    [this, socket](const QString &token) {
+                        const auto peer = m_castPeers.value(token);
+                        if (!peer.isNull() && socket->peerAddress() != peer)
+                            return QUrl();
+                        static_cast<NetworkMediaConnection *>(socket->parent())
+                            ->setOffset(m_castOffsets.value(token));
+                        return m_castSources.value(token);
+                    },
                     qRound(m_config.playerTimeoutSeconds * 1000), this,
                     [this, socket](int status) {
                         const auto connection =
@@ -651,45 +688,33 @@ public:
         m_mediaSources.insert(token, source);
     }
     QPair<QUrl, QString> registerCastMedia(const QString &token, const QUrl &source,
-                                           const QHostAddress &receiver)
+                                           const QHostAddress &receiver, bool restrictPeer,
+                                           double offset)
     {
         if (source.isLocalFile() && !QFileInfo(source.toLocalFile()).isFile())
             return {{}, tr("投放音源文件不存在")};
         if (m_castSources.size() >= 2)
             return {{}, tr("投放媒体资源数量已达上限")};
-        QHostAddress address =
-            receiver.isLoopback() ? QHostAddress(QHostAddress::LocalHost) : QHostAddress();
-        for (bool virtualInterfaces : {false, true}) {
-            for (const auto &iface : QNetworkInterface::allInterfaces()) {
-                if (!iface.flags().testFlag(QNetworkInterface::IsUp) ||
-                    iface.flags().testFlag(QNetworkInterface::IsLoopBack) ||
-                    (iface.type() == QNetworkInterface::Virtual) != virtualInterfaces)
-                    continue;
-                for (const auto &entry : iface.addressEntries()) {
-                    if (entry.ip().protocol() != QAbstractSocket::IPv4Protocol)
-                        continue;
-                    if (!receiver.isNull() &&
-                        receiver.isInSubnet(entry.ip(), entry.prefixLength())) {
-                        address = entry.ip();
-                        break;
-                    }
-                    if (address.isNull() &&
-                        (entry.ip().isInSubnet(QHostAddress("10.0.0.0"), 8) ||
-                         entry.ip().isInSubnet(QHostAddress("172.16.0.0"), 12) ||
-                         entry.ip().isInSubnet(QHostAddress("192.168.0.0"), 16)))
-                        address = entry.ip();
-                }
-            }
-            if (!address.isNull())
-                break;
-        }
+        auto address = castAddress(receiver);
         if (address.isNull())
             return {{}, tr("没有可供投放设备访问的局域网地址")};
         if (m_castServer.isListening() && m_castServer.serverAddress() != address)
             return {{}, tr("投放网络接口正在使用，请先停止投放")};
-        if (!m_castServer.isListening() && !m_castServer.listen(address, 0))
-            return {{}, tr("无法启动投放媒体中转")};
+        if (!m_castServer.isListening() && !m_castServer.listen(address, 0)) {
+            // The interface may disappear between enumeration and bind. Re-read
+            // once, keeping the relay scoped to a concrete address.
+            if (receiver.isLoopback() ||
+                m_castServer.serverError() != QAbstractSocket::SocketAddressNotAvailableError)
+                return {{}, tr("无法启动投放媒体中转")};
+            address = castAddress(receiver, address);
+            if (address.isNull() || !m_castServer.listen(address, 0))
+                return {{}, tr("无法启动投放媒体中转")};
+        }
         m_castSources.insert(token, source);
+        if (restrictPeer)
+            m_castPeers.insert(token, receiver);
+        if (offset > 0)
+            m_castOffsets.insert(token, offset);
         QUrl resource;
         resource.setScheme("http");
         resource.setHost(address.toString());
@@ -720,6 +745,8 @@ public:
     {
         m_mediaSources.remove(token);
         m_castSources.remove(token);
+        m_castPeers.remove(token);
+        m_castOffsets.remove(token);
         if (m_castSources.isEmpty())
             m_castServer.close();
         const auto connections = m_mediaConnections;
@@ -810,6 +837,8 @@ private:
     DohResolver m_dns;
     QHash<QString, QUrl> m_mediaSources;
     QHash<QString, QUrl> m_castSources;
+    QHash<QString, QHostAddress> m_castPeers;
+    QHash<QString, double> m_castOffsets;
     QSet<NetworkMediaConnection *> m_castConnections;
     std::function<void(QString, int)> m_rejected;
     QSet<NetworkMediaConnection *> m_mediaConnections;
@@ -879,21 +908,24 @@ QUrl NetworkTransport::registerMedia(const QUrl &source)
     return resource;
 }
 void NetworkTransport::registerCastMedia(const QUrl &source, const QHostAddress &receiver,
-                                         std::function<void(QUrl, QString)> complete)
+                                         std::function<void(QUrl, QString)> complete,
+                                         bool restrictPeer, double offset)
 {
-    if (!isReady() || !source.isValid() || !source.userInfo().isEmpty() ||
+    if ((restrictPeer && receiver.isNull()) || !(offset >= 0 && offset < 1) || !isReady() ||
+        !source.isValid() || !source.userInfo().isEmpty() ||
         (!source.isLocalFile() && !QStringList{"http", "https"}.contains(source.scheme()))) {
         complete({}, tr("投放音源地址无效"));
         return;
     }
     const auto token = QUuid::createUuid().toString(QUuid::Id128);
-    QMetaObject::invokeMethod(
-        m_worker, [this, source, receiver, token, complete = std::move(complete)] {
-            const auto result = m_worker->registerCastMedia(token, source, receiver);
-            QMetaObject::invokeMethod(
-                this, [result, complete] { complete(result.first, result.second); },
-                Qt::QueuedConnection);
-        });
+    QMetaObject::invokeMethod(m_worker, [this, source, receiver, token, restrictPeer, offset,
+                                         complete = std::move(complete)] {
+        const auto result =
+            m_worker->registerCastMedia(token, source, receiver, restrictPeer, offset);
+        QMetaObject::invokeMethod(
+            this, [result, complete] { complete(result.first, result.second); },
+            Qt::QueuedConnection);
+    });
 }
 void NetworkTransport::releaseMedia(const QUrl &resource)
 {

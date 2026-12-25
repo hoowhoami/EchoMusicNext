@@ -16,6 +16,19 @@ int main(int argc, char **argv)
     if (args.contains("--ignore-term"))
         ::signal(SIGTERM, SIG_IGN);
 #endif
+    if (args.contains("--echo-json")) {
+        QFile input, output;
+        if (!input.open(stdin, QIODevice::ReadOnly) || !output.open(stdout, QIODevice::WriteOnly))
+            return 1;
+        while (true) {
+            const auto line = input.readLine();
+            if (line.isEmpty())
+                break;
+            output.write(line);
+            output.flush();
+        }
+        return 0;
+    }
     if (args.contains("--child"))
         return app.exec();
     if (args.size() < 2)

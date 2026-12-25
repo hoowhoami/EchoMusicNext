@@ -33,6 +33,41 @@ class NetworkTransportTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void startupTimeoutRetriesGatewayOnceBeforeDiagnosingProxy()
+    {
+        QTcpServer proxy;
+        proxy.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY(proxy.listen(QHostAddress::LocalHost));
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("network.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        TestProxyStore store;
+        NetworkPreferences preferences(settings, api, nullptr, &store);
+        preferences.apply("fixed_servers", {},
+                          QString("http://127.0.0.1:%1").arg(proxy.serverPort()), {}, {}, false,
+                          "127.0.0.1", 0, 60);
+        QTRY_VERIFY(!preferences.busy());
+        QSignalSpy warnings(&preferences, &NetworkPreferences::notice);
+        preferences.checkStartupConnectivity();
+        preferences.checkStartupConnectivity();
+        // Stall both CONNECT requests. The next connection is a TCP-only
+        // diagnosis of the configured endpoint, never a third gateway HEAD.
+        for (int i = 0; i < 2; ++i) {
+            QTRY_VERIFY_WITH_TIMEOUT(proxy.hasPendingConnections(), 8000);
+            auto *peer = proxy.nextPendingConnection();
+            QByteArray request;
+            QTRY_VERIFY((request += peer->readAll()).contains("\r\n\r\n"));
+            QVERIFY(request.startsWith("CONNECT gateway.kugou.com:443 "));
+            QVERIFY(warnings.isEmpty());
+        }
+        QTRY_COMPARE_WITH_TIMEOUT(warnings.count(), 1, 8000);
+        QVERIFY(warnings.first().first().toString().contains("已连接代理"));
+        QVERIFY(proxy.hasPendingConnections());
+        auto *diagnosis = proxy.nextPendingConnection();
+        QTRY_COMPARE(diagnosis->state(), QAbstractSocket::UnconnectedState);
+        QVERIFY(diagnosis->readAll().isEmpty());
+        QVERIFY(!proxy.hasPendingConnections());
+    }
     void manifestRouteFollowsTransport()
     {
         const auto original = QSslConfiguration::defaultConfiguration();

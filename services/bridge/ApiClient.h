@@ -510,7 +510,7 @@ public:
     quint64 playbackSource(const QString &hash, quint64 albumId, quint64 songId,
                            PlaybackQuality quality, const QString &authorization = QString(),
                            RequestOptions options = {}, SoundEffect effect = SoundEffect::None,
-                           const QString &originPage = {});
+                           const QString &originPage = {}, bool omitOgg = false);
     struct PrivilegeResource
     {
         QString hash;

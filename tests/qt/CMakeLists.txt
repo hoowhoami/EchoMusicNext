@@ -1026,8 +1026,9 @@ add_test(
         nativePlaybackFailurePublishesVisibleToast toastKeepsPlacementAcrossPlaybackPageSwitches
         sidebarPluginRegistrationKeepsHeaderVisible nativeOutputDeviceSelectHasOneDefaultChoice
         committedTrackClimaxFromLiveNativeApi productionEffectPanelAlignmentAndCompactContentTabs
-        productionResolvedQualityMarksPickerAndToolbar productionAddToReopenStableHeight
-        productionAddToHeaderAlignment productionAddToGroupCollapse productionAddToQueueActions
+        productionResolvedQualityMarksPickerAndToolbar productionCastQualityLimitFollowsDevice
+        productionAddToReopenStableHeight productionAddToHeaderAlignment
+        productionAddToGroupCollapse productionAddToQueueActions
         productionAddToFailureUsesOnlyToast
         preferencesPreserveUnknownTagsValidateAndKeepFailedDraft
         missingMembershipCodesKeepProductsWithoutInventingKnownRights
@@ -1044,7 +1045,8 @@ add_test(
 add_test(
     NAME desktop-pages-popups
     COMMAND
-        echo-desktop-pages-test productionQualityPopupContainsAndScrollsAllOptions
+        echo-desktop-pages-test productionCastPopupUnifiesDeviceSources
+        productionQualityPopupContainsAndScrollsAllOptions
         productionPopoversSwitchOnOneOutsideClick productionPopoverButtonsToggleAcrossThemesAndZoom
         productionVolumeGainSurfaces taskIndicatorUsesSingleDot
 )
@@ -1383,8 +1385,9 @@ add_test(
         installedRefreshKeepsMarketplaceAndReportsOnce directoryActionOpensTheDisplayedRoot
         managementUpdateRollsBackPackageAndPrivateData manualReplacementPreservesDataAndRollsBack
         manualReplacementBatchCancellation manualReplacementConfirmationUi
-        localBatchContinuesAfterInvalidPackage arrivingInstallFilesCompleteDependencyBatch
-        qtFileOpenQueuesBeforeServiceInitialization githubMirrorFallbackAndPostShareUnifiedProxy
+        localBatchContinuesAfterInvalidPackage localReplacementDuringCatalogRefresh
+        arrivingInstallFilesCompleteDependencyBatch qtFileOpenQueuesBeforeServiceInitialization
+        githubMirrorFallbackAndPostShareUnifiedProxy
         marketplaceIconsUseAcceleratorAndOriginFallback
         marketplaceFreshContentAndValidationFallback marketplaceManifestRetries
         sourceCatalogNetworkCacheAndOfficialProtection managementHeaderAndLoadingContentStayAligned

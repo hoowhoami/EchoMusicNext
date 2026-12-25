@@ -288,6 +288,7 @@ private:
     QString m_pendingPluginId, m_pendingInstallation;
     int m_localTotal = 0, m_localDone = 0;
     bool m_localBatch = false, m_localFailed = false, m_localCancelled = false;
+    bool m_localWaiting = false;
     QSharedPointer<QTemporaryDir> m_staging;
     QSharedPointer<PluginArchiveDownload> m_archiveDownload;
     quint64 m_generation = 0;

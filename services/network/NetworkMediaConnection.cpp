@@ -164,8 +164,9 @@ void NetworkMediaConnection::readRequest()
         const auto key = line.left(colon).toLower();
         // No arbitrary origin, credentials, cookies or forwarding headers from
         // another localhost client. FFmpeg needs byte ranges and validators.
-        if (colon > 0 && (key == "range" || key == "if-range" || key == "if-none-match" ||
-                          key == "if-modified-since"))
+        if (!m_offset && colon > 0 &&
+            (key == "range" || key == "if-range" || key == "if-none-match" ||
+             key == "if-modified-since"))
             request.setRawHeader(key, line.mid(colon + 1).trimmed());
     }
     m_reply = m_head ? m_network.head(request) : m_network.get(request);
@@ -191,7 +192,8 @@ void NetworkMediaConnection::openLocal(const QUrl &source, const QByteArray &ran
         reject(404);
         return;
     }
-    const qint64 length = m_file.size();
+    const qint64 base = qint64(m_file.size() * m_offset);
+    const qint64 length = m_file.size() - base;
     const auto selected = byteRange(range, length);
     const auto [partial, invalid, start, end] = selected;
     if (invalid) {
@@ -202,7 +204,7 @@ void NetworkMediaConnection::openLocal(const QUrl &source, const QByteArray &ran
         m_client->disconnectFromHost();
         return;
     }
-    if (!m_file.seek(start)) {
+    if (!m_file.seek(base + start)) {
         reject(500);
         return;
     }
@@ -231,7 +233,20 @@ void NetworkMediaConnection::writeHeaders()
     if (!status || (status >= 300 && status < 400 && status != 304))
         return;
     bool validLength = false;
-    const auto length = m_reply->rawHeader("Content-Length").toLongLong(&validLength);
+    auto length = m_reply->rawHeader("Content-Length").toLongLong(&validLength);
+    // A renderer without native seeking sees a virtual suffix. Its own Range
+    // requests are relative to the suffix, not the original file.
+    if (m_offset > 0 && status >= 200 && status < 300) {
+        if (!validLength || length <= 0 || status != 200 ||
+            m_reply->hasRawHeader("Content-Encoding")) {
+            reject(502);
+            return;
+        }
+        m_skip = qint64(length * m_offset);
+        length -= m_skip;
+        m_emulatedRange = true;
+        m_rangeRemaining = length;
+    }
     ByteRange selected;
     // If-Range returning 200 means the validator failed: honor the full response.
     // Unknown-length origins cannot honestly advertise a suffix or byte total.
@@ -251,7 +266,7 @@ void NetworkMediaConnection::writeHeaders()
         if (selected.partial) {
             status = 206;
             m_emulatedRange = true;
-            m_skip = selected.start;
+            m_skip += selected.start;
             m_rangeRemaining = selected.end - selected.start + 1;
         }
     }
@@ -270,7 +285,9 @@ void NetworkMediaConnection::writeHeaders()
     }
     if (m_chunked)
         header += "Transfer-Encoding: chunked\r\n";
-    if (m_emulatedRange)
+    if (m_emulatedRange && !selected.partial)
+        header += "Content-Length: " + QByteArray::number(length) + "\r\nAccept-Ranges: bytes\r\n";
+    else if (m_emulatedRange)
         header += "Content-Length: " + QByteArray::number(m_rangeRemaining) +
                   "\r\nContent-Range: bytes " + QByteArray::number(selected.start) + '-' +
                   QByteArray::number(selected.end) + '/' + QByteArray::number(length) +

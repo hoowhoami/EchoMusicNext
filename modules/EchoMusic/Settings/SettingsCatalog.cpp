@@ -93,7 +93,7 @@ SettingsCatalog::SettingsCatalog(QObject *parent) : QAbstractListModel(parent)
         {"cast",
          tr("投放"),
          "cast",
-         tr("启用投放 当前输出 DLNA AirPlay 可用设备 清除设备记录"),
+         tr("启用投放 当前输出 DLNA AirPlay 插件设备 可用设备 清除设备记录"),
          "CastSettingsSection",
          {}},
         {"plugins",

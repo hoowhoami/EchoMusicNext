@@ -40,7 +40,7 @@
 
 现有接口支持页面、设置、标题栏及播放栏贡献，以及播放命令、私有存储、网络、任务、依赖和插件间服务。公开区域的局部样式/结构扩展、主题中心候选与完整播放页皮肤使用不同的注册协议；文件、网络和其它扩展的可用性以宿主导出契约为准。
 
-播放器快照中的 `quality` 是当前歌曲的首选音质，`resolvedQuality` 与 `effectiveQuality` 表示引擎已确认采用的实际音源。取到候选地址尚不更新这两个值；同曲切换失败时保留旧音源的结果。Automatic 兜底无法确认返回文件的档位时，后两者使用 `unknown`；呈现时不要把它替换成首选音质。该值仅用于报告结果，不是可选择的音质。
+播放器快照中的 `quality` 是播放栏与设置页共享的持久音质偏好。播放栏的音质操作会同步 `defaultQuality`，选择云盘文件仅影响当前歌曲。设备上限、权益或音源导致的自动降档不会改写该偏好。`resolvedQuality` 与 `effectiveQuality` 表示引擎已确认采用的实际音源。取到候选地址尚不更新这两个值；同曲切换失败时保留旧音源的结果。Automatic 兜底无法确认返回文件的档位时，后两者使用 `unknown`；呈现时不要把它替换成首选音质。该值仅用于报告结果，不是可选择的音质。
 
 主窗口进入后台后可以完整释放并在返回时重建。插件激活、音源和后台服务继续运行；挂载于主窗口的呈现实例会退休，重新显示时按需创建。不要长期持有旧主窗的区域引用或把播放编排放在可销毁的呈现组件里。独立插件窗口及用户开启的桌面歌词、Mini 沿各自生命周期运行。
 
@@ -303,6 +303,14 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 
 同一插件在同一轮事件处理中发起的多个首次授权请求合并为一个清单，权限与用途分别列出；可用 `Promise.all` 并发请求相互独立的权限。授权仍按安装、包内容和具体资源分别保存、撤销。不同插件的提示排队；清单显示后新请求的权限进入下一次确认，避免旧确认授予未展示的权限。
 
+
+### 投放设备与包内程序
+
+声明 `playback.remoteOutput` 和能力 `remoteOutput` 后，在主上下文激活完成后调用 `ctx.player.setRemoteDevices(rows)` 更新投放菜单和设置页的统一设备列表。设备可提供简短的 `sourceLabel` 和 `sourceColor`（`#RRGGBB`），缺省使用插件名和主题强调色。标签只用于显示。通过 `remoteCommand` 接收设备指令，`reportRemoteEvent` 原样回传 session 与 generation。队列与曲终推进由宿主处理。传空数组可撤下全部设备。可用 `maxQuality` 声明设备的在线曲库音质上限，0 至 6 依次对应标准、高品质、无损、Hi-Res、蝰蛇母带、蝰蛇超清和蝰蛇全景声，省略表示不额外限制。仅已连接的当前设备生效。重新发布同一设备只调整上限时，已打开的播放音质菜单立即更新，当前音源保持播放，下一次取源按新上限处理。上限不会改写用户偏好，断开投放后解除。可选的 `audioFormats` 声明当前设备支持的在线曲库文件扩展名，例如 `["mp3", "flac"]`。填 1 至 32 项，每项 1 至 16 位英文字母或数字，不带点，忽略大小写和首尾空白。省略时保持原行为。宿主按地址路径匹配，跳过未知或不兼容格式，先用同档可用的主备地址，再逐档降低音质。更新声明在下次取源时生效，不打断播放或修改用户偏好。播放时定期回报音箱的实际位置，宿主在回报之间平滑显示进度，最长推算 5 秒。局域网地址限指定设备访问，公网链接另需 `remoteDirect` 授权。
+
+`direct: true` 让接收设备优先使用宿主解析的酷狗在线歌曲原始 HTTP 或 HTTPS 地址。只允许酷狗子域、协议默认端口和无用户信息的地址，沿用主备顺序，不改写签名。HTTP 未加密，直链发出后不能立即撤回。若同时提供 `address`，本地文件、插件替换的地址等不能直投的音源会使用局域网中转。此时 `seek: "relay"` 仅在实际中转时启用，无地址的直链设备使用 `none` 或 `native`。
+
+可选的 `process.messages` 通过 `launch({executable, messages: true})` 开启。用 `ctx.process.send(id, object)` 和 `ctx.process.message` 按进程收发逐行 JSON 对象，单条最多 256 KiB。包内程序读到 EOF 应停止设备并退出。详见[投放设备与命令说明](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/remote-output.md)。
 
 包内程序用 `ctx.process.launch/terminate`，声明 `process`；首次启动按可执行内容授权，进程随 scope、账号和停用清理。`ctx.server.intercept` 声明 `serverIntercept`，支持签名前参数和 Wire 转换前原始传输两个阶段、优先级与一次性转发。管理页“插件授权”支持撤销；类型与使用边界见[作者 SDK](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sdk.md#包内程序与宿主请求)。
 

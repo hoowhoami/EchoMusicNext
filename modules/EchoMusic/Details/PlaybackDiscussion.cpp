@@ -29,7 +29,12 @@ void PlaybackDiscussion::openComments()
         return;
     // EchoMusic snapshots the opening track; automatic next-song must not
     // silently retarget an existing reply draft or an open comment thread.
-    const auto track = m_playback.currentTrack();
+    openCommentsFor(m_playback.currentTrack());
+}
+void PlaybackDiscussion::openCommentsFor(PlaybackTrack track)
+{
+    if (m_closed || !m_presented)
+        return;
     m_comments.clear();
     m_comments.setTab(0);
     m_comments.configure(ApiClient::CommentResource::Music,

@@ -493,6 +493,7 @@ Popup {
                     opacity: motion.hostOpacity * motion.contentOpacity
                     active: page.resourceActive && page.wallSelected
                     sourceComponent: PhotoWallPlayback {
+                        pointerAllowed: page.acceptingInput && page.activeFocus
                         playback: page.playback
                         colors: page.colors
                         renderTime: page.renderTime

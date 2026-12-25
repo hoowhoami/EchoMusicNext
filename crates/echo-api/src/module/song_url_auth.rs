@@ -132,7 +132,7 @@ pub async fn resolve(
 ) -> Result<PlaybackSource, ApiError> {
     let quality = tracker_quality(query);
     let hash = query.hash.to_lowercase();
-    let params = BTreeMap::from([
+    let mut params = BTreeMap::from([
         ("album_id".into(), query.album_id.to_string()),
         ("area_code".into(), "1".into()),
         ("module".into(), "".into()),
@@ -142,7 +142,6 @@ pub async fn resolve(
         ("version".into(), "11430".into()),
         ("open_time".into(), auth.opens_at.to_string()),
         ("ptype".into(), "0".into()),
-        ("need_ogg".into(), "1".into()),
         ("page_id".into(), "967177915".into()),
         ("auth".into(), auth.authorization),
         ("mtype".into(), "0".into()),
@@ -161,6 +160,9 @@ pub async fn resolve(
             signature::tracker_key(&hash, &identity.mid, identity.userid),
         ),
     ]);
+    if !query.omit_ogg {
+        params.insert("need_ogg".into(), "1".into());
+    }
     let bytes = client
         .request(
             identity,

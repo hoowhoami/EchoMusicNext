@@ -26,6 +26,7 @@ EchoUiGrid {
     readonly property LyricSkinStyle lyricStyle: Theme.store.extensions.selectedSkin === "fullCover" ? playback.lyricAppearance.fullCoverStyle : playback.lyricAppearance
     property bool fullCover: false
     property bool pointerAllowed: true
+    readonly property bool coverInteraction: playback && playback.lyricAppearance.coverInteraction && Theme.store.extensions.selectedSkin === "cover"
     readonly property bool centered: !fullCover && playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
     readonly property real lyricReserve: Math.max(96, controlsTopReserve + 16)
     readonly property bool shortBody: centered ? height < 260 : height - lyricReserve < 400
@@ -64,7 +65,7 @@ EchoUiGrid {
         CoverInteraction {
             id: pressure
             objectName: "playbackCoverInteraction"
-            interactive: body.pointerAllowed && body.resourceActive && !body.fullCover && !body.pageMotion.coverFlight && body.pageMotion.hostOpacity === 1
+            interactive: body.coverInteraction && body.pointerAllowed && body.resourceActive && !body.fullCover && !body.pageMotion.coverFlight && body.pageMotion.hostOpacity === 1
             // Lift the square by 11% of window height within the classic stage.
             // Short windows keep the metadata above the transport.
             Layout.topMargin: {
@@ -150,7 +151,7 @@ EchoUiGrid {
                     readonly property bool flying: body.pageMotion.coverFlight
                     parent: flying && body.pageMotion.flightSurface ? body.pageMotion.flightSurface : coverSurface
                     anchors.fill: parent
-                    active: pressure.glassSupported && albumCover.resourceActive && body.playback && (video !== null || albumCover.status === Image.Ready) && (!flying || !body.pageMotion.snapshotPlaceholder)
+                    active: body.coverInteraction && pressure.glassSupported && albumCover.resourceActive && (video !== null || albumCover.status === Image.Ready) && (!flying || !body.pageMotion.snapshotPlaceholder)
                     opacity: flying ? body.pageMotion.cornerBlend : albumCover.artworkOpacity
                     sourceComponent: CoverGlass {
                         slot: pressure

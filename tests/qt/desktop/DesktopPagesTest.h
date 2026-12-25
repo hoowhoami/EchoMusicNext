@@ -104,6 +104,8 @@ private slots:
     void productionPlaybackPopoverSpacingAndEffectMarkers();
     void productionEffectPanelAlignmentAndCompactContentTabs();
     void productionResolvedQualityMarksPickerAndToolbar();
+    void productionCastQualityLimitFollowsDevice();
+    void productionCastPopupUnifiesDeviceSources();
     void productionQualityPopupContainsAndScrollsAllOptions();
     void productionPopoverButtonsToggleAcrossThemesAndZoom();
     void productionPopoversSwitchOnOneOutsideClick();

@@ -13,7 +13,6 @@ EchoAnchoredPopup {
     objectName: "playbackCastPopup"
     required property PlaybackService playback
     readonly property CastService output: playback.cast
-    property string pinTarget: ""
     property bool connectingHere: false
     signal settingsRequested
     preferredWidth: 304
@@ -25,7 +24,6 @@ EchoAnchoredPopup {
     implicitHeight: body.implicitHeight + topPadding + bottomPadding
     onVisibleChanged: output.setBrowsingFor(popup, visible)
     onClosed: {
-        pinTarget = "";
         connectingHere = false;
     }
     Component.onDestruction: output.setBrowsingFor(popup, false)
@@ -38,15 +36,6 @@ EchoAnchoredPopup {
                     popup.close();
             }
         }
-    }
-    function choose(id, needsPin) {
-        if (needsPin) {
-            pinTarget = id;
-            return;
-        }
-        pinTarget = "";
-        output.connectTarget(id);
-        connectingHere = output.busy;
     }
     contentItem: Flickable {
         id: scroll
@@ -106,11 +95,17 @@ EchoAnchoredPopup {
                     Layout.fillHeight: false
                     spacing: 5
                     EchoIconButton {
+                        id: refreshButton
                         implicitWidth: 24
                         implicitHeight: 24
                         padding: 4.5
                         colors: Theme.floating
                         glyph: "refresh"
+                        contentItem: EchoSpinner {
+                            name: "refresh"
+                            color: refreshButton.visualForeground
+                            spinning: popup.output.searching && popup.visible
+                        }
                         text: qsTr("刷新设备")
                         tooltipText: text
                         enabled: popup.output.enabled && !popup.output.busy && !popup.output.searching
@@ -142,7 +137,7 @@ EchoAnchoredPopup {
             Rectangle {
                 Layout.fillWidth: true
                 implicitHeight: 30
-                visible: popup.output.errorMessage.length > 0 || popup.output.searching && popup.output.rowCount() === 0
+                visible: popup.output.errorMessage.length > 0 || popup.output.searching && popup.output.deviceCount === 0
                 color: popup.output.errorMessage.length ? Theme.withAlpha(Theme.floating.danger, 0.1) : Theme.floating.mutedSurface
                 radius: Theme.popoverRadius
                 Label {
@@ -171,7 +166,9 @@ EchoAnchoredPopup {
                     spacing: 10
                     EchoTextTagRow {
                         Layout.fillWidth: true
-                        text: popup.output.remoteMedia ? qsTr("DLNA 投放") : qsTr("AirPlay 投放")
+                        objectName: "playbackCastActiveSource"
+                        Layout.minimumWidth: 0
+                        text: qsTr("%1 投放").arg(popup.output.activeSourceLabel)
                         font: Theme.font(12, Theme.boldWeight)
                         color: Theme.floatingText
                     }
@@ -188,29 +185,11 @@ EchoAnchoredPopup {
             CastDeviceGroup {
                 Layout.fillWidth: true
                 output: popup.output
-                heading: "DLNA"
                 compact: true
                 popupSurface: popup
-                deviceModel: popup.output.dlna
                 maximumListHeight: Math.max(28, Math.min(172, popup.contentHeightLimit - 160))
                 opacity: popup.output.enabled ? 1 : 0.58
-                onChoose: (id, needsPin) => popup.choose(id, needsPin)
-            }
-            CastDeviceGroup {
-                Layout.fillWidth: true
-                output: popup.output
-                heading: "AirPlay"
-                compact: true
-                popupSurface: popup
-                deviceModel: popup.output.airplay
-                pinTarget: popup.pinTarget
-                maximumListHeight: Math.max(28, Math.min(172, popup.contentHeightLimit - 160))
-                opacity: popup.output.enabled ? 1 : 0.58
-                onChoose: (id, needsPin) => popup.choose(id, needsPin)
-                onSubmitPin: value => {
-                    popup.output.connectTarget(popup.pinTarget, value);
-                    popup.connectingHere = popup.output.busy;
-                }
+                onConnectionRequested: popup.connectingHere = popup.output.busy
             }
         }
     }

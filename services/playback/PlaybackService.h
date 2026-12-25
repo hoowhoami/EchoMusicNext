@@ -358,7 +358,7 @@ public:
     }
     bool seekable() const
     {
-        return m_seekable;
+        return m_seekable && (!m_cast || m_cast->remoteSeekable());
     }
     double volume() const
     {
@@ -404,7 +404,7 @@ public:
     }
     QString quality() const
     {
-        return m_quality;
+        return m_preferences.defaultQuality();
     }
     CloudAudioIndex *cloudSources()
     {
@@ -436,7 +436,7 @@ public:
     QString effectiveQuality() const
     {
         return m_sourceKind == "cloud" || m_sourceKind == "mv" ? m_sourceKind
-               : m_resolvedQuality.isEmpty()                   ? m_quality
+               : m_resolvedQuality.isEmpty()                   ? quality()
                                                                : m_resolvedQuality;
     }
     QString songEffect() const
@@ -628,6 +628,7 @@ private:
     friend class PlaybackServiceTestAccess;
     void tryStartupAutoPlay();
     void invalidate(bool preserveLyrics = false, bool preserveMetadata = false);
+    void playLocal();
     void pauseImmediately();
     void pauseImpl(bool allowFade, bool notify = true);
     bool deferManualSkip(std::function<void()> action);
@@ -764,12 +765,9 @@ private:
         QString quality;
     };
     std::optional<SourceIdentity> m_pendingSourceIdentity;
-    // A manual current-song choice survives default changes; inherited quality
-    // follows the default and is never overwritten by a resolved downgrade.
-    bool m_qualityOverridden = false;
     QString m_initializationError;
     bool m_startupHeld = false;
-    QString m_queueTitle, m_sourceKey, m_error, m_lyricState = "idle", m_quality = "standard";
+    QString m_queueTitle, m_sourceKey, m_error, m_lyricState = "idle";
     QStringList m_urls;
     QString m_songEffect = "none", m_appliedEffect = "none", m_effectError, m_probedSource;
     quint64 m_trackProbe = 0, m_embeddedRequest = 0;

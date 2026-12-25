@@ -101,6 +101,14 @@ ColumnLayout {
             }
         }
         LyricSkinToggleRow {
+            visible: !settings.fullCover && !settings.simpleMode && !settings.ktvMode
+            objectName: "coverInteraction"
+            heading: qsTr("封面交互")
+            hint: qsTr("为封面添加压花玻璃效果，移动鼠标时倾斜，按住左键时下压")
+            checked: settings.appearance.coverInteraction
+            onToggled: value => settings.appearance.coverInteraction = value
+        }
+        LyricSkinToggleRow {
             visible: settings.fullCover
             objectName: "fullCoverAutoTrim"
             heading: qsTr("自动裁切留白")

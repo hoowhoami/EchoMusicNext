@@ -70,6 +70,16 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
                     rebuild();
             });
     connect(&runtime, &PluginRuntime::rowsRemoved, this, &PluginManager::rebuild);
+    // A native file picker can finish during a catalog refresh. Resume only
+    // once and outside the notification that released the last loading gate.
+    const auto resumeLocalInstall = [this] {
+        if (!m_localWaiting || m_closing || m_catalogLoading || m_runtime.loading())
+            return;
+        m_localWaiting = false;
+        QTimer::singleShot(0, this, &PluginManager::startLocalNext);
+    };
+    connect(this, &PluginManager::changed, this, resumeLocalInstall);
+    connect(&runtime, &PluginRuntime::loadingChanged, this, resumeLocalInstall);
     connect(&runtime, &PluginRuntime::loadingChanged, this, [this] {
         // Loading only gates installation commands. Keep the published offers,
         // retry state and the independent "later" action intact.
@@ -297,6 +307,7 @@ void PluginManager::shutdown()
     // Extraction/import workers retain their own staging lease until drained.
     m_staging.clear();
     m_updateQueue.clear();
+    m_localWaiting = false;
     m_localQueue.clear();
     m_replacement = {};
     m_replacementRequest.clear();

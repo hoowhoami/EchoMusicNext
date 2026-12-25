@@ -295,6 +295,7 @@ import EchoMusic.Shell
 Window {
  id: window
  required property PlaybackService playback
+ required property DetailsService details
  required property PlaybackDiscussion discussion
  required property ShellSettings settings
  required property ShellController commands
@@ -311,6 +312,14 @@ Window {
      controller: window.commands; router: window.router; uiScale: window.settings.uiScale
      lyricStyle: true; colors: page.colors
      onLastActionAnchorChanged: window.lastAnchor = lastActionAnchor
+    }
+   }
+   EchoPopupLoader {
+    objectName: "testDetailOwner"; hostItem: page.contentItem
+    sourceComponent: PlaybackSongDetailDrawer {
+     router: window.router; uiScale: page.uiScale
+     onCommentsRequested: window.details.openPlaybackDetailComments(detailContext)
+     Component.onDestruction: window.details.closePlaybackDetails(detailContext)
     }
    }
    discussionComponent: Component {
@@ -334,6 +343,7 @@ Window {
                           QUrl("qrc:/playback-discussion-test.qml"));
         QScopedPointer<QObject> root(
             component.createWithInitialProperties({{"playback", QVariant::fromValue(&playback)},
+                                                   {"details", QVariant::fromValue(&details)},
                                                    {"discussion", QVariant::fromValue(discussion)},
                                                    {"settings", QVariant::fromValue(&settings)},
                                                    {"commands", QVariant::fromValue(&commands)},
@@ -390,7 +400,11 @@ Window {
             DetailsTestAccess::readFailure(*discussion->comments());
             QCOMPARE(notices.size(), 1);
             QTRY_VERIFY(skeleton.isNull());
-            QTRY_VERIFY(visual(window->contentItem(), "commentEmpty"));
+            QTRY_VERIFY(visual(window->contentItem(), "commentListRetry"));
+            auto *error = visual(window->contentItem(), "commentListStatus");
+            QVERIFY(error && !discussion->comments()->errorMessage().isEmpty());
+            QCOMPARE(error->property("text").toString(), discussion->comments()->errorMessage());
+            QVERIFY(!visual(window->contentItem(), "commentEmpty"));
             DetailsTestAccess::seed(*discussion->comments());
         }
         QTRY_VERIFY(visual(window->contentItem(), "commentContent"));
@@ -442,6 +456,27 @@ Window {
             activate(window, "comments");
             QTRY_VERIFY(drawer = root->findChild<QObject *>("playbackCommentDrawer"));
             QCOMPARE(DetailsTestAccess::resource(*discussion->comments()), QString("266705785"));
+            QTest::keyClick(window, Qt::Key_Escape);
+            QTRY_VERIFY(drawer.isNull());
+            QCOMPARE(popupCount(), baseline);
+        }
+        if (!live) {
+            auto *detailOwner = root->findChild<QObject *>("testDetailOwner");
+            QVERIFY(detailOwner);
+            QPointer<SongDetailContext> snapshot = details.openPlaybackDetails();
+            QVERIFY(snapshot);
+            QVariantMap args{{"detailContext", QVariant::fromValue(snapshot.data())}};
+            QVERIFY(QMetaObject::invokeMethod(detailOwner, "open", Q_ARG(QVariant, args)));
+            QTRY_VERIFY(detailOwner->property("opened").toBool());
+            QTRY_VERIFY(visual(window->contentItem(), "playbackDetailComments"));
+            QVERIFY(capture("detail"));
+            PlaybackServiceTestAccess::track(playback);
+            click(window, visual(window->contentItem(), "playbackDetailComments"));
+            QTRY_VERIFY(snapshot.isNull());
+            QTRY_VERIFY(drawer = root->findChild<QObject *>("playbackCommentDrawer"));
+            QTRY_VERIFY(drawer->property("opened").toBool());
+            QCOMPARE(DetailsTestAccess::resource(*discussion->comments()), QString("266705785"));
+            QCOMPARE(popupCount(), baseline + 1);
             QTest::keyClick(window, Qt::Key_Escape);
             QTRY_VERIFY(drawer.isNull());
             QCOMPARE(popupCount(), baseline);
@@ -512,7 +547,7 @@ Window {
         QCOMPARE(discussion->barrage()->draft(), QString("弹幕草稿 🎵"));
         if (!live) {
             DetailsTestAccess::barrage(*discussion->barrage());
-            PlaybackServiceTestAccess::track(playback, false);
+            PlaybackServiceTestAccess::track(playback, true);
             QVERIFY(discussion->barrage()->empty());
             QCOMPARE(layer->property("flightCount").toInt(), 0);
         }

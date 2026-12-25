@@ -9,26 +9,42 @@ namespace
 {
 QString presentationReason(const QString &error)
 {
-    const auto text = error.trimmed();
-    if (text.contains(QRegularExpression("[\\x{4e00}-\\x{9fff}]")))
-        return text.left(160);
+    // Plugin sources may forward exceptions. Strip wrappers for presentation
+    // only. Keep the original failure for diagnostics and retry decisions.
+    static const QRegularExpression stack(R"(\r?\n\s*at\s)");
+    static const QRegularExpression wrapper(
+        R"(^(?:Uncaught\s+(?:\(in promise\)\s*)?|Error invoking remote method ['"][^'"]*['"]:\s*|(?:[a-z]*Error|Exception|AUTH_EXPIRED):\s*))",
+        QRegularExpression::CaseInsensitiveOption);
+    auto text = error.section(stack, 0, 0).trimmed();
+    for (int depth = 0; depth < 8; ++depth) {
+        const auto match = wrapper.match(text);
+        if (!match.hasMatch())
+            break;
+        text.remove(0, match.capturedLength());
+    }
     const auto matches = [&text](const QString &pattern) {
         return text.contains(
             QRegularExpression(pattern, QRegularExpression::CaseInsensitiveOption));
     };
+    const bool technical = matches(
+        R"rx(net::ERR_|Error invoking remote method|<\s*(?:!doctype\s+html|html[\s>])|\{\s*"(?:code|errcode|error)"\s*:|\b(?:ECONN\w+|ENOTFOUND|EPIPE|ETIMEDOUT|EADDR\w+)\b|:\s*Error:)rx");
+    if (!technical && matches(R"([\x{4e00}-\x{9fff}])"))
+        return text.left(160);
     // Same message precedence as EchoMusic's resolveAudioFailureReason. Rights
     // and business errors are already localized by PlaybackSourceRequest.
     if (matches("(?:need|require).*VIP|VIP.*(?:required|only)"))
         return QObject::tr("当前歌曲需要 VIP 权限");
     if (matches("insufficient prepared audio|replacement ended before hand-off"))
         return QObject::tr("新音源缓冲不足，未能完成切换");
-    if (matches("timed? out|timeout"))
+    if (matches("timed? out|timeout|ETIMEDOUT"))
         return QObject::tr("音源加载超时");
     if (matches("403|forbidden|unauthorized"))
         return QObject::tr("音源访问被拒绝");
     if (matches("decode|invalid data|unsupported.*(?:codec|format)"))
         return QObject::tr("音频解码失败");
-    if (matches("network|offline|connection|fetch failed"))
+    if (matches("EADDRNOTAVAIL"))
+        return QObject::tr("网络地址不可用，请检查网络后重试");
+    if (matches("network|offline|connection|fetch failed|ECONN|ENOTFOUND|socket hang up"))
         return QObject::tr("网络连接异常");
     return QObject::tr("音频加载或播放过程中出现异常");
 }

@@ -69,6 +69,18 @@ SongDetailContext *DetailsService::openPlaybackDetails()
             [this, detail] { m_playbackDetails.remove(detail); });
     return detail;
 }
+void DetailsService::openPlaybackDetailComments(SongDetailContext *detail)
+{
+    // The player may have advanced while the detail drawer was open or closing.
+    if (m_closed || !m_playbackDetails.contains(detail) || !detail->m_entryTrack ||
+        (!detail->m_mix && detail->m_hash.isEmpty()))
+        return;
+    auto track = *detail->m_entryTrack;
+    track.songId = detail->m_mix;
+    track.hash = detail->m_hash;
+    track.title = detail->m_detail.value("title").toString(track.title);
+    m_discussion.openCommentsFor(std::move(track));
+}
 void DetailsService::closePlaybackDetails(SongDetailContext *detail)
 {
     if (detail && m_playbackDetails.remove(detail)) {

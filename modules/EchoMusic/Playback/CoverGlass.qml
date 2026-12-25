@@ -1,6 +1,7 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import EchoMusic.Controls
+import EchoMusic.Playback
 import EchoMusic.Theme
 
 // EchoMusic 34e23cf9, CoverFrostedGlass.vue and coverFrostedGlassRenderer.ts.
@@ -15,7 +16,7 @@ Item {
     required property real cornerRadius
     required property vector4d pose
     required property real glare
-    readonly property int pixels: Math.max(16, Math.min(512, Math.round(metrics.deviceSize.width)))
+    readonly property int pixels: Math.max(16, Math.min(PlaybackCoverLayout.pageCoverPixels, metrics.deviceSize.width))
     EchoImageMetrics {
         id: metrics
         item: glass.slot

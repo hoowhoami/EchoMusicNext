@@ -67,8 +67,10 @@ Window {
     readonly property real lineEndTimeMs: {
         if (!hasLine)
             return 0;
-        if (hasNextLine && nextMap.startMs)
-            return nextMap.startMs + lyricOffset;
+        // The preview skips filtered credits. Scrolling still ends at the
+        // adjacent raw timestamp, including the model's lyric offset.
+        if (lineIndex + 1 < playback.lyrics.count)
+            return playback.lyrics.startAt(lineIndex + 1);
         // Last line: the reference closes the window at the track's end, also
         // shifted by the user's lyric offset (TaskbarPlayerView.vue:77).
         const total = playback.durationMs > 0 ? playback.durationMs : 0;
@@ -339,7 +341,7 @@ Window {
                         // vertically centered. The stored preference is clamped
                         // to TaskbarLyricPreferences::InfoOffsetMax and the
                         // Math.min re-applies the live seek area ceiling.
-                        anchors.verticalCenterOffset: (seekArea.active ? -Math.round(Math.min(infoOffset, seekArea.height / 2)) : 0)
+                        anchors.verticalCenterOffset: (seekArea.active ? -Math.round(Math.min(window.infoOffset, seekArea.height / 2)) : 0)
                         spacing: 0
                         opacity: window.expanded ? 1 : 0
                         visible: opacity > 0.01

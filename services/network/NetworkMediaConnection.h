@@ -25,6 +25,10 @@ public:
     {
         return m_token;
     }
+    void setOffset(double offset)
+    {
+        m_offset = offset;
+    }
     void close();
 
 private:
@@ -44,6 +48,7 @@ private:
     QString m_token;
     int m_timeout;
     QFile m_file;
+    double m_offset = 0;
     qint64 m_remaining = 0;
     qint64 m_skip = 0, m_rangeRemaining = 0;
     bool m_headersSent = false, m_finished = false, m_closed = false, m_head = false,

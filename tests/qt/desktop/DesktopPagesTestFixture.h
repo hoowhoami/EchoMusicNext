@@ -202,15 +202,19 @@ public:
             emit playback.timelineReset();
         emit playback.positionChanged();
     }
-    static void sourcePresentation(PlaybackService &p, const QString &kind)
+    static void sourcePresentation(PlaybackService &p, const QString &kind,
+                                   const QStringList &available = {"128"})
     {
         quality(p, "standard");
         p.m_sourceKind = kind;
         p.m_loading = false;
-        p.m_privileges = {{"variants", QJsonArray{QJsonObject{{"quality", "128"},
-                                                              {"hash", p.m_track.hash},
-                                                              {"privilege", 0},
-                                                              {"service_status", 1}}}}};
+        QJsonArray variants;
+        for (const auto &key : available)
+            variants.append(QJsonObject{{"quality", key},
+                                        {"hash", p.m_track.hash},
+                                        {"privilege", 0},
+                                        {"service_status", 1}});
+        p.m_privileges = {{"variants", variants}};
         p.m_track.catalogMetadata = {{"cloud_source", QJsonObject{{"hash", p.m_track.hash},
                                                                   {"hash_std", p.m_track.hash},
                                                                   {"size_bytes", 23456789}}}};
@@ -238,7 +242,6 @@ public:
         playback.m_track.id = "quality-presentation";
         playback.m_track.hash = "105A2705BEEE36A8BED029A8E1A6311D";
         playback.m_track.title = "Quality presentation";
-        playback.m_quality = "viper_tape";
         playback.m_resolvedQuality = resolved;
         emit playback.changed();
     }

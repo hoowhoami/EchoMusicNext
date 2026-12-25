@@ -25,6 +25,7 @@ public:
     Q_INVOKABLE EchoMusic::SongDetailContext *songFor(EchoMusic::RouteContext *);
     Q_INVOKABLE EchoMusic::MvDetailContext *mvFor(EchoMusic::RouteContext *);
     Q_INVOKABLE EchoMusic::SongDetailContext *openPlaybackDetails();
+    Q_INVOKABLE void openPlaybackDetailComments(EchoMusic::SongDetailContext *);
     Q_INVOKABLE void closePlaybackDetails(EchoMusic::SongDetailContext *);
     PlaybackDiscussion *playbackDiscussion()
     {

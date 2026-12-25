@@ -45,7 +45,14 @@ void PlaybackOutputController::mediaRouteChanged()
     m_playback.m_seamless = false;
     m_playback.m_error.clear();
     emit m_playback.changed();
-    if (!m_playback.m_urls.isEmpty()) {
+    // Re-resolve when the selected renderer imposes a quality ceiling, and
+    // restore the user's original preference on return to local playback.
+    if (m_playback.m_sourceKind == "catalog" && m_playback.m_ready &&
+        (m_playback.m_cast->qualityLimit() < 6 || !m_playback.m_cast->audioFormats().isEmpty() ||
+         (!m_playback.m_cast->remoteMedia() &&
+          m_playback.quality() != m_playback.m_resolvedQuality))) {
+        m_playback.resolve();
+    } else if (!m_playback.m_urls.isEmpty()) {
         m_playback.m_urlIndex = qMax(0, m_playback.m_urlIndex - 1);
         m_playback.loadNextUrl();
     } else if (m_playback.m_ready)
@@ -239,11 +246,8 @@ void PlaybackOutputController::consumeOutputEvent(const QJsonObject &event)
         if (m_playback.m_autoplay) {
             if (m_playback.m_cast->remoteMedia())
                 m_playback.m_cast->playMedia();
-            else if (m_playback.m_preferences.volumeFade())
-                m_playback.m_engine.playFaded(m_playback.localVolume(),
-                                              m_playback.m_preferences.volumeFadeMs());
             else
-                m_playback.m_engine.command(AudioEngine::Play);
+                m_playback.playLocal();
         }
         if (m_playback.m_sourceKind == "mv")
             m_playback.m_climax.clear();

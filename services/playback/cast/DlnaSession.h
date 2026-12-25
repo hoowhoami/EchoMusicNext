@@ -40,6 +40,7 @@ public:
     static bool naturalEnd(const QString &state, const QString &expectedUri,
                            const QString &reportedUri, qint64 position, qint64 duration,
                            bool pendingCommand);
+    static bool loopRestart(qint64 previous, qint64 position, qint64 duration, qint64 stableMs);
 signals:
     void connected(int volume);
     void outputEvent(const QJsonObject &event);
@@ -74,7 +75,8 @@ private:
     QString m_location, m_av, m_rc, m_cm, m_uri;
     QUrl m_resource;
     QTimer m_poll, m_volumeTimer;
-    QElapsedTimer m_commandTime;
+    QElapsedTimer m_commandTime, m_loopGuard;
+    qint64 m_lastPlayingPosition = -1;
     quint64 m_revision = 1, m_sequence = 0;
     qint64 m_position = 0, m_duration = 0;
     int m_offline = 0, m_desiredVolume = -1, m_confirmedVolume = -1;

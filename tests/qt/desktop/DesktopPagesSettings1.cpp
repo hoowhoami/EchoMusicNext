@@ -2529,11 +2529,20 @@ void DesktopPagesTest::settingsDefaultsAndSourceEffectFileManager()
     QTRY_VERIFY((control = visual(session.window->contentItem(), "settingsDefaultQuality")));
     QTRY_COMPARE(control->property("currentText").toString(), QStringLiteral("Hi-Res 品质"));
     QCOMPARE(playback.preferences()->defaultQuality(), QString("hi_res"));
+    playback.setQuality("standard");
+    QTRY_COMPARE(control->property("currentIndex").toInt(), 0);
+    QCOMPARE(control->property("currentText").toString(), QString("标准品质"));
+    bool accepted = false;
+    QVERIFY(QMetaObject::invokeMethod(control, "echoUiSelectIndex", Q_RETURN_ARG(bool, accepted),
+                                      Q_ARG(int, 1)));
+    QVERIFY(accepted);
+    QCOMPARE(playback.quality(), QString("higher"));
+    QCOMPARE(session.preferences.value("playback/defaultQuality").toString(), QString("higher"));
     auto *mvQuality = visual(session.window->contentItem(), "settingsDefaultMvQuality");
     QVERIFY(mvQuality);
     QCOMPARE(mvQuality->property("currentIndex").toInt(), 0);
     QCOMPARE(mvQuality->property("currentText").toString(), QString("1080P"));
-    bool accepted = false;
+    accepted = false;
     QVERIFY(QMetaObject::invokeMethod(mvQuality, "echoUiSelectIndex", Q_RETURN_ARG(bool, accepted),
                                       Q_ARG(int, 2)));
     QVERIFY(accepted);

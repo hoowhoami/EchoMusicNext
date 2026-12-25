@@ -13,7 +13,22 @@ RoutePage {
     readonly property SongDetailContext detail: service.songFor(context)
     readonly property bool music: !context.query.type || context.query.type === "music"
     readonly property bool commentTab: context.name === "song-comments" || !music
+    readonly property bool canViewComments: !commentTab && (detail.songId.length > 0 || detail.songHash.length > 0)
     objectName: "songDetailPage"
+    function viewComments(): void {
+        if (!pageActive || !canViewComments)
+            return;
+        const query = Object.assign({}, context.query, {
+            type: "music",
+            hash: detail.songHash,
+            mixSongId: detail.songId,
+            title: detail.detail.title || "",
+            artist: detail.detail.artist || "",
+            album: detail.detail.album || "",
+            cover: detail.detail.cover_url || ""
+        });
+        router.navigate("song-comments", query, detail.songId || detail.songHash);
+    }
     function countText(value: var): string {
         if (value === undefined || value === null || !Number.isFinite(Number(value)))
             return "—";
@@ -178,27 +193,34 @@ RoutePage {
                         objectName: "songHeaderMetadata"
                         visible: page.music
                         spacing: 8
-                        Repeater {
-                            id: headerCounts
-                            model: [qsTr("%1 收藏").arg(page.countText(page.detail.detail.favorite_count)), qsTr("%1 评论").arg(page.countText(page.detail.detail.comment_count))]
-                            delegate: EchoTextTagRow {
-                                id: metadataItem
-                                required property string modelData
-                                required property int index
-                                text: modelData
-                                alignFontBaseline: true
+                        EchoTextTagRow {
+                            text: qsTr("%1 收藏").arg(page.countText(page.detail.detail.favorite_count))
+                            font: Theme.font(11, Theme.semiboldWeight)
+                            lineHeight: 20
+                            color: Theme.secondaryText
+                            EchoTextTagRow {
+                                text: "•"
                                 font: Theme.font(11, Theme.semiboldWeight)
                                 lineHeight: 20
-                                spacing: 8
                                 color: Theme.secondaryText
-                                EchoTextTagRow {
-                                    visible: metadataItem.index < headerCounts.count - 1
-                                    text: "•"
-                                    font: Theme.font(11, Theme.semiboldWeight)
-                                    lineHeight: 20
-                                    color: Theme.secondaryText
-                                }
                             }
+                        }
+                        EchoSoftButton {
+                            objectName: "songCommentsLink"
+                            readonly property string countLabel: page.countText(page.detail.detail.comment_count)
+                            text: enabled && countLabel === "—" ? qsTr("查看评论") : qsTr("%1 评论").arg(countLabel)
+                            Accessible.name: enabled && countLabel !== "—" ? qsTr("查看评论，共 %1 条").arg(countLabel) : text
+                            enabled: page.canViewComments
+                            plain: true
+                            opacity: 1
+                            leftPadding: 0
+                            implicitHeight: 20
+                            font: Theme.font(11, Theme.semiboldWeight)
+                            foreground: enabled ? Theme.accentText : Theme.secondaryText
+                            glyph: enabled ? "chevron-right" : ""
+                            glyphSize: 12
+                            glyphAfterText: true
+                            onClicked: page.viewComments()
                         }
                     }
                 }
@@ -231,6 +253,13 @@ RoutePage {
                             glyph: "list"
                             enabled: heading.playable
                             onClicked: page.detail.actions.addSong(page.detail.songId)
+                        }
+                        EchoIconButton {
+                            objectName: "songCommentsCollapsed"
+                            visible: page.canViewComments
+                            text: qsTr("查看评论")
+                            glyph: "message-circle"
+                            onClicked: page.viewComments()
                         }
                         EchoIconButton {
                             objectName: "songShareCollapsed"

@@ -31,6 +31,10 @@ public:
 class DetailsTestAccess
 {
 public:
+    static quint64 commentSong(const CommentsController &comments)
+    {
+        return comments.m_mix;
+    }
     static void pending(SongDetailContext &c, quint64 id)
     {
         c.m_pending.insert(id, {SongDetailContext::Metadata, c.m_api.sessionRevision(), c.m_epoch});
@@ -133,6 +137,14 @@ private slots:
         PlaybackServiceTestAccess::current(playback, next);
         QCOMPARE(detail->detail(), original);
         QCOMPARE(detail->songId(), QString("32042818"));
+        auto *discussion = service.playbackDiscussion();
+        discussion->setPresented(true);
+        QSignalSpy requested(discussion, &PlaybackDiscussion::commentsRequested);
+        service.openPlaybackDetailComments(detail);
+        QCOMPARE(requested.size(), 1);
+        QCOMPARE(DetailsTestAccess::commentSong(*discussion->comments()), first.songId);
+        QCOMPARE(router.current(), route);
+        discussion->closeComments();
         DetailsTestAccess::pending(*detail, 991003);
         DetailsTestAccess::pendingPublisher(*detail, 991004);
         detail->setPresented(false);
@@ -147,6 +159,8 @@ private slots:
         QPointer<SongDetailContext> replacement = service.openPlaybackDetails();
         QVERIFY(replacement && replacement != detail);
         service.closePlaybackDetails(detail);
+        service.openPlaybackDetailComments(detail);
+        QCOMPARE(requested.size(), 1);
         QTRY_VERIFY(detail.isNull());
         detail = replacement;
         QVERIFY(detail);
@@ -405,6 +419,36 @@ Window {
         QQuickItem *unknown = nullptr;
         QTRY_VERIFY((unknown = visual(window->contentItem(), "songInformationValue-lyricist")));
         QTRY_COMPARE(unknown->property("text").toString(), QString("—"));
+        for (bool collapsed : {false, true}) {
+            QTRY_VERIFY(visual(window->contentItem(), "songHeaderMetadata"));
+            if (collapsed) {
+                window->resize(560, 320);
+                auto *header = visual(window->contentItem(), "songDetailHeader");
+                QVERIFY(header);
+                QVERIFY(Test::settleNativeItem(header));
+                auto *viewport = header->parentItem()->property("container").value<QObject *>();
+                QVERIFY(viewport);
+                QVERIFY(QMetaObject::invokeMethod(viewport, "scrollTo", Q_ARG(double, 120.)));
+                QTRY_COMPARE(header->height(), 56.);
+            }
+            QQuickItem *link = nullptr;
+            QTRY_VERIFY((link = visual(window->contentItem(),
+                                       collapsed ? "songCommentsCollapsed" : "songCommentsLink")));
+            QVERIFY(link->isEnabled());
+            QCOMPARE(link->property("text").toString(), QString("查看评论"));
+            QVERIFY(!window->grabWindow().isNull());
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier,
+                              link->mapToScene(link->boundingRect().center()).toPoint());
+            QTRY_COMPARE(router.current()->name(), QString("song-comments"));
+            QCOMPARE(router.current()->resourceId(), QString("32042818"));
+            QCOMPARE(router.current()->query().value("hash").toString(),
+                     QString("105A2705BEEE36A8BED029A8E1A6311D"));
+            QTRY_VERIFY(visual(window->contentItem(), "commentDraft"));
+            QVERIFY(!visual(window->contentItem(), "songCommentsCollapsed"));
+            router.back();
+            QTRY_COMPARE(router.current()->name(), QString("song-detail"));
+        }
+        QCOMPARE(playback.queue()->rowCount(), 0);
         QCOMPARE(warnings.size(), 0);
         root.reset();
         service.shutdown();

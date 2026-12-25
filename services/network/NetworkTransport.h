@@ -25,7 +25,8 @@ public:
     /// Session-scoped LAN relay, separate from the loopback proxy. Only opaque
     /// registered media tokens are served; no arbitrary URL/CONNECT interface.
     void registerCastMedia(const QUrl &source, const QHostAddress &receiver,
-                           std::function<void(QUrl, QString)> complete);
+                           std::function<void(QUrl, QString)> complete, bool restrictPeer = false,
+                           double offset = 0);
     void releaseMedia(const QUrl &resource);
     /// Ordered with connection acceptance on the worker. Existing connections
     /// close on a changed policy; non-idempotent application requests aren't replayed.

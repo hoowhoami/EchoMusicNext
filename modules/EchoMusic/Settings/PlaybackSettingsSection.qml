@@ -130,7 +130,7 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("默认音质")
-        description: qsTr("歌曲默认使用此音质，当前歌曲单独选择的音质保持不变")
+        description: qsTr("与播放栏同步。自动降低音质时保留你的选择。")
         EchoSelect {
             objectName: "settingsDefaultQuality"
             colors: Theme.floating

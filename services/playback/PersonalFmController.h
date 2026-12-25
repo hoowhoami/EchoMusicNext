@@ -21,6 +21,7 @@ class PersonalFmController final : public QObject
 {
     Q_OBJECT
     Q_PROPERTY(bool signedIn READ signedIn NOTIFY changed)
+    Q_PROPERTY(bool blacklistBusy READ blacklistBusy NOTIFY blacklistChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool previewLoading READ previewLoading NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
@@ -42,6 +43,7 @@ public:
     bool active() const;
     bool signedIn() const;
     bool busy() const;
+    bool blacklistBusy() const;
     bool previewLoading() const
     {
         return m_resetRequest != 0;
@@ -69,6 +71,12 @@ public:
     Q_INVOKABLE void setSongPool(int pool);
     Q_INVOKABLE void play(const QString &id = {});
     Q_INVOKABLE void dislike();
+    // Menu actions resolve the original disc against the current session. A
+    // side disc promoted to the main slot must never skip the new playback.
+    Q_INVOKABLE QVariantMap discActions(const QString &id) const;
+    Q_INVOKABLE void dislikeDisc(const QString &id, bool current);
+    Q_INVOKABLE void blacklistDisc(const QString &id);
+    Q_INVOKABLE void openDiscDetails(const QString &id, bool comments);
     Q_INVOKABLE void retry();
     void advance(bool natural = false, bool disliked = false, bool preserveFailureChain = false);
     std::optional<PlaybackTrack> nextTrack() const;
@@ -79,6 +87,7 @@ public:
     void shutdown();
     void abandonQueue(bool preserveReports = true);
 signals:
+    void blacklistChanged();
     void changed();
 
 private:
@@ -109,6 +118,8 @@ private:
     void presentIntent(const PlaybackTrack &track);
     void presentNextIntent();
     void clearPresentationIntent();
+    QList<const PlaybackTrack *> sideDiscs() const;
+    const PlaybackTrack *discTrack(const QString &id) const;
     QVariantMap presentation(const PlaybackTrack &track) const;
     void resetPreview(int mode, int pool, ApiClient::FmAction action, bool preserveQueue);
     quint64 request(ApiClient::FmRequest request, Pending pending);

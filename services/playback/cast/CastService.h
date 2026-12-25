@@ -2,15 +2,15 @@
 #include "NativeBridge.h"
 #include "SsdpDiscovery.h"
 #include "DlnaSession.h"
+#include "RemoteOutputSession.h"
 #include <QAbstractListModel>
 #include <QJsonObject>
 #include "SettingsStore.h"
-#include <QSortFilterProxyModel>
 namespace EchoMusic
 {
 class PlaybackService;
 /// GUI-side output selection. Native protocol work stays on the existing actor;
-/// device projections and all views share this bounded model and connection epoch.
+/// all views share this bounded model and connection epoch.
 class CastService final : public QAbstractListModel
 {
     Q_OBJECT
@@ -20,11 +20,10 @@ class CastService final : public QAbstractListModel
     Q_PROPERTY(int deviceCount READ deviceCount NOTIFY deviceCountChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(bool remote READ remote NOTIFY changed)
+    Q_PROPERTY(QString activeSourceLabel READ activeSourceLabel NOTIFY changed)
     Q_PROPERTY(bool remoteMedia READ remoteMedia NOTIFY changed)
     Q_PROPERTY(QString activeTitle READ activeTitle NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
-    Q_PROPERTY(QAbstractItemModel *dlna READ dlna CONSTANT)
-    Q_PROPERTY(QAbstractItemModel *airplay READ airplay CONSTANT)
 public:
     enum Role
     {
@@ -35,7 +34,9 @@ public:
         NeedsPin,
         Available,
         Active,
-        Connecting
+        Connecting,
+        SourceLabel,
+        SourceColor
     };
     CastService(NativeBridge &native, PlaybackService &playback,
                 EchoMusic::SettingsStore &settings);
@@ -67,51 +68,84 @@ public:
     {
         return !m_active.isEmpty();
     }
+    QString activeSourceLabel() const;
     bool remoteMedia() const
     {
-        return m_media.active();
+        return m_media.active() || m_output.active();
     }
     void setNetwork(NetworkPreferences *network)
     {
         m_media.setNetwork(network);
+        m_output.setNetwork(network);
     }
-    void loadMedia(const QString &source, const PlaybackTrack &track, quint64 sequence)
+    bool prefersDirect() const
+    {
+        return m_output.prefersDirect();
+    }
+    void loadMedia(const QString &source, const PlaybackTrack &track, quint64 sequence,
+                   bool catalog)
     {
         m_error.clear();
-        m_media.load(source, track, sequence);
+        if (m_output.active())
+            m_output.load(source, track, sequence, catalog);
+        else
+            m_media.load(source, track, sequence);
         emit changed();
     }
     void playMedia()
     {
         cancelDiscovery();
-        m_media.play();
+        if (m_output.active())
+            m_output.transport("play");
+        else
+            m_media.play();
     }
     void pauseMedia()
     {
         cancelDiscovery();
-        m_media.pause();
+        if (m_output.active())
+            m_output.transport("pause");
+        else
+            m_media.pause();
     }
     void stopMedia()
     {
         cancelDiscovery();
-        m_media.stop();
+        if (m_output.active())
+            m_output.transport("stop");
+        else
+            m_media.stop();
     }
     void prepareTransportCommand()
     {
         cancelDiscovery();
     }
     QString activeTitle() const;
+    QStringList audioFormats() const;
     QString errorMessage() const
     {
         return m_error;
     }
-    QAbstractItemModel *dlna()
+    bool remoteSeekable() const
     {
-        return &m_dlna;
+        return !m_output.active() || m_output.seekable();
     }
-    QAbstractItemModel *airplay()
+    int qualityLimit() const
     {
-        return &m_airplay;
+        return m_output.qualityLimit();
+    }
+    bool publishDevices(const QString &owner, const QVariantList &devices,
+                        RemoteOutputSession::Send send);
+    void withdrawDevices(const QString &owner);
+    bool acceptsCommand(const QString &owner, const QVariantMap &command) const
+    {
+        return !m_closed &&
+               (command.value("action") == "refresh" ? m_providers.contains(owner)
+                                                     : m_output.matches(owner, command));
+    }
+    bool reportOutput(const QString &owner, const QVariantMap &event)
+    {
+        return m_output.report(owner, event);
     }
     void setEnabled(bool enabled);
     /// Views lease discovery; closing one view cannot stop another visible view.
@@ -158,7 +192,8 @@ private:
     PlaybackService &m_playback;
     EchoMusic::SettingsStore &m_settings;
     DlnaSession m_media;
-    QSortFilterProxyModel m_dlna, m_airplay;
+    RemoteOutputSession m_output;
+    QHash<QString, RemoteOutputSession::Send> m_providers;
     SsdpDiscovery m_ssdp;
     QList<Device> m_devices;
     QHash<quint64, Pending> m_pending;

@@ -128,7 +128,7 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("歌词过滤")
-        description: qsTr("过滤制作信息、版权声明等非歌词内容，在播放页和桌面歌词中生效")
+        description: Qt.platform.os === "windows" ? qsTr("过滤播放页、桌面歌词和任务栏歌词中的制作信息、版权声明等内容") : qsTr("过滤制作信息、版权声明等非歌词内容，在播放页和桌面歌词中生效")
         EchoSwitch {
             colors: Theme.floating
             checked: section.playback.lyricText.filterEnabled

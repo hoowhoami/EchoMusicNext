@@ -61,12 +61,6 @@ vec3 srgbToLinear(vec3 c)
     return mix(lo, hi, step(vec3(0.04045), c));
 }
 
-vec4 finishColor(vec3 linearCol)
-{
-    vec3 mapped = ACESFilmic(max(linearCol, vec3(0.0)), 1.08);
-    return vec4(linearToSRGB(mapped), 1.0);
-}
-
 float hash12(vec2 p)
 {
     vec3 p3 = fract(vec3(p.xyx) * 0.1031);
@@ -178,10 +172,22 @@ void main()
         s.b = samplePyramid(uvB + off, effectiveFrost).b;
         transAcc += s;
     }
-    vec3 transmitted = srgbToLinear(transAcc * 0.125);
+    // The embossed normals can displace the scene by several display pixels.
+    // Preserve local detail where refraction crosses an edge, while keeping
+    // the original transmission on smooth areas and the full normal for light.
+    vec3 refracted = transAcc * 0.125;
+    vec3 center = texture(tScene, screenUv).rgb;
+    vec3 local = texture(tBlur1, screenUv).rgb;
+    vec3 difference = max(abs(center - refracted), abs(center - local));
+    float contrast = max(difference.r, max(difference.g, difference.b));
+    float preserve = smoothstep(0.012, 0.12, contrast) * (1.0 - effectiveFrost);
+    vec3 detail = mix(refracted, center, 0.88 * preserve);
 
-    vec3 wideScatter = srgbToLinear(texture(tBlur4, clamp(uvG, vec2(0.003), vec2(0.997))).rgb);
-    transmitted += wideScatter * 0.075;
+    // Redistribute light without changing the level of a uniform patch.
+    vec3 wideScatter = texture(tBlur4, clamp(uvG, vec2(0.003), vec2(0.997))).rgb;
+    // Limit bleed across saturated patches to two 8-bit levels per channel.
+    vec3 scatter = (wideScatter - detail) * 0.075 * (1.0 - preserve);
+    vec3 transmitted = srgbToLinear(detail + clamp(scatter, vec3(-2.0 / 255.0), vec3(2.0 / 255.0)));
 
     float pebbleReliefAmt = uBumpStrength;
     float slopeMag = length(combinedN);
@@ -190,9 +196,6 @@ void main()
         1.0 + pebbleCurv * 0.28 * pebbleReliefAmt + (pebbleHeight - 0.5) * 0.14 * pebbleReliefAmt;
     float backRefractBevel = 1.0 + dot(refractN, vec2(-0.55, 0.55)) * 0.16 * pebbleReliefAmt;
     transmitted *= clamp(slopeTrans * lensCaustic * backRefractBevel, 0.68, 1.38);
-
-    vec3 glassTint = mix(vec3(1.0), vec3(0.92, 0.99, 0.94), 0.42);
-    transmitted *= glassTint;
 
     // 固定世界空间光源与相机（与课程一致）。
     vec3 V = normalize(vec3(0.0, 0.0, 2.35) - vWorldPos);
@@ -229,11 +232,11 @@ void main()
                     rimGlint;
 
     float coreVeil = pow(litMask, 2.6) * uGlare * (0.035 + 0.045 * uFrost);
-    vec3 finalColor = transmitted * (1.0 - clamp(coreVeil * 0.20, 0.0, 0.20)) + specular +
-                      vec3(0.84, 0.90, 0.84) * coreVeil;
-
+    // The artwork is already display-referred. Only the additional reflected
+    // light needs tone mapping. Leave the base free of film grading and tint.
+    vec3 reflection = specular + vec3(0.84, 0.90, 0.84) * coreVeil;
     float vig = 1.0 - smoothstep(0.36, 1.42, length(screenUv - 0.5));
-    finalColor *= mix(0.84, 1.0, vig);
-
-    fragColor = finishColor(finalColor);
+    vec3 light = ACESFilmic(reflection, 1.08) * mix(0.84, 1.0, vig);
+    vec3 finalColor = transmitted + (1.0 - transmitted) * light;
+    fragColor = vec4(linearToSRGB(finalColor), 1.0);
 }

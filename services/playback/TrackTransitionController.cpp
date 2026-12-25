@@ -25,8 +25,6 @@ QString queueTrackId(const PlaybackTrack &track)
 {
     return track.id.isEmpty() ? track.key() : track.id;
 }
-const QStringList qualities{"standard",   "higher",      "flac",       "hi_res",
-                            "viper_tape", "viper_clear", "viper_atmos"};
 const QStringList modes{"automix-pro", "automix-basic", "fade", "gapless", "none"};
 
 } // namespace
@@ -164,9 +162,8 @@ QString TrackTransitionController::contextKey() const
 {
     const auto &p = m_playback;
     return QString::number(m_api.sessionRevision()) + "/" + QString::number(p.m_sequence) + "/" +
-           p.m_track.stableKey() + "/" + p.m_sourceKey + "/" + p.m_quality + "/" +
-           p.m_preferences.defaultQuality() + "/" + p.m_songEffect + "/" +
-           QString::number(p.m_preferences.compatibilityMode()) + "/" +
+           p.m_track.stableKey() + "/" + p.m_sourceKey + "/" + p.quality() + "/" + p.m_songEffect +
+           "/" + QString::number(p.m_preferences.compatibilityMode()) + "/" +
            QString::number(p.m_preferences.viperQualityEnabled()) + "/" +
            QString::number(p.m_mode) + "/" + m_mode + "/" + QString::number(m_fadeSeconds) + "/" +
            QString::number(m_matchTempo) + "/" +
@@ -422,8 +419,8 @@ void TrackTransitionController::prepareSource()
             return;
         }
         m_playback.m_ktvMixer.prepareNext(
-            m_target, ApiClient::PlaybackQuality(qualities.indexOf(m_nextQuality)), m_privileges,
-            m_urls.first(), [this, revision = m_revision](const QByteArray &stems) {
+            m_target, m_playback.apiQuality(), m_privileges, m_urls.first(),
+            [this, revision = m_revision](const QByteArray &stems) {
                 if (revision != m_revision || !stillValid())
                     return;
                 if (stems.isEmpty()) {
@@ -525,13 +522,11 @@ bool TrackTransitionController::adopt(const QJsonObject &event)
         p.m_personalFm->adoptTransition(track);
     if (!p.m_personalFm->active() && index >= 0)
         consumeNext(index, true);
-    p.m_qualityOverridden = p.m_qualityOverridden && track.stableKey() == p.m_track.stableKey();
     p.m_track = track;
     p.m_trackCompleted = false;
     p.m_resumeSource = p.m_sourceKey;
     p.m_resumeTitle = p.m_queueTitle;
     p.m_resume.start(p.m_sourceKey, track);
-    p.m_quality = m_nextQuality;
     p.m_sourceKind = source.value("source_kind").toString("catalog");
     p.m_sourceEffect = source.value("effect").toString(fallback ? "none" : p.m_songEffect);
     p.m_sourceNoticeCode = source.value("notice_code").toString();
@@ -624,17 +619,14 @@ bool TrackTransitionController::handleEvent(const QJsonObject &event)
                 const auto resolve = [this, revision] {
                     if (revision != m_revision || !stillValid())
                         return;
-                    m_nextQuality = m_targetKey == m_playback.m_track.stableKey()
-                                        ? m_playback.m_quality
-                                        : m_playback.m_preferences.defaultQuality();
-                    m_source.resolve(
-                        m_target, ApiClient::PlaybackQuality(qualities.indexOf(m_nextQuality)),
-                        m_playback.apiEffect(), {}, m_playback.m_preferences.compatibilityMode(),
-                        m_playback.m_preferences.viperQualityEnabled(),
-                        m_playback.listenTogether()->roomSourceAllowed(m_target)
-                            ? m_playback.listenTogether()->roomId()
-                            : QString(),
-                        {}, m_playback.m_audioControls.volumeNormalization(), false, true);
+                    m_source.resolve(m_target, m_playback.apiQuality(), m_playback.apiEffect(), {},
+                                     m_playback.m_preferences.compatibilityMode(),
+                                     m_playback.m_preferences.viperQualityEnabled(),
+                                     m_playback.listenTogether()->roomSourceAllowed(m_target)
+                                         ? m_playback.listenTogether()->roomId()
+                                         : QString(),
+                                     {}, m_playback.m_audioControls.volumeNormalization(), false,
+                                     true);
                 };
                 if (m_target.payloadLoaded)
                     resolve();

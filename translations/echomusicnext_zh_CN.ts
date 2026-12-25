@@ -5569,6 +5569,11 @@
         <translation>蝰蛇全景声</translation>
     </message>
     <message>
+        <location filename="../services/playback/PlaybackService.cpp" line="1615"/>
+        <source>超出投放音质上限</source>
+        <translation>超出投放音质上限</translation>
+    </message>
+    <message>
         <location filename="../services/playback/PlaybackService.cpp" line="850"/>
         <location filename="../services/playback/PlaybackService.cpp" line="863"/>
         <source>%1 MB</source>
@@ -5631,6 +5636,11 @@
         <location filename="../services/playback/PlaybackSourceRequest.cpp" line="215"/>
         <source>未找到符合条件的曲库 MV</source>
         <translation>未找到符合条件的曲库 MV</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackSourceRequest.cpp" line="661"/>
+        <source>没有适合当前投放设备的音频格式</source>
+        <translation>没有适合当前投放设备的音频格式</translation>
     </message>
     <message>
         <location filename="../services/playback/PlaybackSourceRequest.cpp" line="276"/>
@@ -12023,8 +12033,8 @@
     </message>
     <message>
         <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="56"/>
-        <source>歌曲默认使用此音质，当前歌曲单独选择的音质保持不变</source>
-        <translation>歌曲默认使用此音质，当前歌曲单独选择的音质保持不变</translation>
+        <source>与播放栏同步。自动降低音质时保留你的选择。</source>
+        <translation>与播放栏同步。自动降低音质时保留你的选择。</translation>
     </message>
     <message>
         <location filename="../modules/EchoMusic/Settings/PlaybackSettingsSection.qml" line="61"/>

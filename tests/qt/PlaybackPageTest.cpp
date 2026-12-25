@@ -31,6 +31,7 @@
 #include <array>
 #include <iostream>
 #include <iterator>
+#include <functional>
 #include <tuple>
 #include <limits>
 #include "ThemeStore.h"
@@ -2947,18 +2948,143 @@ public:
                                         event->type() == QEvent::Leave);
     }
 };
+
+// Render the production cover at its ordinary two-column layout size.
+void verifyCoverPageDetail(Session &session, QQuickWindow &window, QQuickRenderControl &control,
+                           const std::function<QImage(const QString &)> &render)
+{
+    QImage artwork(1600, 1600, QImage::Format_RGB32);
+    {
+        QPainter painter(&artwork);
+        painter.setRenderHint(QPainter::Antialiasing);
+        QLinearGradient gradient(0, 0, 1600, 1600);
+        gradient.setColorAt(0, QColor("#113345"));
+        gradient.setColorAt(1, QColor("#509594"));
+        painter.fillRect(artwork.rect(), gradient);
+        painter.setPen(QPen(QColor("#f8eac7"), 4));
+        for (int n = 0; n < 55; ++n)
+            painter.drawEllipse(QPointF(800, 700), 520 - n * 6, 520 - n * 9);
+        QFont font;
+        font.setPixelSize(60);
+        painter.setFont(font);
+        painter.drawText(QRect(0, 1280, 1600, 100), Qt::AlignCenter,
+                         QStringLiteral("NIGHT   /   夜航   07"));
+        font.setPixelSize(34);
+        painter.setFont(font);
+        painter.drawText(QRect(0, 1390, 1600, 80), Qt::AlignCenter,
+                         QStringLiteral("S T U D I O     R E C O R D I N G"));
+    }
+    const auto poster = session.directory.filePath("poster.png");
+    QVERIFY(artwork.save(poster));
+    QTRY_VERIFY(!PlaybackServiceTestAccess::queueRestorePending(session.playback));
+    PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(poster).toString());
+    QQmlComponent page(&session.engine);
+    page.setData(R"(
+import QtQuick
+import EchoMusic.Playback
+import EchoMusic.Theme
+CoverPlayback {
+    width: 1200
+    height: 700
+    pageWidth: width
+    pageHeight: 800
+    renderTime: 0
+    resourceActive: true
+    colors: Theme.floating
+    pageMotion: PlaybackPageMotion { targetCover: null; hostOpacity: 1; contentOpacity: 1; contentOffset: 0 }
+})",
+                 QUrl());
+    QVERIFY2(page.isReady(), qPrintable(page.errorString()));
+    std::unique_ptr<QObject> body(
+        page.createWithInitialProperties({{"playback", QVariant::fromValue(&session.playback)}}));
+    auto *view = qobject_cast<QQuickItem *>(body.get());
+    QVERIFY(view);
+    view->setParentItem(window.contentItem());
+    auto *cover = view->findChild<QQuickItem *>("playbackPageCover");
+    QVERIFY(cover);
+    QTRY_COMPARE(cover->property("status").toInt(), 1);
+    control.polishItems();
+    const auto pos = cover->mapToScene(QPointF());
+    view->setPosition(-pos);
+    const int side = qCeil(cover->width() * window.effectiveDevicePixelRatio());
+    QVERIFY(side > 512);
+    const auto dir = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    const QRect region(0, 0, side, side);
+    auto readCover = [&](const QString &name) {
+        const auto image = render(name).copy(region);
+        if (!dir.isEmpty())
+            image.save(dir + "/" + name + ".png");
+        return image;
+    };
+    const auto original = readCover("original");
+    session.playback.lyricAppearance()->setCoverInteraction(true);
+    auto *surface = view->findChild<QQuickItem *>("playbackCoverGlass");
+    QVERIFY(surface);
+    QTRY_COMPARE(surface->property("pixels").toInt(), side);
+    const auto native = readCover("native");
+    // Compare with the previous texture budget at the same output size.
+    QQuickItem smallerSlot(window.contentItem());
+    smallerSlot.setSize(QSizeF(256, 256));
+    surface->setProperty("slot", QVariant::fromValue(&smallerSlot));
+    QTRY_COMPARE(surface->property("pixels").toInt(), 512);
+    const auto low = readCover("low");
+    QCOMPARE(native.size(), region.size());
+    QCOMPARE(low.size(), region.size());
+    QCOMPARE(original.size(), region.size());
+    // Compare shadow and midtone patches well away from the bright strokes.
+    for (int x : {side / 12, side / 2, side * 11 / 12}) {
+        const QPoint sample(x, side / 12);
+        const auto off = original.pixelColor(sample);
+        const auto on = native.pixelColor(sample);
+        QVERIFY(qAbs(off.red() - on.red()) <= 3);
+        QVERIFY(qAbs(off.green() - on.green()) <= 3);
+        QVERIFY(qAbs(off.blue() - on.blue()) <= 3);
+    }
+    // Count missing and displaced bright strokes relative to the original
+    // ink area. Flat gradients and corner antialiasing must not dominate.
+    auto edgeError = [&](const QImage &output) {
+        double sum = 0;
+        int count = 0;
+        for (int y = side / 10; y < side * 94 / 100; ++y)
+            for (int x = side / 10; x < side * 9 / 10; ++x) {
+                const bool ink = qRed(original.pixel(x, y)) > 160;
+                const bool rendered = qRed(output.pixel(x, y)) > 160;
+                sum += ink != rendered;
+                count += ink;
+            }
+        return sum / qMax(1, count);
+    };
+    const double error = edgeError(native);
+    const double limitedError = edgeError(low);
+    qInfo() << "Page detail" << side << error << limitedError;
+    QVERIFY(error < .35);
+    QVERIFY(error < limitedError);
+    session.playback.lyricAppearance()->setCoverInteraction(false);
+    QCOMPARE(readCover("disabled"), original);
+}
 } // namespace
+
+void PlaybackPageTest::coverGlassMaterial_data()
+{
+    QTest::addColumn<int>("ratio");
+    QTest::newRow("color-and-light") << 1;
+    QTest::newRow("retina-detail") << 2;
+}
 
 void PlaybackPageTest::coverGlassMaterial()
 {
+    QFETCH(int, ratio);
     Session session;
     session.theme.attachToEngine(session.engine);
     session.theme.setMotionEnabled(false);
-    QImage chart(768, 512, QImage::Format_RGB32);
+    QImage chart(768 * ratio, 512 * ratio, QImage::Format_RGB32);
     for (int y = 0; y < chart.height(); ++y) {
         for (int x = 0; x < chart.width(); ++x) {
             const int blue = ((x / 43 + y / 59) % 2) ? 204 : 52;
-            chart.setPixel(x, y, qRgb(x / 3, y / 2, blue));
+            // Alternating single-pixel lines disappear at the old 512 px cap.
+            chart.setPixel(x, y,
+                           ratio == 1 ? qRgb(x / 3, y / 2, blue)
+                                      : (x % 2 ? qRgb(240, 240, 240) : qRgb(20, 20, 20)));
         }
     }
     const auto file = session.directory.filePath("chart.png");
@@ -2972,9 +3098,10 @@ Item {
     width: 512
     height: width
     Image { id: input; source: chart; visible: false }
+    Item { id: sampleArea; width: parent.width; height: width }
     CoverGlass {
         anchors.fill: parent
-        slot: parent
+        slot: sampleArea
         artwork: input
         video: null
         pose: Qt.vector4d(0, 0, 0, 1)
@@ -2990,9 +3117,10 @@ Item {
     QQuickWindow window(&control);
     if (window.rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
         QSKIP("Glass needs an RHI shader backend");
-    const QSize size(512, 512);
-    window.resize(size);
-    window.contentItem()->setSize(size);
+    const QSize logical(512, 512);
+    const QSize size = logical * ratio;
+    window.resize(logical);
+    window.contentItem()->setSize(logical);
     QVERIFY(control.initialize());
     auto *rhi = control.rhi();
     std::unique_ptr<QRhiTexture> color(
@@ -3006,7 +3134,9 @@ Item {
     std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
     target->setRenderPassDescriptor(pass.get());
     QVERIFY(target->create());
-    window.setRenderTarget(QQuickRenderTarget::fromRhiRenderTarget(target.get()));
+    auto output = QQuickRenderTarget::fromRhiRenderTarget(target.get());
+    output.setDevicePixelRatio(ratio);
+    window.setRenderTarget(output);
     const auto release = qScopeGuard([&] {
         window.setRenderTarget({});
         control.invalidate();
@@ -3018,13 +3148,11 @@ Item {
     item->setParentItem(window.contentItem());
     auto *glass = item->findChild<QQuickItem *>("playbackCoverGlass");
     QVERIFY(glass);
-    QTRY_COMPARE(glass->property("pixels").toInt(), 512);
+    QTRY_COMPARE(glass->property("pixels").toInt(), size.width());
     const auto dir = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
     if (!dir.isEmpty())
-        QVERIFY(chart.save(dir + "/chart.png"));
-    const auto capture = [&](const QString &name, float x, float y, double glare) {
-        glass->setProperty("pose", QVector4D(x, y, 0, 1));
-        glass->setProperty("glare", glare);
+        QVERIFY(chart.save(dir + (ratio == 1 ? "/chart.png" : "/chart-retina.png")));
+    const auto render = [&](const QString &name) {
         QCoreApplication::processEvents();
         control.polishItems();
         control.beginFrame();
@@ -3044,6 +3172,36 @@ Item {
             image.save(dir + "/glass-" + name + ".png");
         return image;
     };
+    const auto capture = [&](const QString &name, float x, float y, double glare) {
+        glass->setProperty("pose", QVector4D(x, y, 0, 1));
+        glass->setProperty("glare", glare);
+        return render(name);
+    };
+    if (ratio == 2) {
+        const auto detail = capture("retina", 0, 0, 0);
+        QCOMPARE(detail.size(), size);
+        auto *area = glass->property("slot").value<QQuickItem *>();
+        QVERIFY(area);
+        area->setWidth(256);
+        QTRY_COMPARE(glass->property("pixels").toInt(), 512);
+        const auto limited = capture("limited", 0, 0, 0);
+        QCOMPARE(limited.size(), size);
+        const auto contrast = [](const QImage &image) {
+            double sum = 0;
+            for (int y = 256; y < 768; ++y)
+                for (int x = 256; x < 768; ++x)
+                    sum += qAbs(qRed(image.pixel(x, y)) - qRed(image.pixel(x + 1, y)));
+            return sum / (512 * 512);
+        };
+        qInfo() << "Adjacent contrast, native and limited" << contrast(detail) << contrast(limited);
+        QVERIFY(contrast(detail) > contrast(limited) + 10);
+        area->setWidth(1000);
+        QTRY_COMPARE(glass->property("pixels").toInt(), 1600);
+        item->setVisible(false);
+        verifyCoverPageDetail(session, window, control, render);
+        QVERIFY(!window.handle());
+        return;
+    }
     const auto rest = capture("rest", 0, 0, 0);
     const auto center = capture("center", 0, 0, 1);
     const auto tilted = capture("tilted", 6, -5, 1);
@@ -3051,31 +3209,37 @@ Item {
     QCOMPARE(rest.size(), size);
     QCOMPARE(center.size(), size);
     QCOMPARE(tilted.size(), size);
-    // EchoMusic 34e23cf9 WebGL reference. Area means preserve the light's
-    // direction while allowing small differences in GPU texture filtering.
-    const auto verifyQuadrants = [](const QImage &image, std::array<double, 4> expected) {
-        std::array<double, 4> sums{};
-        for (int y = 0; y < image.height(); ++y) {
-            for (int x = 0; x < image.width(); ++x) {
-                const auto pixel = image.pixel(x, y);
-                const int index = (2 * y >= image.height()) * 2 + (2 * x >= image.width());
-                sums[index] += qRed(pixel) + qGreen(pixel) + qBlue(pixel);
-            }
+    // Anchor the resting colors to the unfiltered, center-cropped source.
+    // The mouse should move the light without grading the underlying image.
+    std::array<double, 4> centerGain{}, tiltedGain{};
+    std::array<double, 3> error{};
+    for (int y = 0; y < size.height(); ++y) {
+        for (int x = 0; x < size.width(); ++x) {
+            const auto pixel = rest.pixel(x, y);
+            const auto src = chart.pixel(x + (chart.width() - size.width()) / 2, y);
+            error[0] += qAbs(qRed(pixel) - qRed(src));
+            error[1] += qAbs(qGreen(pixel) - qGreen(src));
+            error[2] += qAbs(qBlue(pixel) - qBlue(src));
+            const int index = (2 * y >= size.height()) * 2 + (2 * x >= size.width());
+            centerGain[index] += qGray(center.pixel(x, y)) - qGray(pixel);
+            tiltedGain[index] += qGray(tilted.pixel(x, y)) - qGray(pixel);
         }
-        for (int i = 0; i < 4; ++i) {
-            const double mean = sums[i] * 4 / (3 * image.width() * image.height());
-            QVERIFY2(qAbs(mean - expected[i]) < 3, qPrintable(QString::number(mean)));
-        }
-    };
-    verifyQuadrants(rest, {34.27, 67.79, 100.59, 129.32});
-    verifyQuadrants(center, {93.70, 72.16, 104.44, 130.20});
-    verifyQuadrants(tilted, {49.58, 68.03, 119.43, 129.56});
+    }
+    const int pixels = size.width() * size.height();
+    qInfo() << "Rest RGB error" << error[0] / pixels << error[1] / pixels << error[2] / pixels;
+    for (double sum : error)
+        QVERIFY(sum / pixels < 4);
+    // The upper-left reflection travels down the left side as the cover tilts.
+    QVERIFY(centerGain[0] - centerGain[2] > 10 * pixels / 4);
+    QVERIFY(tiltedGain[2] > centerGain[2] + 5 * pixels / 4);
+    QVERIFY(tiltedGain[0] < centerGain[0] - 5 * pixels / 4);
     QCOMPARE(capture("reset", 0, 0, 0), rest);
 }
 
 void PlaybackPageTest::coverContinuousHover()
 {
     Session session;
+    session.playback.lyricAppearance()->setCoverInteraction(true);
     session.theme.setMotionEnabled(true);
     QVERIFY(session.create());
     CoverInputIsolation input(session.window);
@@ -3139,6 +3303,7 @@ void PlaybackPageTest::coverHoverRecovery()
     QFETCH(QString, action);
     QFETCH(bool, held);
     Session session;
+    session.playback.lyricAppearance()->setCoverInteraction(true);
     session.theme.setMotionEnabled(true);
     QVERIFY(session.create());
     CoverInputIsolation input(session.window);
@@ -3255,6 +3420,15 @@ void PlaybackPageTest::coverPointerPressureAndHighlight()
             image.save(dir + "/" + name + ".png");
         return image;
     };
+    auto *appearance = session.playback.lyricAppearance();
+    QVERIFY(!appearance->coverInteraction());
+    session.theme.setMotionEnabled(true);
+    pointer(.9, .5);
+    QVERIFY(!slot->property("live").toBool());
+    QVERIFY(!slot->property("tracking").toBool());
+    QVERIFY(!session.item("playbackCoverGlass"));
+    session.theme.setMotionEnabled(false);
+    appearance->setCoverInteraction(true);
     pointer(.9, .5);
     QCOMPARE(pose().z(), 0.f);
     const auto still = capture("cover-rest");
@@ -3322,6 +3496,16 @@ void PlaybackPageTest::coverPointerPressureAndHighlight()
     if (material)
         QTRY_COMPARE(material->property("video").value<QQuickItem *>(), video.data());
     QVERIFY(video->mapRectToScene(video->boundingRect()).width() < box.width());
+    appearance->setCoverInteraction(false);
+    QCOMPARE(pose().z(), 0.f);
+    QCOMPARE(slot->property("glare").toReal(), 0.);
+    QTRY_VERIFY(!material);
+    QVERIFY(video && video->isVisible());
+    appearance->setCoverInteraction(true);
+    if (slot->property("glassSupported").toBool()) {
+        QTRY_VERIFY((material = session.item("playbackCoverGlass")));
+        QTRY_COMPARE(material->property("video").value<QQuickItem *>(), video.data());
+    }
     session.theme.setMotionEnabled(false);
     QCOMPARE(pose().z(), 0.f);
     QTRY_VERIFY(!video);
@@ -3354,6 +3538,7 @@ void PlaybackPageTest::coverHandoffPreservesSurfaceAndShadow()
     QFETCH(qreal, scale);
     QFETCH(bool, withArtwork);
     Session session;
+    session.playback.lyricAppearance()->setCoverInteraction(true);
     session.theme.setMode(ThemeStore::Mode(mode));
     session.theme.setMotionEnabled(false);
     QVERIFY(session.create(false, "PlaybackPageHarness.qml", {{"surfaceScale", scale}}));
@@ -3794,6 +3979,7 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     QVERIFY(restored.playerBarLyrics());
     QVERIFY(restored.snapToLyric());
     LyricAppearance first(settings);
+    QVERIFY(!first.coverInteraction());
     QVERIFY(!first.customized());
     QVERIFY(first.fullCoverAutoTrim());
     QVERIFY(first.fullCoverDynamic());
@@ -3804,6 +3990,8 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     first.setFullCoverDynamic(false);
     QVERIFY(first.fullCoverCustomized());
     QVERIFY(!first.customized());
+    first.setCoverInteraction(true);
+    QVERIFY(first.customized());
     first.setFullCoverAutoTrim(false);
     first.setAlignPosition(4);
     first.setFontScale(.1);
@@ -3826,6 +4014,7 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
         QCOMPARE(LyricAppearance(settings).backgroundFps(), fps);
     }
     LyricAppearance reopened(settings);
+    QVERIFY(reopened.coverInteraction());
     QVERIFY(!reopened.fullCoverAutoTrim());
     QVERIFY(!reopened.fullCoverDynamic());
     QVERIFY(!reopened.fullCoverOpaque());
@@ -3833,6 +4022,8 @@ void PlaybackPageTest::preferencesValidateAndPersistWithoutResettingGlobalBackgr
     QCOMPARE(reopened.unplayedTextColor(), QString("#654321"));
     QCOMPARE(reopened.fontWeight(), 700);
     reopened.resetSkin();
+    QVERIFY(!reopened.coverInteraction());
+    QVERIFY(!LyricAppearance(settings).coverInteraction());
     QVERIFY(!reopened.customized());
     QVERIFY(reopened.fullCoverCustomized());
     reopened.setDynamicAlbumCover(true);
@@ -4073,7 +4264,14 @@ void PlaybackPageTest::taskbarPausedLyricsFollowSeek()
     QTRY_COMPARE(text(), QStringLiteral("去日落以西等你"));
     QVERIFY(window->property("showCover").toBool());
     QVERIFY(window->property("showCopy").toBool());
+    playback.lyricText()->setFilterPattern("看星光|让晚风");
+    playback.lyricText()->setFilterEnabled(true);
+    QTRY_COMPARE(secondaryText(), QStringLiteral("寄往你住的岛屿"));
+    QCOMPARE(window->property("lineEndTimeMs").toDouble(), 28000.);
     PlaybackServiceTestAccess::position(playback, 29000);
+    QTRY_COMPARE(text(), QStringLiteral("去日落以西等你"));
+    QCOMPARE(secondaryText(), QStringLiteral("寄往你住的岛屿"));
+    playback.lyricText()->setFilterEnabled(false);
     QTRY_COMPARE(text(), QStringLiteral("看星光落进潮汐"));
     QCOMPARE(viewport->property("timeMs").toDouble(), 29000.);
     QVERIFY(!viewport->property("rolling").toBool());
@@ -5980,6 +6178,7 @@ void PlaybackPageTest::fullCoverTrimSettings()
     auto *gear = findVisibleVisual(session.item("fullCoverLyricSkinCard"), "lyricSkinCardSettings");
     QVERIFY(gear && QMetaObject::invokeMethod(gear, "click"));
     QTRY_VERIFY(session.item("fullCoverAutoTrim"));
+    QVERIFY(!findVisibleVisual(session.window->contentItem(), "coverInteraction"));
     auto *dynamic = session.item("fullCoverDynamic");
     auto *opaque = session.item("fullCoverOpaque");
     QVERIFY(dynamic && dynamic->property("checked").toBool());
@@ -5988,18 +6187,19 @@ void PlaybackPageTest::fullCoverTrimSettings()
     QVERIFY(row->isVisible() && row->property("checked").toBool());
     QCOMPARE(session.theme.extensions()->selectedSkin(), QString("cover"));
     auto *appearance = session.playback.lyricAppearance();
-    QQuickItem *toggle = nullptr;
-    for (auto *child : row->findChildren<QQuickItem *>())
-        if (child->metaObject()->indexOfMethod("click()") >= 0)
-            toggle = child;
-    QVERIFY(toggle && Test::settleNativeItem(toggle));
-    auto *scroll = row->parentItem();
-    while (scroll && !scroll->property("contentY").isValid())
-        scroll = scroll->parentItem();
-    QVERIFY(scroll);
-    scroll->setProperty("contentY",
-                        qMax(0., scroll->property("contentHeight").toReal() - scroll->height()));
-    QVERIFY(Test::settleNativeItem(toggle));
+    auto revealSwitch = [](QQuickItem *setting) -> QQuickItem * {
+        auto *toggle = setting->property("actionItem").value<QQuickItem *>();
+        auto *scroll = setting->parentItem();
+        while (scroll && !scroll->property("contentY").isValid())
+            scroll = scroll->parentItem();
+        if (!scroll || !toggle || !Test::settleNativeItem(toggle))
+            return nullptr;
+        scroll->setProperty(
+            "contentY", qMax(0., scroll->property("contentHeight").toReal() - scroll->height()));
+        return Test::settleNativeItem(toggle) ? toggle : nullptr;
+    };
+    auto *toggle = revealSwitch(row);
+    QVERIFY(toggle);
     const auto captures = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
     if (!captures.isEmpty()) {
         QDir().mkpath(captures);
@@ -6024,10 +6224,22 @@ void PlaybackPageTest::fullCoverTrimSettings()
     QTRY_VERIFY(session.item("resetLyricSkin"));
     QVERIFY(!findVisibleVisual(session.window->contentItem(), "fullCoverAutoTrim"));
     QVERIFY(session.item("dynamicAlbumCover"));
+    auto *interaction = session.item("coverInteraction");
+    QVERIFY(interaction && interaction->isVisible() && !interaction->property("checked").toBool());
+    auto *interactionSwitch = revealSwitch(interaction);
+    QVERIFY(interactionSwitch);
+    if (!captures.isEmpty())
+        QVERIFY(session.window->grabWindow().save(captures + "/cover-interaction-settings.png"));
+    QTest::mouseClick(
+        session.window, Qt::LeftButton, Qt::NoModifier,
+        interactionSwitch->mapToScene(interactionSwitch->boundingRect().center()).toPoint());
+    QTRY_VERIFY(appearance->coverInteraction() && interaction->property("checked").toBool());
+    QVERIFY(!appearance->dynamicAlbumCover());
     appearance->setFullCoverAutoTrim(false);
     appearance->setDynamicAlbumCover(true);
     QVERIFY(QMetaObject::invokeMethod(session.item("resetLyricSkin"), "click"));
     QTRY_VERIFY(!appearance->dynamicAlbumCover());
+    QVERIFY(!appearance->coverInteraction());
     QVERIFY(!appearance->fullCoverAutoTrim());
 }
 void PlaybackPageTest::skinStyleDefaults()
@@ -8916,6 +9128,218 @@ void PlaybackPageTest::photoWallResizeKeepsCardGeometry()
     QTRY_COMPARE(layout->cardTransform()(0, 0), 1.f);
     QCOMPARE(roamChanges.size(), 1);
     checkHit(roaming, {0, 0});
+}
+
+void PlaybackPageTest::photoWallKeepsLoadedPosters()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    session.playback.lyricAppearance()->setWallSpeed(0);
+    QVERIFY(session.create(true, "PlaybackPageHarness.qml", {{"width", 900}, {"height", 760}}));
+    PlaybackTracks tracks;
+    for (int i = 0; i < 3; ++i) {
+        PlaybackTrack track;
+        track.id = QString::number(i + 1);
+        track.title = track.id;
+        track.localPath = session.directory.filePath(track.id + ".wav");
+        const auto path = session.directory.filePath(track.id + ".jpg");
+        QImage poster(1600, 1600, QImage::Format_RGB32);
+        poster.fill(QColor::fromHsv(i * 120, 220, 215));
+        QVERIFY(poster.save(path));
+        track.cover = QUrl::fromLocalFile(path).toString();
+        tracks.append(track);
+    }
+    session.playback.queue()->replace(tracks, 0);
+    PlaybackServiceTestAccess::showTrack(session.playback, tracks.first());
+    QVERIFY(session.theme.extensions()->chooseSkin("photoWall"));
+    QTRY_VERIFY(session.item("photoWallTile-1-0"));
+    auto *canvas = session.item("photoWallCanvas");
+    auto *layout = session.item("photoWallPlayback")->findChild<PhotoWallLayout *>();
+    QPointer<QQuickItem> side = session.item("photoWallTile-1-0");
+    QVERIFY(layout && canvas && side);
+    QPointer<QQuickImageBase> image =
+        qobject_cast<QQuickImageBase *>(findVisual(side, "coverImage"));
+    QVERIFY(image);
+    QTRY_COMPARE(image->source(), QUrl(tracks.at(1).cover));
+    QTRY_COMPARE(image->status(), QQuickImageBase::Ready);
+    QPointer<QQuickItem> mask = findVisual(side, "coverMaskEffect");
+    QVERIFY(mask);
+    session.theme.setMotionEnabled(true);
+    QTRY_VERIFY(canvas->property("motion").toBool());
+    QSignalSpy sources(image, &QQuickImageBase::sourceChanged);
+    auto *metrics = side->findChild<QObject *>("coverMetrics");
+    QVERIFY(metrics);
+    QSignalSpy sizes(metrics, SIGNAL(decodeSizeChanged()));
+    QVERIFY(sizes.isValid());
+    QSignalSpy states(image, &QQuickImageBase::statusChanged);
+    // The first move may request a larger square. Returning to the same
+    // crop or reversing mid-flight must reuse the warmed image.
+    layout->toggleMode();
+    layout->advance(0);
+    QTRY_VERIFY(!layout->busy());
+    QVERIFY(side && image && mask);
+    QTRY_COMPARE(image->status(), QQuickImageBase::Ready);
+    QVERIFY(sizes.size() <= 1);
+    const auto roaming = image->sourceSize();
+    QCOMPARE(roaming.width(), roaming.height());
+    sizes.clear();
+    states.clear();
+    layout->toggleMode();
+    layout->advance(.08);
+    QTRY_VERIFY(!layout->busy());
+    layout->toggleMode();
+    layout->advance(.08);
+    QTest::qWait(70);
+    layout->toggleMode();
+    layout->advance(0);
+    QTRY_VERIFY(!layout->busy());
+    QVERIFY(side && image && mask);
+    QCOMPARE(sizes.size(), 0);
+    QCOMPARE(states.size(), 0);
+    layout->focusCard({1, 0});
+    layout->advance(0);
+    QTRY_VERIFY(!layout->busy());
+    QVERIFY(side && image && mask);
+    QTRY_COMPARE(image->status(), QQuickImageBase::Ready);
+    QVERIFY(sizes.size() <= 1);
+    QVERIFY(image->sourceSize().width() > roaming.width());
+    QCOMPARE(image->sourceSize().width(), image->sourceSize().height());
+    QCOMPARE(sources.size(), 0);
+
+    // Playing the focused queue entry changes its role to the current song,
+    // but its address and artwork are unchanged.
+    auto *previous = session.item("photoWallTile-0-0");
+    QVERIFY(previous);
+    QPointer<QQuickImageBase> oldImage =
+        qobject_cast<QQuickImageBase *>(findVisual(previous, "coverImage"));
+    QVERIFY(oldImage);
+    QTRY_COMPARE(oldImage->status(), QQuickImageBase::Ready);
+    QSignalSpy previousSources(oldImage, &QQuickImageBase::sourceChanged);
+    sizes.clear();
+    states.clear();
+    session.playback.queue()->setCurrent(1);
+    PlaybackServiceTestAccess::showTrack(session.playback, tracks.at(1));
+    QTRY_COMPARE(session.item("photoWallCurrent"), side.data());
+    QVERIFY(Test::settleNativeItem(side));
+    QVERIFY(side && image && mask && oldImage);
+    QCOMPARE(oldImage->source(), QUrl(tracks.first().cover));
+    QCOMPARE(image->source(), QUrl(tracks.at(1).cover));
+    QCOMPARE(previousSources.size(), 0);
+    QCOMPARE(sources.size(), 0);
+    QCOMPARE(sizes.size(), 0);
+    QCOMPARE(states.size(), 0);
+    canvas->forceActiveFocus();
+    QTest::keyClick(session.window, Qt::Key_Plus);
+    QTest::keyClick(session.window, Qt::Key_Plus);
+    QTRY_VERIFY(canvas->property("zoom").toReal() > 1.29);
+    QTRY_COMPARE(sizes.size(), 1);
+    QTRY_COMPARE(image->status(), QQuickImageBase::Ready);
+    QVERIFY(mask);
+    QTest::keyClick(session.window, Qt::Key_Home);
+    QTRY_COMPARE(canvas->property("zoom").toReal(), 1.);
+    QTest::qWait(180);
+    QCOMPARE(sizes.size(), 1);
+    QCOMPARE(sources.size(), 0);
+    // Following wallpaper uses a second wall, with its own display density.
+    WallpaperController wallpaper(session.settings, false);
+    QQmlComponent component(&session.engine,
+                            QUrl("qrc:/qt/qml/EchoMusic/Shell/LyricWallpaper.qml"));
+    QScopedPointer<QObject> mirror(
+        component.createWithInitialProperties({{"playback", QVariant::fromValue(&session.playback)},
+                                               {"controller", QVariant::fromValue(&wallpaper)},
+                                               {"surfaceKey", "test"},
+                                               {"fps", 30},
+                                               {"width", 480},
+                                               {"height", 320},
+                                               {"opacity", .01}}));
+    QVERIFY2(mirror, qPrintable(component.errorString()));
+    auto *window = qobject_cast<QQuickWindow *>(mirror.data());
+    QVERIFY(window);
+    window->show();
+    window->setProperty("exposed", true);
+    QTRY_VERIFY(findVisual(window->contentItem(), "photoWallCurrent"));
+    QPointer<QQuickItem> copy = findVisual(window->contentItem(), "photoWallCurrent");
+    QTRY_VERIFY(findVisual(copy, "coverMaskEffect"));
+    auto *copyImage = findVisual(copy, "coverImage");
+    QVERIFY(copyImage);
+    QCOMPARE(copyImage->property("source").toUrl(), image->source());
+    QVERIFY(copyImage->property("sourceSize").toSize().width() < image->sourceSize().width());
+    window->setProperty("exposed", false);
+    QTRY_VERIFY(!copy);
+    QVERIFY(side && image && mask);
+    // A genuine artwork correction on the same track must still propagate.
+    PlaybackServiceTestAccess::cover(session.playback, tracks.last().cover);
+    QTRY_COMPARE(image->source(), QUrl(tracks.last().cover));
+    QTRY_COMPARE(image->status(), QQuickImageBase::Ready);
+    QCOMPARE(sources.size(), 1);
+    QVERIFY(session.theme.extensions()->chooseSkin("cover"));
+    QTRY_VERIFY(!side && !image && !mask);
+}
+
+void PlaybackPageTest::photoWallPlayerLayoutDrag_data()
+{
+    QTest::addColumn<bool>("motion");
+    QTest::newRow("normal") << false;
+    QTest::newRow("scaled-animated") << true;
+}
+
+void PlaybackPageTest::photoWallPlayerLayoutDrag()
+{
+    QFETCH(bool, motion);
+    Session session;
+    session.theme.setMotionEnabled(false);
+    QVERIFY(
+        session.create(true, "PlaybackPageHarness.qml", {{"surfaceScale", motion ? 1.25 : 1.}}));
+    PlaybackServiceTestAccess::localTrack(session.playback, session.directory.filePath("song.wav"));
+    QVERIFY(session.theme.extensions()->chooseSkin("photoWall"));
+    QTRY_VERIFY(session.item("photoWallCanvas"));
+    auto *canvas = session.item("photoWallCanvas");
+    QTRY_VERIFY(canvas->property("interactive").toBool());
+    const auto center = [](QQuickItem *item) {
+        return item->mapToScene(item->boundingRect().center()).toPoint();
+    };
+    const auto click = [&](const QString &name) {
+        QTRY_VERIFY(session.item(name) && session.item(name)->isVisible());
+        auto *item = session.item(name);
+        QVERIFY(Test::settleNativeItem(item));
+        QTest::mouseClick(session.window, Qt::LeftButton, {}, center(item));
+    };
+    session.theme.setMotionEnabled(motion);
+    click("playerbarMoreAction");
+    QPointer<QObject> popup;
+    QTRY_VERIFY((popup = session.root->findChild<QObject *>("playerbarMorePopup")));
+    QTRY_VERIFY(popup->property("opened").toBool());
+    click("editPlayerbarLayout");
+    QTRY_VERIFY(session.item("playerLayoutChip-host/quality"));
+    QPointer<QQuickItem> board = session.item("playerLayoutBoard");
+    auto *chip = session.item("playerLayoutChip-host/quality");
+    auto *more = session.item("playerLayoutZone-4");
+    QVERIFY(board && more && Test::settleNativeItem(chip));
+    const auto start = center(chip);
+    const auto end = more->mapToScene({5, 47}).toPoint();
+    const auto count = more->property("count").toInt();
+    QTest::mouseMove(session.window, start);
+    QTest::mousePress(session.window, Qt::LeftButton, {}, start);
+    QTest::mouseMove(session.window, start + QPoint(12, 0));
+    QTest::mouseMove(session.window, end);
+    QVERIFY(!canvas->property("interactive").toBool());
+    QVERIFY(board->property("dragging").toBool());
+    QTRY_VERIFY(findVisibleVisual(more, "playerLayoutGap-4"));
+    QCOMPARE(more->property("count").toInt(), count);
+    QTest::mouseRelease(session.window, Qt::LeftButton, {}, end);
+    QTRY_COMPARE(more->property("count").toInt(), count + 1);
+    QTRY_VERIFY(findVisibleVisual(more, "playerLayoutChip-host/quality"));
+    QCOMPARE(canvas->property("panX").toReal(), 0.);
+    QCOMPARE(canvas->property("panY").toReal(), 0.);
+    QTest::keyClick(session.window, Qt::Key_Escape);
+    QTRY_VERIFY(!popup && !board);
+    QTRY_VERIFY(canvas->property("interactive").toBool());
+    const auto middle = center(canvas);
+    QTest::mousePress(session.window, Qt::LeftButton, {}, middle);
+    QTest::mouseMove(session.window, middle + QPoint(16, 0));
+    QTest::mouseMove(session.window, middle + QPoint(100, 0));
+    QTest::mouseRelease(session.window, Qt::LeftButton, {}, middle + QPoint(100, 0));
+    QTRY_VERIFY(canvas->property("panX").toReal() < -70);
 }
 
 void PlaybackPageTest::photoWallWindowAndLifetime()

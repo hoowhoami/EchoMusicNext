@@ -638,6 +638,7 @@ void DesktopPagesTest::productionResolvedQualityMarksPickerAndToolbar()
     session.preferences.setValue("playback/viperQualityEnabled", true);
     session.preferences.setValue("playback/volume", 0);
     PlaybackService playback(session.api, session.preferences);
+    playback.setQuality("viper_tape");
     QVERIFY(session.create(&playback));
     const auto cleanup = qScopeGuard([&session] {
         session.root.reset();
@@ -670,7 +671,83 @@ void DesktopPagesTest::productionResolvedQualityMarksPickerAndToolbar()
         QCOMPARE(actions->index(qualityRow, 0).data(ShellActionModel::BadgeRole).toString(),
                  QString("SQ"));
         QCOMPARE(playback.quality(), QString("viper_tape"));
-        QCOMPARE(playback.preferences()->defaultQuality(), QString("hi_res"));
+        QCOMPARE(playback.preferences()->defaultQuality(), QString("viper_tape"));
+        QVERIFY(QMetaObject::invokeMethod(popup.data(), "close"));
+        QTRY_VERIFY(popup.isNull());
+    }
+    QSignalSpy closed(&playback, &PlaybackService::closed);
+    playback.shutdown();
+    QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+}
+
+void DesktopPagesTest::productionCastQualityLimitFollowsDevice()
+{
+    Session session;
+    session.shell.setMotionEnabled(false);
+    session.preferences.setValue("playback/volume", 0);
+    QVariantMap connectCommand;
+    PlaybackService playback(session.api, session.preferences);
+    playback.setQuality("hi_res");
+    QVERIFY(session.create(&playback));
+    const auto cleanup = qScopeGuard([&session] {
+        session.root.reset();
+        session.window = nullptr;
+    });
+    auto &cast = *playback.cast();
+    cast.setEnabled(true);
+    QVariantMap device{{"id", "one"}, {"title", "Speaker"}, {"direct", true}, {"maxQuality", 2}};
+    const QVariantMap other{{"id", "two"}, {"title", "Other"}, {"direct", true}, {"maxQuality", 0}};
+    const auto send = [&](const QVariantMap &command) {
+        if (command.value("action") == "connect")
+            connectCommand = command;
+    };
+    QVERIFY(cast.publishDevices("output", {device}, send));
+    cast.connectTarget("plugin:output:one");
+    QVERIFY(!connectCommand.isEmpty());
+    connectCommand["event"] = "connected";
+    QVERIFY(cast.reportOutput("output", connectCommand));
+    PlaybackServiceTestAccess::sourcePresentation(playback, "catalog",
+                                                  {"128", "320", "flac", "high"});
+    const auto option = [&](const QString &key) {
+        return visual(session.window->contentItem(), "playbackOption-" + key);
+    };
+    for (const auto theme : {ThemeStore::Light, ThemeStore::Dark}) {
+        session.theme.setMode(theme);
+        auto popup = session.openPlayerPopup("quality", "playbackOptionsPopup");
+        QVERIFY(popup);
+        for (const int limit : {0, 1, 2, 6}) {
+            if (limit == 6)
+                device.remove("maxQuality");
+            else
+                device["maxQuality"] = limit;
+            QVERIFY(cast.publishDevices("output", {device, other}, send));
+            QVERIFY(session.settleScene());
+            QVERIFY(popup && popup->property("visible").toBool());
+            QVERIFY(option("cloud") && option("cloud")->isEnabled());
+            QVERIFY(option("standard") && option("standard")->property("selected").toBool());
+            const QStringList keys{"standard", "higher", "flac", "hi_res"};
+            for (int i = 0; i < keys.size(); ++i) {
+                auto *item = option(keys[i]);
+                QVERIFY(item);
+                QCOMPARE(item->isEnabled(), i <= limit);
+                QCOMPARE(item->opacity(), i <= limit ? 1. : .5);
+                if (i > limit) {
+                    auto *detail = visual(item, "playbackOptionDetail");
+                    QVERIFY(detail);
+                    QCOMPARE(detail->property("text").toString(), QString("超出投放音质上限"));
+                    QVERIFY(detail->width() >= detail->implicitWidth());
+                }
+            }
+            QCOMPARE(playback.quality(), QString("hi_res"));
+            QCOMPARE(playback.effectiveQuality(), QString("standard"));
+            const auto captures = qEnvironmentVariable("ECHO_CAST_CAPTURES");
+            if (!captures.isEmpty() && limit == 0) {
+                QVERIFY(QDir().mkpath(captures));
+                QVERIFY(session.window->grabWindow().save(captures + (theme == ThemeStore::Light
+                                                                          ? "/quality-light.png"
+                                                                          : "/quality-dark.png")));
+            }
+        }
         QVERIFY(QMetaObject::invokeMethod(popup.data(), "close"));
         QTRY_VERIFY(popup.isNull());
     }

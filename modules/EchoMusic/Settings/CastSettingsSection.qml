@@ -1,6 +1,5 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Templates as T
 import QtQuick.Layouts
 import EchoMusic.Controls
@@ -15,23 +14,15 @@ SettingsSection {
     required property PlaybackService playback
     property T.Popup surface: null
     readonly property CastService output: playback.cast
-    property string pinTarget: ""
     readonly property bool resourceActive: visible && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
     heading: qsTr("投放")
     glyph: "cast"
     onResourceActiveChanged: output.setBrowsingFor(section, resourceActive)
     Component.onCompleted: output.setBrowsingFor(section, resourceActive)
     Component.onDestruction: output.setBrowsingFor(section, false)
-    Connections {
-        target: section.output
-        function onChanged() {
-            if (!section.output.enabled || !section.output.busy && section.output.remote && !section.output.errorMessage.length)
-                section.pinTarget = "";
-        }
-    }
     SettingsRow {
         heading: qsTr("启用投放")
-        description: qsTr("搜索并连接 DLNA / AirPlay 设备")
+        description: qsTr("搜索并连接 DLNA、AirPlay 和插件提供的设备")
         EchoSwitch {
             objectName: "settingsCastEnabled"
             checked: section.output.enabled
@@ -43,7 +34,7 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("当前输出")
-        description: section.output.activeTitle
+        description: section.output.remote && section.output.activeSourceLabel.length ? qsTr("%1 · %2").arg(section.output.activeTitle).arg(section.output.activeSourceLabel) : section.output.activeTitle
         statusText: section.output.errorMessage.length ? section.output.errorMessage : section.output.searching && section.output.deviceCount === 0 ? qsTr("正在搜索投放设备...") : ""
         statusColor: section.output.errorMessage.length ? Theme.floating.dangerText : Theme.floatingSecondaryText
         controlGap: 8
@@ -62,57 +53,13 @@ SettingsSection {
         }
     }
     SettingsDivider {}
-    RowLayout {
+    CastDeviceGroup {
         Layout.fillWidth: true
-        Layout.fillHeight: false
-        EchoTextTagRow {
-            text: qsTr("可用设备")
-            font: Theme.font(13, Theme.boldWeight)
-            color: Theme.floatingText
-        }
-        Item {
-            Layout.fillWidth: true
-        }
-        Label {
-            text: section.output.enabled ? qsTr("%1 台").arg(section.output.deviceCount) : qsTr("未启用")
-            font: Theme.font(12, Theme.boldWeight)
-            color: Theme.floatingSecondaryText
-        }
-    }
-    GridLayout {
-        Layout.fillWidth: true
-        columns: section.Window.window && section.Window.window.width / section.settings.uiScale <= 760 ? 1 : 2
-        columnSpacing: 14
-        rowSpacing: 14
-        CastDeviceGroup {
-            popupSurface: section.surface
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            Layout.alignment: Qt.AlignTop
-            output: section.output
-            heading: "DLNA"
-            deviceModel: section.output.dlna
-            maximumListHeight: Math.max(72, Math.min(320, section.Window.height / section.settings.uiScale - 360))
-            onChoose: (id, needsPin) => section.output.connectTarget(id)
-        }
-        CastDeviceGroup {
-            popupSurface: section.surface
-            Layout.fillWidth: true
-            Layout.minimumWidth: 0
-            Layout.alignment: Qt.AlignTop
-            output: section.output
-            heading: "AirPlay"
-            deviceModel: section.output.airplay
-            maximumListHeight: Math.max(72, Math.min(320, section.Window.height / section.settings.uiScale - 360))
-            pinTarget: section.pinTarget
-            onChoose: (id, needsPin) => {
-                if (needsPin)
-                    section.pinTarget = id;
-                else
-                    section.output.connectTarget(id);
-            }
-            onSubmitPin: value => section.output.connectTarget(section.pinTarget, value)
-        }
+        Layout.minimumWidth: 0
+        popupSurface: section.surface
+        output: section.output
+        maximumListHeight: Math.max(96, Math.min(320, section.Window.height / section.settings.uiScale - 360))
+        opacity: section.output.enabled ? 1 : 0.58
     }
     SettingsDivider {}
     SettingsRow {

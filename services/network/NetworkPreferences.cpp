@@ -423,8 +423,19 @@ void NetworkPreferences::checkStartupConnectivity()
         if (revision != m_dnsRevision ||
             reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt() > 0)
             return;
-        if (reply->error() == QNetworkReply::TemporaryNetworkFailureError &&
-            !m_connectivityRetried) {
+        // Cold-start DNS and resets can surface through the local CONNECT
+        // proxy. Our own five-second deadline completes as OperationCanceled.
+        const auto error = reply->error();
+        const bool transient = error == QNetworkReply::TemporaryNetworkFailureError ||
+                               error == QNetworkReply::TimeoutError ||
+                               error == QNetworkReply::OperationCanceledError ||
+                               error == QNetworkReply::HostNotFoundError ||
+                               error == QNetworkReply::RemoteHostClosedError ||
+                               error == QNetworkReply::ProxyTimeoutError ||
+                               error == QNetworkReply::ProxyNotFoundError ||
+                               error == QNetworkReply::ProxyConnectionClosedError ||
+                               error == QNetworkReply::UnknownProxyError;
+        if (transient && !m_connectivityRetried) {
             m_connectivityRetried = true;
             QTimer::singleShot(1000, this, [this, revision] {
                 if (revision != m_dnsRevision)

@@ -215,7 +215,8 @@ quint64 ApiClient::MediaClient::lyricCandidatesByKeywords(const QString &keyword
 quint64 ApiClient::MediaClient::playbackSource(const QString &hash, quint64 albumId, quint64 songId,
                                                PlaybackQuality quality,
                                                const QString &authorization, RequestOptions options,
-                                               SoundEffect effect, const QString &originPage)
+                                               SoundEffect effect, const QString &originPage,
+                                               bool omitOgg)
 {
     if (albumId > quint64(std::numeric_limits<qint64>::max()) ||
         songId > quint64(std::numeric_limits<qint64>::max()))
@@ -236,6 +237,8 @@ quint64 ApiClient::MediaClient::playbackSource(const QString &hash, quint64 albu
                       {"quality", qualities[q]}};
     if (!authorization.isEmpty())
         query.insert(QStringLiteral("authorization"), authorization);
+    if (omitOgg)
+        query.insert(QStringLiteral("omit_ogg"), true);
     if (!originPage.isEmpty())
         query.insert(QStringLiteral("origin_page"), originPage);
     return api.submit({{"operation", "song_url_auth_merge"}, {"query", query}}, true, options);

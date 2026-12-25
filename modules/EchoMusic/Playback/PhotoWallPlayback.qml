@@ -15,6 +15,7 @@ Item {
     property real controlsInset: 0
     property real topInset: 0
     property bool wallpaper: false
+    property bool pointerAllowed: true
     property string surfaceKey: "photoWall"
     property string registeredKey: ""
     readonly property LyricAppearance appearance: playback.lyricAppearance
@@ -32,6 +33,26 @@ Item {
         return page === pictures.page ? pictures : pictures.neighbors[page] ?? null;
     }
     property int trackRevision: 0
+    // Slot zero follows playback immediately. The queue publishes its other
+    // rows on the next turn, excluding the new current track. Keep both sets
+    // of posters until the layout has remapped those rows to their addresses.
+    property bool remappingQueue: false
+    property string currentCover
+    // Playback's cover binding may run before PhotoWallModel sees the same
+    // change. Let the model identify a track switch before publishing it.
+    Binding on currentCover {
+        delayed: true
+        value: wall.playback.cover
+    }
+    function finishRemap(revision: int): void {
+        if (revision !== trackRevision)
+            return;
+        if (grid.visible) {
+            layout.advance(0);
+            pictures.setNeighborhood(layout.pages);
+        }
+        remappingQueue = false;
+    }
     function trackKey(song: int): string {
         if (!song)
             return playback.hasTrack ? "current:" + trackRevision : "";
@@ -67,10 +88,16 @@ Item {
         capacity: grid.visible ? 48 : 0
         onTrackChanged: {
             ++wall.trackRevision;
+            wall.remappingQueue = wall.appearance.wallSource === "queue";
             if (layout.compact)
                 camera.moveTo(0, 0, 1, 360);
         }
-        onChanged: Qt.callLater(wall.updatePages)
+        onChanged: {
+            if (wall.remappingQueue)
+                Qt.callLater(wall.finishRemap, wall.trackRevision);
+            else
+                Qt.callLater(wall.updatePages);
+        }
     }
     PhotoWallLayout {
         id: layout
@@ -107,10 +134,22 @@ Item {
             anchors.fill: parent
             scene: layout
             resolveTrackKey: wall.trackKey
-            interactive: !wall.wallpaper && (wall.playback.hasTrack || pictures.total > 0)
+            readonly property bool navigable: !wall.wallpaper && (wall.playback.hasTrack || pictures.total > 0)
+            interactive: navigable && wall.pointerAllowed
             topInset: wall.topInset
             controlsInset: wall.controlsInset
             onPlayRequested: song => wall.play(song)
+            // Measure a logical poster outside the moving perspective and
+            // card transforms. Only settled camera zoom changes its density.
+            Item {
+                id: posterReference
+                Timer {
+                    id: settleZoom
+                    interval: 120
+                    onTriggered: posterReference.scale = camera.zoom
+                }
+            }
+            onZoomChanged: settleZoom.restart()
             Item {
                 anchors.fill: parent
                 transform: Matrix4x4 {
@@ -129,6 +168,7 @@ Item {
                             required property int song
                             required property bool selectedCard
                             required property bool pointerInside
+                            required property real posterEdge
                             active: song >= 0
                             width: bounds.width
                             height: bounds.height
@@ -149,13 +189,15 @@ Item {
                                 reading: enlarged && wall.reading
                                 songTitle: !slot.song ? wall.playback.title : entry?.title ?? ""
                                 artist: !slot.song ? wall.playback.artist : entry?.artist ?? ""
-                                cover: !slot.song ? wall.playback.cover : entry?.cover ?? ""
+                                cover: !slot.song ? wall.currentCover : entry?.cover ?? ""
                                 photo: !slot.song && (wall.appearance.wallImages === "portraits" || (enlarged && wall.usePortrait)) ? wall.playback.portraits.source : entry?.photo ?? ""
                                 onPhotoFailed: url => {
                                     if (!slot.song)
                                         wall.playback.portraits.imageFailed(url);
                                 }
-                                decodeSize: layout.compact ? (enlarged || width > layout.cardUnit * 300 ? 560 : 340) * layout.cardUnit : width
+                                decodeReference: posterReference
+                                decodeSize: slot.posterEdge
+                                remapping: wall.remappingQueue
                                 motion: camera.motion
                                 quality: layout.quality
                                 lift: wall.appearance.wallLift * Math.max(0, layout.quality - 1) / 3
@@ -244,7 +286,7 @@ Item {
             id: locate
             objectName: "photoWallHome"
             z: 7
-            visible: camera.interactive
+            visible: camera.navigable
             anchors.right: parent.right
             anchors.rightMargin: 24
             anchors.bottom: parent.bottom

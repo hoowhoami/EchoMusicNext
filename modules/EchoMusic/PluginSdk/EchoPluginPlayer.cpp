@@ -83,6 +83,18 @@ EchoPluginPlayer::EchoPluginPlayer(EchoPluginContext &scope, PlaybackService &ho
     : QObject(&scope), m_scope(scope), m_host(host), m_audioSource(scope), m_favorites(scope),
       m_queue(*host.queue(), this), m_lyrics(scope, this), m_climax(*host.climax(), this)
 {
+    connect(&scope, &EchoPluginContext::sessionInvalidated, this, &EchoPluginPlayer::retireOutput);
+    connect(&scope, &EchoPluginContext::activeChanged, this, [this] {
+        if (!m_scope.active())
+            retireOutput();
+    });
+    if (auto *store = scope.host().permissions)
+        connect(store, &PluginPermissionStore::revoked, this,
+                [this](const QString &installation, const QString &cap) {
+                    if (installation == m_scope.installationId() &&
+                        (cap == "remoteOutput" || cap == "remoteDirect" || cap == "process"))
+                        retireOutput();
+                });
     connect(&m_climax, &EchoPluginReadModel::changed, this, [this] { dispatch("climaxchange"); });
     connect(&host, &PlaybackService::clockChanged, this, [this] {
         if (!m_scope.active())
@@ -332,6 +344,85 @@ QJSValue EchoPluginPlayer::lyricSnapshot() const
     auto information = lyricsInfo();
     information.insert("revision", revision());
     return lyricSnapshotWithInfo(information);
+}
+QString EchoPluginPlayer::outputOwner() const
+{
+    return m_scope.installationId();
+}
+void EchoPluginPlayer::retireOutput()
+{
+    if (m_scope.contextId() != "main" || !m_outputRevision)
+        return;
+    ++m_outputRevision;
+    m_host.cast()->withdrawDevices(outputOwner());
+}
+EchoPluginOperation *EchoPluginPlayer::setRemoteDevices(const QVariantList &devices)
+{
+    if (!m_scope.active() || !m_scope.committed() || m_scope.contextId() != "main" ||
+        !m_scope.package().capabilities.contains("remoteOutput"))
+        return m_scope.rejected("CapabilityDenied",
+                                "Remote output requires an active main provider");
+    const auto revision = ++m_outputRevision;
+    if (devices.isEmpty()) {
+        m_host.cast()->withdrawDevices(outputOwner());
+        auto *op = m_scope.operation();
+        if (!op->finished()) {
+            op->start();
+            op->succeed(true);
+        }
+        return op;
+    }
+    if (devices.size() > 32 ||
+        QJsonDocument::fromVariant(devices).toJson(QJsonDocument::Compact).size() > 65536)
+        return m_scope.rejected("LimitExceeded", "Remote device list is too large");
+    for (const auto &row : devices)
+        if (row.toMap().value("direct").toBool() &&
+            (!m_scope.package().capabilities.contains("remoteDirect") ||
+             !m_scope.permissions()->granted("remoteDirect")))
+            return m_scope.rejected("CapabilityDenied",
+                                    "Direct links require separate authorization");
+    return m_scope.permissions()->authorize(
+        "remoteOutput", tr("投放时共享当前音频的临时访问地址，允许设备回报进度、音量和曲终。"),
+        [this, devices, revision](EchoPluginOperation *op) {
+            if (revision != m_outputRevision || !m_scope.active()) {
+                op->cancel();
+                return;
+            }
+            const auto send = [self = QPointer(this),
+                               epoch = m_scope.accountEpoch()](const QVariantMap &command) {
+                if (!self)
+                    return;
+                QMetaObject::invokeMethod(
+                    self,
+                    [self, epoch, command] {
+                        if (self && self->m_scope.active() &&
+                            epoch == self->m_scope.accountEpoch() &&
+                            (command.value("action") == "disconnect" ||
+                             (self->m_scope.permissions()->granted("remoteOutput") &&
+                              self->m_host.cast()->acceptsCommand(self->outputOwner(), command))))
+                            emit self->remoteCommand(command);
+                    },
+                    Qt::QueuedConnection);
+            };
+            auto rows = devices;
+            for (auto &value : rows) {
+                auto row = value.toMap();
+                if (row.value("sourceLabel").toString().trimmed().isEmpty()) {
+                    row.insert("sourceLabel", m_scope.package().name);
+                    value = row;
+                }
+            }
+            if (!m_host.cast()->publishDevices(outputOwner(), rows, send))
+                op->fail("InvalidArgument", "Invalid remote output or device limit reached");
+            else
+                op->succeed(true);
+        });
+}
+bool EchoPluginPlayer::reportRemoteEvent(const QVariantMap &event)
+{
+    return m_scope.active() && m_scope.contextId() == "main" && m_outputRevision &&
+           m_scope.permissions()->granted("remoteOutput") &&
+           m_host.cast()->reportOutput(outputOwner(), event);
 }
 EchoPluginOperation *EchoPluginPlayer::readMedia(const QVariantMap &options)
 {

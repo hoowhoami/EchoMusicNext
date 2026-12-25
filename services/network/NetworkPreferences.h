@@ -112,9 +112,10 @@ public:
         return m_transport->registerMedia(source);
     }
     void registerCastMedia(const QUrl &source, const QHostAddress &receiver,
-                           std::function<void(QUrl, QString)> complete)
+                           std::function<void(QUrl, QString)> complete, bool restrictPeer = false,
+                           double offset = 0)
     {
-        m_transport->registerCastMedia(source, receiver, std::move(complete));
+        m_transport->registerCastMedia(source, receiver, std::move(complete), restrictPeer, offset);
     }
     void releaseMedia(const QUrl &resource)
     {

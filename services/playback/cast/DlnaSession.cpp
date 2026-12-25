@@ -117,9 +117,21 @@ bool DlnaSession::naturalEnd(const QString &state, const QString &expectedUri,
                              const QString &reportedUri, qint64 position, qint64 duration,
                              bool pendingCommand)
 {
-    return !pendingCommand && !expectedUri.isEmpty() && reportedUri == expectedUri &&
+    return !pendingCommand && !expectedUri.isEmpty() &&
+           (reportedUri.isEmpty() || reportedUri == expectedUri) &&
            (state == "STOPPED" || state == "NO_MEDIA_PRESENT" || state == "IDLE") && duration > 0 &&
            position >= duration - 2500;
+}
+// Some renderers repeat the only item without ever leaving PLAYING. Compare
+// actual consecutive samples, never the retained STOPPED position or a seek.
+bool DlnaSession::loopRestart(qint64 previous, qint64 position, qint64 duration, qint64 stableMs)
+{
+    if (stableMs < 10000 || duration <= 0 || previous < 0 || position < 0)
+        return false;
+    if (previous >= duration && position > duration && position - duration > 10000)
+        return true;
+    return previous >= duration - 15000 && previous - position >= 10000 &&
+           position <= (duration >= 50000 ? 15000 : duration * 3 / 10);
 }
 void DlnaSession::action(const QString &service, const QString &name, const Arguments &arguments,
                          Completion complete)
@@ -145,6 +157,7 @@ void DlnaSession::action(const QString &service, const QString &name, const Argu
 }
 void DlnaSession::cancelObservation()
 {
+    m_lastPlayingPosition = -1;
     for (const auto id : m_pending.keys())
         if (m_pending.value(id).action == "GetPositionInfo" ||
             m_pending.value(id).action == "GetTransportInfo") {
@@ -156,6 +169,8 @@ void DlnaSession::cancelObservation()
 void DlnaSession::cancelPending()
 {
     ++m_revision;
+    m_lastPlayingPosition = -1;
+    m_loopGuard.invalidate();
     for (auto it = m_pending.cbegin(); it != m_pending.cend(); ++it)
         m_native.cancel(it.key());
     m_pending.clear();
@@ -260,6 +275,7 @@ void DlnaSession::load(const QString &source, const PlaybackTrack &track, quint6
                                           {{"InstanceID", "0"}, {"NewPlayMode", "NORMAL"}},
                                           [self](bool, QJsonObject) {
                                               self->m_loading = false;
+                                              self->m_loopGuard.start();
                                               self->flushVolume();
                                               self->publish({{"event", "file-loaded"},
                                                              {"seq", double(self->m_sequence)}});
@@ -288,9 +304,10 @@ void DlnaSession::play()
     m_commandTime.start();
     action(m_av, "Play", {{"InstanceID", "0"}, {"Speed", "1"}},
            [this](bool ok, QJsonObject result) {
-               if (ok)
+               if (ok) {
+                   m_ended = false;
                    setPlaying(true);
-               else
+               } else
                    publish({{"event", "error"},
                             {"message", result.value("message").toString(tr("投放播放失败"))}});
            });
@@ -331,6 +348,7 @@ void DlnaSession::seek(qint64 position)
            {{"InstanceID", "0"}, {"Unit", "REL_TIME"}, {"Target", formatTime(position)}},
            [this, position](bool ok, QJsonObject) {
                if (ok) {
+                   m_loopGuard.start();
                    m_position = position;
                    publish({{"event", "seeked"}, {"time", double(position) / 1000.}});
                } else
@@ -372,12 +390,14 @@ void DlnaSession::flushVolume()
 }
 void DlnaSession::observe()
 {
-    if (!m_active || m_closed || m_loading || m_polling || m_takenOver || m_uri.isEmpty())
+    if (!m_active || m_closed || m_loading || m_polling || m_ended || m_takenOver ||
+        m_uri.isEmpty())
         return;
     m_polling = true;
     action(m_av, "GetPositionInfo", {{"InstanceID", "0"}}, [this](bool ok, QJsonObject position) {
         if (!ok) {
             m_polling = false;
+            m_lastPlayingPosition = -1;
             if (++m_offline == 3) {
                 setPlaying(false);
                 emit failed(tr("投放设备已无法访问"));
@@ -399,26 +419,37 @@ void DlnaSession::observe()
             m_duration = duration;
             publish({{"event", "duration-change"}, {"duration", double(duration) / 1000.}});
         }
-        // Several renderers reset RelTime at EOF; retain the last near-end
-        // observation until transport classification, rather than flashing zero.
-        if (time >= 0 && !(time == 0 && m_duration > 0 && m_position >= m_duration - 2500)) {
-            m_position = time;
-            publish({{"event", "time-update"}, {"time", double(time) / 1000.}});
-        }
         action(m_av, "GetTransportInfo", {{"InstanceID", "0"}},
-               [this, uri](bool valid, QJsonObject state) {
+               [this, uri, time](bool valid, QJsonObject state) {
                    m_polling = false;
-                   if (!valid)
-                       return;
                    const auto transport = state.value("CurrentTransportState").toString();
-                   if (!m_ended && m_seenPlaying &&
-                       naturalEnd(transport, m_uri, uri, m_position, m_duration,
-                                  !m_pending.isEmpty() || (m_commandTime.isValid() &&
-                                                           m_commandTime.elapsed() < 2500))) {
+                   const bool playing = valid && transport == "PLAYING";
+                   const auto previous = m_lastPlayingPosition;
+                   m_lastPlayingPosition = playing && m_pending.isEmpty() ? time : -1;
+                   // STOPPED may clear both URI and RelTime. Only that path uses
+                   // the previous near-end position. A real seek to zero must stick.
+                   const bool reset =
+                       time == 0 && !playing && m_duration > 0 && m_position >= m_duration - 2500;
+                   if (time >= 0 && !reset)
+                       m_position = time;
+                   const bool pending = !m_pending.isEmpty() ||
+                                        (m_commandTime.isValid() && m_commandTime.elapsed() < 2500);
+                   const bool repeated =
+                       playing && m_loopGuard.isValid() &&
+                       loopRestart(previous, time, m_duration, m_loopGuard.elapsed());
+                   if (valid && !m_ended && m_seenPlaying && !pending &&
+                       (repeated ||
+                        naturalEnd(transport, m_uri, uri, m_position, m_duration, pending))) {
                        m_ended = true;
                        setPlaying(false);
                        publish({{"event", "playback-end"}, {"reason", "eof"}});
-                   } else if (transport == "PLAYING" && !m_playing)
+                       return;
+                   }
+                   if (time >= 0 && !reset)
+                       publish({{"event", "time-update"}, {"time", double(time) / 1000.}});
+                   if (!valid)
+                       return;
+                   if (playing && !m_playing)
                        setPlaying(true);
                    else if ((transport == "PAUSED_PLAYBACK" || transport == "STOPPED") && m_playing)
                        setPlaying(false);

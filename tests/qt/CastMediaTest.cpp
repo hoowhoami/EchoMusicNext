@@ -13,6 +13,30 @@
 using namespace EchoMusic;
 namespace EchoMusic
 {
+class PlaybackServiceTestAccess
+{
+public:
+    static int requestedQuality(const PlaybackService &player)
+    {
+        return int(player.apiQuality());
+    }
+    static PlaybackSourceRequest &source(PlaybackService &player)
+    {
+        return player.m_source;
+    }
+};
+class PlaybackSourceRequestTestAccess
+{
+public:
+    static void catalog(PlaybackService &player, const QString &url)
+    {
+        auto &request = PlaybackServiceTestAccess::source(player);
+        request.m_track = player.currentTrack();
+        request.publish(
+            {{"urls", QJsonArray{"https://outside.invalid/a"}}, {"backup_urls", QJsonArray{url}}},
+            "catalog", "higher");
+    }
+};
 class CastServiceTestAccess
 {
 public:
@@ -273,12 +297,26 @@ private slots:
         QVERIFY(!DlnaSession::naturalEnd("STOPPED", "ours", "ours", 4000, 10000, false));
         QVERIFY(!DlnaSession::naturalEnd("STOPPED", "ours", "ours", 9000, 0, false));
     }
+    void playingRestartRequiresContinuousSamplesAfterLoadOrSeek()
+    {
+        QVERIFY(DlnaSession::naturalEnd("STOPPED", "ours", "", 9900, 10000, false));
+        QVERIFY(DlnaSession::loopRestart(176000, 0, 180000, 10000));
+        QVERIFY(DlnaSession::loopRestart(180000, 191000, 180000, 30000));
+        QVERIFY(!DlnaSession::loopRestart(179000, 0, 180000, 9999));
+        QVERIFY(!DlnaSession::loopRestart(130000, 0, 180000, 80000));
+        QVERIFY(!DlnaSession::loopRestart(179000, 0, 0, 80000));
+        QVERIFY(!DlnaSession::loopRestart(179000, -1, 180000, 80000));
+        QVERIFY(!DlnaSession::loopRestart(179000, 50000, 180000, 80000));
+        QVERIFY(!DlnaSession::loopRestart(16000, 7000, 20000, 20000));
+        QVERIFY(!DlnaSession::loopRestart(20000, 8000, 20000, 20000));
+    }
     void ignoredOriginRangesRemainBounded_data()
     {
         QTest::addColumn<QByteArray>("range");
         QTest::addColumn<int>("status");
         QTest::addColumn<int>("start");
         QTest::addColumn<int>("count");
+        QTest::newRow("seek-relative") << QByteArray("bytes=42-51") << 206 << 42 << 10;
         QTest::newRow("late-prefix")
             << QByteArray("bytes=1800000-1800123") << 206 << 1800000 << 124;
         QTest::newRow("suffix") << QByteArray("bytes=-123") << 206 << 2097029 << 123;
@@ -298,6 +336,9 @@ private slots:
         QByteArray bytes(2 * 1024 * 1024, Qt::Uninitialized);
         for (qsizetype i = 0; i < bytes.size(); ++i)
             bytes[i] = char(i % 251);
+        const int base =
+            QByteArray(QTest::currentDataTag()) == "seek-relative" ? bytes.size() / 2 : 0;
+        const auto expected = bytes.mid(base);
         QTcpServer origin, relay;
         QVERIFY(origin.listen(QHostAddress::LocalHost));
         QVERIFY(relay.listen(QHostAddress::LocalHost));
@@ -323,12 +364,13 @@ private slots:
         QNetworkAccessManager reader;
         reader.setProxy(QNetworkProxy::NoProxy);
         connect(&relay, &QTcpServer::newConnection, &relay, [&] {
-            new NetworkMediaConnection(
+            auto *connection = new NetworkMediaConnection(
                 relay.nextPendingConnection(), reader,
                 [&](const QString &) {
                     return QUrl(QString("http://127.0.0.1:%1/media").arg(origin.serverPort()));
                 },
                 10000, &relay, {}, true);
+            connection->setOffset(double(base) / bytes.size());
         });
         QNetworkRequest request{
             QUrl(QString("http://127.0.0.1:%1/registered").arg(relay.serverPort()))};
@@ -337,12 +379,13 @@ private slots:
         QSignalSpy done(reply, &QNetworkReply::finished);
         QTRY_COMPARE_WITH_TIMEOUT(done.size(), 1, 10000);
         QCOMPARE(reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), status);
-        QCOMPARE(reply->readAll(), bytes.mid(start, count));
+        QCOMPARE(reply->readAll(), expected.mid(start, count));
         if (status == 206) {
             QCOMPARE(reply->rawHeader("Content-Length"), QByteArray::number(count));
             QCOMPARE(reply->rawHeader("Content-Range"), "bytes " + QByteArray::number(start) + '-' +
                                                             QByteArray::number(start + count - 1) +
-                                                            "/2097152");
+                                                            "/" +
+                                                            QByteArray::number(expected.size()));
             auto *head = reader.head(request);
             QSignalSpy headDone(head, &QNetworkReply::finished);
             QTRY_COMPARE(headDone.size(), 1);
@@ -357,7 +400,318 @@ private slots:
         QSignalSpy validatedDone(validated, &QNetworkReply::finished);
         QTRY_COMPARE(validatedDone.size(), 1);
         QCOMPARE(validated->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 200);
-        QCOMPARE(validated->readAll(), bytes);
+        QCOMPARE(validated->readAll(), expected);
+    }
+    void pluginOutputPreservesSignedCatalogLinks()
+    {
+        RemoteOutputSession output(nullptr);
+        QList<QVariantMap> commands;
+        output.start("provider", {{"id", "remote"}, {"direct", true}},
+                     [&](const QVariantMap &command) { commands.append(command); });
+        auto connected = commands.takeFirst();
+        connected["event"] = "connected";
+        QVERIFY(output.report("provider", connected));
+        QSignalSpy failures(&output, &RemoteOutputSession::failed);
+        PlaybackTrack track;
+        track.durationMs = 30000;
+        const QString http =
+            "http://fs.youthandroid2.kugou.com:80/%7etrack.mp3?sign=a%2fb+z&x=1&x=2";
+        for (const auto &url : QStringList{http, "https://cdn.kugou.com:443/a?token=ab%2Fcd",
+                                           "http://fs.youthandroid2.kugou.com/test.mp3",
+                                           "https://cdn.kugou.com/test.flac"}) {
+            output.load(url, track, 1, true);
+            QCOMPARE(commands.size(), 1);
+            QCOMPARE(commands.takeFirst().value("url").toString(), url);
+            QVERIFY(!output.seekable());
+        }
+        QCOMPARE(failures.count(), 0);
+        output.load(http, track, 2, false);
+        QCOMPARE(failures.count(), 1);
+        for (const auto &url : {"http://fakekugou.com/a", "https://cdn.kugou.com.invalid/a",
+                                "http://u:p@cdn.kugou.com/a", "https://cdn.kugou.com:80/a",
+                                "http://cdn.kugou.com:443/a", "ftp://cdn.kugou.com/a",
+                                "file:///tmp/audio.wav", "http://127.0.0.1/a"}) {
+            const auto before = failures.count();
+            output.load(url, track, 3, true);
+            QCOMPARE(failures.count(), before + 1);
+            QVERIFY(commands.isEmpty());
+        }
+        output.close();
+    }
+    void pluginOutputInterpolatesBetweenReports()
+    {
+        RemoteOutputSession output(nullptr);
+        QList<QVariantMap> commands;
+        output.start("provider", {{"id", "remote"}, {"direct", true}},
+                     [&](const QVariantMap &command) { commands.append(command); });
+        const auto report = [&](const QString &kind, bool playing, qint64 ms) {
+            auto event = commands.last();
+            event.insert("event", kind);
+            event.insert("playing", playing);
+            event.insert("positionMs", ms);
+            return output.report("provider", event);
+        };
+        QVERIFY(report("connected", false, 0));
+        PlaybackTrack track;
+        track.durationMs = 30000;
+        output.load("https://cdn.kugou.com/test.mp3", track, 1, true);
+        QVERIFY(report("ready", false, 0));
+        output.transport("play");
+        QList<qint64> times;
+        int ended = 0;
+        connect(&output, &RemoteOutputSession::outputEvent, this, [&](const QJsonObject &event) {
+            if (event.value("event") == "time-update")
+                times.append(qRound64(event.value("time").toDouble() * 1000));
+            if (event.value("event") == "playback-end")
+                ++ended;
+        });
+        const auto count = commands.size();
+        QVERIFY(report("state", true, 1000));
+        QTRY_VERIFY_WITH_TIMEOUT(times.size() >= 4, 1800);
+        QVERIFY(times.last() > 1500);
+        const auto before = times.last();
+        QVERIFY(report("state", true, before - 200));
+        QVERIFY(times.last() >= before);
+        QTRY_VERIFY_WITH_TIMEOUT(times.last() > before, 1000);
+        QCOMPARE(commands.size(), count);
+        QVERIFY(report("state", true, before - 200));
+        const auto frozen = times.size();
+        QTest::qWait(400);
+        QCOMPARE(times.size(), frozen);
+        QVERIFY(report("state", true, 4000));
+        QTRY_VERIFY_WITH_TIMEOUT(times.last() > 4000, 1000);
+        output.transport("pause");
+        const auto paused = times.size();
+        QTest::qWait(400);
+        QCOMPARE(times.size(), paused);
+        QVERIFY(report("state", false, 4500));
+        QCOMPARE(times.last(), 4500);
+        output.transport("play");
+        QVERIFY(report("state", true, 29950));
+        QTRY_COMPARE(times.last(), 30000);
+        QCOMPARE(ended, 0);
+        QVERIFY(report("ended", false, 30000));
+        QCOMPARE(ended, 1);
+        output.close();
+    }
+    void pluginOutputStopsProjectingWhenReportsGoSilent()
+    {
+        RemoteOutputSession output(nullptr);
+        QVariantMap command;
+        output.start("provider", {{"id", "remote"}, {"direct", true}},
+                     [&](const QVariantMap &v) { command = v; });
+        command["event"] = "connected";
+        QVERIFY(output.report("provider", command));
+        PlaybackTrack track;
+        track.durationMs = 30000;
+        output.load("https://cdn.kugou.com/test.mp3", track, 1, true);
+        command["event"] = "ready";
+        QVERIFY(output.report("provider", command));
+        command["event"] = "state";
+        command["playing"] = true;
+        command["positionMs"] = 1000;
+        QSignalSpy events(&output, &RemoteOutputSession::outputEvent);
+        QVERIFY(output.report("provider", command));
+        QTest::qWait(5350);
+        QVERIFY(events.size() > 4);
+        QVERIFY(events.last().first().toJsonObject().value("time").toDouble() <= 6.);
+        const auto held = events.size();
+        QTest::qWait(400);
+        QCOMPARE(events.size(), held);
+        command["positionMs"] = 9000;
+        QVERIFY(output.report("provider", command));
+        const auto resumed = events.size();
+        QTRY_VERIFY_WITH_TIMEOUT(events.size() > resumed, 1000);
+        output.load("https://cdn.kugou.com/next.mp3", track, 2, true);
+        const auto next = events.size();
+        QTest::qWait(400);
+        QCOMPARE(events.size(), next);
+        output.close();
+    }
+    void pluginOutputRelayQueueAndWithdrawal_data()
+    {
+        QTest::addColumn<bool>("direct");
+        QTest::newRow("relay") << false;
+        QTest::newRow("direct-with-local-fallback") << true;
+    }
+    void pluginOutputRelayQueueAndWithdrawal()
+    {
+        QFETCH(bool, direct);
+        QTemporaryDir dir;
+        auto bytes = wave();
+        bytes.replace(bytes.size() / 2, 4, "TEST");
+        QFile file(dir.filePath("track.wav"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        SettingsStore prefs(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        NetworkPreferences network(prefs, api);
+        PlaybackService player(api, prefs, nullptr, dir.filePath("player.sqlite"), &network);
+        auto *cast = player.cast();
+        player.setVolume(64);
+        cast->setEnabled(true);
+        QVariantMap row{{"id", "one"},      {"title", "Speaker"},
+                        {"direct", direct}, {"address", "127.0.0.1"},
+                        {"seek", "relay"},  {"maxQuality", 1}};
+        QList<QVariantMap> commands;
+        const auto send = [&](const QVariantMap &command) { commands.append(command); };
+        QVERIFY(!cast->publishDevices("provider", {row, row}, send));
+        for (const auto &invalid :
+             QVariantList{"mp3", QVariantList{}, QVariantList{12}, QVariantList{".mp3"},
+                          QVariantList{"audio/mpeg"}, QVariantList(33, "mp3")}) {
+            row["audioFormats"] = invalid;
+            QVERIFY(!cast->publishDevices("provider", {row}, send));
+        }
+        row["audioFormats"] = QStringList{" MP3 ", "mp3"};
+        QVERIFY(cast->publishDevices("provider", {row}, send));
+        QCOMPARE(cast->deviceCount(), 1);
+        QCOMPARE(cast->qualityLimit(), 6);
+        QVERIFY(cast->audioFormats().isEmpty());
+        player.setQuality("hi_res");
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 3);
+        QCOMPARE(cast->index(0).data(CastService::SourceLabel).toString(), QStringLiteral("插件"));
+        row["sourceLabel"] = "  Home   audio ";
+        row["sourceColor"] = "invalid";
+        QVERIFY(cast->publishDevices("provider", {row}, send));
+        QCOMPARE(cast->index(0).data(CastService::SourceLabel).toString(), QString("Home audio"));
+        QVERIFY(cast->index(0).data(CastService::SourceColor).toString().isEmpty());
+        cast->connectTarget(cast->index(0).data(CastService::Id).toString());
+        const auto last = [&](const QString &name) {
+            for (auto it = commands.crbegin(); it != commands.crend(); ++it)
+                if (it->value("action") == name)
+                    return *it;
+            return QVariantMap{};
+        };
+        const auto report = [&](const QString &action, const QString &kind,
+                                QVariantMap fields = QVariantMap{}) {
+            auto event = last(action);
+            event["event"] = kind;
+            event.insert(fields);
+            return cast->reportOutput("provider", event);
+        };
+        QVERIFY(cast->busy());
+        QCOMPARE(cast->qualityLimit(), 6);
+        QVERIFY(cast->audioFormats().isEmpty());
+        player.setQuality("flac");
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 2);
+        QVERIFY(report("connect", "connected", {{"volume", 31}}));
+        QVERIFY(cast->remoteMedia());
+        QCOMPARE(player.volume(), 31.);
+        QCOMPARE(cast->activeSourceLabel(), QString("Home audio"));
+        row["sourceLabel"] = "Speaker";
+        row["sourceColor"] = "#aabbcc";
+        QVERIFY(cast->publishDevices("provider", {row}, send));
+        QCOMPARE(cast->activeSourceLabel(), QString("Speaker"));
+        QCOMPARE(cast->index(0).data(CastService::SourceColor).toString(), QString("#aabbcc"));
+        QVERIFY(cast->remoteMedia());
+        QCOMPARE(cast->qualityLimit(), 1);
+        QCOMPARE(cast->audioFormats(), QStringList{"mp3"});
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 1);
+        QCOMPARE(player.quality(), QString("flac"));
+        QCOMPARE(cast->prefersDirect(), direct);
+        const auto before = commands.size();
+        row["maxQuality"] = 0;
+        QVERIFY(cast->publishDevices("provider", {row}, send));
+        QVERIFY(cast->remoteMedia());
+        QCOMPARE(cast->qualityLimit(), 0);
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 0);
+        player.setQuality("higher");
+        QCOMPARE(player.preferences()->defaultQuality(), QString("flac"));
+        QCOMPARE(prefs.value("playback/defaultQuality").toString(), QString("flac"));
+        row["maxQuality"] = 2;
+        row["audioFormats"] = QStringList{"mp3", "flac"};
+        QVERIFY(cast->publishDevices("provider", {row}, send));
+        QCOMPARE(cast->audioFormats(), QStringList({"mp3", "flac"}));
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 2);
+        player.preferences()->setDefaultQuality("hi_res");
+        QCOMPARE(player.quality(), QString("hi_res"));
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 2);
+        player.setQuality("flac");
+        QCOMPARE(player.quality(), QString("flac"));
+        row["maxQuality"] = 0;
+        QVERIFY(cast->publishDevices("provider", {row}, send));
+        QCOMPARE(commands.size(), before);
+        if (direct) {
+            const QString signedUrl = "http://fs.youthandroid2.kugou.com/a.mp3?sign=a%2fb";
+            PlaybackSourceRequestTestAccess::catalog(player, signedUrl);
+            QTRY_VERIFY(!last("load").isEmpty());
+            QCOMPARE(last("load").value("url").toString(), signedUrl);
+            QVERIFY(!cast->remoteSeekable());
+            commands.clear();
+        }
+        PlaybackTrack a;
+        a.id = "a";
+        a.title = "first";
+        a.localPath = file.fileName();
+        a.durationMs = 10000;
+        auto b = a;
+        b.id = "b";
+        b.title = "second";
+        b.localPath = dir.filePath("other.wav");
+        QVERIFY(QFile::copy(a.localPath, b.localPath));
+        player.playTracks({a, b}, 0, "Output", "output:test");
+        QTRY_VERIFY_WITH_TIMEOUT(!last("load").isEmpty(), 10000);
+        const auto initial = last("load");
+        QVERIFY(cast->remoteSeekable());
+        QVERIFY(!initial.value("url").toString().contains(file.fileName()));
+        QVERIFY(!cast->reportOutput("other", initial));
+        QVERIFY(report("load", "ready"));
+        QTRY_VERIFY(!last("play").isEmpty());
+        QVERIFY(report("play", "state", {{"playing", true}, {"positionMs", 1200}}));
+        QTRY_VERIFY(player.playing());
+        const auto whilePlaying = commands.size();
+        row["maxQuality"] = 1;
+        row.remove("audioFormats");
+        QVERIFY(cast->publishDevices("provider", {row}, send));
+        QVERIFY(cast->audioFormats().isEmpty());
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 1);
+        QCOMPARE(commands.size(), whilePlaying);
+        QVERIFY(player.playing());
+        player.pause();
+        QVERIFY(report("pause", "state", {{"playing", false}}));
+        QTRY_VERIFY(!player.playing());
+        player.seek(5000);
+        QTRY_VERIFY(!last("seek").isEmpty());
+        QVERIFY(!report("load", "ended"));
+        QNetworkAccessManager reader;
+        reader.setProxy(QNetworkProxy::NoProxy);
+        QNetworkRequest range(QUrl(last("seek").value("url").toString()));
+        range.setRawHeader("Range", "bytes=0-3");
+        auto *reply = reader.get(range);
+        QTRY_VERIFY(reply->isFinished());
+        QCOMPARE(reply->readAll(), QByteArray("TEST"));
+        auto *old = reader.get(QNetworkRequest(QUrl(initial.value("url").toString())));
+        QTRY_VERIFY(old->isFinished());
+        QVERIFY(old->error() != QNetworkReply::NoError);
+        QVERIFY(report("seek", "seeked", {{"positionMs", 5000}}));
+        player.play();
+        QVERIFY(report("play", "state", {{"playing", true}, {"positionMs", 5300}}));
+        player.setVolume(49);
+        QTRY_COMPARE(last("volume").value("volume").toInt(), 49);
+        QVERIFY(report("volume", "volume", {{"volume", 49}}));
+        QVERIFY(report("play", "ended"));
+        QVERIFY(!report("play", "ended"));
+        QTRY_COMPARE(player.queue()->currentIndex(), 1);
+        QTRY_VERIFY(last("load").value("generation") != initial.value("generation"));
+        QVERIFY(report("load", "ready"));
+        QVERIFY(report("play", "state", {{"playing", true}, {"positionMs", 3000}}));
+        cast->withdrawDevices("provider");
+        QVERIFY(!cast->remote());
+        QCOMPARE(cast->qualityLimit(), 6);
+        QVERIFY(cast->audioFormats().isEmpty());
+        QCOMPARE(PlaybackServiceTestAccess::requestedQuality(player), 2);
+        QCOMPARE(prefs.value("playback/defaultQuality").toString(), QString("flac"));
+        QCOMPARE(cast->deviceCount(), 0);
+        QVERIFY(!last("disconnect").isEmpty());
+        QVERIFY(!report("play", "ended"));
+        QTRY_VERIFY_WITH_TIMEOUT(player.playing() && !player.loading(), 15000);
+        QCOMPARE(player.volume(), 64.);
+        QCOMPARE(player.title(), QString("second"));
+        QSignalSpy closed(&player, &PlaybackService::closed);
+        player.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
     }
     void nativeSoapMediaRangePlaybackQueueAndLocalHandoff()
     {
@@ -431,6 +785,16 @@ private slots:
         renderer.time = "00:00:10";
         renderer.state = "STOPPED";
         QTRY_VERIFY_WITH_TIMEOUT(playback.title() == "Second" && playback.playing(), 8000);
+        QCOMPARE(playback.queue()->currentIndex(), 1);
+        // Keep PLAYING through EOF as on a repeating one-item renderer.
+        playback.playIndex(0);
+        QTRY_VERIFY(playback.title() == "First" && playback.playing());
+        QTest::qWait(10000); // real load protection interval
+        renderer.time = "00:00:10";
+        QTRY_VERIFY(playback.positionMs() >= 10000);
+        QCOMPARE(playback.title(), QString("First"));
+        renderer.time = "00:00:00";
+        QTRY_VERIFY_WITH_TIMEOUT(playback.title() == "Second" && playback.playing(), 5000);
         QCOMPARE(playback.queue()->currentIndex(), 1);
         // An external renderer taking a new URI must never advance our queue.
         const auto ownedUri = renderer.uri;

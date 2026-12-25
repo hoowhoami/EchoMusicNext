@@ -32,6 +32,18 @@ fn automatic_tracker_quality_uses_reference_wire_default_and_preserves_origin() 
     // server/module/song_url_auth.js: quality: quality || 128.
     assert_eq!(song_url_auth::tracker_quality(&query), "128");
     assert_eq!(query.origin_page, "356753938");
+    assert!(!query.omit_ogg);
+}
+#[test]
+fn remote_output_can_decline_ogg_without_changing_tracker_quality() {
+    use echo_api::module::{song_url_auth, song_url_auth_merge::Query};
+    let query: Query = serde_json::from_value(serde_json::json!({
+        "hash": "105A2705BEEE36A8BED029A8E1A6311D", "album_id": 960399,
+        "song_id": 32042818, "quality": "higher", "omit_ogg": true
+    }))
+    .unwrap();
+    assert!(query.omit_ogg);
+    assert_eq!(song_url_auth::tracker_quality(&query), "320");
 }
 #[test]
 fn user_authorization_uses_status_and_auth_without_an_extra_valid_gate() {

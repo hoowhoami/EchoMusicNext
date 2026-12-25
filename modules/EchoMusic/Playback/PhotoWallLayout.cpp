@@ -64,7 +64,8 @@ QHash<int, QByteArray> PhotoWallLayout::roleNames() const
             {Address, "address"},
             {Song, "song"},
             {Selected, "selectedCard"},
-            {Hovered, "pointerInside"}};
+            {Hovered, "pointerInside"},
+            {PosterEdge, "posterEdge"}};
 }
 QVariant PhotoWallLayout::data(const QModelIndex &index, int role) const
 {
@@ -82,6 +83,8 @@ QVariant PhotoWallLayout::data(const QModelIndex &index, int role) const
         return tile.selected;
     case Hovered:
         return tile.hovered;
+    case PosterEdge:
+        return tile.posterEdge;
     default:
         return {};
     }
@@ -372,8 +375,14 @@ void PhotoWallLayout::advance(qreal seconds)
         candidates.clear();
     const qreal factor =
         updateCardTransform(center, (m_compact ? expanded : square) * scale, scale);
-    for (auto &tile : candidates)
+    // All crops in a lane share a square decode key. The animated box can
+    // still belong to the old mode or be halfway between two different crops.
+    const qreal thumbnail = std::ranges::max(heights) * m_cardUnit;
+    for (auto &tile : candidates) {
         tile.bounds = QRectF((tile.box.topLeft() - center) / factor, tile.box.size() / factor);
+        tile.posterEdge =
+            m_compact && wrap(tile.address.x(), Columns) != focal ? thumbnail : m_referenceExtent;
+    }
     publish(candidates);
 }
 void PhotoWallLayout::publish(QList<Tile> &tiles)
@@ -439,6 +448,8 @@ void PhotoWallLayout::publish(QList<Tile> &tiles)
             emit dataChanged(index(firstMoved), index(i - 1), {Box});
             firstMoved = -1;
         }
+        if (!recycled && before.posterEdge != after.posterEdge)
+            emit dataChanged(index(i), index(i), {PosterEdge});
         if (recycled)
             emit dataChanged(index(i), index(i));
         else if (before.selected != after.selected || before.hovered != after.hovered)

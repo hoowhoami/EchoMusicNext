@@ -66,6 +66,8 @@ LyricAppearance::LyricAppearance(EchoMusic::SettingsStore &settings, QObject *pa
     setUnplayedFollowCoverColor(
         settings.value(EchoMusic::SettingsKeys::Lyrics::PageUnplayedFollowCoverColor, false)
             .toBool());
+    setCoverInteraction(
+        settings.value(SettingsKeys::Lyrics::AppearanceCoverInteraction, false).toBool());
     setDynamicAlbumCover(
         settings.value(EchoMusic::SettingsKeys::Lyrics::AppearanceDynamicAlbumCover, false)
             .toBool());
@@ -192,7 +194,7 @@ void LyricAppearance::resetColors()
 }
 bool LyricAppearance::customized() const
 {
-    return LyricSkinStyle::customized() || m_dynamicAlbumCover;
+    return LyricSkinStyle::customized() || m_dynamicAlbumCover || m_coverInteraction;
 }
 bool LyricAppearance::fullCoverCustomized() const
 {
@@ -203,6 +205,7 @@ void LyricAppearance::resetSkin()
 {
     LyricSkinStyle::resetSkin();
     setDynamicAlbumCover(false);
+    setCoverInteraction(false);
 }
 void LyricAppearance::resetFullCover()
 {
@@ -210,6 +213,14 @@ void LyricAppearance::resetFullCover()
     setFullCoverAutoTrim(true);
     setFullCoverDynamic(true);
     setFullCoverOpaque(true);
+}
+void LyricAppearance::setCoverInteraction(bool value)
+{
+    if (m_coverInteraction == value)
+        return;
+    m_coverInteraction = value;
+    m_settings.setValue(SettingsKeys::Lyrics::AppearanceCoverInteraction, value);
+    emit changed();
 }
 void LyricAppearance::setDynamicAlbumCover(bool value)
 {

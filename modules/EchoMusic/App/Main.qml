@@ -731,6 +731,8 @@ ApplicationWindow {
                         router: mainWindow.router
                         uiScale: mainWindow.uiScale
                         onPageRequested: playbackPageLoader.close()
+                        onCommentsRequested: if (nativePlaybackPage.discussionActive && mainWindow.songDetails)
+                            mainWindow.songDetails.openPlaybackDetailComments(detailContext)
                         Component.onDestruction: if (mainWindow.songDetails)
                             mainWindow.songDetails.closePlaybackDetails(detailContext)
                     }

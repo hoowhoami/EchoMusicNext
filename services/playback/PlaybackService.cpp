@@ -209,6 +209,7 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
             [this] { m_ktvVideo.setVideoQuality(m_lyricAppearance.ktvQuality()); });
     m_cast = std::make_unique<CastService>(m_native, *this, settings);
     m_cast->setNetwork(network);
+    m_source.setOutputFormatsProvider([this] { return m_cast->audioFormats(); });
     connect(m_cast.get(), &CastService::mediaRouteChanged, this,
             &PlaybackService::mediaRouteChanged);
     connect(m_cast.get(), &CastService::mediaEvent, this, &PlaybackService::consumeOutputEvent);
@@ -398,7 +399,6 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         qBound(.1, settings.value(EchoMusic::SettingsKeys::Playback::Speed, 1).toDouble(), 5.);
     m_mode =
         PlayMode(qBound(0, settings.value(EchoMusic::SettingsKeys::Playback::Mode, 0).toInt(), 3));
-    m_quality = m_preferences.defaultQuality();
     m_startupAutoPlayPending = m_preferences.autoPlayOnLaunch();
     connect(&m_cloudSources, &CloudAudioIndex::settled, this, &PlaybackService::changed);
     connect(&m_cloudSources, &CloudAudioIndex::settled, this, [this] {
@@ -425,18 +425,10 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         emit changed();
     });
     connect(&m_preferences, &PlaybackPreferences::defaultQualityChanged, this, [this] {
-        if (m_qualityOverridden)
-            return;
-        m_quality = m_preferences.defaultQuality();
-        if (hasTrack() && m_track.localPath.isEmpty())
+        if (hasTrack() && (m_track.localPath.isEmpty() || m_sourcePreference == "catalog"))
             refreshCurrentSource();
         else
             emit changed();
-    });
-    connect(&m_preferences, &PlaybackPreferences::changed, this, [this] {
-        if (!m_preferences.viperQualityEnabled() && m_quality.startsWith("viper_"))
-            setQuality("hi_res");
-        emit changed();
     });
     const auto effect =
         settings.value(EchoMusic::SettingsKeys::Playback::SongEffect, "none").toString();
@@ -652,8 +644,6 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                 m_personalFm->abandonQueue();
             stop();
             m_track = {};
-            m_qualityOverridden = false;
-            m_quality = m_preferences.defaultQuality();
             m_sourceKind = "catalog";
             m_sourceNoticeCode.clear();
             m_sourceEffect = "none";
@@ -802,8 +792,6 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
         invalidate();
         m_engine.command(AudioEngine::Stop);
         m_track = {};
-        m_qualityOverridden = false;
-        m_quality = m_preferences.defaultQuality();
         m_sourceKind = "catalog";
         m_sourcePreference.clear();
         m_sourceFailure.clear();
@@ -1125,10 +1113,6 @@ void PlaybackService::startTrack(const PlaybackTrack &snapshot, int index,
     const auto saved = m_resume.start(m_sourceKey, resolved);
     if (initialPosition < 0)
         initialPosition = saved;
-    if (resolved.stableKey() != m_track.stableKey()) {
-        m_qualityOverridden = false;
-        m_quality = m_preferences.defaultQuality();
-    }
     const bool reuseMetadata = !m_loaded && m_sessionController->canReuseRestoredMetadata(resolved);
     m_startupAutoPlayPending = false;
     if (m_loaded || resolved.stableKey() != m_track.stableKey())
@@ -1250,6 +1234,17 @@ void PlaybackService::loadNextUrl()
         emit changed();
         return;
     }
+    // Preserve the resolver's order, including domain affinity. A rejected first
+    // candidate must not hide an eligible backup or discard a possible relay.
+    const bool catalog = m_cast->prefersDirect() && loadingSourceKind() == "catalog";
+    if (catalog) {
+        for (auto i = m_urlIndex; i < m_urls.size(); ++i) {
+            if (m_source.isCatalogUrl(m_urls[i]) && RemoteOutputSession::acceptsDirect(m_urls[i])) {
+                m_urlIndex = i;
+                break;
+            }
+        }
+    }
     m_audioTrack = m_urlAudioTracks.value(m_urlIndex);
     const auto source = m_urls[m_urlIndex++];
     m_urlTimer.start();
@@ -1260,7 +1255,8 @@ void PlaybackService::loadNextUrl()
         m_affinityAttempt = {};
         m_progress.reset();
         publishProgressStatus();
-        m_cast->loadMedia(source, m_track, (m_audioSequence = ++m_audioSerial));
+        m_cast->loadMedia(source, m_track, (m_audioSequence = ++m_audioSerial),
+                          catalog && m_source.isCatalogUrl(source));
         return;
     }
     if (!m_audioTrack && !m_effectFallback &&
@@ -1386,8 +1382,12 @@ void PlaybackService::play()
     m_startPending = true;
     emit changed();
     m_recovery->resumeRequested();
+    playLocal();
+}
+void PlaybackService::playLocal()
+{
     if (m_preferences.volumeFade())
-        m_engine.playFaded(m_localVolume, m_preferences.volumeFadeMs());
+        m_engine.playFaded(localVolume(), m_preferences.volumeFadeMs());
     else
         m_engine.command(AudioEngine::Play);
 }
@@ -1581,11 +1581,13 @@ static const QStringList &playbackQualityKeys()
 }
 ApiClient::PlaybackQuality PlaybackService::apiQuality() const
 {
-    return ApiClient::PlaybackQuality(playbackQualityKeys().indexOf(m_quality));
+    return ApiClient::PlaybackQuality(
+        qMin(int(playbackQualityKeys().indexOf(quality())), m_cast->qualityLimit()));
 }
 QVariantList PlaybackService::qualities() const
 {
     const auto &keys = playbackQualityKeys();
+    const int limit = m_cast->qualityLimit();
     const QStringList labels{tr("标准"),     tr("高品质"),   tr("无损"),      "Hi-Res",
                              tr("蝰蛇母带"), tr("蝰蛇超清"), tr("蝰蛇全景声")};
     const QStringList tags{"SD", "HQ", "SQ", "HR", "VPT", "VPC", "VPA"};
@@ -1611,9 +1613,10 @@ QVariantList PlaybackService::qualities() const
             if (ogg.value("size_bytes").isDouble())
                 size = ogg.value("size_bytes");
         }
-        auto reason = PlaybackSourcePlan::qualityAccessReason(
-            ApiClient::PlaybackQuality(i), m_membership.facts(),
-            m_preferences.viperQualityEnabled(), m_privileges);
+        const auto reason = i > limit ? tr("超出投放音质上限")
+                                      : PlaybackSourcePlan::qualityAccessReason(
+                                            ApiClient::PlaybackQuality(i), m_membership.facts(),
+                                            m_preferences.viperQualityEnabled(), m_privileges);
         const bool enabled = hasTrack() && m_track.localPath.isEmpty() && reason.isEmpty();
         result.append(
             QVariantMap{{"value", keys[i]},
@@ -1796,6 +1799,8 @@ void PlaybackService::setSongEffect(const QString &effect)
 }
 void PlaybackService::setQuality(const QString &quality)
 {
+    if (m_closing)
+        return;
     if (quality == "cloud") {
         if (!hasTrack() || m_cloudSources.source(m_track).isEmpty())
             return;
@@ -1804,21 +1809,24 @@ void PlaybackService::setQuality(const QString &quality)
         refreshCurrentSource();
         return;
     }
-    if (!QStringList{"standard", "higher", "flac", "hi_res", "viper_tape", "viper_clear",
-                     "viper_atmos"}
-             .contains(quality))
+    const auto index = playbackQualityKeys().indexOf(quality);
+    if (index < 0 || index > m_cast->qualityLimit() ||
+        (!m_preferences.viperQualityEnabled() && quality.startsWith("viper_")))
         return;
-    m_qualityOverridden = true;
-    if (m_quality == quality && m_sourceKind == "catalog" && m_sourcePreference == "catalog" &&
+    const bool samePreference = this->quality() == quality;
+    if (samePreference && m_sourceKind == "catalog" && m_sourcePreference == "catalog" &&
         (m_resolvedQuality.isEmpty() || m_resolvedQuality == quality))
         return;
-    m_sourcePreference = "catalog";
-    m_quality = quality;
     if (hasTrack()) {
+        m_sourcePreference = "catalog";
         m_failure->sourceOperation(tr("音质切换失败"));
-        refreshCurrentSource();
     }
-    emit changed();
+    // The preference signal refreshes once. Retrying after a downgrade or
+    // switching back from a cloud file may leave the preference unchanged.
+    if (!samePreference)
+        m_preferences.setDefaultQuality(quality);
+    else if (hasTrack())
+        refreshCurrentSource();
 }
 void PlaybackService::openLocalFiles()
 {

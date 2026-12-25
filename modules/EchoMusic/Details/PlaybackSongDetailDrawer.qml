@@ -12,6 +12,14 @@ EchoDrawer {
     required property SongDetailContext detailContext
     required property RouteController router
     signal pageRequested
+    signal commentsRequested
+    property bool switchingToComments: false
+    onClosed: {
+        if (switchingToComments) {
+            switchingToComments = false;
+            commentsRequested();
+        }
+    }
     preferredWidth: 460
     onAboutToShow: detailContext.setPresented(true)
     onAboutToHide: detailContext.setPresented(false)
@@ -24,6 +32,20 @@ EchoDrawer {
                 description: drawer.detailContext.detail.title || qsTr("未知歌曲")
                 closeLabel: qsTr("关闭歌曲详情")
                 onCloseRequested: drawer.close()
+                actions: drawer.detailContext.songId || drawer.detailContext.songHash ? commentsAction : null
+                Component {
+                    id: commentsAction
+                    EchoIconButton {
+                        objectName: "playbackDetailComments"
+                        colors: Theme.floating
+                        glyph: "message-circle"
+                        text: qsTr("查看评论")
+                        onClicked: {
+                            drawer.switchingToComments = true;
+                            drawer.close();
+                        }
+                    }
+                }
                 leadingContent: Component {
                     EchoCover {
                         implicitWidth: 44

@@ -35,6 +35,9 @@ private slots:
     void progressReleaseWaitsForSeekConfirmation();
     void photoWallSkinPreview();
     void photoWallResizeKeepsCardGeometry();
+    void photoWallKeepsLoadedPosters();
+    void photoWallPlayerLayoutDrag_data();
+    void photoWallPlayerLayoutDrag();
     void photoWallWindowAndLifetime();
     void photoWallPlaybackAndHistory();
     void portraitGalleryCancelsCachesAndUsesPreferredCategory();
@@ -57,6 +60,7 @@ private slots:
     void emptyArtworkKeepsItsRadiusAcrossPageEntry();
     void firstOpenCoverFlightLandsOnItsLayout_data();
     void firstOpenCoverFlightLandsOnItsLayout();
+    void coverGlassMaterial_data();
     void coverGlassMaterial();
     void coverContinuousHover();
     void coverHoverRecovery_data();

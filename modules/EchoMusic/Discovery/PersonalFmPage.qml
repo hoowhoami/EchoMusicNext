@@ -38,10 +38,10 @@ RoutePage {
         anchors.fill: parent
         visible: page.fm.signedIn
         pageActive: page.pageActive
-        scrollView: view
+        scrollView: fmView
         stickyHeaders: [stickyHeader]
         Flickable {
-            id: view
+            id: fmView
             objectName: "personalFmScrollView"
             anchors.fill: parent
             topMargin: 176
@@ -52,14 +52,14 @@ RoutePage {
             contentHeight: body.implicitHeight + 32
             boundsBehavior: Flickable.StopAtBounds
             ScrollBar.vertical: EchoPageScrollBar {
-                view: view
+                view: fmView
                 container: viewport
             }
             ColumnLayout {
                 id: body
                 x: Theme.pageHorizontalInset
                 y: 20
-                width: Math.max(0, view.width - Theme.pageHorizontalInset * 2)
+                width: Math.max(0, fmView.width - Theme.pageHorizontalInset * 2)
                 spacing: 28
                 Item {
                     Layout.fillWidth: true
@@ -68,6 +68,7 @@ RoutePage {
                         y: 8
                         width: parent.width
                         fm: page.fm
+                        uiScale: page.settings.uiScale
                         resourceActive: page.resourcesActive
                     }
                 }

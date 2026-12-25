@@ -250,6 +250,8 @@ private slots:
     void sharedPluginPagePresentationAndRedirect();
     void catalogInstallationSourceIsNotCompatibility_data();
     void catalogInstallationSourceIsNotCompatibility();
+    void remoteOutputAuthorizationAndProcessMessages();
+    void builtRemoteOutputSettings();
     void processAuthorizationOwnershipAndTreeRetirement();
     void processCancellationAccountAndContentGrant();
     void hostInterceptorsPriorityForwardOnceAndOrigin();
@@ -272,6 +274,7 @@ private slots:
     void manualReplacementConfirmationUi_data();
     void manualReplacementConfirmationUi();
     void localBatchContinuesAfterInvalidPackage();
+    void localReplacementDuringCatalogRefresh();
     void arrivingInstallFilesCompleteDependencyBatch();
     void qtFileOpenQueuesBeforeServiceInitialization();
     void githubMirrorFallbackAndPostShareUnifiedProxy();

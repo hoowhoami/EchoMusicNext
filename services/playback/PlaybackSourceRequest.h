@@ -9,6 +9,8 @@
 #include <QTimer>
 #include <QElapsedTimer>
 #include "PlaybackSourceExtensions.h"
+#include <functional>
+#include <utility>
 
 namespace EchoMusic
 {
@@ -25,9 +27,18 @@ public:
                                    PlaybackSourceExtensions *extensions = nullptr,
                                    NativeBridge *native = nullptr,
                                    DomainAffinity *affinity = nullptr);
+    void setOutputFormatsProvider(std::function<QStringList()> provider)
+    {
+        m_outputFormats = std::move(provider);
+    }
     DomainAffinity::Candidates affinityCandidates() const
     {
         return m_candidatesForScoring;
+    }
+    // Only unmodified catalog URLs can be handed to a remote provider.
+    bool isCatalogUrl(const QString &url) const
+    {
+        return m_kind == "catalog" && m_catalogUrls.contains(url);
     }
     ~PlaybackSourceRequest() override
     {
@@ -84,8 +95,10 @@ private:
     DomainAffinity *m_affinity;
     DomainAffinity::Probe m_network;
     DomainAffinity::Candidates m_candidatesForScoring;
+    QStringList m_catalogUrls;
     QPointer<QTimer> m_ranking;
     void preparePlan();
+    bool omitOgg() const;
     void tryStart();
     bool refreshMissingCatalogResource();
     void failCatalogRefresh(const QString &message);
@@ -95,6 +108,7 @@ private:
                    int urlCount = -1) const;
     void succeed(quint64 id, const QByteArray &bytes);
     void fail(quint64 id, const QByteArray &bytes);
+    std::function<QStringList()> m_outputFormats;
     PlaybackSourceExtensions *m_extensions = nullptr;
     QPointer<QObject> m_extensionJob;
     bool m_beforeTried = false, m_afterTried = false, m_finalTried = false;

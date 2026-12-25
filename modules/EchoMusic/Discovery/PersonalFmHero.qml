@@ -11,6 +11,7 @@ import EchoMusic.Playback
 Item {
     id: hero
     required property PersonalFmController fm
+    property real uiScale: 1
     property bool resourceActive: true
     property bool boundedPreview: false
     property bool hoverPlayback: false
@@ -148,8 +149,73 @@ Item {
         interval: Theme.fmDiscDuration + Theme.staggerDelay
         onTriggered: hero.finishBatch()
     }
-    onResourcesActiveChanged: if (resourcesActive)
-        syncSpin()
+    onResourcesActiveChanged: {
+        if (resourcesActive)
+            syncSpin();
+        else
+            discMenu.close();
+    }
+    function showMenu(anchor: Item, point: point, key: string, disc: bool): void {
+        if (!resourcesActive || !key || !entryFor(key).id || (discMenu.visible && !discMenu.closing))
+            return;
+        const pos = anchor.mapToItem(hero, point.x, point.y);
+        discMenu.popup(hero, pos.x, pos.y, {
+            trackKey: key,
+            fromDisc: disc,
+            wasCurrent: key === String(track.id)
+        });
+    }
+    EchoPopupLoader {
+        id: discMenu
+        objectName: "personalFmMenuLoader"
+        hostItem: hero
+        sourceComponent: EchoMenu {
+            id: fmMenu
+            required property string trackKey
+            required property bool fromDisc
+            required property bool wasCurrent
+            readonly property var actionsForTrack: validTarget ? hero.fm.discActions(trackKey) : ({})
+            readonly property bool validTarget: !!hero.entryFor(trackKey).id && wasCurrent === (trackKey === String(hero.track.id || ""))
+            onValidTargetChanged: if (!validTarget && visible)
+                close()
+            uiScale: hero.uiScale
+            clampToWindow: true
+            EchoMenuEntry {
+                objectName: "personalFmMarkDisliked"
+                uiScale: fmMenu.uiScale
+                text: qsTr("标记不喜欢")
+                enabled: fmMenu.validTarget && !hero.fm.busy
+                onTriggered: hero.fm.dislikeDisc(fmMenu.trackKey, fmMenu.wasCurrent)
+            }
+            EchoMenuEntry {
+                objectName: "personalFmBlacklist"
+                uiScale: fmMenu.uiScale
+                text: qsTr("不感兴趣")
+                enabled: fmMenu.validTarget && !!fmMenu.actionsForTrack.canBlacklist && !hero.fm.blacklistBusy
+                onTriggered: hero.fm.blacklistDisc(fmMenu.trackKey)
+            }
+            EchoMenuSeparator {
+                uiScale: fmMenu.uiScale
+                visible: fmMenu.fromDisc
+            }
+            EchoMenuEntry {
+                objectName: "personalFmDetails"
+                uiScale: fmMenu.uiScale
+                visible: fmMenu.fromDisc
+                enabled: fmMenu.validTarget && !!fmMenu.actionsForTrack.canOpen
+                text: qsTr("歌曲详情")
+                onTriggered: hero.fm.openDiscDetails(fmMenu.trackKey, false)
+            }
+            EchoMenuEntry {
+                objectName: "personalFmComments"
+                uiScale: fmMenu.uiScale
+                visible: fmMenu.fromDisc
+                enabled: fmMenu.validTarget && !!fmMenu.actionsForTrack.canOpen
+                text: qsTr("评论")
+                onTriggered: hero.fm.openDiscDetails(fmMenu.trackKey, true)
+            }
+        }
+    }
     Component.onCompleted: syncDiscs()
     onVisibleSideCountChanged: syncDiscs()
     Connections {
@@ -214,6 +280,13 @@ Item {
         retiring: leaving
         resourceActive: hero.resourcesActive
         loading: hero.initialLoading
+        // Main.qml accepts otherwise unhandled right presses. Observe the tap
+        // directly and keep ContextMenu for platform and keyboard requests.
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            onTapped: eventPoint => hero.showMenu(disc, eventPoint.position, disc.trackKey, true)
+        }
+        ContextMenu.onRequested: position => hero.showMenu(disc, position, trackKey, true)
         onClicked: hero.fm.play(current ? "" : trackKey)
     }
     Rectangle {
@@ -368,6 +441,11 @@ Item {
                     foreground: hovered ? "white" : "#dbffffff"
                     colors: mediaColors
                     enabled: !hero.fm.busy && hero.hasTrack
+                    TapHandler {
+                        acceptedButtons: Qt.RightButton
+                        onTapped: eventPoint => hero.showMenu(dislike, eventPoint.position, String(hero.track.id || ""), false)
+                    }
+                    ContextMenu.onRequested: position => hero.showMenu(dislike, position, String(hero.track.id || ""), false)
                     onClicked: hero.fm.dislike()
                     EchoToolTip {
                         parent: dislike
