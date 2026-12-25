@@ -23,8 +23,7 @@ inline QString pluginRoot(const QString &applicationData)
 } // namespace Paths
 
 // Project addresses compiled into the client. Repositories use GitHub owner/name.
-inline constexpr QLatin1StringView marketplaceStatsBase{
-    "https://echomusic-plugin-marketplace.echomusic.ccwu.cc"};
+inline constexpr QLatin1StringView marketplaceStatsBase{"https://echomusic-plugins.onedayx.com"};
 inline constexpr QLatin1StringView appRepo{"hoowhoami/EchoMusicNext"};
 inline constexpr QLatin1StringView pluginRepo{"hoowhoami/EchoMusicNextPlugins"};
 inline constexpr QLatin1StringView shareBase{"https://hoowhoami.github.io/EchoMusicNext/share/"};
