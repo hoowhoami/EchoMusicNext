@@ -1386,9 +1386,10 @@ add_test(
         localBatchContinuesAfterInvalidPackage arrivingInstallFilesCompleteDependencyBatch
         qtFileOpenQueuesBeforeServiceInitialization githubMirrorFallbackAndPostShareUnifiedProxy
         marketplaceIconsUseAcceleratorAndOriginFallback
-        marketplaceFreshContentAndValidationFallback sourceCatalogNetworkCacheAndOfficialProtection
-        managementHeaderAndLoadingContentStayAligned marketplaceNetworkFailureClassification
-        marketplaceNetworkFailureDetailsUi managementPageUsesProductionModelsAndDialogs
+        marketplaceFreshContentAndValidationFallback marketplaceManifestRetries
+        sourceCatalogNetworkCacheAndOfficialProtection managementHeaderAndLoadingContentStayAligned
+        marketplaceNetworkFailureClassification marketplaceNetworkFailureDetailsUi
+        managementPageUsesProductionModelsAndDialogs
         marketplaceInstallsActualPackageAndRejectsTampering safeModeSwitch
         pluginCardStateChangesPreserveDelegateAndScroll pluginViewSwitchKeepsHeaderAnchor
         pluginCardPresentationStates pluginCatalogRecyclingRetainsScrollGeometry

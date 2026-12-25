@@ -278,6 +278,7 @@ private slots:
     void marketplaceIconsUseAcceleratorAndOriginFallback_data();
     void marketplaceIconsUseAcceleratorAndOriginFallback();
     void marketplaceFreshContentAndValidationFallback();
+    void marketplaceManifestRetries();
     void archiveDownloadBoundedReceiverAndStorageFailures();
     void marketplaceArchiveInstallsStreamedPackage();
     void marketplaceArchiveStreamsToFile_data();

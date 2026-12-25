@@ -1,4 +1,5 @@
 #include "NetworkTransport.h"
+#include "TracedNetworkAccess.h"
 #include "DohResolver.h"
 #include "ProxyResolver.h"
 #include "NetworkMediaConnection.h"
@@ -146,6 +147,7 @@ private:
         }
         m_target.setUserInfo({});
         m_target.setFragment({});
+        m_routeTag = TracedNetworkAccess::takeTag(m_header, m_target);
         m_resolving = true;
         m_deadline.start(30000);
         if (m_config.mode == NetworkConfiguration::Mode::Direct ||
@@ -194,6 +196,7 @@ private:
             return;
         }
         m_endpoint = m_candidates[m_candidate++];
+        TracedNetworkAccess::selected(m_routeTag, m_target, m_endpoint.kind);
         m_attemptActive = true;
         m_deadline.start(30000);
         m_handshake.clear();
@@ -527,7 +530,7 @@ private:
     std::shared_ptr<QSemaphore> m_resolverSlots;
     ProxyResolveCancellation m_cancelled = std::make_shared<std::atomic_bool>(false);
     QTimer m_deadline;
-    QByteArray m_header, m_initialBody, m_handshake;
+    QByteArray m_header, m_initialBody, m_handshake, m_routeTag;
     DohResolver &m_dns;
     QPointer<QObject> m_lookup;
     QString m_connectHost;

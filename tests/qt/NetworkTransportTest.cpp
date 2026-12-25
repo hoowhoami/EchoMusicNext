@@ -1,6 +1,7 @@
 #include "NetworkBootstrap.h"
 #include <QCoreApplication>
 #include "NetworkTransport.h"
+#include "TracedNetworkAccess.h"
 #include "TestProxyStore.h"
 #include "TestDohServer.h"
 #include <QSqlDatabase>
@@ -32,6 +33,46 @@ class NetworkTransportTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void manifestRouteFollowsTransport()
+    {
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+        trustTestAuthority();
+        LocalDoh origin;
+        QVERIFY(origin.start());
+        origin.respond = [](const auto &) { return QByteArray("unavailable"); };
+        origin.httpStatus = 503;
+        NetworkTransport transport;
+        NetworkConfiguration config;
+        config.mode = NetworkConfiguration::Mode::Direct;
+        transport.apply(config, {});
+        TracedNetworkAccess network(transport.endpoint());
+        auto *direct = network.get(QNetworkRequest(origin.url()));
+        QTRY_VERIFY(direct->isFinished());
+        QCOMPARE(direct->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 503);
+        QCOMPARE(network.route(direct->url()), "direct");
+
+        QTcpServer proxy;
+        proxy.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY(proxy.listen(QHostAddress::LocalHost));
+        config.mode = NetworkConfiguration::Mode::FixedServers;
+        config.proxyRules = QString("http://127.0.0.1:%1").arg(proxy.serverPort());
+        transport.apply(config, {});
+        const QUrl url("https://manifest.invalid/manifest.json");
+        TracedNetworkAccess other(transport.endpoint());
+        auto *proxied = network.get(QNetworkRequest(url));
+        QTRY_VERIFY(proxy.hasPendingConnections());
+        auto *socket = proxy.nextPendingConnection();
+        QByteArray bytes;
+        QTRY_VERIFY((bytes += socket->readAll()).contains("\r\n\r\n"));
+        QVERIFY(bytes.startsWith("CONNECT manifest.invalid:443 "));
+        QVERIFY(!bytes.toLower().contains("x-echo-local-route"));
+        QCOMPARE(network.route(url), "http");
+        QCOMPARE(other.route(url), "unknown");
+        QCOMPARE(network.route(origin.url()), "direct");
+        proxied->abort();
+    }
     void echFallbackStartsWithOrdinaryTlsEveryTime()
     {
         const auto original = QSslConfiguration::defaultConfiguration();

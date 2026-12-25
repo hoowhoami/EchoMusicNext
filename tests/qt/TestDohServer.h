@@ -66,6 +66,20 @@ inline QByteArray httpsAnswer(const QByteArray &question, const QByteArray &conf
     append16(bytes, quint16(prefix.size() + config.size()));
     return bytes + prefix + config;
 }
+inline bool configureTestHttps(QSslServer &server)
+{
+    QFile cert(QFINDTESTDATA("../fixtures/network/proxy-test-cert.pem"));
+    QFile key(QFINDTESTDATA("../fixtures/network/proxy-test-key.pem"));
+    if (!cert.open(QIODevice::ReadOnly) || !key.open(QIODevice::ReadOnly))
+        return false;
+    auto ssl = QSslConfiguration::defaultConfiguration();
+    ssl.setLocalCertificate(QSslCertificate(cert.readAll()));
+    ssl.setPrivateKey(QSslKey(key.readAll(), QSsl::Rsa));
+    ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
+    server.setSslConfiguration(ssl);
+    server.setProxy(QNetworkProxy::NoProxy);
+    return true;
+}
 class LocalDoh final : public QObject
 {
 public:
@@ -76,16 +90,8 @@ public:
     std::function<QByteArray(QByteArray)> respond = [](const auto &q) { return answer(q); };
     bool start()
     {
-        QFile cert(QFINDTESTDATA("../fixtures/network/proxy-test-cert.pem"));
-        QFile key(QFINDTESTDATA("../fixtures/network/proxy-test-key.pem"));
-        if (!cert.open(QIODevice::ReadOnly) || !key.open(QIODevice::ReadOnly))
+        if (!configureTestHttps(server))
             return false;
-        auto ssl = QSslConfiguration::defaultConfiguration();
-        ssl.setLocalCertificate(QSslCertificate(cert.readAll()));
-        ssl.setPrivateKey(QSslKey(key.readAll(), QSsl::Rsa));
-        ssl.setPeerVerifyMode(QSslSocket::VerifyNone);
-        server.setSslConfiguration(ssl);
-        server.setProxy(QNetworkProxy::NoProxy);
         connect(&server, &QTcpServer::pendingConnectionAvailable, this, [this] {
             while (server.hasPendingConnections()) {
                 auto *socket = server.nextPendingConnection();

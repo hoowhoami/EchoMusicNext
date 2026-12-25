@@ -196,13 +196,16 @@ private:
     QString m_iconProxy;
     using Completion = std::function<void(QByteArray, QString, QVariantMap)>;
     using ResponseValidator = std::function<QString(const QByteArray &)>;
+    struct ManifestSession;
     void getAttempt(const QUrl &url, const QUrl &origin, qint64 limit, Completion complete,
                     const QByteArray &body, int timeout, bool fallback, ResponseValidator validate,
                     bool fresh, const QVariantList &attempts = {}, const QString &requestId = {},
-                    QSharedPointer<PluginArchiveDownload> archive = {});
+                    QSharedPointer<PluginArchiveDownload> archive = {},
+                    QSharedPointer<ManifestSession> manifest = {}, int retries = 0);
     void get(const QUrl &url, qint64 limit, Completion complete, const QByteArray &body = {},
              int timeout = 30000, ResponseValidator validate = {}, bool fresh = false,
-             QSharedPointer<PluginArchiveDownload> archive = {});
+             QSharedPointer<PluginArchiveDownload> archive = {},
+             QSharedPointer<ManifestSession> manifest = {});
     void fetchSource(QVariantMap source, quint64 generation,
                      std::function<void(QVariantMap, QVariantList)> complete, bool fresh = true,
                      bool installedOnly = false);

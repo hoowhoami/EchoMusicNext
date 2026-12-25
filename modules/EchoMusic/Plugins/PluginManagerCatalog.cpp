@@ -9,6 +9,7 @@
 #include "PluginManager.h"
 #include "SharingCommands.h"
 #include "NetworkPreferences.h"
+#include "TracedNetworkAccess.h"
 #include "PluginPackage.h"
 #include "PluginMarketplaceStats.h"
 #include "PluginNetworkFailure.h"
@@ -127,24 +128,81 @@ QUrl PluginManager::iconRequestUrl(const QUrl &source, bool origin) const
                             : source;
     return m_resolveUrl ? m_resolveUrl(target) : target;
 }
+// Each source fetches its manifests serially. Keep a single pool throughout
+// that batch so redirects and connection reuse retain the observed route.
+struct PluginManager::ManifestSession
+{
+    quint64 generation;
+    QSharedPointer<TracedNetworkAccess> network;
+};
+
+static int manifestRetryDelay(const QNetworkReply &reply, int status, int retries)
+{
+    if (retries >= 2 || (status != 502 && status != 503 && status != 504) ||
+        reply.error() == QNetworkReply::OperationCanceledError)
+        return 0;
+    const int delay = retries == 0 ? 300 : 900;
+    const auto after = reply.rawHeader("Retry-After").trimmed();
+    if (after.isEmpty())
+        return delay;
+    // A long Retry-After must not stall the remaining serial catalog entries.
+    bool numeric = false;
+    const auto seconds = after.toULongLong(&numeric);
+    if (numeric)
+        return seconds <= 3 ? qMax(delay, int(seconds * 1000)) : 0;
+    // HTTP dates end in GMT. Qt's RFC 2822 parser expects a numeric offset.
+    if (!after.endsWith(" GMT"))
+        return 0;
+    const auto date =
+        QDateTime::fromString(QString::fromLatin1(after.chopped(3)) + "+0000", Qt::RFC2822Date);
+    if (!date.isValid())
+        return 0;
+    const auto wait = QDateTime::currentDateTimeUtc().msecsTo(date);
+    return wait <= 3000 ? int(qMax<qint64>(wait, delay)) : 0;
+}
+
+static QString manifestCdnFields(const QNetworkReply &reply)
+{
+    // Only bounded identifiers and cache status. Never print arbitrary header
+    // values, cookies, proxy credentials, redirect targets or response bodies.
+    QString fields;
+    static const QRegularExpression token(QStringLiteral("^[a-zA-Z0-9._:/-]{1,96}$"));
+    for (const auto *key :
+         {"server", "x-cache", "x-served-by", "x-github-request-id", "cf-ray", "cf-cache-status"}) {
+        const auto value = reply.rawHeader(key);
+        if (value.isEmpty() || value.size() > 192)
+            continue;
+        const auto first = QString::fromLatin1(value.split(',').first().trimmed());
+        if (token.match(first).hasMatch())
+            fields += ' ' + QString::fromLatin1(key) + '=' + safeLogField(first, 96);
+    }
+    return fields;
+}
+
 void PluginManager::get(const QUrl &url, qint64 limit, Completion complete, const QByteArray &body,
                         int timeout, ResponseValidator validate, bool fresh,
-                        QSharedPointer<PluginArchiveDownload> archive)
+                        QSharedPointer<PluginArchiveDownload> archive,
+                        QSharedPointer<ManifestSession> manifest)
 {
+    if (manifest && !manifest->network && m_networkPreferences)
+        manifest->network = QSharedPointer<TracedNetworkAccess>(
+            new TracedNetworkAccess(m_networkPreferences->transportEndpoint()),
+            &QObject::deleteLater);
     const auto origin = fresh && body.isEmpty() ? freshGithubContentUrl(url) : url;
     const auto target = body.isEmpty() && m_networkPreferences
                             ? m_networkPreferences->acceleratedGithubUrl(origin)
                             : origin;
     getAttempt(target, origin, limit, std::move(complete), body, timeout, target != origin,
-               std::move(validate), fresh, {}, {}, std::move(archive));
+               std::move(validate), fresh, {}, {}, std::move(archive), std::move(manifest));
 }
 void PluginManager::getAttempt(const QUrl &url, const QUrl &origin, qint64 limit,
                                Completion complete, const QByteArray &body, int timeout,
                                bool fallback, ResponseValidator validate, bool fresh,
                                const QVariantList &attempts, const QString &logicalRequestId,
-                               QSharedPointer<PluginArchiveDownload> archive)
+                               QSharedPointer<PluginArchiveDownload> archive,
+                               QSharedPointer<ManifestSession> manifest, int retries)
 {
-    if (m_closing)
+    if (m_closing || (manifest && manifest->generation != m_generation))
         return;
     if (archive && !archive->begin()) {
         complete({}, archive->error(), PluginNetworkFailure::storage(archive->error(), url));
@@ -181,8 +239,11 @@ void PluginManager::getAttempt(const QUrl &url, const QUrl &origin, qint64 limit
                                                       QStringLiteral("/v1/plugins/events")));
     if (statistics)
         request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+    const auto mode = manifest && m_networkPreferences ? m_networkPreferences->proxyMode()
+                                                       : QStringLiteral("unknown");
+    auto &access = manifest && manifest->network ? *manifest->network : m_network;
     auto *reply =
-        body.isEmpty() ? m_network.get(request)
+        body.isEmpty() ? access.get(request)
         : statistics && m_networkPreferences && request.url() == url
             ? m_networkPreferences->postWithEch(m_network, request, body,
                                                 queryStats ? EchPolicy::OnConnectionFailureReadOnly
@@ -232,7 +293,7 @@ void PluginManager::getAttempt(const QUrl &url, const QUrl &origin, qint64 limit
         reply, &QNetworkReply::finished, this,
         [this, reply, bytes, limit, tooLarge, complete = std::move(complete), origin, body, timeout,
          fallback, validate = std::move(validate), fresh, attempts, requestId, elapsed, archive,
-         receive, statistics, queryStats] {
+         receive, statistics, queryStats, manifest, retries, mode] {
             m_replies.remove(reply);
             if (!m_closing && reply->isOpen() &&
                 reply->error() != QNetworkReply::OperationCanceledError)
@@ -279,13 +340,22 @@ void PluginManager::getAttempt(const QUrl &url, const QUrl &origin, qint64 limit
             // storage failures cannot be repaired by downloading the same file.
             const bool retry =
                 !m_closing && fallback && !error.isEmpty() &&
+                (!manifest || *tooLarge ||
+                 reply->error() != QNetworkReply::OperationCanceledError) &&
                 (!archive || (!archive->storageFailed() &&
                               (reply->error() != QNetworkReply::OperationCanceledError ||
                                *tooLarge || !archive->error().isEmpty())));
             const auto elapsedMs = elapsed.elapsed();
+            int backoff = 0;
+            if (manifest && !fallback && !m_closing && manifest->generation == m_generation &&
+                !*tooLarge && !error.isEmpty()) {
+                backoff = manifestRetryDelay(*reply, status, retries);
+                if (elapsedMs + backoff >= timeout)
+                    backoff = 0;
+            }
             if (statistics && !m_closing && reply->error() != QNetworkReply::OperationCanceledError)
                 logStatisticsRequest(requestId, queryStats, *reply, status, elapsedMs);
-            const auto diagnostic =
+            auto diagnostic =
                 QStringLiteral("request finished request=%1 url=%2 status=%3 bytes=%4 "
                                "elapsed_ms=%5 attempt=%6 fallback=%7")
                     .arg(requestId,
@@ -297,19 +367,44 @@ void PluginManager::getAttempt(const QUrl &url, const QUrl &origin, qint64 limit
                     .arg(elapsedMs)
                     .arg(attempts.size() + 1)
                     .arg(retry);
+            if (manifest && (!error.isEmpty() || !attempts.isEmpty())) {
+                const auto route = manifest->network ? manifest->network->route(reply->url())
+                                                     : QStringLiteral("unknown");
+                diagnostic +=
+                    QStringLiteral(
+                        " resource=manifest proxy_mode=%1 route=%2 accelerated=%3 retry_ms=%4")
+                        .arg(mode, route)
+                        .arg(fallback)
+                        .arg(backoff) +
+                    manifestCdnFields(*reply);
+            }
             if (!m_closing && !error.isEmpty())
                 qCWarning(pluginMarketplaceLog).noquote().nospace()
                     << diagnostic << " category=" << failure.value("category").toString()
                     << " error=" << safeLogField(error, 512)
                     << " detail=" << safeLogField(failure.value("message").toString(), 512);
+            else if (!m_closing && manifest && !attempts.isEmpty())
+                qCInfo(pluginMarketplaceLog).noquote() << diagnostic;
             else
                 qCDebug(pluginMarketplaceLog).noquote() << diagnostic;
             reply->deleteLater();
-            if (retry) {
+            if (backoff) {
+                auto previous = attempts;
+                previous.append(failure);
+                QTimer::singleShot(backoff, Qt::PreciseTimer, this,
+                                   [this, manifest, origin, limit, complete = std::move(complete),
+                                    remaining = int(timeout - elapsedMs - backoff),
+                                    validate = std::move(validate), fresh, previous, requestId,
+                                    retries]() mutable {
+                                       getAttempt(origin, origin, limit, std::move(complete), {},
+                                                  remaining, false, std::move(validate), fresh,
+                                                  previous, requestId, {}, manifest, retries + 1);
+                                   });
+            } else if (retry) {
                 auto previous = attempts;
                 previous.append(failure);
                 getAttempt(origin, origin, limit, std::move(complete), body, timeout, false,
-                           std::move(validate), fresh, previous, requestId, archive);
+                           std::move(validate), fresh, previous, requestId, archive, manifest);
             } else if (!m_closing) {
                 if (!failure.isEmpty() && !attempts.isEmpty()) {
                     auto history = attempts;
@@ -373,12 +468,14 @@ void PluginManager::fetchSource(QVariantMap source, quint64 generation,
                 ids.insert(id);
                 entries->append(entry);
             }
+            auto manifest = QSharedPointer<ManifestSession>::create();
+            manifest->generation = generation;
             auto results = std::make_shared<QVariantList>();
             auto current = std::make_shared<int>(0);
             auto next = std::make_shared<std::function<void()>>();
             std::weak_ptr<std::function<void()>> weakNext = next;
             *next = [this, source, generation, complete, entries, errors, details, results, current,
-                     weakNext, fresh, installedOnly]() mutable {
+                     weakNext, fresh, installedOnly, manifest]() mutable {
                 const auto next = weakNext.lock();
                 if (!next)
                     return;
@@ -486,7 +583,7 @@ void PluginManager::fetchSource(QVariantMap source, quint64 generation,
                         auto continueFetch = *next;
                         continueFetch();
                     },
-                    {}, 30000, validatePublication, fresh);
+                    {}, 30000, validatePublication, fresh, {}, manifest);
             };
             auto begin = *next;
             begin();

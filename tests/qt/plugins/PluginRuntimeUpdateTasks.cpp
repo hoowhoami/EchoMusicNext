@@ -1,5 +1,6 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
+#include "TestDohServer.h"
 
 namespace
 {
@@ -34,25 +35,158 @@ TaskDetailsModel *details(TaskCenterModel *tasks)
 }
 // Only private HTTP is used. Catalog/publication tests cover their wire formats;
 // these cases exercise real installed packages, task commands and update commits.
-void serve(QTcpServer &server, std::function<QPair<int, QByteArray>(QByteArray)> response)
+void serve(QTcpServer &server, std::function<QPair<int, QByteArray>(QByteArray)> response,
+           std::function<QByteArray()> headers = {})
 {
-    QObject::connect(&server, &QTcpServer::newConnection, &server, [&server, response] {
-        auto *socket = server.nextPendingConnection();
-        QObject::connect(socket, &QTcpSocket::readyRead, socket, [socket, response] {
-            auto request = socket->property("request").toByteArray() + socket->readAll();
-            socket->setProperty("request", request);
-            if (!request.contains("\r\n\r\n") || socket->property("answered").toBool())
-                return;
-            socket->setProperty("answered", true);
-            const auto [code, body] = response(request);
-            socket->write("HTTP/1.1 " + QByteArray::number(code) + " Result\r\nContent-Length: " +
-                          QByteArray::number(body.size()) + "\r\nConnection: close\r\n\r\n" + body);
-            socket->disconnectFromHost();
+    QObject::connect(
+        &server, &QTcpServer::pendingConnectionAvailable, &server, [&server, response, headers] {
+            auto *socket = server.nextPendingConnection();
+            const auto read = [socket, response, headers] {
+                auto request = socket->property("request").toByteArray() + socket->readAll();
+                socket->setProperty("request", request);
+                if (!request.contains("\r\n\r\n") || socket->property("answered").toBool())
+                    return;
+                socket->setProperty("answered", true);
+                const auto [code, body] = response(request);
+                socket->write("HTTP/1.1 " + QByteArray::number(code) +
+                              " Result\r\nContent-Length: " + QByteArray::number(body.size()) +
+                              "\r\n" + (headers ? headers() : QByteArray()) +
+                              "Connection: close\r\n\r\n" + body);
+                socket->disconnectFromHost();
+            };
+            QObject::connect(socket, &QTcpSocket::readyRead, socket, read);
+            read();
+            QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
         });
-        QObject::connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
-    });
 }
 } // namespace
+
+void PluginRuntimeTest::marketplaceManifestRetries()
+{
+    const auto original = QSslConfiguration::defaultConfiguration();
+    const auto restore = qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+    trustTestAuthority();
+    Host host({}, true);
+    PluginManager manager(host.runtime, host.settings);
+    manager.setNetworkPreferences(host.network.get());
+    QFile file(package(host.temporary.path(), "export function activate(c) {}") + "/manifest.json");
+    QVERIFY(file.open(QIODevice::ReadOnly));
+    auto published = QJsonDocument::fromJson(file.readAll()).object();
+    published["distribution"] =
+        QJsonObject{{"artifact", "artifacts/test.echomod"}, {"sha256", QString(64, '0')}};
+    const auto valid = QJsonDocument(published).toJson();
+    const QByteArray index =
+        R"({"schemaVersion":2,"plugins":[{"id":"test.runtime","path":"plugins/test"}]})";
+    QSslServer server;
+    QVERIFY(configureTestHttps(server));
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    const auto base = QString("https://127.0.0.1:%1").arg(server.serverPort());
+    manager.m_resolveUrl = [&](const QUrl &url) {
+        return QUrl(base + (url.path().endsWith("echo-plugins.json") ? "/index"
+                            : url.host() == "mirror.invalid"         ? "/mirror"
+                                                                     : "/origin"));
+    };
+    int indexes = 0, mirrors = 0, origins = 0, redirects = 0;
+    int indexCode = 200;
+    QList<int> codes{502, 504, 200};
+    QByteArray extra, retryAfter;
+    bool leakedTag = false;
+    serve(
+        server,
+        [&](QByteArray request) -> QPair<int, QByteArray> {
+            leakedTag |= request.toLower().contains("x-echo-local-route");
+            extra.clear();
+            if (request.startsWith("GET /index ")) {
+                ++indexes;
+                return {indexCode, index};
+            }
+            if (request.startsWith("GET /mirror ")) {
+                ++mirrors;
+                return {503, {}};
+            }
+            if (request.startsWith("GET /origin ")) {
+                ++origins;
+                extra = "Location: /raw/manifest.json\r\n";
+                return {302, {}};
+            }
+            ++redirects;
+            extra = "X-Cache: MISS\r\nX-Served-By: edge-1\r\nX-GitHub-Request-Id: AAA:BB\r\n"
+                    "Set-Cookie: private=test-secret\r\n" +
+                    retryAfter;
+            return codes.isEmpty() ? qMakePair(500, QByteArray())
+                                   : qMakePair(codes.takeFirst(), valid);
+        },
+        [&] { return extra; });
+    int finished = 0;
+    QVariantMap last;
+    QVariantList entries;
+    const auto fetch = [&] {
+        origins = redirects = 0;
+        manager.fetchSource(source, manager.m_generation,
+                            [&](QVariantMap result, QVariantList rows) {
+                                ++finished;
+                                last = result;
+                                entries = rows;
+                            });
+    };
+    host.network->setGithubProxyUrl("https://mirror.invalid/");
+    QElapsedTimer timer;
+    timer.start();
+    fetch();
+    QTRY_COMPARE(finished, 1);
+    QCOMPARE(mirrors, 1);
+    QCOMPARE(origins, 3);
+    QCOMPARE(redirects, 3);
+    QVERIFY(timer.elapsed() >= 1150);
+    QCOMPARE(entries.size(), 1);
+    QVERIFY(last.value("lastErrorDetail").toMap().isEmpty());
+
+    host.network->setGithubProxyUrl({});
+    manager.m_entries = entries;
+    codes = {503, 503, 503};
+    fetch();
+    QTRY_COMPARE(finished, 2);
+    QCOMPARE(origins, 3);
+    const auto detail = last.value("lastErrorDetail").toMap();
+    QCOMPARE(detail.value("failedCount").toInt(), 1);
+    QCOMPARE(detail.value("attempts").toList().size(), 3);
+    QVERIFY(entries.value(0).toMap().value("stale").toBool());
+
+    for (int code : {404, 429, 503}) {
+        retryAfter = code == 503 ? "Retry-After: 10\r\n" : "";
+        codes = {code};
+        const int expected = finished + 1;
+        fetch();
+        QTRY_COMPARE(finished, expected);
+        QCOMPARE(origins, 1);
+    }
+    for (const auto &after : {"1", "Sun, 06 Nov 1994 08:49:37 GMT"}) {
+        retryAfter = QByteArray("Retry-After: ") + after + "\r\n";
+        codes = {503, 200};
+        const int expected = finished + 1;
+        timer.restart();
+        fetch();
+        QTRY_COMPARE(finished, expected);
+        QCOMPARE(origins, 2);
+        QVERIFY(timer.elapsed() >= (retryAfter.startsWith("Retry-After: 1") ? 1000 : 300));
+    }
+    retryAfter.clear();
+    indexCode = 503;
+    fetch();
+    QTRY_COMPARE(finished, 8);
+    QCOMPARE(indexes, 8);
+    QCOMPARE(origins, 0);
+
+    indexCode = 200;
+    codes = {503, 200};
+    fetch();
+    QTRY_VERIFY(redirects == 1 && manager.m_replies.isEmpty());
+    manager.shutdown();
+    QTest::qWait(400);
+    QCOMPARE(origins, 1);
+    QCOMPARE(finished, 8);
+    QVERIFY(!leakedTag);
+}
 
 void PluginRuntimeTest::marketplaceHeatLiveEch()
 {

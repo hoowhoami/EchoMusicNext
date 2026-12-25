@@ -34,6 +34,8 @@ add_library(
     SystemNetworkMonitor.h
     NetworkTransport.cpp
     NetworkTransport.h
+    TracedNetworkAccess.cpp
+    TracedNetworkAccess.h
     ProxySocketBridge.cpp
     ProxySocketBridge.h
     HttpProxyRequest.cpp
