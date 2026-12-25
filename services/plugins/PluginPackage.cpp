@@ -243,6 +243,7 @@ QStringList PluginPackage::supportedFeatures()
                          "ui.cover",
                          "process.launch",
                          "process.messages",
+                         "process.platformSpecific",
                          "server.intercept",
                          "files.references",
                          "files.dialogs",

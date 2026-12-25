@@ -3,6 +3,7 @@
 #include "EchoPluginProcess.h"
 #include "EchoPluginPlayer.h"
 #include "EchoPluginServer.h"
+#include <QSysInfo>
 #ifdef Q_OS_UNIX
 #include <signal.h>
 #include <cerrno>
@@ -28,6 +29,13 @@ EchoPluginContext *extensions(Host &host, bool approve = true)
         return nullptr;
     QFile::setPermissions(directory + '/' + name,
                           QFile::ReadOwner | QFile::WriteOwner | QFile::ExeOwner);
+    const auto platform = PluginPackage::currentPlatform();
+    const auto arch = QSysInfo::buildCpuArchitecture() == "x86_64" ? "x64" : "arm64";
+    const auto bin = directory + "/bin/" + platform + '-' + arch;
+    if (!QDir().mkpath(bin) ||
+        !QFile::copy(directory + '/' + name,
+                     bin + (platform == "windows" ? "/probe.exe" : "/probe")))
+        return nullptr;
     host.runtime.importDirectory(directory);
     if (!QTest::qWaitFor(
             [&] {
@@ -286,8 +294,15 @@ void PluginRuntimeTest::remoteOutputAuthorizationAndProcessMessages()
     auto *scope = extensions(host);
     QVERIFY(scope);
     auto *process = scope->process();
-    auto *launch = process->launch(
-        {{"executable", executable()}, {"messages", true}, {"args", QStringList{"--echo-json"}}});
+    for (const auto &name : QStringList{"../probe", "probe.exe", "missing", "probe/", executable()})
+        QCOMPARE(process->launch({{"executable", name}, {"platformSpecific", true}})->errorCode(),
+                 "InvalidArgument");
+    QCOMPARE(process->launch({{"executable", "probe"}, {"platformSpecific", "true"}})->errorCode(),
+             "InvalidArgument");
+    auto *launch = process->launch({{"executable", "probe"},
+                                    {"platformSpecific", true},
+                                    {"messages", true},
+                                    {"args", QStringList{"--echo-json"}}});
     auto keep = host.engine.newQObject(launch);
     QTRY_COMPARE(launch->state(), EchoPluginOperation::Succeeded);
     const auto id = launch->result().toMap().value("id").toString();

@@ -13,6 +13,7 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
+#include <QSysInfo>
 #include <QTimer>
 #include <QUuid>
 #include <QtConcurrentRun>
@@ -38,6 +39,28 @@ QString inside(const QString &root, const QString &path, bool directory)
     if (!result.startsWith(root + '/') && !(directory && result == root))
         return {};
     return (directory ? info.isDir() : info.isFile()) && !info.isSymLink() ? result : QString();
+}
+QString executablePath(const QVariantMap &options)
+{
+    const auto name = options.value("executable").toString();
+    if (!options.value("platformSpecific").toBool())
+        return name;
+    static const QRegularExpression validName(
+        QStringLiteral(R"(\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z)"));
+    if (!validName.match(name).hasMatch() || name.endsWith(".exe", Qt::CaseInsensitive))
+        return {};
+    const auto cpu = QSysInfo::buildCpuArchitecture();
+    QString arch;
+    if (cpu == "x86_64")
+        arch = "x64";
+    else if (cpu == "arm64" || cpu == "aarch64")
+        arch = "arm64";
+    else
+        return {};
+    const auto platform = PluginPackage::currentPlatform();
+    if (platform == "unknown")
+        return {};
+    return "bin/" + platform + '-' + arch + '/' + name + (platform == "windows" ? ".exe" : "");
 }
 QByteArray digest(const QString &path, const std::shared_ptr<std::atomic_bool> &cancelled)
 {
@@ -234,7 +257,7 @@ EchoPluginOperation *EchoPluginProcess::launch(const QVariantMap &options)
         return op;
     }
     const auto root = QFileInfo(m_scope.package().root).canonicalFilePath();
-    const auto exe = inside(root, options.value("executable").toString(), false);
+    const auto exe = inside(root, executablePath(options), false);
     const auto cwd = inside(root, options.value("cwd", ".").toString(), true);
     const auto args = options.value("args").toStringList();
     auto environment = QProcessEnvironment::systemEnvironment();
@@ -245,9 +268,13 @@ EchoPluginOperation *EchoPluginProcess::launch(const QVariantMap &options)
     const bool messages = options.value("messages").toBool();
     bool shape = !options.contains("messages") ||
                  options.value("messages").metaType().id() == QMetaType::Bool;
+    if (options.contains("platformSpecific"))
+        shape = shape && options.value("platformSpecific").metaType().id() == QMetaType::Bool &&
+                options.value("executable").metaType().id() == QMetaType::QString;
     for (auto it = options.begin(); it != options.end(); ++it)
         shape =
-            shape && QStringList{"executable", "args", "cwd", "env", "messages"}.contains(it.key());
+            shape && QStringList{"executable", "args", "cwd", "env", "messages", "platformSpecific"}
+                         .contains(it.key());
     if (options.contains("args")) {
         shape = shape && (options.value("args").metaType() == QMetaType::fromType<QStringList>() ||
                           options.value("args").metaType() == QMetaType::fromType<QVariantList>());
