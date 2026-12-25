@@ -200,7 +200,7 @@ void PluginFileWorker::initialize()
         QDir().mkpath(PluginPaths(root).state());
         QSet<QString> installations;
         QString catalogError;
-        const bool managed = QFileInfo::exists(PluginPaths(root).state("catalog.json"));
+        const bool managed = QFileInfo::exists(PluginPaths(root).installationCatalog());
         if (managed) {
             for (const auto &value : PluginInstallationStore(root).records(&catalogError))
                 installations.insert(value.toMap().value("installation").toString());

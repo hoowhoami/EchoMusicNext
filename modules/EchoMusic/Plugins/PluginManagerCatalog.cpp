@@ -1,6 +1,8 @@
 #include "LogRedaction.h"
 #include "PluginSourceEntry.h"
+#include "AppConstants.h"
 #include <QMap>
+#include <QFileInfo>
 #include <algorithm>
 #include "PluginPaths.h"
 #include "SettingsKeys.h"
@@ -65,7 +67,8 @@ QVariantMap PluginManager::normalizeSource(const QString &text, const QString &n
             {"url", canonical},
             {"repository", repository},
             {"enabled", true},
-            {"official", canonical.compare(official, Qt::CaseInsensitive) == 0},
+            {"official",
+             canonical.compare(AppConstants::officialPluginSource, Qt::CaseInsensitive) == 0},
             {"pluginCount", 0},
             {"lastError", ""}};
 }
@@ -601,11 +604,11 @@ QVariantList PluginManager::catalogOffers(const QString &manualSource) const
     for (qsizetype i = 0; i < m_sources.size(); ++i) {
         const auto source = m_sources[i].toMap();
         if (source.value("enabled").toBool())
-            sourceOrder.insert(
-                source.value("id").toString(),
-                source.value("url").toString().compare(official, Qt::CaseInsensitive) == 0
-                    ? -1
-                    : int(i));
+            sourceOrder.insert(source.value("id").toString(),
+                               source.value("url").toString().compare(
+                                   AppConstants::officialPluginSource, Qt::CaseInsensitive) == 0
+                                   ? -1
+                                   : int(i));
     }
     QMap<int, QVariantList> bySource;
     for (const auto &value : m_entries) {
@@ -845,8 +848,9 @@ void PluginManager::saveCatalog(QVariantList entries, quint64 revision,
             return;
         }
     }
-    QDir().mkpath(PluginPaths(m_runtime.directory()).cache() + "/marketplace");
-    QSaveFile cache(PluginPaths(m_runtime.directory()).cache() + "/marketplace/catalog.json");
+    const auto catalog = PluginPaths(m_runtime.directory()).marketplaceCatalog();
+    QDir().mkpath(QFileInfo(catalog).absolutePath());
+    QSaveFile cache(catalog);
     if (cache.open(QIODevice::WriteOnly)) {
         cache.write(QJsonDocument(QJsonObject{{"schemaVersion", 2},
                                               {"plugins", QJsonArray::fromVariantList(entries)},

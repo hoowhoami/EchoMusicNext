@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "AppContext_p.h"
 #include "QmlImageNetworkFactory.h"
 #include "SingleInstance.h"
@@ -29,7 +30,6 @@
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QSet>
-#include <QStandardPaths>
 #include <QProcess>
 #include <QUrlQuery>
 
@@ -54,10 +54,7 @@ void AppContext::createPlugins()
     auto &engine = *m_engine;
     engine.setNetworkAccessManagerFactory(network.imageNetworkFactory());
     theme.attachToEngine(engine);
-    const auto pluginRoot =
-        (smoke ? smokeDirectory.path()
-               : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)) +
-        QStringLiteral("/plugins");
+    const auto pluginRoot = AppConstants::Paths::pluginRoot(applicationData);
     PluginHost pluginHost{playback,
                           theme,
                           shellController,

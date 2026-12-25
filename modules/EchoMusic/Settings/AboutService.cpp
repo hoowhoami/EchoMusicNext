@@ -1,4 +1,5 @@
 #include "ExecutablePath.h"
+#include "AppConstants.h"
 #include "SettingsKeys.h"
 #include "AboutService.h"
 #include <QDesktopServices>
@@ -14,7 +15,6 @@ namespace EchoMusic
 {
 namespace
 {
-const QUrl repository("https://github.com/hoowhoami/EchoMusicNext");
 QString installKind()
 {
 #ifdef Q_OS_WIN
@@ -37,6 +37,7 @@ QString installKind()
 AboutService::AboutService(EchoMusic::SettingsStore &settings, NetworkPreferences &network,
                            QObject *parent)
     : QObject(parent), m_settings(settings), m_policy(network), m_network(this),
+      m_releaseEndpoint(AppConstants::releasesApi()),
       m_autoCheck(settings.value(EchoMusic::SettingsKeys::Updates::AutoCheck, true).toBool()),
       m_prerelease(settings.value(EchoMusic::SettingsKeys::Updates::Prerelease, false).toBool()),
       m_silent(settings.value(EchoMusic::SettingsKeys::Updates::Silent, true).toBool())
@@ -44,7 +45,8 @@ AboutService::AboutService(EchoMusic::SettingsStore &settings, NetworkPreference
     m_distribution = ECHO_DISTRIBUTION_BUILD;
     m_packageKind = installKind();
     QTimer::singleShot(0, this, [this] {
-        QDir root(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/updates");
+        QDir root(QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + '/' +
+                  AppConstants::Paths::updates);
         bool failed = false;
         for (const auto &entry :
              root.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot | QDir::NoSymLinks)) {
@@ -290,7 +292,7 @@ void AboutService::completeCheck(bool automatic, const QString &error)
 }
 void AboutService::openRepository()
 {
-    QDesktopServices::openUrl(repository);
+    QDesktopServices::openUrl(QUrl(AppConstants::appRepository()));
 }
 void AboutService::openRelease()
 {

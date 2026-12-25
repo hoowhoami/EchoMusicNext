@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "AppContext_p.h"
 #include "AboutService.h"
 #include "ApiClient.h"
@@ -113,10 +114,7 @@ void AppContext::createNetworkPlayback()
                  EchoMusic::ToastService::Warning, 0, QObject::tr("安全 DNS 不可用"));
          });
     m_playback = std::make_unique<PlaybackService>(
-        api, settings, nullptr,
-        (smoke ? smokeDirectory.path()
-               : QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation)) +
-            QStringLiteral("/playback.sqlite"),
+        api, settings, nullptr, applicationData + '/' + AppConstants::Paths::playbackDatabase,
         &network, m_databaseRecovery);
     auto &playback = *m_playback;
     playback.setStartupHeld(useStartup);

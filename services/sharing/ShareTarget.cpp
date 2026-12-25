@@ -1,4 +1,5 @@
 #include "ShareTarget.h"
+#include "AppConstants.h"
 #include <QRegularExpression>
 #include <QSet>
 #include <QUrlQuery>
@@ -7,7 +8,8 @@ namespace EchoMusic
 {
 namespace
 {
-constexpr auto webBase = "https://hoowhoami.github.io/EchoMusicNext/share/";
+const QUrl webBase(AppConstants::shareBase);
+const QUrl legacyWebBase(AppConstants::legacyShareBase);
 std::optional<ShareResource> resource(const QString &value)
 {
     for (auto kind : {ShareResource::Song, ShareResource::Playlist, ShareResource::Artist,
@@ -87,17 +89,20 @@ std::optional<ShareTarget> parseUrl(const QString &text, bool web = true)
         ShareTarget target{*kind, id, *query};
         return validShareTarget(target) ? std::optional(target) : std::nullopt;
     }
-    if (!web || scheme != "https" || url.host() != "hoowhoami.github.io")
+    if (!web || scheme != "https")
         return std::nullopt;
-    QString path = url.path(QUrl::FullyEncoded);
-    QString base;
-    for (const auto &candidate :
-         {QStringLiteral("/EchoMusicNext/share"), QStringLiteral("/EchoMusic/share")})
-        if (path == candidate || path.startsWith(candidate + '/')) {
-            base = candidate;
+    const QString path = url.path(QUrl::FullyEncoded);
+    qsizetype baseLength = -1;
+    for (const auto &candidate : {webBase, legacyWebBase}) {
+        if (url.host() != candidate.host())
+            continue;
+        const auto prefix = candidate.path(QUrl::FullyEncoded);
+        if (path == QStringView(prefix).chopped(1) || path.startsWith(prefix)) {
+            baseLength = prefix.size() - 1;
             break;
         }
-    if (base.isEmpty())
+    }
+    if (baseLength < 0)
         return std::nullopt;
     auto query = readQuery(url);
     if (!query)
@@ -109,7 +114,7 @@ std::optional<ShareTarget> parseUrl(const QString &text, bool web = true)
     auto kind = resource(query->value("type"));
     QString id = query->value("id").trimmed();
     if (!kind || id.isEmpty()) {
-        const auto parts = path.mid(base.size()).split('/', Qt::SkipEmptyParts);
+        const auto parts = path.mid(baseLength).split('/', Qt::SkipEmptyParts);
         if (parts.size() != 2)
             return std::nullopt;
         kind = resource(parts.first());
@@ -187,7 +192,7 @@ QUrl shareWebUrl(const ShareTarget &target)
     const auto app = shareAppUrl(target);
     if (app.isEmpty())
         return {};
-    QUrl result(QString::fromLatin1(webBase));
+    QUrl result(webBase);
     QMap<QString, QString> query;
     if (cleanQuery(target.query).isEmpty()) {
         query.insert("type", shareResourceName(target.type));

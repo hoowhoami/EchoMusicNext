@@ -18,6 +18,7 @@ public:
     QString detach(const QVariantMap &record, bool keepData) const;
     QString recoverDataMove() const;
     static bool validToken(const QString &token);
+    static bool validRetainedPath(const QString &id, const QString &relative);
 
 private:
     QVariantMap read(QString *error) const;

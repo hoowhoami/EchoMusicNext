@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "AboutService.h"
 #include "ExecutablePath.h"
 #include <QCoreApplication>
@@ -20,7 +21,8 @@ void AboutService::download()
         return;
     }
     cancelDownload();
-    const auto root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + "/updates";
+    const auto root = QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + '/' +
+                      AppConstants::Paths::updates;
     m_cacheDirectory = root + '/' + QUuid::createUuid().toString(QUuid::Id128);
     if (!QDir().mkpath(m_cacheDirectory)) {
         downloadFailed(tr("无法创建更新缓存目录"));

@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "ApplicationTranslations.h"
 #include "Application.h"
 #include "NetworkBootstrap.h"
@@ -57,7 +58,7 @@ int main(int argc, char *argv[])
     QString crashDirectory = EchoMusic::CrashDiagnostics::argumentLogDirectory(argc, argv);
     if (crashDirectory.isEmpty())
         crashDirectory = QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
-                         QStringLiteral("/logs");
+                         '/' + EchoMusic::AppConstants::Paths::logs;
     // Its destructor runs after QApplication: initialization and native/Qt
     // teardown failures have the same emergency reporting path as runtime faults.
     EchoMusic::CrashDiagnostics crashDiagnostics(crashDirectory);

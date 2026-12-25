@@ -60,6 +60,23 @@ private slots:
         QCOMPARE(target->type, ShareResource::Plugin);
         QCOMPARE(target->query.value("source"), QString("https://example.org/index.json"));
     }
+    void webBaseAcceptsOnlyMatchingHostsAndCompletePathSegments()
+    {
+        const ShareTarget album{ShareResource::Album, "123", {}};
+        const auto link = shareWebUrl(album);
+        QCOMPARE(link.adjusted(QUrl::RemoveQuery),
+                 QUrl("https://hoowhoami.github.io/EchoMusicNext/share/"));
+        const auto parsed = parseShareTarget(link.adjusted(QUrl::StripTrailingSlash).toString());
+        QVERIFY(parsed && *parsed == album);
+        auto unrelated = link;
+        unrelated.setHost("unrelated.example");
+        QVERIFY(!parseShareTarget(unrelated.toString()));
+        unrelated.setPath("/EchoMusic/share/");
+        QVERIFY(!parseShareTarget(unrelated.toString()));
+        unrelated = link;
+        unrelated.setPath(link.path().chopped(1) + "s/");
+        QVERIFY(!parseShareTarget(unrelated.toString()));
+    }
     void malformedOrUnrelatedLinksDoNotBecomeResources()
     {
         for (const auto &text :

@@ -1,5 +1,6 @@
 add_library(
     echo_settings_keys STATIC
+    AppConstants.h
     StorageFence.h
     StorageFence.cpp
     SettingsStore.h

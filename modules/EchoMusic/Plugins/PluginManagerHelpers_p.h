@@ -21,9 +21,6 @@
 
 namespace EchoMusic::PluginManagerDetail
 {
-inline const QString statisticsEndpoint =
-    "https://echomusic-plugin-marketplace.hoowhoami.dpdns.org";
-inline const QString official = "https://github.com/hoowhoami/EchoMusicNextPlugins";
 inline QString localPluginId(const QString &directory)
 {
     return PluginPackage::inspectDirectory(directory).id;

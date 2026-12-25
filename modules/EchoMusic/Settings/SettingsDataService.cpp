@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "PluginInstallationStore.h"
 #include "PluginInstallTransaction.h"
 #include "SettingsKeys.h"
@@ -196,7 +197,7 @@ void SettingsDataService::create(const QUrl &file, bool settings, bool plugins)
                 Q_UNUSED(filesSnapshot)
                 auto result = SettingsBackupArchive::create(
                     file.toLocalFile(), staging->path(), preferences, settings, entries, plugins,
-                    root + "/plugins", filesRoot, version, *cancel);
+                    AppConstants::Paths::pluginRoot(root), filesRoot, version, *cancel);
                 if (transfer) {
                     if (result.error.isEmpty()) {
                         QFile archive(file.toLocalFile());
@@ -445,7 +446,7 @@ void SettingsDataService::finishShutdown(std::function<void(QString)> complete)
         complete(decodeError);
         return;
     }
-    const auto catalog = PluginInstallationStore(m_root + "/plugins").records();
+    const auto catalog = PluginInstallationStore(AppConstants::Paths::pluginRoot(m_root)).records();
     auto watcher = new QFutureWatcher<SettingsRestoreResult>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, values, complete] {
         auto result = watcher->result();
@@ -454,7 +455,8 @@ void SettingsDataService::finishShutdown(std::function<void(QString)> complete)
             if (m_restoreSettings)
                 SettingsBackupArchive::applyPreferences(m_settings, values);
             if (m_restorePlugins)
-                result.error = PluginInstallationStore(m_root + "/plugins").save(result.catalog);
+                result.error = PluginInstallationStore(AppConstants::Paths::pluginRoot(m_root))
+                                   .save(result.catalog);
             m_settings.sync();
             if (m_settings.status() != EchoMusic::SettingsStore::NoError)
                 result.error = tr("无法提交恢复后的设置");
@@ -494,7 +496,8 @@ void SettingsDataService::finishShutdown(std::function<void(QString)> complete)
         cleanup->setFuture(
             QtConcurrent::run(&m_workers, [root = m_root, result, staging = m_staging] {
                 QString error;
-                if (!result.error.isEmpty() && QFile::exists(root + "/settings-restore.json"))
+                if (!result.error.isEmpty() &&
+                    QFile::exists(root + '/' + AppConstants::Paths::restoreJournal))
                     error = SettingsBackupRestore::rollbackFiles(root, result.journal);
                 QDir(staging->path()).removeRecursively();
                 return error;

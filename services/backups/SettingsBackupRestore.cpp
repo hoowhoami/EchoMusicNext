@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "PluginPaths.h"
 #include "PluginInstallationStore.h"
 #include "PluginInstallTransaction.h"
@@ -40,7 +41,7 @@ QString ownedDirectoryError(const QString &root, const QString &relative)
 } // namespace
 bool SettingsBackupRestore::writeJournal(const QString &root, const QJsonObject &journal)
 {
-    QSaveFile file(root + "/settings-restore.json");
+    QSaveFile file(root + '/' + AppConstants::Paths::restoreJournal);
     const auto bytes = QJsonDocument(journal).toJson(QJsonDocument::Compact);
     if (!file.open(QIODevice::WriteOnly))
         return false;
@@ -55,10 +56,11 @@ SettingsBackupRestore::prepare(const QString &staging, const QJsonObject &manife
     SettingsRestoreResult result;
     result.catalog = catalog;
     const auto transaction = ".settings-restore-" + QUuid::createUuid().toString(QUuid::Id128);
-    if (QFile::exists(root + "/settings-restore.json") || !QDir().mkpath(root + '/' + transaction))
+    if (QFile::exists(root + '/' + AppConstants::Paths::restoreJournal) ||
+        !QDir().mkpath(root + '/' + transaction))
         return {"Pending restore must be recovered first", {}, {}};
     auto cleanup = qScopeGuard([&] {
-        if (!QFile::exists(root + "/settings-restore.json"))
+        if (!QFile::exists(root + '/' + AppConstants::Paths::restoreJournal))
             QDir(root + '/' + transaction).removeRecursively();
     });
     QJsonArray plans;
@@ -73,6 +75,7 @@ SettingsBackupRestore::prepare(const QString &staging, const QJsonObject &manife
     if (!writeJournal(root, result.journal))
         return {"Cannot persist restore journal", {}, {}};
     if (plugins) {
+        const PluginPaths paths(AppConstants::Paths::pluginRoot(root));
         const auto entries = manifest.value("plugins").toArray();
         QSet<QString> ids;
         for (int i = 0; i < entries.size(); ++i) {
@@ -95,11 +98,10 @@ SettingsBackupRestore::prepare(const QString &staging, const QJsonObject &manife
                     return {
                         "Backup plugin source differs from installed identity", {}, result.journal};
                 existingIndex = j;
-                previousPackage.root = PluginPaths(root + "/plugins").code(id);
+                previousPackage.root = paths.code(id);
                 break;
             }
             const auto installation = QUuid::createUuid().toString(QUuid::WithoutBraces);
-            const PluginPaths paths(root + "/plugins");
             const auto package = PluginPackage::importDirectory(staging + '/' + prefix + "/package",
                                                                 paths.images(), installation);
             if (!package.error.isEmpty() || package.id != id)
@@ -179,11 +181,11 @@ QString SettingsBackupRestore::rollbackFiles(const QString &root, const QJsonObj
             return "Cannot remove newly restored portable files";
     }
     if (journal.value("includesPlugins").toBool()) {
-        const auto error = PluginInstallationStore(root + "/plugins")
+        const auto error = PluginInstallationStore(AppConstants::Paths::pluginRoot(root))
                                .save(journal.value("oldCatalog").toArray().toVariantList());
         if (!error.isEmpty())
             return error;
-        return PluginInstallTransaction::recover(root + "/plugins");
+        return PluginInstallTransaction::recover(AppConstants::Paths::pluginRoot(root));
     }
 
     return {};
@@ -211,11 +213,11 @@ void SettingsBackupRestore::discard(const QString &root, const QJsonObject &jour
     const auto transaction = journal.value("transaction").toString();
     if (directory.match(transaction).hasMatch())
         QDir(root + '/' + transaction).removeRecursively();
-    QFile::remove(root + "/settings-restore.json");
+    QFile::remove(root + '/' + AppConstants::Paths::restoreJournal);
 }
 QString SettingsBackupRestore::recover(const QString &root, EchoMusic::SettingsStore &settings)
 {
-    QFile file(root + "/settings-restore.json");
+    QFile file(root + '/' + AppConstants::Paths::restoreJournal);
     if (!file.exists())
         return {};
     if (!file.open(QIODevice::ReadOnly) || file.size() > 4 * 1024 * 1024)
@@ -235,7 +237,8 @@ QString SettingsBackupRestore::recover(const QString &root, EchoMusic::SettingsS
         if (settings.status() != EchoMusic::SettingsStore::NoError)
             return "Cannot roll back application preferences";
     }
-    if (const auto error = PluginInstallTransaction::recover(root + "/plugins"); !error.isEmpty())
+    if (const auto error = PluginInstallTransaction::recover(AppConstants::Paths::pluginRoot(root));
+        !error.isEmpty())
         return error;
     discard(root, journal);
     return {};
@@ -246,7 +249,7 @@ QString SettingsBackupRestore::clearManagedFiles(const QString &root, const QStr
     QDir directory(root);
     for (const auto &entry :
          directory.entryInfoList(QDir::AllEntries | QDir::Hidden | QDir::NoDotAndDotDot)) {
-        if (entry.fileName() == "logs" || entry.absoluteFilePath() == lockPath)
+        if (entry.fileName() == AppConstants::Paths::logs || entry.absoluteFilePath() == lockPath)
             continue;
         const bool removed = entry.isDir() && !entry.isSymLink()
                                  ? QDir(entry.filePath()).removeRecursively()

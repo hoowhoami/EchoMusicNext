@@ -52,13 +52,21 @@ QString PluginPaths::code(const QString &id) const
 {
     return validId(id) ? m_root + '/' + id : QString();
 }
+QString PluginPaths::dataRoot() const
+{
+    return m_root + "/.data";
+}
 QString PluginPaths::data(const QString &id) const
 {
-    return validId(id) ? m_root + "/.data/" + id : QString();
+    return validId(id) ? dataRoot() + '/' + id : QString();
 }
 QString PluginPaths::state(const QString &file) const
 {
     return m_root + "/.state" + (file.isEmpty() ? QString() : '/' + file);
+}
+QString PluginPaths::installationCatalog() const
+{
+    return state("catalog.json");
 }
 QString PluginPaths::transactions(const QString &id) const
 {
@@ -67,6 +75,10 @@ QString PluginPaths::transactions(const QString &id) const
 QString PluginPaths::cache(const QString &id) const
 {
     return m_cache + (validId(id) ? "/private/" + id : QString());
+}
+QString PluginPaths::marketplaceCatalog() const
+{
+    return m_cache + "/marketplace/catalog.json";
 }
 QString PluginPaths::images() const
 {

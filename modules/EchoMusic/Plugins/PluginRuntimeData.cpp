@@ -23,15 +23,11 @@ QVariantList PluginRuntime::dataEntries() const
         const auto id = record.value("id").toString(), relative = record.value("path").toString();
         if (!PluginPaths::validId(id) || (relative.isEmpty() && !installationForId(id).isEmpty()))
             continue;
-        if (!relative.isEmpty() &&
-            relative != ".retained/" + id + '/' + QFileInfo(relative).fileName())
-            continue;
-        if (!relative.isEmpty() &&
-            !PluginInstallationStore::validToken(QFileInfo(relative).fileName()))
+        if (!relative.isEmpty() && !PluginInstallationStore::validRetainedPath(id, relative))
             continue;
         record["key"] = id + ':' + relative;
         record["retained"] = true;
-        record["path"] = relative.isEmpty() ? paths.data(id) : m_root + "/.data/" + relative;
+        record["path"] = relative.isEmpty() ? paths.data(id) : paths.dataRoot() + '/' + relative;
         record["source"] = record.value("origin").toMap().value("repository", tr("本地安装"));
         result.append(record);
     }

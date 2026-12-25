@@ -1,4 +1,5 @@
 #include "ReleaseManifest.h"
+#include "AppConstants.h"
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -11,7 +12,7 @@ namespace EchoMusic::ReleaseManifest
 {
 namespace
 {
-const QString releaseRoot = "https://github.com/hoowhoami/EchoMusicNext/releases/";
+const QString releaseRoot = AppConstants::appRepository() + "/releases/";
 const QRegularExpression semver(
     R"(^(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)\.(0|[1-9][0-9]*)(?:-([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?(?:\+([0-9A-Za-z-]+(?:\.[0-9A-Za-z-]+)*))?$)");
 bool numeric(const QString &s)

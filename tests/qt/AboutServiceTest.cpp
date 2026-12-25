@@ -30,6 +30,10 @@ namespace EchoMusic
 class AboutServiceTestAccess
 {
 public:
+    static QUrl endpoint(const AboutService &s)
+    {
+        return s.m_releaseEndpoint;
+    }
     static void endpoint(AboutService &s, QUrl url)
     {
         s.m_releaseEndpoint = url;
@@ -170,6 +174,9 @@ private slots:
         NetworkPreferences network(settings, api);
         HttpServer server;
         AboutService about(settings, network);
+        QCOMPARE(
+            AboutServiceTestAccess::endpoint(about),
+            QUrl("https://api.github.com/repos/hoowhoami/EchoMusicNext/releases?per_page=100"));
         AboutServiceTestAccess::endpoint(about, server.url());
         const auto expectedNotes = qEnvironmentVariable("ECHO_EXPECT_RELEASE_CHANGELOG");
         QFile notes(expectedNotes.isEmpty() ? QFINDTESTDATA("../../CHANGELOG.md") : expectedNotes);

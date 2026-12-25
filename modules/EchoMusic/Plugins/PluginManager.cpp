@@ -1,4 +1,5 @@
 #include "PluginPaths.h"
+#include "AppConstants.h"
 #include "SettingsKeys.h"
 #include "PluginManager.h"
 #include "SharingCommands.h"
@@ -35,11 +36,12 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
     m_sources = preferences.value(EchoMusic::SettingsKeys::Plugins::Sources).toList();
     bool found = false;
     for (const auto &value : m_sources)
-        if (value.toMap().value("url") == official)
+        if (value.toMap().value("url") == AppConstants::officialPluginSource)
             found = true;
     if (!found)
-        m_sources.prepend(normalizeSource(official, tr("EchoMusicNext 官方插件源")));
-    QFile cache(PluginPaths(runtime.directory()).cache() + "/marketplace/catalog.json");
+        m_sources.prepend(
+            normalizeSource(AppConstants::officialPluginSource, tr("EchoMusicNext 官方插件源")));
+    QFile cache(PluginPaths(runtime.directory()).marketplaceCatalog());
     if (cache.open(QIODevice::ReadOnly) && cache.size() <= 8 * 1024 * 1024) {
         const auto doc = QJsonDocument::fromJson(cache.readAll()).object();
         if (doc.value("schemaVersion").toInt() == 2) {
@@ -111,7 +113,7 @@ void PluginManager::attachRecordStore(JsonRecordStore &store)
         m_manifests.clear();
         // The existing on-disk marketplace snapshot is another disposable
         // source. Reattach exact publications before falling back to the network.
-        QFile cache(PluginPaths(m_runtime.directory()).cache() + "/marketplace/catalog.json");
+        QFile cache(PluginPaths(m_runtime.directory()).marketplaceCatalog());
         QHash<QString, QVariantMap> records;
         if (cache.open(QIODevice::ReadOnly) && cache.size() <= 8 * 1024 * 1024) {
             const auto doc = QJsonDocument::fromJson(cache.readAll()).object();

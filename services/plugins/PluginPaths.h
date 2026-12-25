@@ -16,10 +16,13 @@ public:
         return m_root;
     }
     QString code(const QString &id) const;
+    QString dataRoot() const;
     QString data(const QString &id) const;
     QString state(const QString &file = {}) const;
+    QString installationCatalog() const;
     QString transactions(const QString &id = {}) const;
     QString cache(const QString &id = {}) const;
+    QString marketplaceCatalog() const;
     QString images() const;
     static QString copyTree(const QString &source, const QString &destination);
 

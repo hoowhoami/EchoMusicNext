@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "AppContext_p.h"
 #include "AboutService.h"
 #include "AccountController.h"
@@ -83,9 +84,9 @@ int AppContext::prepare()
         return runRecoveryFailure(app, settings, restoreError, m_instance,
                                   RelaunchService::persistentArguments(app.arguments()));
     }
-    m_databaseRecovery = std::make_shared<DatabaseRecovery>(
-        QList<DatabaseSchema>{StorageService::schema(applicationData + "/music.sqlite"),
-                              PlaybackRepository::schema(applicationData + "/playback.sqlite")});
+    m_databaseRecovery = std::make_shared<DatabaseRecovery>(QList<DatabaseSchema>{
+        StorageService::schema(applicationData + '/' + AppConstants::Paths::musicDatabase),
+        PlaybackRepository::schema(applicationData + '/' + AppConstants::Paths::playbackDatabase)});
     return 0;
 }
 } // namespace EchoMusic

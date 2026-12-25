@@ -1,5 +1,6 @@
 #include "SettingsKeys.h"
 #include "PluginManager.h"
+#include "AppConstants.h"
 #include "SharingCommands.h"
 #include "NetworkPreferences.h"
 #include "PluginPackage.h"
@@ -223,7 +224,7 @@ EchoPluginContext *PluginManager::requestSettings(const QString &installation)
 }
 void PluginManager::openDocumentation()
 {
-    QDesktopServices::openUrl(QUrl(official + "/blob/main/docs/sdk.md"));
+    QDesktopServices::openUrl(QUrl(AppConstants::officialPluginSource + "/blob/main/docs/sdk.md"));
 }
 
 QString PluginManager::updateAllLabel() const
@@ -252,7 +253,7 @@ void PluginManager::refreshStatistics(bool force, bool reorder)
     m_statsLoading = true;
     const auto generation = m_generation;
     get(
-        QUrl(statisticsEndpoint + "/v1/plugins/stats"), 1024 * 1024,
+        QUrl(AppConstants::marketplaceStatsBase + QStringLiteral("/v1/plugins/stats")), 1024 * 1024,
         [this, requested, generation, reorder](QByteArray bytes, QString error, QVariantMap) {
             m_statsLoading = false;
             if (generation != m_generation)
@@ -293,7 +294,8 @@ void PluginManager::reportInstallation(const QVariantMap &record, bool success)
     // Report canonical repository metadata, never user-defined source labels,
     // account/device/activation identity or private paths.
     get(
-        QUrl(statisticsEndpoint + "/v1/plugins/events"), 1024 * 1024,
+        QUrl(AppConstants::marketplaceStatsBase + QStringLiteral("/v1/plugins/events")),
+        1024 * 1024,
         [this](QByteArray, QString error, QVariantMap) {
             if (error.isEmpty())
                 refreshStatistics(true, false);

@@ -152,8 +152,7 @@ private:
     QPointer<QNetworkReply> m_reply;
     PublishedRelease m_release;
     UpdateAsset m_asset;
-    QUrl m_releaseEndpoint{
-        "https://api.github.com/repos/hoowhoami/EchoMusicNext/releases?per_page=100"};
+    QUrl m_releaseEndpoint;
     std::unique_ptr<QSaveFile> m_file;
     std::unique_ptr<QCryptographicHash> m_hash;
     QTimer m_installPoll, m_installDeadline;

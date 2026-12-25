@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "AppContext_p.h"
 #include "AccountController.h"
 #include "AccountService.h"
@@ -99,7 +100,7 @@ void AppContext::createAccount()
          });
     m_startup = std::make_unique<StartupController>(
         storage, api, deviceRegistration, playback, network, savedAccounts,
-        applicationData + QStringLiteral("/music.sqlite"));
+        applicationData + '/' + AppConstants::Paths::musicDatabase);
     m_accountController = std::make_unique<AccountController>(api, account, savedAccounts, qrLogin,
                                                               userPlaylists, !smoke);
     auto &accountController = *m_accountController;

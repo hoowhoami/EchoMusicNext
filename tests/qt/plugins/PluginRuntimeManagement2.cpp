@@ -1,6 +1,7 @@
 #include "PluginRuntimeTest.h"
 #include "../SessionCacheLoss.h"
 #include "PluginRuntimeTestFixture.h"
+#include "AppConstants.h"
 
 void PluginRuntimeTest::marketplaceInstallsActualPackageAndRejectsTampering()
 {
@@ -74,7 +75,9 @@ void PluginRuntimeTest::marketplaceInstallsActualPackageAndRejectsTampering()
             connect(socket, &QTcpSocket::disconnected, socket, &QObject::deleteLater);
         });
     });
+    QList<QUrl> resolved;
     manager.m_resolveUrl = [&](const QUrl &url) {
+        resolved.append(url);
         return QUrl("http://127.0.0.1:" + QString::number(server.serverPort()) +
                     (url.path().endsWith(".echomod")            ? "/archive.echomod"
                      : url.path().endsWith("echo-plugins.json") ? "/echo-plugins.json"
@@ -377,6 +380,11 @@ ApplicationWindow {
     QVERIFY2(uiWarnings.isEmpty(), qPrintable(uiWarnings.join('\n')));
     uiRoot.reset();
     QTRY_VERIFY(!reportedEvent.isEmpty());
+    const QUrl statsBase(AppConstants::marketplaceStatsBase);
+    QCOMPARE(statsBase.scheme(), QStringLiteral("https"));
+    QVERIFY(!statsBase.host().isEmpty());
+    QVERIFY(resolved.contains(QUrl(statsBase.toString() + "/v1/plugins/stats")));
+    QVERIFY(resolved.contains(QUrl(statsBase.toString() + "/v1/plugins/events")));
     QVERIFY(!QJsonDocument(reportedEvent).toJson().contains("Private local label"));
     QCOMPARE(reportedEvent.value("plugin").toObject().value("sourceName").toString(),
              QString("hoowhoami/EchoMusicNextPlugins"));

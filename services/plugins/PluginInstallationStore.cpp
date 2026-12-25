@@ -12,6 +12,18 @@
 
 namespace EchoMusic
 {
+namespace
+{
+QString retainedPath(const QString &id, const QString &token)
+{
+    return ".retained/" + id + '/' + token;
+}
+} // namespace
+bool PluginInstallationStore::validRetainedPath(const QString &id, const QString &relative)
+{
+    const auto token = QFileInfo(relative).fileName();
+    return PluginPaths::validId(id) && validToken(token) && relative == retainedPath(id, token);
+}
 bool PluginInstallationStore::validToken(const QString &token)
 {
     static const QRegularExpression pattern(
@@ -20,7 +32,7 @@ bool PluginInstallationStore::validToken(const QString &token)
 }
 QVariantMap PluginInstallationStore::read(QString *error) const
 {
-    QFile file(m_paths.state("catalog.json"));
+    QFile file(m_paths.installationCatalog());
     if (!file.exists())
         return {{"version", 1}, {"installations", QVariantList{}}, {"retained", QVariantList{}}};
     if (!file.open(QIODevice::ReadOnly) || file.size() > 4 * 1024 * 1024) {
@@ -57,7 +69,7 @@ QString PluginInstallationStore::write(const QVariantMap &catalog) const
 {
     if (!QDir().mkpath(m_paths.state()))
         return "Cannot create plugin state directory";
-    QSaveFile file(m_paths.state("catalog.json"));
+    QSaveFile file(m_paths.installationCatalog());
     const auto bytes = QJsonDocument::fromVariant(catalog).toJson(QJsonDocument::Compact);
     if (bytes.size() > 4 * 1024 * 1024)
         return "Plugin installation catalog exceeds its limit";
@@ -146,18 +158,14 @@ QString PluginInstallationStore::recoverDataMove() const
         return error;
     if (catalog.value("dataMove") != token) {
         const auto moves = journal.value("moves").toArray();
-        const auto safe = [&](const QString &p) {
-            return p == id || (p.startsWith(".retained/" + id + '/') &&
-                               p == ".retained/" + id + '/' + QFileInfo(p).fileName() &&
-                               validToken(QFileInfo(p).fileName()));
-        };
+        const auto safe = [&](const QString &p) { return p == id || validRetainedPath(id, p); };
         for (int i = moves.size() - 1; i >= 0; --i) {
             const auto move = moves[i].toObject();
             const auto from = move.value("from").toString(), to = move.value("to").toString();
             if (!safe(from) || !safe(to))
                 return "Invalid retained-data boundary";
-            const auto source = m_paths.root() + "/.data/" + from,
-                       target = m_paths.root() + "/.data/" + to;
+            const auto source = m_paths.dataRoot() + '/' + from,
+                       target = m_paths.dataRoot() + '/' + to;
             if (QFileInfo(source).isSymLink() || QFileInfo(target).isSymLink())
                 return "Retained data cannot be redirected";
             if (!QDir(source).exists() && QDir(target).exists()) {
@@ -187,7 +195,7 @@ QString PluginInstallationStore::prepareData(const QString &id, const QVariantMa
         if (PluginPaths::sourceIdentity(r.value("origin").toMap()) !=
             PluginPaths::sourceIdentity(origin)) {
             const auto target =
-                ".retained/" + id + '/' + QUuid::createUuid().toString(QUuid::WithoutBraces);
+                retainedPath(id, QUuid::createUuid().toString(QUuid::WithoutBraces));
             if (!available)
                 moves.append(QJsonObject{{"from", id}, {"to", target}});
             r["path"] = target;
@@ -203,10 +211,9 @@ QString PluginInstallationStore::prepareData(const QString &id, const QVariantMa
                 PluginPaths::sourceIdentity(r.value("origin").toMap()) !=
                     PluginPaths::sourceIdentity(origin))
                 continue;
-            if (from != ".retained/" + id + '/' + QFileInfo(from).fileName() ||
-                !validToken(QFileInfo(from).fileName()))
+            if (!validRetainedPath(id, from))
                 return "Invalid retained data path";
-            if (QDir(m_paths.root() + "/.data/" + from).exists()) {
+            if (QDir(m_paths.dataRoot() + '/' + from).exists()) {
                 moves.append(QJsonObject{{"from", from}, {"to", id}});
                 r.remove("path");
                 value = r;
@@ -224,8 +231,8 @@ QString PluginInstallationStore::prepareData(const QString &id, const QVariantMa
         return "Cannot journal retained plugin data";
     for (const auto &value : moves) {
         const auto move = value.toObject();
-        const auto from = m_paths.root() + "/.data/" + move.value("from").toString(),
-                   to = m_paths.root() + "/.data/" + move.value("to").toString();
+        const auto from = m_paths.dataRoot() + '/' + move.value("from").toString(),
+                   to = m_paths.dataRoot() + '/' + move.value("to").toString();
         if (QFileInfo(from).isSymLink() || !QDir().mkpath(QFileInfo(to).absolutePath()) ||
             !QDir().rename(from, to)) {
             recoverDataMove();

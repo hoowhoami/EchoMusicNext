@@ -1,4 +1,5 @@
 #include "PluginPaths.h"
+#include "AppConstants.h"
 #include "PluginInstallationStore.h"
 #include "SettingsBackupArchive.h"
 #include "SettingsBackupRestore.h"
@@ -40,6 +41,31 @@ class SettingsBackupTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void pluginLayoutKeepsExistingProfilesAndCachesSeparate()
+    {
+        QTemporaryDir directory;
+        QVERIFY(directory.isValid());
+        const auto root = QFileInfo(directory.path()).canonicalFilePath();
+        const PluginPaths paths(AppConstants::Paths::pluginRoot(root));
+        const PluginPaths other(AppConstants::Paths::pluginRoot(root + "/other"));
+        QCOMPARE(paths.code("test.backup"), root + "/plugins/test.backup");
+        QCOMPARE(paths.data("test.backup"), root + "/plugins/.data/test.backup");
+        QCOMPARE(paths.installationCatalog(), root + "/plugins/.state/catalog.json");
+        QCOMPARE(paths.transactions("test.backup"), root + "/plugins/.transactions/test.backup");
+        QVERIFY(paths.marketplaceCatalog().endsWith("/marketplace/catalog.json"));
+        QVERIFY(paths.marketplaceCatalog() != other.marketplaceCatalog());
+        QVERIFY(paths.marketplaceCatalog() != paths.installationCatalog());
+        QVERIFY(paths.data("../other").isEmpty());
+
+        const QString token = "00000000-0000-0000-0000-000000000001";
+        const auto retained = ".retained/test.backup/" + token;
+        QVERIFY(PluginInstallationStore::validRetainedPath("test.backup", retained));
+        QVERIFY(!PluginInstallationStore::validRetainedPath("test.other", retained));
+        QVERIFY(
+            !PluginInstallationStore::validRetainedPath("test.backup", retained + "/../" + token));
+        QVERIFY(!PluginInstallationStore::validRetainedPath("test.backup",
+                                                            ".retained/test.backup/bad"));
+    }
     void resetPreservesLiveInstanceLockAndLogs()
     {
         QTemporaryDir directory;

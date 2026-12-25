@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "AppContext_p.h"
 #include "ApiClient.h"
 #include "PluginRuntime.h"
@@ -12,7 +13,6 @@
 #include <QQuickWindow>
 #include <QQmlApplicationEngine>
 #include <QSet>
-#include <QStandardPaths>
 #include <QProcess>
 #include <QUrlQuery>
 
@@ -126,7 +126,7 @@ void AppContext::wireSmoke()
         // Smoke uses temporary storage and waits for API, device writer, account
         // account catalog, then SQL to drain in their ownership order.
         if (!useStartup)
-            storage.initialize(smokeDirectory.path() + QStringLiteral("/music.sqlite"));
+            storage.initialize(applicationData + '/' + AppConstants::Paths::musicDatabase);
         bind(&storage, &EchoMusic::StorageService::initialized, &api, [&] { api.capabilities(); });
         bind(&api, &EchoMusic::ApiClient::succeeded, &m_callbacks, [&] {
             smokeApiReady = true;

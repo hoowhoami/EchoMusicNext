@@ -1,3 +1,4 @@
+#include "AppConstants.h"
 #include "SettingsKeys.h"
 #include "LogService.h"
 #include "CrashDiagnostics.h"
@@ -437,7 +438,7 @@ LogService::LogService(const QString &directory, int level, bool console,
                        EchoMusic::SettingsStore *preferences, bool commandLineLevel)
     : m_directory(directory.isEmpty()
                       ? QStandardPaths::writableLocation(QStandardPaths::AppLocalDataLocation) +
-                            QStringLiteral("/logs")
+                            '/' + AppConstants::Paths::logs
                       : directory)
 {
     m_level = qBound(0, level, 4);
