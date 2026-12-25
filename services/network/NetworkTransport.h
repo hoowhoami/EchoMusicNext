@@ -1,5 +1,6 @@
 #pragma once
 #include "NetworkConfiguration.h"
+#include "DohProtocol.h"
 #include <QObject>
 #include <QThread>
 #include <QHostAddress>
@@ -35,11 +36,15 @@ public:
     /// Raw TCP uses the DNS policy while retaining its direct socket route.
     void lookupHost(const QString &host, QObject *receiver,
                     std::function<void(QList<QHostAddress>, QString)> complete);
+    void lookupEch(const QString &host, QObject *receiver, bool refresh,
+                   std::function<void(const DohProtocol::Answer &)> complete);
 signals:
     void mediaRequestRejected(const QString &token, int status);
-    void hostResolved(quint64 request, const QList<QHostAddress> &addresses, const QString &error);
+    void hostResolved(quint64 request, const DohProtocol::Answer &answer);
 
 private:
+    void lookup(const QString &host, QObject *receiver, bool ech, bool refresh,
+                std::function<void(const DohProtocol::Answer &)> complete);
     QThread m_thread;
     NetworkTransportWorker *m_worker;
     quint16 m_port = 0;

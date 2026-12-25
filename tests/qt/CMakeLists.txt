@@ -1407,8 +1407,8 @@ set_tests_properties(
 add_test(
     NAME plugin-update-tasks
     COMMAND
-        echo-plugin-runtime-test installedCatalogHeatAndOrder marketplaceHeatScaleAndOrder
-        marketplaceCatalogGroupsIdsAndSelectsPublisher
+        echo-plugin-runtime-test installedCatalogHeatAndOrder marketplaceHeatManualRetry
+        marketplaceHeatScaleAndOrder marketplaceCatalogGroupsIdsAndSelectsPublisher
         marketplacePublisherUpdatesRetainIdentityAndData
         marketplaceUpdateTasksFilterDismissAndReplace marketplaceUpdateActionsFollowRuntime
         marketplaceUpdateTasksRunBatchAndRetry marketplaceStartupCheckDefersRecoversAndStops
@@ -1663,6 +1663,18 @@ target_link_libraries(
 add_test(NAME playback-page COMMAND echo-playback-page-test)
 target_link_libraries(echo-playback-page-test PRIVATE Qt6::QuickPrivate)
 set_tests_properties(playback-page PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 90)
+if(APPLE)
+    # Only the RenderControl case can run Metal without a platform swapchain.
+    add_test(NAME playback-cover-glass-metal COMMAND echo-playback-page-test coverGlassMaterial)
+    set_tests_properties(
+        playback-cover-glass-metal
+        PROPERTIES
+            ENVIRONMENT
+            "QT_QPA_PLATFORM=offscreen;QT_QUICK_BACKEND=rhi;QSG_RHI_BACKEND=metal;QSG_RENDER_LOOP=basic"
+            TIMEOUT
+            45
+    )
+endif()
 echo_copy_rust_runtime(echo-playback-page-test)
 qt_add_executable(echo-doh-test DohTest.cpp)
 set_target_properties(echo-doh-test PROPERTIES QT_QML_MODULE_NO_IMPORT_SCAN TRUE)

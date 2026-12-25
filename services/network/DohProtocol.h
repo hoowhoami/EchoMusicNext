@@ -6,11 +6,15 @@
 
 namespace EchoMusic::DohProtocol
 {
+inline constexpr quint16 Https = 65;
 struct Answer
 {
     QList<QHostAddress> addresses;
     quint32 ttlSeconds = 0;
     QString error;
+    QByteArray echConfig = {};
+    QString echProvider = {};
+    bool fromCache = false;
 };
 QString normalizedHost(QString host);
 QByteArray query(const QString &host, quint16 type, quint16 id);

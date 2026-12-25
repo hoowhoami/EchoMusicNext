@@ -1,4 +1,6 @@
 #include "DohResolver.h"
+#include "ApiClient.h"
+#include "NetworkConfiguration.h"
 #include <QDeadlineTimer>
 #include <QHostInfo>
 #include <QNetworkAccessManager>
@@ -23,7 +25,16 @@ struct DohResolver::Pending
         int active = 0;
         bool settled = false;
     };
-    Race ipv4, ipv6;
+    Race primary, ipv6;
+    Race &race(quint16 type)
+    {
+        return type == 28 ? ipv6 : primary;
+    }
+    QString host;
+    QList<QUrl> endpoints;
+    bool ech = false;
+    QStringList parallelProviders;
+    QString echError;
     quint64 generation;
 };
 DohResolver::DohResolver(QNetworkAccessManager &network, QObject *parent)
@@ -45,12 +56,14 @@ void DohResolver::configure(const QUrl &endpoint)
 {
     configureEndpoints(endpoint.isEmpty() ? QList<QUrl>{} : QList<QUrl>{endpoint});
 }
-void DohResolver::configureEndpoints(const QList<QUrl> &endpoints)
+void DohResolver::configureEndpoints(const QList<QUrl> &endpoints, const QString &provider)
 {
-    if (m_endpoints == endpoints)
+    const auto name = NetworkConfiguration::normalizedDohProvider(provider);
+    if (m_endpoints == endpoints && m_provider == name)
         return;
     clear();
     m_endpoints = endpoints;
+    m_provider = name;
     m_endpoint = endpoints.value(0);
 }
 bool DohResolver::privateHost(const QString &host)
@@ -87,6 +100,18 @@ void DohResolver::clear()
 QObject *DohResolver::lookup(const QString &raw, QObject *context, Completion complete,
                              bool bootstrap)
 {
+    return resolve(DohProtocol::normalizedHost(raw), context, std::move(complete), bootstrap, false,
+                   false);
+}
+QObject *DohResolver::lookupEch(const QString &raw, QObject *context, Completion complete,
+                                bool refresh)
+{
+    return resolve(DohProtocol::normalizedHost(raw), context, std::move(complete), false, true,
+                   refresh);
+}
+QObject *DohResolver::resolve(QString host, QObject *context, Completion complete, bool bootstrap,
+                              bool ech, bool refresh)
+{
     auto *ticket = new QObject(context);
     const auto deliver = [owner = QPointer(this), generation = m_generation, ticket,
                           complete](DohProtocol::Answer result) {
@@ -99,8 +124,11 @@ QObject *DohResolver::lookup(const QString &raw, QObject *context, Completion co
                          : DohProtocol::Answer{{}, 0, QStringLiteral("DNS 配置已变更，请重试")});
         });
     };
-    const auto host = DohProtocol::normalizedHost(raw);
     const QHostAddress literal(host);
+    if (ech && (!literal.isNull() || privateHost(host) || host.endsWith(".localhost"))) {
+        deliver({{}, 0, QStringLiteral("ECH 仅支持公共域名")});
+        return ticket;
+    }
     if (!literal.isNull()) {
         deliver({{literal}, 0, {}});
         return ticket;
@@ -113,7 +141,7 @@ QObject *DohResolver::lookup(const QString &raw, QObject *context, Completion co
         deliver({{}, 0, QStringLiteral("DNS 域名无效")});
         return ticket;
     }
-    if (m_endpoint.isEmpty() || bootstrap || privateHost(host)) {
+    if (!ech && (m_endpoint.isEmpty() || bootstrap || privateHost(host))) {
         const auto id = QHostInfo::lookupHost(host, ticket, [deliver](const QHostInfo &result) {
             deliver({result.addresses(), 0,
                      result.error() == QHostInfo::NoError ? QString() : result.errorString()});
@@ -121,56 +149,80 @@ QObject *DohResolver::lookup(const QString &raw, QObject *context, Completion co
         connect(ticket, &QObject::destroyed, this, [id] { QHostInfo::abortHostLookup(id); });
         return ticket;
     }
-    if (const auto cached = m_cache.lookup(host)) {
+    const auto key = ech ? "https:" + host : host;
+    if (refresh)
+        m_cache.remove(key);
+    if (auto cached = m_cache.lookup(key)) {
+        cached->fromCache = true;
         deliver(*cached);
         return ticket;
     }
-    if (m_consumers >= 512 || (!m_pending.contains(host) && m_pending.size() >= 128)) {
+    if (m_consumers >= 512 || (!m_pending.contains(key) && m_pending.size() >= 128)) {
         deliver({{}, 0, QStringLiteral("DNS 解析请求过多")});
         return ticket;
     }
-    auto pending = m_pending.value(host);
+    auto pending = m_pending.value(key);
     const bool start = !pending;
     if (start) {
         pending = std::make_shared<Pending>();
         pending->generation = m_generation;
-        m_pending.insert(host, pending);
+        pending->host = host;
+        pending->ech = ech;
+        pending->endpoints = m_endpoints;
+        if (ech && pending->endpoints.isEmpty()) {
+            // Only the HTTPS record goes to these providers, once each. A/AAAA
+            // stay on the system resolver, including DoH server bootstrap.
+            for (const auto *provider : {"alidns", "dnspod", "cloudflare"}) {
+                NetworkConfiguration defaults;
+                defaults.dohProvider = provider;
+                pending->parallelProviders.append(defaults.dohProvider);
+                pending->endpoints.append(defaults.dohEndpoint());
+            }
+        }
+        m_pending.insert(key, pending);
     }
     ++m_consumers;
     pending->consumers.insert(ticket, std::move(complete));
-    connect(ticket, &QObject::destroyed, this, [this, host, weak = std::weak_ptr(pending), ticket] {
+    connect(ticket, &QObject::destroyed, this, [this, key, weak = std::weak_ptr(pending), ticket] {
         const auto item = weak.lock();
         if (!item || !item->consumers.remove(ticket))
             return;
         --m_consumers;
-        if (item->consumers.isEmpty() && m_pending.value(host) == item) {
-            m_pending.remove(host);
+        if (item->consumers.isEmpty() && m_pending.value(key) == item) {
+            m_pending.remove(key);
             for (const auto &reply : item->replies)
                 if (reply)
                     reply->abort();
         }
     });
     if (start) {
-        query(host, 1, pending);
-        query(host, 28, pending);
+        if (ech) {
+            const auto count =
+                pending->parallelProviders.isEmpty() ? 1 : pending->parallelProviders.size();
+            for (qsizetype i = 0; i < count; ++i)
+                query(key, DohProtocol::Https, pending);
+        } else {
+            query(key, 1, pending);
+            query(key, 28, pending);
+        }
     }
     return ticket;
 }
-void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr<Pending> &pending)
+void DohResolver::query(const QString &key, quint16 type, const std::shared_ptr<Pending> &pending)
 {
     const auto question =
-        DohProtocol::query(host, type, quint16(QRandomGenerator::global()->generate()));
+        DohProtocol::query(pending->host, type, quint16(QRandomGenerator::global()->generate()));
     if (question.isEmpty()) {
         pending->answers.append({{}, 0, QStringLiteral("DNS 域名无效")});
-        finished(host, pending);
+        finished(key, pending);
         return;
     }
-    auto &race = type == 1 ? pending->ipv4 : pending->ipv6;
-    if (race.settled || race.attempts.size() >= m_endpoints.size() ||
-        m_pending.value(host) != pending)
+    auto &race = pending->race(type);
+    if (race.settled || race.attempts.size() >= pending->endpoints.size() ||
+        m_pending.value(key) != pending)
         return;
     const int index = race.attempts.size();
-    QNetworkRequest request(m_endpoints.at(index));
+    QNetworkRequest request(pending->endpoints.at(index));
     request.setRawHeader("Accept", "application/dns-message");
     request.setHeader(QNetworkRequest::ContentTypeHeader, "application/dns-message");
     request.setAttribute(QNetworkRequest::RedirectPolicyAttribute,
@@ -185,12 +237,12 @@ void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr
     race.attempts.append(reply);
     ++race.active;
     // A slow address must not consume the full deadline before its siblings start.
-    if (index + 1 < m_endpoints.size())
-        QTimer::singleShot(250, this, [this, host, type, pending, index] {
-            const auto &current = type == 1 ? pending->ipv4 : pending->ipv6;
+    if (pending->parallelProviders.isEmpty() && index + 1 < pending->endpoints.size())
+        QTimer::singleShot(250, this, [this, key, type, pending, index] {
+            const auto &current = pending->race(type);
             if (current.attempts.size() == index + 1 && !current.settled &&
                 !current.deadline.hasExpired())
-                query(host, type, pending);
+                query(key, type, pending);
         });
     auto bytes = std::make_shared<QByteArray>();
     auto failed = std::make_shared<QString>();
@@ -208,12 +260,12 @@ void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr
         }
     });
     connect(reply, &QNetworkReply::finished, this,
-            [this, reply, bytes, failed, question, host, pending, deadline, type] {
+            [this, reply, bytes, failed, question, key, pending, deadline, type, index] {
                 deadline->stop();
                 reply->deleteLater();
-                if (pending->generation != m_generation || m_pending.value(host) != pending)
+                if (pending->generation != m_generation || m_pending.value(key) != pending)
                     return;
-                auto &current = type == 1 ? pending->ipv4 : pending->ipv6;
+                auto &current = pending->race(type);
                 if (current.settled)
                     return;
                 --current.active;
@@ -242,29 +294,42 @@ void DohResolver::query(const QString &host, quint16 type, const std::shared_ptr
                     answer.error = QStringLiteral("DoH 响应类型无效");
                 else
                     answer = DohProtocol::parse(*bytes, question);
-                if (!answer.error.isEmpty()) {
-                    if (current.attempts.size() < m_endpoints.size() &&
+                if (pending->ech && !answer.echConfig.isEmpty() &&
+                    !ApiClient::supportsEchConfig(answer.echConfig)) {
+                    answer.echConfig.clear();
+                    answer.error = QStringLiteral("DNS 返回的 ECH 配置无效或不受支持");
+                }
+                // Empty HTTPS records cannot beat a usable config. Cache a
+                // negative only if every response was a valid negative.
+                if (!answer.error.isEmpty() || (pending->ech && answer.echConfig.isEmpty())) {
+                    if (pending->ech && !answer.error.isEmpty())
+                        pending->echError = answer.error;
+                    if (current.attempts.size() < pending->endpoints.size() &&
                         !current.deadline.hasExpired()) {
-                        query(host, type, pending);
+                        query(key, type, pending);
                         return;
                     }
                     if (current.active > 0)
                         return;
+                    if (pending->ech)
+                        answer.error = pending->echError;
                 }
+                if (!answer.echConfig.isEmpty())
+                    answer.echProvider = pending->parallelProviders.value(index, m_provider);
                 current.settled = true;
                 for (const auto &other : std::as_const(current.attempts))
                     if (other && other != reply && !other->isFinished())
                         other->abort();
                 pending->answers.append(answer);
-                finished(host, pending);
+                finished(key, pending);
             });
     deadline->start(int(race.deadline.remainingTime()));
 }
-void DohResolver::finished(const QString &host, const std::shared_ptr<Pending> &pending)
+void DohResolver::finished(const QString &key, const std::shared_ptr<Pending> &pending)
 {
-    if (pending->answers.size() != 2 || m_pending.value(host) != pending)
+    if (pending->answers.size() != (pending->ech ? 1 : 2) || m_pending.value(key) != pending)
         return;
-    m_pending.remove(host);
+    m_pending.remove(key);
     DohProtocol::Answer result;
     result.ttlSeconds = 3600;
     QString error;
@@ -273,6 +338,10 @@ void DohResolver::finished(const QString &host, const std::shared_ptr<Pending> &
             if (error.isEmpty())
                 error = answer.error;
             continue;
+        }
+        if (pending->ech) {
+            result.echConfig = answer.echConfig;
+            result.echProvider = answer.echProvider;
         }
         result.ttlSeconds = std::min(result.ttlSeconds, answer.ttlSeconds);
         for (const auto &address : answer.addresses)
@@ -291,8 +360,9 @@ void DohResolver::finished(const QString &host, const std::shared_ptr<Pending> &
     if (result.addresses.isEmpty())
         result.error = error;
     if (result.error.isEmpty())
-        m_cache.insert(host, result, qint64(result.ttlSeconds) * 1000,
-                       quint64(256 + host.size() * 2 + result.addresses.size() * 64));
+        m_cache.insert(key, result, qint64(result.ttlSeconds) * 1000,
+                       quint64(256 + key.size() * 2 + result.addresses.size() * 64 +
+                               result.echConfig.size() + result.echProvider.size() * 2));
     const auto consumers = std::exchange(pending->consumers, {});
     for (auto it = consumers.cbegin(); it != consumers.cend(); ++it) {
         --m_consumers;

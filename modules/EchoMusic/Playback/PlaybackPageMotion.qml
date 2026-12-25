@@ -19,6 +19,7 @@ Item {
     property real fromBlend: 0
     property real toBlend: 1
     property bool coverFlight: false
+    readonly property Item flightSurface: flightOwner.item as Item
     property bool entering: true
     signal previewAvailable(url artwork, size pixels)
     property rect fromRect
@@ -137,6 +138,7 @@ Item {
         }
     }
     Loader {
+        id: flightOwner
         active: motion.coverFlight
         sourceComponent: Item {
             objectName: "playbackCoverFlight"

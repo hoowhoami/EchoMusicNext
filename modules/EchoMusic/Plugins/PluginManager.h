@@ -10,6 +10,7 @@
 #include <QTemporaryDir>
 #include <QSet>
 #include <QTimer>
+#include <optional>
 class PluginRuntimeTest;
 namespace EchoMusic
 {
@@ -205,11 +206,18 @@ private:
     void fetchSource(QVariantMap source, quint64 generation,
                      std::function<void(QVariantMap, QVariantList)> complete, bool fresh = true,
                      bool installedOnly = false);
-    void refreshCatalogImpl(bool force, bool installedOnly);
+    // Internal reloads can require fresh data without overriding a failure cooldown.
+    enum class RefreshMode
+    {
+        IfStale,
+        Force,
+        Manual
+    };
+    void refreshCatalogImpl(RefreshMode mode, bool installedOnly);
     void rebuild();
     /// One deterministic publication per ID, with all enabled source memberships.
     QVariantList catalogOffers(const QString &manualSource = {}) const;
-    void refreshStatistics(bool force = false, bool reorder = true);
+    void refreshStatistics(RefreshMode mode, bool reorder);
     void reportInstallation(const QVariantMap &record, bool success);
     void save();
     void finishInstall(bool success, const QString &error, bool cancelled = false);
@@ -282,7 +290,8 @@ private:
     quint64 m_generation = 0;
     bool m_catalogLoading = false, m_busy = false, m_loaded = false, m_closing = false;
     bool m_catalogComplete = true, m_manifestRecovery = false;
-    bool m_updateFailed = false, m_statsLoading = false, m_installWasUpdate = false;
+    bool m_updateFailed = false, m_installWasUpdate = false;
+    std::optional<quint64> m_statsGeneration;
     QVariantMap m_stats, m_shareTarget, m_shareRecord;
     QString m_shareState, m_shareError, m_shareInstallError;
     bool m_shareInstalling = false;

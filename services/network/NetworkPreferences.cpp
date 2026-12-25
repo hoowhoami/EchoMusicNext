@@ -148,8 +148,7 @@ NetworkPreferences::NetworkPreferences(EchoMusic::SettingsStore &settings, ApiCl
     connect(monitor, &SystemNetworkMonitor::changed, this, [this](bool proxyOnly) {
         if (!proxyOnly || m_configuration.mode == NetworkConfiguration::Mode::System) {
             qCDebug(networkPolicyLog) << "Network configuration changed; retiring cached routes";
-            ++m_dnsRevision;
-            m_transport->recoverAfterWake();
+            recoverAfterWake();
         }
     });
     if (!m_transport->isReady() ||
@@ -223,6 +222,7 @@ void NetworkPreferences::recoverAfterWake()
 {
     ++m_dnsRevision;
     m_transport->recoverAfterWake();
+    emit networkRouteChanged();
 }
 QVariantMap NetworkPreferences::record(const NetworkConfiguration &configuration,
                                        const QString &reference) const
@@ -268,6 +268,7 @@ bool NetworkPreferences::commit(const NetworkConfiguration &configuration, const
     const bool changedTimeouts = m_apiSeconds != configuration.apiTimeoutSeconds ||
                                  m_playerSeconds != configuration.playerTimeoutSeconds;
     const auto oldReference = m_passwordId;
+    const auto priorRevision = m_dnsRevision;
     if (m_configuration.dohProvider != configuration.dohProvider ||
         m_configuration.dohCustomUrl != configuration.dohCustomUrl ||
         m_configuration.mode != configuration.mode ||
@@ -283,6 +284,8 @@ bool NetworkPreferences::commit(const NetworkConfiguration &configuration, const
     m_apiSeconds = configuration.apiTimeoutSeconds;
     m_playerSeconds = configuration.playerTimeoutSeconds;
     m_transport->apply(configuration, password);
+    if (priorRevision != m_dnsRevision)
+        emit networkRouteChanged();
     if (oldReference != reference)
         discardSecret(oldReference);
     setError({});

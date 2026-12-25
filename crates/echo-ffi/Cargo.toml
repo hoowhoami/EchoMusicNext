@@ -9,6 +9,10 @@ license.workspace = true
 crate-type = ["cdylib", "rlib"]
 
 [dependencies]
+reqwest.workspace = true
+rustls = { version = "0.23", default-features = false, features = ["std", "aws_lc_rs"] }
+rustls-platform-verifier = "0.7"
+base64 = "0.22"
 serde.workspace = true
 echo-upnp = { path = "../echo-upnp" }
 echo-airplay = { path = "../echo-airplay" }

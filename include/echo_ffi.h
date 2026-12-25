@@ -485,6 +485,26 @@ bool echo_diagnostic_zip(const char *staging,
                          size_t error_capacity);
 
 /**
+ * Check a DNS candidate before it wins the resolver race. No I/O or runtime needed.
+ * # Safety
+ * The caller lends a readable buffer of `len` bytes for the duration of this call.
+ */
+bool echo_ech_config_supported(const uint8_t *input, size_t len);
+
+/**
+ * Submit a required-ECH HTTPS POST. The result begins with a big-endian u16
+ * HTTP status. Zero indicates a transport error followed by a diagnostic code.
+ * # Safety
+ * Input is copied before return. Runtime, callback and context have the same
+ * lifetime and drain requirements as echo_runtime_submit.
+ */
+uint64_t echo_runtime_ech_post(const struct EchoRuntime *runtime,
+                               const uint8_t *input,
+                               size_t len,
+                               void (*callback)(void*, const struct EchoResult*),
+                               void *context);
+
+/**
  * Host-only protocol continuation, copied before return. No plugin JS runs on a Rust worker.
  * # Safety
  * Same runtime/input/callback ownership rules as echo_runtime_submit.

@@ -146,6 +146,12 @@ QVariantMap storage(const QString &message, const QUrl &url)
     return detail("storage", tr("存储失败"), message,
                   tr("请检查磁盘可用空间及临时目录的写入权限后重试。"), url, message);
 }
+QVariantMap echConfig(const QString &message, const QUrl &url)
+{
+    return detail("ech-config", tr("ECH 配置查询失败"), tr("无法获取插件统计服务的 ECH 配置"),
+                  tr("请检查网络连接和「网络设置」中的安全 DNS 服务商，然后手动刷新插件列表。"),
+                  url, message);
+}
 QVariantMap content(const QString &message, const QUrl &url)
 {
     return detail("invalid-content", tr("插件资料无效"), tr("插件索引或清单无效"),

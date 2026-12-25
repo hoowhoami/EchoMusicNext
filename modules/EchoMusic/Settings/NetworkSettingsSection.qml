@@ -57,7 +57,7 @@ SettingsSection {
     Component.onDestruction: password.clear()
     SettingsRow {
         heading: qsTr("安全 DNS（DoH）")
-        description: qsTr("默认使用系统 DNS；选择服务商后加密解析域名，连接失败时不会自动回退")
+        description: section.dohDraft === "system" ? qsTr("系统负责解析域名。插件统计连接失败时，会同时向阿里云 DNS、DNSPod 和 Cloudflare 查询 ECH 配置，使用最先返回的有效配置重试") : section.dohDraft === "off" ? qsTr("使用系统 DNS，同时关闭插件统计的 ECH") : qsTr("仅使用所选服务商加密解析域名。插件统计连接失败时，也只向该服务商查询 ECH 配置")
         EchoSelect {
             objectName: "settingsDohProvider"
             colors: Theme.floating

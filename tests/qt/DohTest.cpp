@@ -18,6 +18,22 @@
 
 using namespace EchoMusic;
 
+// Record which providers were scheduled before any I/O and keep all traffic local.
+class RoutedDohNetwork final : public QNetworkAccessManager
+{
+public:
+    QStringList hosts;
+    QUrl local;
+    QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,
+                                 QIODevice *data) override
+    {
+        hosts.append(request.url().host());
+        auto routed = request;
+        routed.setUrl(local);
+        return QNetworkAccessManager::createRequest(op, routed, data);
+    }
+};
+
 class DohTest final : public QObject
 {
     Q_OBJECT
@@ -88,6 +104,200 @@ private slots:
         QVERIFY2(result.error.isEmpty(), qPrintable(result.error));
         QCOMPARE(result.addresses, QList<QHostAddress>{QHostAddress::LocalHost});
         QCOMPARE(result.ttlSeconds, quint32(30));
+    }
+    void httpsServiceBindingIsBoundToTheOrigin()
+    {
+        const auto query = DohProtocol::query("stats.example", DohProtocol::Https, 42);
+        QCOMPARE(query.right(4), QByteArray::fromHex("00410001"));
+        const auto config = testEchList();
+        const auto good =
+            httpsAnswer(query, config, QByteArray::fromHex("00010000010006026833026832"));
+        const auto result = DohProtocol::parse(good, query);
+        QCOMPARE(result.echConfig, config);
+        QVERIFY(result.addresses.isEmpty());
+        QCOMPARE(result.ttlSeconds, 60U);
+        const auto explicitHttp = httpsAnswer(
+            query, config, QByteArray::fromHex("0001000001000908687474702f312e3100020000"));
+        QCOMPARE(DohProtocol::parse(explicitHttp, query).echConfig, config);
+        const auto h2Only =
+            httpsAnswer(query, config, QByteArray::fromHex("0001000001000302683200020000"));
+        QVERIFY(DohProtocol::parse(h2Only, query).echConfig.isEmpty());
+        const auto compressed = httpsAnswer(query, config, QByteArray::fromHex("0001c00c"));
+        QVERIFY(!DohProtocol::parse(compressed, query).error.isEmpty());
+        auto unrelated = good;
+        unrelated.replace(query.size(), 2, QByteArray::fromHex("0362616400"));
+        QVERIFY(DohProtocol::parse(unrelated, query).echConfig.isEmpty());
+        for (const auto &prefix : {"000000", "00010362616400", "0001000003000201bb0004000000040000",
+                                   "000100000300020050", "00010000000002000900090000",
+                                   "00010000050000", "00010000020000", "0001000001000105"}) {
+            const auto bytes = httpsAnswer(query, config, QByteArray::fromHex(prefix));
+            QVERIFY2(DohProtocol::parse(bytes, query).echConfig.isEmpty(), prefix);
+        }
+        auto bad = config;
+        bad[1] ^= 1;
+        QVERIFY(!DohProtocol::parse(httpsAnswer(query, bad), query).error.isEmpty());
+        bad = config;
+        bad[5] ^= 1;
+        QVERIFY(!DohProtocol::parse(httpsAnswer(query, bad), query).error.isEmpty());
+        QVERIFY(!DohProtocol::parse(good.chopped(1), query).error.isEmpty());
+        auto cname = answer(query, 0, 0, true);
+        cname[7] = 2;
+        const auto alias = DohProtocol::query("alias.example", 1, 0).mid(12).chopped(4);
+        cname += QByteArray::fromHex("c00c000500010000000a");
+        append16(cname, quint16(alias.size()));
+        cname += alias + alias + good.mid(query.size() + 2);
+        const auto chained = DohProtocol::parse(cname, query);
+        QCOMPARE(chained.echConfig, config);
+        QCOMPARE(chained.ttlSeconds, 10U);
+    }
+
+    void systemEchRacesProvidersWithoutSwitchingAddressDns()
+    {
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+        trustTestAuthority();
+        LocalDoh server;
+        QVERIFY(server.start());
+        RoutedDohNetwork network;
+        network.local = server.url();
+        network.setProxy(QNetworkProxy::NoProxy);
+        DohResolver resolver(network);
+        const QStringList providers{"dns.alidns.com", "doh.pub", "cloudflare-dns.com"};
+        int completed = 0;
+        DohProtocol::Answer last;
+        const auto done = [&](auto result) {
+            last = result;
+            ++completed;
+        };
+        server.respond = [&](const QByteArray &q) {
+            if (q.right(4) != QByteArray::fromHex("00410001"))
+                return QByteArray();
+            if (server.requests == 1)
+                return answer(q, 0, 30, true);
+            if (server.requests == 2)
+                return httpsAnswer(q, QByteArray::fromHex("0005ffff000100"));
+            return httpsAnswer(q, testEchList());
+        };
+        resolver.lookupEch("stats.example", this, done);
+        resolver.lookupEch("stats.example", this, done);
+        QCOMPARE(network.hosts, providers);
+        QTRY_COMPARE(completed, 2);
+        QCOMPARE(last.echConfig, testEchList());
+        const auto winner = last.echProvider;
+        QVERIFY(winner == "alidns" || winner == "dnspod" || winner == "cloudflare");
+        QVERIFY(!last.fromCache);
+        QCOMPARE(server.requests, 3);
+        resolver.lookupEch("stats.example", this, done);
+        QTRY_COMPARE(completed, 3);
+        QCOMPARE(last.echProvider, winner);
+        QVERIFY(last.fromCache);
+        QCOMPARE(network.hosts, providers);
+
+        // Neither all errors nor a mixture of empty and unusable replies can
+        // poison the next attempt. The first valid response cancels slow peers.
+        server.respond = [&](const QByteArray &q) {
+            return server.requests == 4 ? answer(q, 0, 30, true) : answer(q, 2);
+        };
+        resolver.lookupEch("stats.example", this, done, true);
+        QTRY_COMPARE(completed, 4);
+        QVERIFY(!last.error.isEmpty());
+        QVERIFY(last.echConfig.isEmpty());
+        QVERIFY(last.echProvider.isEmpty());
+        QVERIFY(!last.fromCache);
+        QCOMPARE(server.requests, 6);
+        int cancelled = 0;
+        connect(&network, &QNetworkAccessManager::finished, &network, [&](QNetworkReply *reply) {
+            if (reply->error() == QNetworkReply::OperationCanceledError)
+                ++cancelled;
+        });
+        server.respond = [&](const QByteArray &q) {
+            server.hold = true;
+            return httpsAnswer(q, testEchList());
+        };
+        resolver.lookupEch("stats.example", this, done);
+        QTRY_COMPARE_WITH_TIMEOUT(completed, 5, 2000);
+        QCOMPARE(last.echConfig, testEchList());
+        QCOMPARE(network.hosts, providers + providers + providers);
+        QCOMPARE(cancelled, 2);
+        network.hosts.clear();
+        server.hold = false;
+        server.respond = [](const auto &q) { return answer(q, 0, 30, true); };
+        resolver.lookupEch("stats.example", this, done, true);
+        QTRY_COMPARE(completed, 6);
+        QVERIFY(last.error.isEmpty());
+        QVERIFY(last.echConfig.isEmpty());
+        QCOMPARE(network.hosts, providers);
+        network.hosts.clear();
+        NetworkConfiguration config;
+        config.dohProvider = "google";
+        resolver.configureEndpoints(config.dohEndpoints());
+        resolver.lookupEch("stats.example", this, done);
+        QTRY_COMPARE(completed, 7);
+        QCOMPARE(network.hosts, QStringList({"8.8.8.8", "dns.google", "8.8.4.4"}));
+        network.hosts.clear();
+        resolver.configure(QUrl("https://custom.example/dns-query"));
+        resolver.lookupEch("stats.example", this, done);
+        QTRY_COMPARE(completed, 8);
+        QCOMPARE(network.hosts, QStringList{"custom.example"});
+        server.respond = [](const auto &q) { return httpsAnswer(q, testEchList()); };
+        resolver.lookupEch("stats.example", this, done, true);
+        QTRY_COMPARE(completed, 9);
+        QCOMPARE(last.echProvider, "custom");
+        resolver.configureEndpoints(config.dohEndpoints(), config.dohProvider);
+        resolver.lookupEch("stats.example", this, done);
+        QTRY_COMPARE(completed, 10);
+        QCOMPARE(last.echProvider, "google");
+        QVERIFY(!last.fromCache);
+    }
+    void echQueriesUseIndependentCacheAndCoalesce()
+    {
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+        trustTestAuthority();
+        LocalDoh server;
+        QVERIFY(server.start());
+        server.respond = [](const auto &query) {
+            return query.right(4) == QByteArray::fromHex("00410001")
+                       ? httpsAnswer(query, testEchList())
+                       : answer(query);
+        };
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy::NoProxy);
+        DohResolver resolver(network);
+        resolver.configure(server.url());
+        int completed = 0;
+        const auto done = [&](const DohProtocol::Answer &result) {
+            QCOMPARE(result.echConfig, testEchList());
+            ++completed;
+        };
+        resolver.lookupEch("stats.example", this, done);
+        resolver.lookupEch("STATS.example.", this, done);
+        resolver.lookup("stats.example", this, [&](const auto &result) {
+            QCOMPARE(result.addresses.size(), 2);
+            QVERIFY(result.echConfig.isEmpty());
+            ++completed;
+        });
+        QTRY_COMPARE(completed, 3);
+        QCOMPARE(server.requests, 3);
+        resolver.lookupEch("stats.example", this, done);
+        QTRY_COMPARE(completed, 4);
+        QCOMPARE(server.requests, 3);
+        resolver.lookupEch("stats.example", this, done, true);
+        resolver.lookupEch("stats.example", this, done, true);
+        QTRY_COMPARE(completed, 6);
+        QCOMPARE(server.requests, 4);
+        resolver.clear();
+        resolver.lookupEch("stats.example", this, done);
+        QTRY_COMPARE(completed, 7);
+        QCOMPARE(server.requests, 5);
+        server.hold = true;
+        auto *ticket = resolver.lookupEch("stats.example", this, done, true);
+        QTRY_COMPARE(server.requests, 6);
+        delete ticket;
+        resolver.clear();
+        QCOMPARE(completed, 7);
     }
     void resolverCoalescesCachesAndCancelsWithoutFallback()
     {

@@ -289,7 +289,7 @@ void PluginManager::tryStartupUpdateCheck()
     }
     m_startupChecking = true;
     if (!m_catalogLoading)
-        refreshCatalogImpl(true,
+        refreshCatalogImpl(RefreshMode::Force,
                            true); // Share a page's in-flight fetch; otherwise check installed IDs.
 }
 } // namespace EchoMusic

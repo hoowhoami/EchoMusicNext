@@ -4,6 +4,7 @@
 
 #include <QCoreApplication>
 #include <QTimer>
+#include <QtEndian>
 #include <QDate>
 #include <QJsonArray>
 #include <QJsonDocument>
@@ -1226,9 +1227,41 @@ QString ApiClient::errorMessage(const QByteArray &payload, const QString &fallba
     return message;
 }
 
+bool ApiClient::supportsEchConfig(const QByteArray &config)
+{
+    return echo_ech_config_supported(reinterpret_cast<const uint8_t *>(config.constData()),
+                                     size_t(config.size()));
+}
+
+quint64 ApiClient::submitEchPost(const QJsonObject &request, EchCompletion complete)
+{
+    if (!runtimeAvailable() || m_echPosts.size() >= 32)
+        return 0;
+    const auto bytes = QJsonDocument(request).toJson(QJsonDocument::Compact);
+    const auto id =
+        echo_runtime_ech_post(m_runtime, reinterpret_cast<const uint8_t *>(bytes.constData()),
+                              size_t(bytes.size()), callback, m_dispatcher);
+    if (id)
+        m_echPosts.insert(id, std::move(complete));
+    return id;
+}
+
+void ApiClient::cancelEchPost(quint64 id)
+{
+    if (m_echPosts.remove(id) && runtimeAvailable())
+        echo_runtime_cancel(m_runtime, id);
+}
+
 void ApiClient::deliver(quint64 id, quint64 revision, int status, const QByteArray &payload)
 {
     Q_ASSERT(QThread::currentThread() == thread());
+    if (auto complete = m_echPosts.take(id)) {
+        if (status != EchoStatus::Success || payload.size() < 2)
+            complete(0, "internal");
+        else
+            complete(qFromBigEndian<quint16>(payload.constData()), payload.mid(2));
+        return;
+    }
     if (!m_pending.contains(id) || m_closing || revision != m_revision)
         return;
     clearTransport(id);
@@ -1664,6 +1697,7 @@ void ApiClient::shutdown()
     resetMessageSendCooldown();
     clearInterceptions();
     auto runtime = std::exchange(m_runtime, nullptr);
+    m_echPosts.clear();
     m_pending.clear();
     m_suspended.clear();
     m_loginConfirmation.clear();

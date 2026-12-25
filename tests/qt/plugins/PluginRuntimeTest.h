@@ -180,6 +180,8 @@ private slots:
     void resourceAccountAndDisableDrainRealTransports();
     void ecosystemTasksActionsRetentionAndAccountLifetime();
     void installedCatalogHeatAndOrder();
+    void marketplaceHeatManualRetry();
+    void marketplaceHeatLiveEch();
     void marketplaceHeatScaleAndOrder();
     void marketplaceCatalogGroupsIdsAndSelectsPublisher();
     void marketplacePublisherUpdatesRetainIdentityAndData();

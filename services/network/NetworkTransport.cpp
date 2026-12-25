@@ -694,14 +694,19 @@ public:
         resource.setPath('/' + token);
         return {resource, {}};
     }
-    void lookupHost(quint64 request, const QString &host, DohResolver::Completion complete)
+    void lookupHost(quint64 request, const QString &host, bool ech, bool refresh,
+                    DohResolver::Completion complete)
     {
-        m_lookups.insert(
-            request,
-            m_dns.lookup(host, this, [this, request, complete](DohProtocol::Answer result) {
-                m_lookups.remove(request);
-                complete(result);
-            }));
+        auto done = [this, request, complete](DohProtocol::Answer result) {
+            m_lookups.remove(request);
+            complete(result);
+        };
+        if (ech && (!m_enabled || m_config.dohProvider == "off")) {
+            done({{}, 0, QStringLiteral("DoH 未就绪或已关闭")});
+            return;
+        }
+        m_lookups.insert(request, ech ? m_dns.lookupEch(host, this, done, refresh)
+                                      : m_dns.lookup(host, this, done));
     }
     void cancelLookup(quint64 request)
     {
@@ -745,7 +750,7 @@ public:
             for (auto *connection : std::as_const(m_connections))
                 connection->dnsChanged();
         }
-        m_dns.configureEndpoints(configuration.dohEndpoints());
+        m_dns.configureEndpoints(configuration.dohEndpoints(), configuration.dohProvider);
         m_enabled = true;
         const auto waiting = std::exchange(m_waiting, {});
         for (auto *socket : waiting) {
@@ -906,27 +911,41 @@ void NetworkTransport::recoverAfterWake()
 void NetworkTransport::lookupHost(const QString &host, QObject *receiver,
                                   std::function<void(QList<QHostAddress>, QString)> complete)
 {
+    lookup(host, receiver, false, false,
+           [complete = std::move(complete)](const DohProtocol::Answer &answer) {
+               complete(answer.addresses, answer.error);
+           });
+}
+void NetworkTransport::lookupEch(const QString &host, QObject *receiver, bool refresh,
+                                 std::function<void(const DohProtocol::Answer &)> complete)
+{
+    lookup(host, receiver, true, refresh, std::move(complete));
+}
+void NetworkTransport::lookup(const QString &host, QObject *receiver, bool ech, bool refresh,
+                              std::function<void(const DohProtocol::Answer &)> complete)
+{
     auto *delivery = new QObject(receiver);
     const auto request = ++m_nextLookup;
     connect(this, &NetworkTransport::hostResolved, delivery,
-            [delivery, request, complete = std::move(complete)](
-                quint64 id, const QList<QHostAddress> &addresses, const QString &error) {
+            [delivery, request, complete = std::move(complete)](quint64 id,
+                                                                const DohProtocol::Answer &answer) {
                 if (id != request)
                     return;
                 delivery->deleteLater();
-                complete(addresses, error);
+                complete(answer);
             });
     connect(delivery, &QObject::destroyed, this, [this, request] {
         QMetaObject::invokeMethod(m_worker,
                                   [worker = m_worker, request] { worker->cancelLookup(request); });
     });
     connect(this, &QObject::destroyed, delivery, &QObject::deleteLater);
-    QMetaObject::invokeMethod(m_worker, [this, worker = m_worker, request, host] {
-        worker->lookupHost(request, host, [this, request](const DohProtocol::Answer &answer) {
-            QMetaObject::invokeMethod(this, [this, request, answer] {
-                emit hostResolved(request, answer.addresses, answer.error);
-            });
-        });
+    QMetaObject::invokeMethod(m_worker, [this, worker = m_worker, request, host, ech, refresh] {
+        worker->lookupHost(request, host, ech, refresh,
+                           [this, request](const DohProtocol::Answer &answer) {
+                               QMetaObject::invokeMethod(this, [this, request, answer] {
+                                   emit hostResolved(request, answer);
+                               });
+                           });
     });
 }
 void NetworkTransport::afterPendingChanges(std::function<void()> complete)

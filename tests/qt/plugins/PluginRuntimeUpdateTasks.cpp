@@ -54,6 +54,134 @@ void serve(QTcpServer &server, std::function<QPair<int, QByteArray>(QByteArray)>
 }
 } // namespace
 
+void PluginRuntimeTest::marketplaceHeatLiveEch()
+{
+    if (!qEnvironmentVariableIsSet("ECHO_TEST_LIVE_ECH"))
+        QSKIP("Explicit opt-in for live read-only statistics");
+    Host host({}, true);
+    PluginManager manager(host.runtime, host.settings);
+    manager.setNetworkPreferences(host.network.get());
+    // Index zero is the UI's “all sources” filter.
+    const auto sourceId = manager.sourceIds().value(1);
+    QVERIFY(!sourceId.isEmpty());
+    const QString id = "spectrum-visualizer";
+    const auto key = sourceId + ':' + id;
+    manager.m_entries = {QVariantMap{{"sourceId", sourceId}, {"id", id}, {"key", key}}};
+    QCOMPARE(host.network->dohProvider(), "system");
+    manager.refreshStatistics(PluginManager::RefreshMode::Manual, true);
+    QVERIFY(manager.m_statsGeneration.has_value());
+    QTRY_VERIFY_WITH_TIMEOUT(!manager.m_statsGeneration, 12000);
+    QCOMPARE(manager.m_statsFailures, 0);
+    QVERIFY(manager.m_stats.value(key).toMap().contains("score"));
+    QCOMPARE(manager.m_statsRetryAt, 0);
+
+    // Interrupt only Qt's initial handshake. The two read-only requests use
+    // the real ECH path, first with a fresh lookup and then with its cached key.
+    QTcpServer proxy;
+    proxy.setProxy(QNetworkProxy::NoProxy);
+    QVERIFY(proxy.listen(QHostAddress::LocalHost));
+    host.network->recoverAfterWake();
+    manager.m_network.setProxy(
+        QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", proxy.serverPort()));
+    for (int i = 0; i < 2; ++i) {
+        manager.m_stats.clear();
+        manager.refreshStatistics(PluginManager::RefreshMode::Manual, true);
+        QTRY_VERIFY(proxy.hasPendingConnections());
+        auto *socket = proxy.nextPendingConnection();
+        QTRY_VERIFY(socket->canReadLine());
+        QVERIFY(socket->readAll().startsWith("CONNECT "));
+        socket->write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        QTRY_VERIFY(socket->bytesAvailable() > 0);
+        socket->readAll();
+        socket->disconnectFromHost();
+        QTRY_VERIFY_WITH_TIMEOUT(!manager.m_statsGeneration, 12000);
+        QCOMPARE(manager.m_statsFailures, 0);
+        QVERIFY(manager.m_stats.value(key).toMap().contains("score"));
+    }
+}
+
+void PluginRuntimeTest::marketplaceHeatManualRetry()
+{
+    Host host;
+    PluginManager manager(host.runtime, host.settings);
+    manager.m_sources = {source};
+    const QString id = "test.retry";
+    const auto row = offer(id, "1.0.0");
+    manager.m_entries = {row};
+    QVERIFY(host.runtime.installDirectory(
+        pluginPackage(host.temporary.path(), id, "export function activate(c){}"), origin));
+    QTRY_VERIFY(!host.runtime.loading());
+
+    QTcpServer server;
+    QVERIFY(server.listen(QHostAddress::LocalHost));
+    int requests = 0;
+    serve(server, [&](const QByteArray &request) -> QPair<int, QByteArray> {
+        // Preserve cached offers even when the catalog itself is unavailable.
+        if (!request.startsWith("POST /v1/plugins/stats "))
+            return {503, "catalog offline"};
+        if (++requests <= 2)
+            return {503, "statistics offline"};
+        return {200, R"({"ok":true,"plugins":[{"sourceId":"github:test/catalog",
+            "pluginId":"test.retry","stats":{"installCount":8,"updateCount":1,
+            "failureCount":0,"score":27,"lastInstalledAt":"","lastUpdatedAt":""}}]})"};
+    });
+    manager.m_resolveUrl = [&](const QUrl &url) {
+        return QUrl(QString("http://127.0.0.1:%1").arg(server.serverPort()) + url.path());
+    };
+    QTest::ignoreMessage(
+        QtInfoMsg,
+        QRegularExpression(
+            "^statistics finished request=[a-f0-9-]+ endpoint=stats https=failed https_status=503 "
+            "https_error=\\w+ ech=not_used ech_attempts=0 ech_dns=none ech_provider=none "
+            "status=503 elapsed_ms=\\d+$"));
+    manager.refreshCatalog();
+    QTRY_COMPARE(manager.m_statsFailures, 1);
+    const auto retryAt = manager.m_statsRetryAt;
+    QVERIFY(retryAt > QDateTime::currentMSecsSinceEpoch());
+    manager.refreshInstalled();
+    manager.refreshCatalogImpl(PluginManager::RefreshMode::Force, true);
+    QTRY_VERIFY(!manager.catalogLoading());
+    manager.refreshCatalog(); // Full catalog after an installed-only check.
+    QTRY_VERIFY(!manager.catalogLoading());
+    QVERIFY(!manager.m_statsGeneration);
+    QCOMPARE(manager.m_statsRetryAt, retryAt);
+    QCOMPARE(requests, 1);
+
+    manager.refreshInstalled(true);
+    QTRY_COMPARE(manager.m_statsFailures, 2);
+    QVERIFY(manager.m_statsRetryAt > retryAt);
+    manager.refreshInstalled();
+    QVERIFY(!manager.m_statsGeneration);
+    QCOMPARE(requests, 2);
+
+    manager.refreshCatalog(true, true);
+    QTRY_COMPARE(manager.m_statsRetryAt, 0);
+    QCOMPARE(manager.m_statsFailures, 0);
+    QCOMPARE(requests, 3);
+    QCOMPARE(manager.m_stats.value(row.value("key").toString()).toMap().value("score").toInt(), 27);
+
+    // Keep the previous request open across a manual reload. A late failure
+    // must not put the freshly populated catalog back into cooldown.
+    QTcpServer delayed;
+    QVERIFY(delayed.listen(QHostAddress::LocalHost));
+    const auto resolve = manager.m_resolveUrl;
+    manager.m_resolveUrl = [&](const QUrl &url) {
+        return QUrl(QString("http://127.0.0.1:%1").arg(delayed.serverPort()) + url.path());
+    };
+    manager.refreshStatistics(PluginManager::RefreshMode::Force, false);
+    QTRY_VERIFY(delayed.hasPendingConnections());
+    auto *old = delayed.nextPendingConnection();
+    manager.m_resolveUrl = resolve;
+    manager.refreshCatalog(true);
+    QTRY_COMPARE(requests, 4);
+    QTRY_VERIFY(!manager.m_statsGeneration);
+    old->write("HTTP/1.1 503 Unavailable\r\nContent-Length: 0\r\nConnection: close\r\n\r\n");
+    old->disconnectFromHost();
+    QTRY_VERIFY(manager.m_replies.isEmpty());
+    QCOMPARE(manager.m_statsRetryAt, 0);
+    QCOMPARE(manager.m_statsFailures, 0);
+}
+
 void PluginRuntimeTest::marketplaceHeatScaleAndOrder()
 {
     QCOMPARE(PluginMarketplaceStats::heatStars({}), -1.);

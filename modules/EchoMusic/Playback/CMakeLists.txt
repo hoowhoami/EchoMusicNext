@@ -39,6 +39,7 @@ qt_add_qml_module(
     PlaybackCoverLayout.qml
     CoverPlayback.qml
     CoverInteraction.qml
+    CoverGlass.qml
     SimplePlayback.qml
     KtvPlayback.qml
     KtvLine.qml
@@ -140,6 +141,9 @@ qt_add_shaders(
     shaders/background-mesh.vert
     shaders/background-mesh.frag
     shaders/lyric-fluid.frag
+    shaders/cover-scene.frag
+    shaders/cover-blur.frag
+    shaders/cover-normal.frag
     shaders/cover-highlight.frag
     shaders/photo-wall.frag
     shaders/lyric-mask.vert

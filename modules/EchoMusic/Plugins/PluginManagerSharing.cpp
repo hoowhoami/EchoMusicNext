@@ -103,7 +103,7 @@ bool PluginManager::openShare(const QUrl &url)
         if (value.toMap().value("id") == source.value("id"))
             enabled = value.toMap().value("enabled").toBool();
     if (enabled)
-        refreshCatalog(true);
+        refreshCatalogImpl(RefreshMode::Force, false);
     resolveShared();
     emit changed();
     return true;
@@ -232,11 +232,12 @@ QString PluginManager::updateAllLabel() const
     return m_batch ? tr("更新中 %1/%2").arg(m_batchDone).arg(m_batchTotal)
                    : tr("更新全部 %1 个插件").arg(updateCount());
 }
-void PluginManager::refreshStatistics(bool force, bool reorder)
+void PluginManager::refreshStatistics(RefreshMode mode, bool reorder)
 {
     const auto now = QDateTime::currentMSecsSinceEpoch();
-    if (m_closing || m_statsLoading || now < m_statsRetryAt ||
-        (!force && now - m_statsAt < 10 * 60 * 1000))
+    if (m_closing || m_statsGeneration == m_generation ||
+        (mode != RefreshMode::Manual && now < m_statsRetryAt) ||
+        (mode == RefreshMode::IfStale && now - m_statsAt < 10 * 60 * 1000))
         return;
     QJsonArray plugins;
     QSet<QString> requested;
@@ -250,14 +251,16 @@ void PluginManager::refreshStatistics(bool force, bool reorder)
     }
     if (plugins.isEmpty())
         return;
-    m_statsLoading = true;
+    // A refresh may finish before the previous catalog's stats request.
+    // That obsolete reply cannot satisfy or clear the new generation's request.
+    m_statsGeneration = m_generation;
     const auto generation = m_generation;
     get(
         QUrl(AppConstants::marketplaceStatsBase + QStringLiteral("/v1/plugins/stats")), 1024 * 1024,
         [this, requested, generation, reorder](QByteArray bytes, QString error, QVariantMap) {
-            m_statsLoading = false;
             if (generation != m_generation)
                 return;
+            m_statsGeneration.reset();
             QVariantMap results;
             if (error.isEmpty())
                 results = PluginMarketplaceStats::parse(bytes, requested, error);
@@ -298,7 +301,7 @@ void PluginManager::reportInstallation(const QVariantMap &record, bool success)
         1024 * 1024,
         [this](QByteArray, QString error, QVariantMap) {
             if (error.isEmpty())
-                refreshStatistics(true, false);
+                refreshStatistics(RefreshMode::Force, false);
         },
         QJsonDocument(QJsonObject{{"event", event},
                                   {"plugin", plugin},

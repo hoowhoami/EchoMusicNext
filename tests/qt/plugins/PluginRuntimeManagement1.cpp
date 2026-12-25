@@ -48,6 +48,12 @@ void PluginRuntimeTest::marketplaceNetworkFailureClassification()
         QNetworkReply::NetworkError(networkError), status, url,
         "fixture error at " + url.toString(), false, rateLimited, offline);
     QCOMPARE(detail.value("category").toString(), category);
+    if (category == "dns") {
+        const auto ech = PluginNetworkFailure::echConfig("DoH 查询超时", url);
+        QCOMPARE(ech.value("category").toString(), "ech-config");
+        QVERIFY(ech.value("title").toString().contains("ECH"));
+        QCOMPARE(ech.value("message").toString(), "DoH 查询超时");
+    }
     QCOMPARE(detail.value("httpStatus").toInt(), status);
     QCOMPARE(detail.value("url").toString(), url.toString());
     QVERIFY(detail.value("message").toString().contains(url.toString()));

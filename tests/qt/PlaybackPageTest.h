@@ -57,6 +57,10 @@ private slots:
     void emptyArtworkKeepsItsRadiusAcrossPageEntry();
     void firstOpenCoverFlightLandsOnItsLayout_data();
     void firstOpenCoverFlightLandsOnItsLayout();
+    void coverGlassMaterial();
+    void coverContinuousHover();
+    void coverHoverRecovery_data();
+    void coverHoverRecovery();
     void coverPointerPressureAndHighlight();
     void coverHandoffPreservesSurfaceAndShadow_data();
     void coverHandoffPreservesSurfaceAndShadow();

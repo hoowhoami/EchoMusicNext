@@ -18,6 +18,7 @@ add_library(
     DohProtocol.h
     DohResolver.cpp
     DohResolver.h
+    EchReply.cpp
     NetworkBootstrap.cpp
     NetworkBootstrap.h
     QmlImageNetworkFactory.cpp

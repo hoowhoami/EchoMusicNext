@@ -8,9 +8,33 @@
 #include <QObject>
 #include "SettingsStore.h"
 
+class QNetworkReply;
+class QNetworkRequest;
+class QNetworkAccessManager;
+
 namespace EchoMusic
 {
 class QmlImageNetworkFactory;
+// Diagnostic fields only. Never expose DNS records, custom resolver URLs or POST data.
+struct EchDiagnostics
+{
+    QString provider;
+    int plainStatus = 0;
+    int plainError = 0;
+    int attempts = 0;
+    bool lookup = false;
+    bool cached = false;
+    bool lookupFailed = false;
+};
+enum class EchPolicy
+{
+    Disabled,
+    Automatic,
+    Required,
+    // Ordinary HTTPS first, without storing the outcome across requests.
+    OnConnectionFailure,
+    OnConnectionFailureReadOnly
+};
 /// Application-owned applied network policy. The form holds presentation drafts;
 /// Apply commits configuration plus a local SQLite password record. A blank password
 /// retains the old secret; stored password bytes are never returned to QML.
@@ -77,6 +101,11 @@ public:
     {
         return m_transport->endpoint();
     }
+    static EchDiagnostics echDiagnostics(const QNetworkReply &reply);
+    static bool echLookupFailed(const QNetworkReply &reply);
+    /// Account-independent requests only. Keep ordinary traffic on Qt.
+    QNetworkReply *postWithEch(QNetworkAccessManager &network, const QNetworkRequest &request,
+                               const QByteArray &body, EchPolicy policy);
     QUrl acceleratedGithubUrl(const QUrl &url) const;
     QUrl registerMedia(const QUrl &source)
     {
@@ -146,6 +175,7 @@ public:
 signals:
     void changed();
     void notice(const QString &message);
+    void networkRouteChanged();
     void dohUnavailable(const QString &message);
     void applied();
     void timeoutsChanged();

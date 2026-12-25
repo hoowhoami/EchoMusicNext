@@ -5,6 +5,7 @@ mod asset_archive;
 mod audio;
 mod capabilities;
 mod diagnostic_zip;
+mod ech;
 mod interception;
 mod logging;
 mod plugin_archive;
@@ -48,10 +49,15 @@ struct State {
     pending: HashMap<u64, CancellationToken>,
 }
 
+enum Request {
+    Api(echo_api::Request),
+    Ech(ech::Post),
+}
+
 struct Job {
     id: u64,
     revision: u64,
-    request: echo_api::Request,
+    request: Request,
     hook: Option<Arc<echo_api::util::interception::Hook>>,
     cancel: CancellationToken,
     callback: EchoCallback,
@@ -137,6 +143,17 @@ impl EchoRuntime {
         context: usize,
         hook: Option<(interception::HookCallback, String)>,
     ) -> u64 {
+        self.enqueue(Request::Api(request), revision, callback, context, hook)
+    }
+
+    fn enqueue(
+        &self,
+        request: Request,
+        revision: u64,
+        callback: EchoCallback,
+        context: usize,
+        hook: Option<(interception::HookCallback, String)>,
+    ) -> u64 {
         let Ok(mut state) = self.state.lock() else {
             return 0;
         };
@@ -209,12 +226,16 @@ async fn run_job(job: Job, state: Arc<Mutex<State>>, api: Arc<echo_api::util::re
         job.id,
         job.revision,
         async move {
+            let request = match job.request {
+                Request::Ech(post) => return Ok(post.execute().await),
+                Request::Api(request) => request,
+            };
             if let Some(hook) = job.hook {
                 echo_api::util::interception::HOST_HOOK
-                    .scope(hook, echo_api::execute(job.request, &api))
+                    .scope(hook, echo_api::execute(request, &api))
                     .await
             } else {
-                echo_api::execute(job.request, &api).await
+                echo_api::execute(request, &api).await
             }
         },
     ));

@@ -2,6 +2,7 @@
 #include <QCoreApplication>
 #include "NetworkTransport.h"
 #include "TestProxyStore.h"
+#include "TestDohServer.h"
 #include <QSqlDatabase>
 #include <QSqlQuery>
 #include "ProxyResolver.h"
@@ -31,6 +32,276 @@ class NetworkTransportTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void echFallbackStartsWithOrdinaryTlsEveryTime()
+    {
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+        trustTestAuthority();
+        LocalDoh dns;
+        QVERIFY(dns.start());
+        dns.respond = [](const auto &q) { return httpsAnswer(q, testEchList()); };
+        QTcpServer proxy;
+        proxy.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY(proxy.listen(QHostAddress::LocalHost));
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("network.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        TestProxyStore store;
+        NetworkPreferences preferences(settings, api, nullptr, &store);
+        preferences.apply("fixed_servers", {},
+                          QString("http://127.0.0.1:%1").arg(proxy.serverPort()), {}, {}, false,
+                          "127.0.0.1", 0, 60);
+        QTRY_VERIFY(!preferences.busy());
+        QVERIFY(preferences.applyDoh("custom", dns.url().toString()));
+        QTRY_VERIFY(!preferences.busy());
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", proxy.serverPort()));
+        for (auto policy :
+             {EchPolicy::OnConnectionFailureReadOnly, EchPolicy::OnConnectionFailure}) {
+            const bool read = policy == EchPolicy::OnConnectionFailureReadOnly;
+            QNetworkRequest req(QUrl(read ? "https://stats.example/v1/plugins/stats"
+                                          : "https://stats.example/v1/plugins/events"));
+            req.setTransferTimeout(8000);
+            req.setRawHeader("Content-Type", "application/json");
+            auto *reply = preferences.postWithEch(network, req, "{}", policy);
+            for (bool ech : {false, true}) {
+                QTRY_VERIFY(proxy.hasPendingConnections() || reply->isFinished());
+                QVERIFY2(proxy.hasPendingConnections(), qPrintable(reply->errorString()));
+                auto *socket = proxy.nextPendingConnection();
+                QTRY_VERIFY(socket->canReadLine());
+                QVERIFY(socket->readAll().startsWith("CONNECT stats.example:443 "));
+                socket->write("HTTP/1.1 200 Connection Established\r\n\r\n");
+                QByteArray hello;
+                QTRY_VERIFY((hello += socket->readAll()).size() >= 5);
+                const int length = 5 + qFromBigEndian<quint16>(hello.constData() + 3);
+                QTRY_VERIFY((hello += socket->readAll()).size() >= length);
+                QCOMPARE(hello.contains("stats.example"), !ech);
+                QCOMPARE(hello.contains("outer.example"), ech);
+                QCOMPARE(dns.requests, read && !ech ? 0 : 1);
+                socket->disconnectFromHost();
+            }
+            QTRY_VERIFY(reply->isFinished());
+            QVERIFY(reply->error() != QNetworkReply::NoError);
+            QVERIFY(!NetworkPreferences::echLookupFailed(*reply));
+            const auto info = NetworkPreferences::echDiagnostics(*reply);
+            QVERIFY(info.plainError != QNetworkReply::NoError);
+            QCOMPARE(info.plainStatus, 0);
+            QCOMPARE(info.attempts, 1);
+            QCOMPARE(info.provider, "custom");
+            QCOMPARE(info.cached, !read);
+            QVERIFY(!proxy.hasPendingConnections());
+        }
+    }
+
+    void echFallbackNeverReplaysDeliveredEvents()
+    {
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+        trustTestAuthority();
+        LocalDoh dns, origin;
+        QVERIFY(dns.start());
+        QVERIFY(origin.start());
+        dns.respond = [](const auto &q) { return answer(q, 0, 30, true); };
+        origin.respond = [](const auto &) { return QByteArray("ok"); };
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("network.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        TestProxyStore store;
+        NetworkPreferences preferences(settings, api, nullptr, &store);
+        QVERIFY(preferences.applyDoh("custom", dns.url().toString()));
+        QTRY_VERIFY(!preferences.busy());
+        class LocalOrigin final : public QNetworkAccessManager
+        {
+        public:
+            QUrl target;
+            QNetworkReply *createRequest(Operation op, const QNetworkRequest &req,
+                                         QIODevice *outgoing) override
+            {
+                auto routed = req;
+                routed.setUrl(target);
+                return QNetworkAccessManager::createRequest(op, routed, outgoing);
+            }
+        } network;
+        network.target = origin.url();
+        network.setProxy(QNetworkProxy::NoProxy);
+        QNetworkRequest request(QUrl("https://stats.example/v1/plugins/events"));
+        request.setRawHeader("Content-Type", "application/json");
+        const auto send = [&](EchPolicy policy) {
+            return preferences.postWithEch(network, request, "{}", policy);
+        };
+        auto *ok = send(EchPolicy::OnConnectionFailure);
+        QTRY_VERIFY(ok->isFinished());
+        QCOMPARE(ok->readAll(), "ok");
+        const auto direct = NetworkPreferences::echDiagnostics(*ok);
+        QCOMPARE(direct.plainStatus, 200);
+        QCOMPARE(direct.plainError, 0);
+        QVERIFY(!direct.lookup);
+        QCOMPARE(direct.attempts, 0);
+        QCOMPARE(dns.requests, 0);
+        origin.httpStatus = 0;
+        auto *lost = send(EchPolicy::OnConnectionFailure);
+        QTRY_VERIFY(lost->isFinished());
+        QVERIFY(lost->error() != QNetworkReply::NoError);
+        QCOMPARE(origin.requests, 2);
+        QCOMPARE(dns.requests, 0);
+        request.setUrl(QUrl("https://stats.example/v1/plugins/stats"));
+        origin.httpStatus = 503;
+        auto *http = send(EchPolicy::OnConnectionFailureReadOnly);
+        QTRY_VERIFY(http->isFinished());
+        QCOMPARE(http->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt(), 503);
+        QCOMPARE(dns.requests, 0);
+        network.clearAccessCache();
+        request.setPeerVerifyName("wrong-name.invalid");
+        auto *rejected = send(EchPolicy::OnConnectionFailureReadOnly);
+        QTRY_VERIFY(rejected->isFinished());
+        QCOMPARE(rejected->error(), QNetworkReply::SslHandshakeFailedError);
+        QCOMPARE(dns.requests, 0);
+        request.setPeerVerifyName({});
+        auto *cancelled = send(EchPolicy::OnConnectionFailureReadOnly);
+        cancelled->abort();
+        QCOMPARE(cancelled->error(), QNetworkReply::OperationCanceledError);
+        origin.httpStatus = 0;
+        auto *retry = send(EchPolicy::OnConnectionFailureReadOnly);
+        QTRY_VERIFY(retry->isFinished());
+        QVERIFY(NetworkPreferences::echLookupFailed(*retry));
+        const auto failed = NetworkPreferences::echDiagnostics(*retry);
+        QVERIFY(failed.lookup);
+        QVERIFY(failed.provider.isEmpty());
+        QCOMPARE(failed.attempts, 0);
+        QCOMPARE(dns.requests, 1);
+        QCOMPARE(origin.requests, 4);
+    }
+
+    void echFallbackReservesTimeForLookup()
+    {
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+        trustTestAuthority();
+        LocalDoh dns;
+        QVERIFY(dns.start());
+        dns.respond = [](const auto &q) { return answer(q, 0, 30, true); };
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("network.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        TestProxyStore store;
+        NetworkPreferences preferences(settings, api, nullptr, &store);
+        QVERIFY(preferences.applyDoh("custom", dns.url().toString()));
+        QTRY_VERIFY(!preferences.busy());
+        QTcpServer proxy;
+        proxy.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY(proxy.listen(QHostAddress::LocalHost));
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy(QNetworkProxy::HttpProxy, "127.0.0.1", proxy.serverPort()));
+        QNetworkRequest request(QUrl("https://stats.example/v1/plugins/stats"));
+        request.setTransferTimeout(3000);
+        request.setRawHeader("Content-Type", "application/json");
+        auto *reply =
+            preferences.postWithEch(network, request, "{}", EchPolicy::OnConnectionFailureReadOnly);
+        QTRY_VERIFY(proxy.hasPendingConnections());
+        auto *socket = proxy.nextPendingConnection();
+        QTRY_VERIFY(socket->canReadLine());
+        QVERIFY(socket->readAll().startsWith("CONNECT stats.example:443 "));
+        socket->write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        QTRY_VERIFY(socket->bytesAvailable() > 0);
+        QTRY_VERIFY(reply->isFinished());
+        QVERIFY2(NetworkPreferences::echLookupFailed(*reply), qPrintable(reply->errorString()));
+        QCOMPARE(dns.requests, 1);
+    }
+
+    void echRequiredUsesSelectedResolverAndProxy()
+    {
+        const auto original = QSslConfiguration::defaultConfiguration();
+        const auto restore =
+            qScopeGuard([&] { QSslConfiguration::setDefaultConfiguration(original); });
+        trustTestAuthority();
+        LocalDoh dns;
+        QVERIFY(dns.start());
+        QTcpServer proxy;
+        proxy.setProxy(QNetworkProxy::NoProxy);
+        QVERIFY(proxy.listen(QHostAddress::LocalHost));
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("network.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        TestProxyStore store;
+        NetworkPreferences preferences(settings, api, nullptr, &store);
+        preferences.apply("fixed_servers", {},
+                          QString("http://127.0.0.1:%1").arg(proxy.serverPort()), {}, {}, false,
+                          "127.0.0.1", 0, 60);
+        QTRY_VERIFY(!preferences.busy());
+        QVERIFY(preferences.applyDoh("custom", dns.url().toString()));
+        QTRY_VERIFY(!preferences.busy());
+        QNetworkAccessManager network;
+        network.setProxy(QNetworkProxy::NoProxy);
+        QNetworkRequest request(QUrl("https://stats.example/v1/plugins/events"));
+        request.setTransferTimeout(5000);
+        request.setRawHeader("User-Agent", "EchoMusicNext-Test");
+        request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
+        const auto post = [&] {
+            return preferences.postWithEch(network, request, R"({"event":"test-only"})",
+                                           EchPolicy::Required);
+        };
+        dns.respond = [](const auto &q) { return answer(q, 0, 30, true); };
+        auto *missing = post();
+        QTRY_VERIFY(missing->isFinished());
+        QCOMPARE(missing->error(), QNetworkReply::SslHandshakeFailedError);
+        QVERIFY(NetworkPreferences::echLookupFailed(*missing));
+        QCOMPARE(dns.requests, 1);
+        QVERIFY(!proxy.hasPendingConnections());
+        preferences.recoverAfterWake();
+        dns.respond = [](const auto &q) { return httpsAnswer(q, testEchList()); };
+        auto *reply = post();
+        QTRY_VERIFY_WITH_TIMEOUT(proxy.hasPendingConnections() || reply->isFinished(), 6000);
+        QVERIFY2(proxy.hasPendingConnections(), qPrintable(reply->errorString()));
+        auto *socket = proxy.nextPendingConnection();
+        QTRY_VERIFY(socket->canReadLine());
+        QVERIFY(socket->readAll().startsWith("CONNECT stats.example:443 "));
+        socket->write("HTTP/1.1 200 Connection Established\r\n\r\n");
+        QByteArray hello;
+        QTRY_VERIFY((hello += socket->readAll()).size() >= 5);
+        const int recordBytes = 5 + qFromBigEndian<quint16>(hello.constData() + 3);
+        QTRY_VERIFY((hello += socket->readAll()).size() >= recordBytes);
+        QVERIFY(hello.contains("outer.example"));
+        QVERIFY(!hello.contains("stats.example"));
+        QVERIFY(!hello.contains("test-only"));
+        socket->disconnectFromHost();
+        QTRY_VERIFY(reply->isFinished());
+        QVERIFY(reply->error() != QNetworkReply::NoError);
+        QCOMPARE(dns.requests, 2);
+        QVERIFY(!proxy.hasPendingConnections());
+
+        auto *pending = post();
+        QTRY_VERIFY(proxy.hasPendingConnections());
+        auto *held = proxy.nextPendingConnection();
+        QSignalSpy finished(pending, &QNetworkReply::finished);
+        preferences.recoverAfterWake();
+        QCOMPARE(finished.size(), 1);
+        QCOMPARE(pending->error(), QNetworkReply::OperationCanceledError);
+        QTRY_COMPARE(held->state(), QAbstractSocket::UnconnectedState);
+        QCOMPARE(dns.requests, 2);
+        dns.hold = true;
+        auto *cancelled = post();
+        QTRY_COMPARE(dns.requests, 3);
+        cancelled->abort();
+        QCOMPARE(cancelled->error(), QNetworkReply::OperationCanceledError);
+        QVERIFY(preferences.applyDoh("off", {}));
+        QTRY_VERIFY(!preferences.busy());
+        QNetworkRequest local(QUrl(QString("http://127.0.0.1:%1/off").arg(proxy.serverPort())));
+        local.setRawHeader("Content-Type", "text/plain");
+        auto *plain = preferences.postWithEch(network, local, "local", EchPolicy::Required);
+        QTRY_VERIFY(proxy.hasPendingConnections());
+        auto *origin = proxy.nextPendingConnection();
+        QTRY_VERIFY(origin->canReadLine());
+        QVERIFY(origin->readAll().startsWith("POST /off "));
+        origin->write("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: close\r\n\r\nOK");
+        origin->disconnectFromHost();
+        QTRY_VERIFY(plain->isFinished());
+        QCOMPARE(plain->readAll(), "OK");
+        QCOMPARE(dns.requests, 3);
+    }
+
     void dohDefaultsValidationPersistenceAndProxyApply()
     {
         NetworkConfiguration config;

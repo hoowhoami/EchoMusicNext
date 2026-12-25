@@ -460,6 +460,7 @@ Popup {
                     // hidden/retiring popup never bootstraps a fallback body.
                     active: page.hostWindowPresented && page.coverBodyAllowed && page.useCoverBody && !skinHost.loaded
                     sourceComponent: CoverPlayback {
+                        pointerAllowed: page.acceptingInput && page.activeFocus && !skinsOwner.visible && !sourceDialogOwner.visible && !copyDialogOwner.visible
                         fullCover: pageBackground.fullCover && !pageBackground.failed
                         playback: page.playback
                         colors: page.colors

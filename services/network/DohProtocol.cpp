@@ -22,7 +22,7 @@ void append16(QByteArray &bytes, quint16 value)
     bytes.append(char(value >> 8));
     bytes.append(char(value));
 }
-bool readName(const QByteArray &bytes, qsizetype &offset, QByteArray &name)
+bool readName(const QByteArray &bytes, qsizetype &offset, QByteArray &name, bool compression = true)
 {
     auto cursor = offset;
     bool jumped = false;
@@ -33,7 +33,7 @@ bool readName(const QByteArray &bytes, qsizetype &offset, QByteArray &name)
         visited.insert(cursor);
         const auto size = quint8(bytes[cursor++]);
         if ((size & 0xc0) == 0xc0) {
-            if (cursor >= bytes.size())
+            if (!compression || cursor >= bytes.size())
                 return false;
             const auto target = qsizetype(((size & 0x3f) << 8) | quint8(bytes[cursor++]));
             if (target >= cursor - 2)
@@ -60,6 +60,91 @@ bool readName(const QByteArray &bytes, qsizetype &offset, QByteArray &name)
     }
     return false;
 }
+// RFC 9460/9848: use only ServiceMode bindings for this origin on port 443.
+// Never treat hints or an alternate target as permission to change the route.
+bool readService(const QByteArray &bytes, qsizetype at, qsizetype end, const QByteArray &owner,
+                 quint16 &priority, QByteArray &config)
+{
+    if (end - at < 3)
+        return false;
+    priority = u16(bytes, at);
+    at += 2;
+    QByteArray target;
+    if (!readName(bytes, at, target, false) || at > end)
+        return false;
+    bool usable = priority && (target.isEmpty() || target == owner);
+    bool http11 = false;
+    int last = -1;
+    QSet<quint16> keys, mandatory;
+    while (at < end) {
+        if (end - at < 4)
+            return false;
+        const auto key = u16(bytes, at);
+        const auto size = u16(bytes, at + 2);
+        at += 4;
+        if (key <= last || key == 65535 || at + size > end)
+            return false;
+        last = key;
+        keys.insert(key);
+        switch (key) {
+        case 0: { // mandatory
+            if (!size || size % 2)
+                return false;
+            quint16 previous = 0;
+            for (auto pos = at; pos < at + size; pos += 2) {
+                const auto required = u16(bytes, pos);
+                if (required <= previous)
+                    return false;
+                previous = required;
+                mandatory.insert(required);
+                if (required > 3 && required != 5)
+                    usable = false;
+            }
+            break;
+        }
+        case 1: { // alpn
+            if (!size)
+                return false;
+            for (auto pos = at; pos < at + size;) {
+                const auto length = quint8(bytes[pos++]);
+                if (!length || pos + length > at + size)
+                    return false;
+                http11 |= QByteArrayView(bytes).sliced(pos, length) == "http/1.1";
+                pos += length;
+            }
+            break;
+        }
+        case 2: // no-default-alpn
+            if (size || !keys.contains(1))
+                return false;
+            usable &= http11;
+            break;
+        case 3:
+            if (size != 2)
+                return false;
+            usable &= u16(bytes, at) == 443;
+            break;
+        case 5: // ech: retain the length-prefixed ECHConfigList for rustls.
+            if (size < 6 || u16(bytes, at) != size - 2)
+                return false;
+            for (auto pos = at + 2; pos < at + size;) {
+                if (pos + 4 > at + size)
+                    return false;
+                pos += 4 + u16(bytes, pos + 2);
+                if (pos > at + size)
+                    return false;
+            }
+            config = bytes.mid(at, size);
+            break;
+        }
+        at += size;
+    }
+    if (!keys.contains(mandatory))
+        return false;
+    if (!usable)
+        config.clear();
+    return true;
+}
 } // namespace
 QString normalizedHost(QString host)
 {
@@ -76,7 +161,7 @@ QString normalizedHost(QString host)
 QByteArray query(const QString &host, quint16 type, quint16 id)
 {
     const auto name = normalizedHost(host).toLatin1();
-    if (name.isEmpty() || name.size() > 253 || (type != 1 && type != 28))
+    if (name.isEmpty() || name.size() > 253 || (type != 1 && type != 28 && type != Https))
         return {};
     QByteArray bytes;
     append16(bytes, id);
@@ -119,6 +204,8 @@ Answer parse(const QByteArray &bytes, const QByteArray &question)
         QByteArray owner, alias;
         QHostAddress address;
         quint32 ttl;
+        quint16 priority = 0;
+        QByteArray config = {};
     };
     QList<Record> records;
     const int answerCount = u16(bytes, 6);
@@ -147,10 +234,13 @@ Answer parse(const QByteArray &bytes, const QByteArray &question)
                 else if (type == 28 && size == 16)
                     record.address =
                         QHostAddress(reinterpret_cast<const quint8 *>(bytes.constData() + cursor));
-                else
+                else if (type == Https) {
+                    if (!readService(bytes, cursor, end, owner, record.priority, record.config))
+                        return invalid();
+                } else
                     return invalid();
             }
-            if (!record.alias.isEmpty() || !record.address.isNull())
+            if (!record.alias.isEmpty() || !record.address.isNull() || !record.config.isEmpty())
                 records.append(record);
         }
         cursor = end;
@@ -177,14 +267,21 @@ Answer parse(const QByteArray &bytes, const QByteArray &question)
             break;
     }
     Answer result;
+    quint16 preferred = 65535;
     for (const auto &record : records) {
+        if (owners.contains(record.owner) && !record.config.isEmpty() &&
+            (result.echConfig.isEmpty() || record.priority < preferred)) {
+            preferred = record.priority;
+            result.echConfig = record.config;
+            ttl = std::min(ttl, record.ttl);
+        }
         if (owners.contains(record.owner) && !record.address.isNull()) {
             if (!result.addresses.contains(record.address))
                 result.addresses.append(record.address);
             ttl = std::min(ttl, record.ttl);
         }
     }
-    result.ttlSeconds = result.addresses.isEmpty() ? 15 : ttl;
+    result.ttlSeconds = result.addresses.isEmpty() && result.echConfig.isEmpty() ? 15 : ttl;
     return result;
 }
 } // namespace EchoMusic::DohProtocol

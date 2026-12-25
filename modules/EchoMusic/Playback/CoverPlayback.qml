@@ -25,6 +25,7 @@ EchoUiGrid {
     // The selected skin survives a narrow-window or missing-artwork fallback.
     readonly property LyricSkinStyle lyricStyle: Theme.store.extensions.selectedSkin === "fullCover" ? playback.lyricAppearance.fullCoverStyle : playback.lyricAppearance
     property bool fullCover: false
+    property bool pointerAllowed: true
     readonly property bool centered: !fullCover && playback.hasTrack && playback.lyricState === "empty" && playback.lyrics.count === 0
     readonly property real lyricReserve: Math.max(96, controlsTopReserve + 16)
     readonly property bool shortBody: centered ? height < 260 : height - lyricReserve < 400
@@ -63,7 +64,7 @@ EchoUiGrid {
         CoverInteraction {
             id: pressure
             objectName: "playbackCoverInteraction"
-            interactive: body.resourceActive && !body.fullCover && !body.pageMotion.coverFlight && body.pageMotion.hostOpacity === 1
+            interactive: body.pointerAllowed && body.resourceActive && !body.fullCover && !body.pageMotion.coverFlight && body.pageMotion.hostOpacity === 1
             // Lift the square by 11% of window height within the classic stage.
             // Short windows keep the metadata above the transport.
             Layout.topMargin: {
@@ -79,6 +80,7 @@ EchoUiGrid {
             Layout.preferredWidth: coverSide.artworkSize
             Layout.preferredHeight: Layout.preferredWidth
             Item {
+                id: coverSurface
                 anchors.fill: parent
                 opacity: body.pageMotion.hostOpacity
                 transform: Matrix4x4 {
@@ -95,8 +97,6 @@ EchoUiGrid {
                     colors: body.colors
                     placeholderColor: body.colors.mutedSurface
                     resourceActive: body.resourceActive && !body.fullCover
-                    layer.enabled: pressure.highlighted
-                    layer.effect: pressure.highlightEffect
                     // Reuse the decoded bar image while the larger artwork is
                     // in flight. The preview belongs only to this page entry.
                     onSourceChanged: preview.active = false
@@ -139,6 +139,26 @@ EchoUiGrid {
                                 onTriggered: preview.active = false
                             }
                         }
+                    }
+                }
+                // Keep a single material through the flight and landing. The
+                // flight scales the completed square, never its texture budget.
+                Loader {
+                    id: glassOwner
+                    z: 1
+                    readonly property Item video: (albumCover.videoSurface as Item)?.visible ? albumCover.videoSurface as Item : null
+                    readonly property bool flying: body.pageMotion.coverFlight
+                    parent: flying && body.pageMotion.flightSurface ? body.pageMotion.flightSurface : coverSurface
+                    anchors.fill: parent
+                    active: pressure.glassSupported && albumCover.resourceActive && body.playback && (video !== null || albumCover.status === Image.Ready) && (!flying || !body.pageMotion.snapshotPlaceholder)
+                    opacity: flying ? body.pageMotion.cornerBlend : albumCover.artworkOpacity
+                    sourceComponent: CoverGlass {
+                        slot: pressure
+                        artwork: albumCover.transitionArtwork as Image
+                        video: glassOwner.video
+                        cornerRadius: albumCover.cornerRadius
+                        pose: pressure.pose
+                        glare: pressure.glare
                     }
                 }
                 EchoSurfaceShadow {

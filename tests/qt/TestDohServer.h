@@ -39,12 +39,40 @@ QByteArray answer(const QByteArray &question, int rcode = 0, quint32 ttl = 60, b
                               : QByteArray::fromHex("00000000000000000000000000000001"));
     return response;
 }
+// Synthetic HTTPS ServiceMode record, unrelated to any production DNS key.
+inline QByteArray testEchList()
+{
+    const QByteArray outer("outer.example");
+    QByteArray config = QByteArray::fromHex("0100200020");
+    config += QByteArray(32, char(42));
+    config += QByteArray::fromHex("00040001000100");
+    config += char(outer.size());
+    config += outer;
+    append16(config, 0);
+    QByteArray list;
+    append16(list, quint16(config.size() + 4));
+    append16(list, 0xfe0d);
+    append16(list, quint16(config.size()));
+    return list + config;
+}
+inline QByteArray httpsAnswer(const QByteArray &question, const QByteArray &config,
+                              QByteArray prefix = QByteArray::fromHex("000100"))
+{
+    auto bytes = answer(question, 0, 60, true);
+    bytes[7] = 1;
+    bytes += QByteArray::fromHex("c00c004100010000003c");
+    append16(prefix, 5);
+    append16(prefix, quint16(config.size()));
+    append16(bytes, quint16(prefix.size() + config.size()));
+    return bytes + prefix + config;
+}
 class LocalDoh final : public QObject
 {
 public:
     QSslServer server;
     int requests = 0;
     bool hold = false;
+    int httpStatus = 200; // Zero disconnects after receiving the complete body.
     std::function<QByteArray(QByteArray)> respond = [](const auto &q) { return answer(q); };
     bool start()
     {
@@ -81,8 +109,13 @@ public:
                     ++requests;
                     if (hold)
                         return;
+                    if (!httpStatus) {
+                        socket->disconnectFromHost();
+                        return;
+                    }
                     const auto body = respond(bytes->mid(end + 4, length));
-                    socket->write("HTTP/1.1 200 OK\r\nContent-Type: "
+                    socket->write("HTTP/1.1 " + QByteArray::number(httpStatus) +
+                                  " Test\r\nContent-Type: "
                                   "application/dns-message\r\nContent-Length: " +
                                   QByteArray::number(body.size()) +
                                   "\r\nConnection: close\r\n\r\n" + body);

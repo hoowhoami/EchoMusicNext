@@ -1,12 +1,13 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import EchoMusic.Theme
+import EchoMusic.Playback
 
 // Keep the layout and hit area stationary even when the artwork recedes.
 Item {
     id: slot
     required property bool interactive
-    readonly property bool live: interactive && visible && width > 0 && height > 0 && Theme.store.motionEnabled && Window.window !== null && Window.window.active && Window.window.visibility !== Window.Minimized
+    readonly property bool live: interactive && enabled && visible && width > 0 && height > 0 && Theme.store.motionEnabled && Window.window !== null && Window.window.active && Window.window.visibility !== Window.Minimized
     // A centred hover has no tilt, but still catches the light.
     property real glare: live && tracking ? 1 : 0
     Behavior on glare {
@@ -15,18 +16,9 @@ Item {
             duration: Theme.coverPressDuration
         }
     }
-    readonly property bool highlighted: live && glare > 0 && GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
-    readonly property Component highlightEffect: Component {
-        ShaderEffect {
-            property variant source
-            property real strength: slot.glare
-            property vector2d tilt: Qt.vector2d(slot.pose.x, slot.pose.y).times(Math.PI / 180)
-            fragmentShader: "qrc:/qt/qml/EchoMusic/Playback/shaders/cover-highlight.frag.qsb"
-        }
-    }
+    readonly property bool glassSupported: GraphicsInfo.shaderType === GraphicsInfo.RhiShader && GraphicsInfo.api !== GraphicsInfo.Null
     property bool tracking: false
     property bool pressed: false
-    property double followAt: 0
     property real fraction: 1
     property vector4d previous: Qt.vector4d(0, 0, 0, 1)
     property vector4d goal: Qt.vector4d(0, 0, 0, 1)
@@ -70,7 +62,6 @@ Item {
             return;
         tracking = false;
         pressed = false;
-        followAt = 0;
         // Fade at the displayed direction even if an earlier turn was interrupted.
         retarget(Qt.vector4d(0, 0, 0, 1), immediate ? 0 : Theme.coverReleaseDuration, false);
     }
@@ -80,27 +71,27 @@ Item {
             return;
         }
         const entered = !tracking;
-        const now = Date.now();
-        if (entered || down !== pressed)
-            followAt = now + (down ? Theme.coverPressDuration : entered ? Theme.panelDuration : 0);
+        const phaseChanged = entered || down !== pressed;
         tracking = true;
         pressed = down;
         const tilt = down ? 12 : 7;
         const x = (position.x / width * 2 - 1) * tilt;
         const y = (position.y / height * 2 - 1) * tilt;
-        // Qt may replay hover when the child transform changes under a
-        // stationary pointer. Never restart the animation for that same pose.
-        if (!entered && Math.abs(goal.x - x) < 0.0001 && Math.abs(goal.y - y) < 0.0001 && goal.z === (down ? 16 : 12))
+        const next = Qt.vector4d(x, y, down ? 16 : 12, down ? 0.965 : 0.97);
+        // A mouse can deliver several samples per rendered frame. Restarting
+        // the animation for each sample can keep its progress at zero.
+        if (!phaseChanged) {
+            goal = next;
             return;
-        const slow = now < followAt;
-        retarget(Qt.vector4d(x, y, down ? 16 : 12, down ? 0.965 : 0.97), slow ? down ? Theme.coverPressDuration : Theme.panelDuration : Theme.fastDuration, slow);
+        }
+        retarget(next, down ? Theme.coverPressDuration : entered ? Theme.panelDuration : Theme.fastDuration, down || entered);
     }
     onLiveChanged: {
         if (!live) {
             if (tracking || transition.running || pose.z !== 0)
                 reset(true);
-        } else if (hover.hovered && !mousePress.active) {
-            updatePointer(hover.point.position, false);
+        } else {
+            updatePointer(cursor.location, cursor.held);
         }
     }
     NumberAnimation {
@@ -110,34 +101,13 @@ Item {
         to: 1
         easing.type: Easing.BezierSpline
     }
-    HoverHandler {
-        id: hover
-        enabled: slot.interactive && slot.visible
-        acceptedDevices: PointerDevice.Mouse
-        onHoveredChanged: {
-            if (hovered && slot.live)
-                slot.updatePointer(point.position, (point.pressedButtons & Qt.LeftButton) !== 0);
-            else if (slot.tracking)
-                slot.reset(!slot.live);
-        }
-        onPointChanged: if (slot.live && hovered && !mousePress.active)
-            slot.updatePointer(point.position, (point.pressedButtons & Qt.LeftButton) !== 0)
-    }
-    PointHandler {
-        id: mousePress
+    // The release can go to another window or a closing popup. Observe
+    // current button state without taking a grab that needs that release.
+    PhotoWallPointer {
+        id: cursor
+        anchors.fill: parent
         enabled: slot.live
-        acceptedDevices: PointerDevice.Mouse
-        acceptedButtons: Qt.LeftButton
-        onActiveChanged: {
-            if (active)
-                slot.updatePointer(point.position, true);
-            else if (hover.hovered && slot.live)
-                slot.updatePointer(hover.point.position, false);
-            else
-                slot.reset(!slot.live);
-        }
-        onPointChanged: if (active)
-            slot.updatePointer(point.position, true)
-        onCanceled: slot.reset(!slot.live)
+        onSampleChanged: if (slot.live)
+            slot.updatePointer(location, held)
     }
 }

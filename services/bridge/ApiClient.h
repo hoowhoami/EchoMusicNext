@@ -57,6 +57,11 @@ public:
     {
         return m_runtime != nullptr && !m_closing;
     }
+    // Host-only transport. Independent of account revisions and API interceptors.
+    using EchCompletion = std::function<void(int status, QByteArray data)>;
+    static bool supportsEchConfig(const QByteArray &config);
+    quint64 submitEchPost(const QJsonObject &request, EchCompletion complete);
+    void cancelEchPost(quint64 id);
     quint64 capabilities();
     /// One monotonic, account-scoped interval across explicit message writes.
     int messageSendCooldownSeconds() const;
@@ -618,6 +623,7 @@ private:
     EchoRuntime *m_runtime = nullptr;
     QObject *m_dispatcher = nullptr;
     QThread *m_closer = nullptr;
+    QHash<quint64, EchCompletion> m_echPosts;
     QHash<quint64, Pending> m_pending;
     QHash<quint64, Pending> m_suspended;
     QHash<quint64, Pending> m_loginConfirmation;

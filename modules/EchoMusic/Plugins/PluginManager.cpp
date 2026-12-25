@@ -143,7 +143,7 @@ void PluginManager::attachRecordStore(JsonRecordStore &store)
             return;
         m_manifestRecovery = false;
         m_loaded = m_catalogComplete = false;
-        refreshCatalog(true);
+        refreshCatalogImpl(RefreshMode::Force, false);
     });
     cacheManifests();
     rebuild();

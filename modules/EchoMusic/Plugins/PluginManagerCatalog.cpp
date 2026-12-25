@@ -27,6 +27,7 @@
 #include <QDateTime>
 #include <QCryptographicHash>
 #include <QLoggingCategory>
+#include <QMetaEnum>
 #include <QElapsedTimer>
 #include <QUuid>
 #include "PluginManagerHelpers_p.h"
@@ -36,6 +37,31 @@ namespace EchoMusic
 {
 using namespace PluginManagerDetail;
 Q_LOGGING_CATEGORY(pluginMarketplaceLog, "echo.plugins.marketplace", QtInfoMsg)
+
+// One transport summary per statistics POST, including the initial Qt result
+// even when a later ECH attempt succeeds. Never log the request or DNS payload.
+static void logStatisticsRequest(const QString &id, bool query, const QNetworkReply &reply,
+                                 int status, qint64 elapsed)
+{
+    const auto info = NetworkPreferences::echDiagnostics(reply);
+    const auto *plainError =
+        QMetaEnum::fromType<QNetworkReply::NetworkError>().valueToKey(info.plainError);
+    const auto *ech = !info.lookup        ? "not_used"
+                      : info.lookupFailed ? "lookup_failed"
+                      : status > 0        ? "connected"
+                                          : "failed";
+    qCInfo(pluginMarketplaceLog).noquote().nospace()
+        << "statistics finished request=" << id << " endpoint=" << (query ? "stats" : "events")
+        << " https=" << (info.plainStatus == 200 && !info.plainError ? "ok" : "failed")
+        << " https_status=" << info.plainStatus
+        << " https_error=" << (plainError ? plainError : "unknown") << " ech=" << ech
+        << " ech_attempts=" << info.attempts << " ech_dns="
+        << (!info.lookup  ? "none"
+            : info.cached ? "cache"
+                          : "lookup")
+        << " ech_provider=" << (info.provider.isEmpty() ? QStringLiteral("none") : info.provider)
+        << " status=" << status << " elapsed_ms=" << elapsed;
+}
 
 bool PluginManager::safePath(const QString &path)
 {
@@ -147,9 +173,21 @@ void PluginManager::getAttempt(const QUrl &url, const QUrl &origin, qint64 limit
         request.setRawHeader("Cache-Control", "no-cache, max-age=0");
         request.setRawHeader("Pragma", "no-cache");
     }
-    if (!body.isEmpty())
+    // Only these two first-party POSTs use JSON and opt into ECH.
+    const bool queryStats =
+        url == QUrl(AppConstants::marketplaceStatsBase + QStringLiteral("/v1/plugins/stats"));
+    const bool statistics =
+        !body.isEmpty() && (queryStats || url == QUrl(AppConstants::marketplaceStatsBase +
+                                                      QStringLiteral("/v1/plugins/events")));
+    if (statistics)
         request.setHeader(QNetworkRequest::ContentTypeHeader, "application/json");
-    auto *reply = body.isEmpty() ? m_network.get(request) : m_network.post(request, body);
+    auto *reply =
+        body.isEmpty() ? m_network.get(request)
+        : statistics && m_networkPreferences && request.url() == url
+            ? m_networkPreferences->postWithEch(m_network, request, body,
+                                                queryStats ? EchPolicy::OnConnectionFailureReadOnly
+                                                           : EchPolicy::OnConnectionFailure)
+            : m_network.post(request, body);
     if (archive)
         reply->setReadBufferSize(PluginArchiveDownload::ChunkBytes);
     m_replies.insert(reply);
@@ -190,93 +228,97 @@ void PluginManager::getAttempt(const QUrl &url, const QUrl &origin, qint64 limit
                 reply->abort();
             }
         });
-    connect(reply, &QNetworkReply::finished, this,
-            [this, reply, bytes, limit, tooLarge, complete = std::move(complete), origin, body,
-             timeout, fallback, validate = std::move(validate), fresh, attempts, requestId, elapsed,
-             archive, receive] {
-                m_replies.remove(reply);
-                if (!m_closing && reply->isOpen() &&
-                    reply->error() != QNetworkReply::OperationCanceledError)
-                    receive();
-                const auto status =
-                    reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
-                QVariantMap failure;
-                const auto count = archive ? archive->received() : bytes->size();
-                if (archive && archive->storageFailed()) {
-                    failure = PluginNetworkFailure::storage(archive->error(), reply->url());
-                } else if (*tooLarge || count > limit || reply->error() != QNetworkReply::NoError ||
-                           status != 200) {
-                    const auto *network = QNetworkInformation::instance();
-                    const bool offline =
-                        network &&
-                        network->reachability() == QNetworkInformation::Reachability::Disconnected;
-                    failure = PluginNetworkFailure::classify(
-                        reply->error(), status, reply->url(), reply->errorString(),
-                        *tooLarge || count > limit,
-                        reply->rawHeader("X-RateLimit-Remaining") == "0" ||
-                            !reply->rawHeader("Retry-After").trimmed().isEmpty(),
-                        offline);
-                } else if (archive && !archive->finish()) {
-                    failure = archive->storageFailed()
-                                  ? PluginNetworkFailure::storage(archive->error(), reply->url())
-                                  : PluginNetworkFailure::content(archive->error(), reply->url());
-                    failure["title"] = archive->error();
-                } else if (!archive && validate) {
-                    const auto error = validate(*bytes);
-                    if (!error.isEmpty()) {
-                        failure = PluginNetworkFailure::content(error, reply->url());
-                        failure["title"] = error;
-                    }
+    connect(
+        reply, &QNetworkReply::finished, this,
+        [this, reply, bytes, limit, tooLarge, complete = std::move(complete), origin, body, timeout,
+         fallback, validate = std::move(validate), fresh, attempts, requestId, elapsed, archive,
+         receive, statistics, queryStats] {
+            m_replies.remove(reply);
+            if (!m_closing && reply->isOpen() &&
+                reply->error() != QNetworkReply::OperationCanceledError)
+                receive();
+            const auto status = reply->attribute(QNetworkRequest::HttpStatusCodeAttribute).toInt();
+            QVariantMap failure;
+            const auto count = archive ? archive->received() : bytes->size();
+            if (archive && archive->storageFailed()) {
+                failure = PluginNetworkFailure::storage(archive->error(), reply->url());
+            } else if (NetworkPreferences::echLookupFailed(*reply)) {
+                failure = PluginNetworkFailure::echConfig(reply->errorString(), reply->url());
+            } else if (*tooLarge || count > limit || reply->error() != QNetworkReply::NoError ||
+                       status != 200) {
+                const auto *network = QNetworkInformation::instance();
+                const bool offline = network && network->reachability() ==
+                                                    QNetworkInformation::Reachability::Disconnected;
+                failure = PluginNetworkFailure::classify(
+                    reply->error(), status, reply->url(), reply->errorString(),
+                    *tooLarge || count > limit,
+                    reply->rawHeader("X-RateLimit-Remaining") == "0" ||
+                        !reply->rawHeader("Retry-After").trimmed().isEmpty(),
+                    offline);
+            } else if (archive && !archive->finish()) {
+                failure = archive->storageFailed()
+                              ? PluginNetworkFailure::storage(archive->error(), reply->url())
+                              : PluginNetworkFailure::content(archive->error(), reply->url());
+                failure["title"] = archive->error();
+            } else if (!archive && validate) {
+                const auto error = validate(*bytes);
+                if (!error.isEmpty()) {
+                    failure = PluginNetworkFailure::content(error, reply->url());
+                    failure["title"] = error;
                 }
-                if (archive && (!failure.isEmpty() || m_closing))
-                    archive->cancel();
-                if (!failure.isEmpty()) {
-                    failure["host"] = reply->url().host();
-                    if (reply->url() != origin)
-                        failure["originUrl"] = PluginNetworkFailure::address(origin);
+            }
+            if (archive && (!failure.isEmpty() || m_closing))
+                archive->cancel();
+            if (!failure.isEmpty()) {
+                failure["host"] = reply->url().host();
+                if (reply->url() != origin)
+                    failure["originUrl"] = PluginNetworkFailure::address(origin);
+            }
+            const auto error = failure.value("title").toString();
+            // An explicit cancel must not become a fresh origin request. Local
+            // storage failures cannot be repaired by downloading the same file.
+            const bool retry =
+                !m_closing && fallback && !error.isEmpty() &&
+                (!archive || (!archive->storageFailed() &&
+                              (reply->error() != QNetworkReply::OperationCanceledError ||
+                               *tooLarge || !archive->error().isEmpty())));
+            const auto elapsedMs = elapsed.elapsed();
+            if (statistics && !m_closing && reply->error() != QNetworkReply::OperationCanceledError)
+                logStatisticsRequest(requestId, queryStats, *reply, status, elapsedMs);
+            const auto diagnostic =
+                QStringLiteral("request finished request=%1 url=%2 status=%3 bytes=%4 "
+                               "elapsed_ms=%5 attempt=%6 fallback=%7")
+                    .arg(requestId,
+                         safeLogField(PluginNetworkFailure::address(reply->url().adjusted(
+                                          QUrl::RemoveQuery | QUrl::RemoveFragment)),
+                                      1024))
+                    .arg(status)
+                    .arg(count)
+                    .arg(elapsedMs)
+                    .arg(attempts.size() + 1)
+                    .arg(retry);
+            if (!m_closing && !error.isEmpty())
+                qCWarning(pluginMarketplaceLog).noquote().nospace()
+                    << diagnostic << " category=" << failure.value("category").toString()
+                    << " error=" << safeLogField(error, 512)
+                    << " detail=" << safeLogField(failure.value("message").toString(), 512);
+            else
+                qCDebug(pluginMarketplaceLog).noquote() << diagnostic;
+            reply->deleteLater();
+            if (retry) {
+                auto previous = attempts;
+                previous.append(failure);
+                getAttempt(origin, origin, limit, std::move(complete), body, timeout, false,
+                           std::move(validate), fresh, previous, requestId, archive);
+            } else if (!m_closing) {
+                if (!failure.isEmpty() && !attempts.isEmpty()) {
+                    auto history = attempts;
+                    history.append(failure);
+                    failure["attempts"] = history;
                 }
-                const auto error = failure.value("title").toString();
-                // An explicit cancel must not become a fresh origin request. Local
-                // storage failures cannot be repaired by downloading the same file.
-                const bool retry =
-                    !m_closing && fallback && !error.isEmpty() &&
-                    (!archive || (!archive->storageFailed() &&
-                                  (reply->error() != QNetworkReply::OperationCanceledError ||
-                                   *tooLarge || !archive->error().isEmpty())));
-                const auto diagnostic =
-                    QStringLiteral("request finished request=%1 url=%2 status=%3 bytes=%4 "
-                                   "elapsed_ms=%5 attempt=%6 fallback=%7")
-                        .arg(requestId,
-                             safeLogField(PluginNetworkFailure::address(reply->url().adjusted(
-                                              QUrl::RemoveQuery | QUrl::RemoveFragment)),
-                                          1024))
-                        .arg(status)
-                        .arg(count)
-                        .arg(elapsed.elapsed())
-                        .arg(attempts.size() + 1)
-                        .arg(retry);
-                if (!m_closing && !error.isEmpty())
-                    qCWarning(pluginMarketplaceLog).noquote().nospace()
-                        << diagnostic << " category=" << failure.value("category").toString()
-                        << " error=" << safeLogField(error, 512)
-                        << " detail=" << safeLogField(failure.value("message").toString(), 512);
-                else
-                    qCDebug(pluginMarketplaceLog).noquote() << diagnostic;
-                reply->deleteLater();
-                if (retry) {
-                    auto previous = attempts;
-                    previous.append(failure);
-                    getAttempt(origin, origin, limit, std::move(complete), body, timeout, false,
-                               std::move(validate), fresh, previous, requestId, archive);
-                } else if (!m_closing) {
-                    if (!failure.isEmpty() && !attempts.isEmpty()) {
-                        auto history = attempts;
-                        history.append(failure);
-                        failure["attempts"] = history;
-                    }
-                    complete(bytes ? *bytes : QByteArray(), error, failure);
-                }
-            });
+                complete(bytes ? *bytes : QByteArray(), error, failure);
+            }
+        });
 }
 void PluginManager::fetchSource(QVariantMap source, quint64 generation,
                                 std::function<void(QVariantMap, QVariantList)> complete, bool fresh,
@@ -457,7 +499,7 @@ void PluginManager::refreshCatalog(bool force, bool reorder)
         m_catalogOrder.clear();
         rebuild();
     }
-    refreshCatalogImpl(force, false);
+    refreshCatalogImpl(force ? RefreshMode::Manual : RefreshMode::IfStale, false);
 }
 void PluginManager::refreshInstalled(bool force)
 {
@@ -474,12 +516,13 @@ void PluginManager::refreshInstalled(bool force)
     if (!hasMarketInstallation)
         return;
     if (!force && m_loaded)
-        refreshStatistics(false, false);
+        refreshStatistics(RefreshMode::IfStale, false);
     else
-        refreshCatalogImpl(force, true);
+        refreshCatalogImpl(force ? RefreshMode::Manual : RefreshMode::IfStale, true);
 }
-void PluginManager::refreshCatalogImpl(bool force, bool installedOnly)
+void PluginManager::refreshCatalogImpl(RefreshMode mode, bool installedOnly)
 {
+    const bool force = mode != RefreshMode::IfStale;
     if (force)
         m_shareInstallError.clear();
     if (m_closing || m_catalogLoading || m_busy || m_batch || m_localBatch ||
@@ -506,8 +549,8 @@ void PluginManager::refreshCatalogImpl(bool force, bool installedOnly)
             continue;
         fetchSource(
             source, generation,
-            [this, generation, pending, force, installedOnly](QVariantMap source,
-                                                              QVariantList plugins) {
+            [this, generation, pending, mode, installedOnly](QVariantMap source,
+                                                             QVariantList plugins) {
                 if (generation != m_generation)
                     return;
                 const auto id = source.value("id");
@@ -534,7 +577,9 @@ void PluginManager::refreshCatalogImpl(bool force, bool installedOnly)
                         m_catalogOrder.clear();
                     // A full catalog may introduce identities not covered by
                     // an earlier installed-only pass; fetch its complete stats.
-                    refreshStatistics(force || !installedOnly, !installedOnly);
+                    const auto statsMode =
+                        !installedOnly && mode == RefreshMode::IfStale ? RefreshMode::Force : mode;
+                    refreshStatistics(statsMode, !installedOnly);
                 }
                 rebuild();
             },
@@ -932,7 +977,7 @@ bool PluginManager::patchSource(const QString &id, const QString &name, bool ena
         save();
         rebuild();
         if (enabled)
-            refreshCatalog(true);
+            refreshCatalogImpl(RefreshMode::Force, false);
         return true;
     }
     return false;

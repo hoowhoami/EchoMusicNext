@@ -3,6 +3,9 @@
 #include "PlaybackPageTest.h"
 #include <QtQuick/private/qquickimagebase_p_p.h>
 #include <QQuickTextureFactory>
+#include <QQuickRenderControl>
+#include <QQuickRenderTarget>
+#include <rhi/qrhi.h>
 #include "FloatingPlayerController.h"
 #include "RenderedInk.h"
 #include "EchoBackdropRoot.h"
@@ -2946,6 +2949,278 @@ public:
 };
 } // namespace
 
+void PlaybackPageTest::coverGlassMaterial()
+{
+    Session session;
+    session.theme.attachToEngine(session.engine);
+    session.theme.setMotionEnabled(false);
+    QImage chart(768, 512, QImage::Format_RGB32);
+    for (int y = 0; y < chart.height(); ++y) {
+        for (int x = 0; x < chart.width(); ++x) {
+            const int blue = ((x / 43 + y / 59) % 2) ? 204 : 52;
+            chart.setPixel(x, y, qRgb(x / 3, y / 2, blue));
+        }
+    }
+    const auto file = session.directory.filePath("chart.png");
+    QVERIFY(chart.save(file));
+    QQmlComponent component(&session.engine);
+    component.setData(R"(
+import QtQuick
+import EchoMusic.Playback
+Item {
+    required property url chart
+    width: 512
+    height: width
+    Image { id: input; source: chart; visible: false }
+    CoverGlass {
+        anchors.fill: parent
+        slot: parent
+        artwork: input
+        video: null
+        pose: Qt.vector4d(0, 0, 0, 1)
+        glare: 0
+        cornerRadius: 0
+    }
+})",
+                      QUrl());
+    QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+    // Render directly into an RHI texture. The test never creates a native
+    // surface, obtains keyboard focus or depends on a monitor's scale.
+    QQuickRenderControl control;
+    QQuickWindow window(&control);
+    if (window.rendererInterface()->graphicsApi() == QSGRendererInterface::Software)
+        QSKIP("Glass needs an RHI shader backend");
+    const QSize size(512, 512);
+    window.resize(size);
+    window.contentItem()->setSize(size);
+    QVERIFY(control.initialize());
+    auto *rhi = control.rhi();
+    std::unique_ptr<QRhiTexture> color(
+        rhi->newTexture(QRhiTexture::RGBA8, size, 1,
+                        QRhiTexture::RenderTarget | QRhiTexture::UsedAsTransferSource));
+    std::unique_ptr<QRhiRenderBuffer> depth(
+        rhi->newRenderBuffer(QRhiRenderBuffer::DepthStencil, size));
+    QVERIFY(color->create() && depth->create());
+    std::unique_ptr<QRhiTextureRenderTarget> target(
+        rhi->newTextureRenderTarget({QRhiColorAttachment(color.get()), depth.get()}));
+    std::unique_ptr<QRhiRenderPassDescriptor> pass(target->newCompatibleRenderPassDescriptor());
+    target->setRenderPassDescriptor(pass.get());
+    QVERIFY(target->create());
+    window.setRenderTarget(QQuickRenderTarget::fromRhiRenderTarget(target.get()));
+    const auto release = qScopeGuard([&] {
+        window.setRenderTarget({});
+        control.invalidate();
+    });
+    std::unique_ptr<QObject> root(
+        component.createWithInitialProperties({{"chart", QUrl::fromLocalFile(file)}}));
+    auto *item = qobject_cast<QQuickItem *>(root.get());
+    QVERIFY(item);
+    item->setParentItem(window.contentItem());
+    auto *glass = item->findChild<QQuickItem *>("playbackCoverGlass");
+    QVERIFY(glass);
+    QTRY_COMPARE(glass->property("pixels").toInt(), 512);
+    const auto dir = qEnvironmentVariable("ECHO_PLAYBACK_CAPTURE_DIR");
+    if (!dir.isEmpty())
+        QVERIFY(chart.save(dir + "/chart.png"));
+    const auto capture = [&](const QString &name, float x, float y, double glare) {
+        glass->setProperty("pose", QVector4D(x, y, 0, 1));
+        glass->setProperty("glare", glare);
+        QCoreApplication::processEvents();
+        control.polishItems();
+        control.beginFrame();
+        control.sync();
+        control.render();
+        QRhiReadbackResult result;
+        auto *updates = rhi->nextResourceUpdateBatch();
+        updates->readBackTexture(color.get(), &result);
+        control.commandBuffer()->resourceUpdate(updates);
+        control.endFrame();
+        if (result.data.isEmpty())
+            return QImage{};
+        QImage buffer(reinterpret_cast<const uchar *>(result.data.constData()),
+                      result.pixelSize.width(), result.pixelSize.height(), QImage::Format_RGBA8888);
+        const auto image = rhi->isYUpInFramebuffer() ? buffer.flipped(Qt::Vertical) : buffer.copy();
+        if (!dir.isEmpty())
+            image.save(dir + "/glass-" + name + ".png");
+        return image;
+    };
+    const auto rest = capture("rest", 0, 0, 0);
+    const auto center = capture("center", 0, 0, 1);
+    const auto tilted = capture("tilted", 6, -5, 1);
+    QVERIFY(!window.handle());
+    QCOMPARE(rest.size(), size);
+    QCOMPARE(center.size(), size);
+    QCOMPARE(tilted.size(), size);
+    // EchoMusic 34e23cf9 WebGL reference. Area means preserve the light's
+    // direction while allowing small differences in GPU texture filtering.
+    const auto verifyQuadrants = [](const QImage &image, std::array<double, 4> expected) {
+        std::array<double, 4> sums{};
+        for (int y = 0; y < image.height(); ++y) {
+            for (int x = 0; x < image.width(); ++x) {
+                const auto pixel = image.pixel(x, y);
+                const int index = (2 * y >= image.height()) * 2 + (2 * x >= image.width());
+                sums[index] += qRed(pixel) + qGreen(pixel) + qBlue(pixel);
+            }
+        }
+        for (int i = 0; i < 4; ++i) {
+            const double mean = sums[i] * 4 / (3 * image.width() * image.height());
+            QVERIFY2(qAbs(mean - expected[i]) < 3, qPrintable(QString::number(mean)));
+        }
+    };
+    verifyQuadrants(rest, {34.27, 67.79, 100.59, 129.32});
+    verifyQuadrants(center, {93.70, 72.16, 104.44, 130.20});
+    verifyQuadrants(tilted, {49.58, 68.03, 119.43, 129.56});
+    QCOMPARE(capture("reset", 0, 0, 0), rest);
+}
+
+void PlaybackPageTest::coverContinuousHover()
+{
+    Session session;
+    session.theme.setMotionEnabled(true);
+    QVERIFY(session.create());
+    CoverInputIsolation input(session.window);
+    QTRY_VERIFY(session.page()->property("opened").toBool());
+    auto *slot = session.item("playbackCoverInteraction");
+    auto *cover = session.item("playbackPageCover");
+    QVERIFY(slot && cover);
+    QTRY_VERIFY(slot->property("live").toBool());
+    const auto box = slot->mapRectToScene(slot->boundingRect());
+    const auto pose = [slot] { return slot->property("pose").value<QVector4D>(); };
+    const auto pointer = [&](qreal x, QEvent::Type type = QEvent::MouseMove, bool down = false) {
+        const auto point = slot->mapToScene({x * slot->width(), .5 * slot->height()});
+        QMouseEvent event(type, point, session.window->mapToGlobal(point),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          down ? Qt::LeftButton : Qt::NoButton, Qt::NoModifier);
+        QCoreApplication::sendEvent(session.window, &event);
+    };
+    pointer(-.1);
+    QTRY_COMPARE(pose().z(), 0.f);
+    // Keep sending new samples faster than display refresh. Each transition
+    // must complete while the pointer is still travelling across the cover.
+    const auto sweep = [&](bool reverse, bool down) {
+        QElapsedTimer elapsed;
+        elapsed.start();
+        while (elapsed.elapsed() < 450) {
+            const auto t = elapsed.elapsed() / 450.;
+            pointer(reverse ? .95 - .9 * t : .05 + .9 * t, QEvent::MouseMove, down);
+            QCoreApplication::processEvents();
+            QTest::qSleep(4);
+        }
+        qInfo() << "Moving cover" << pose() << "pressed" << down;
+        QVERIFY(slot->property("tracking").toBool());
+        QCOMPARE(slot->property("pressed").toBool(), down);
+        QCOMPARE(pose().z(), down ? 16.f : 12.f);
+        QVERIFY(reverse ? pose().x() < -3.f : pose().x() > 3.f);
+        QVERIFY(cover->mapRectToScene(cover->boundingRect()).width() < box.width());
+    };
+    sweep(false, false);
+    pointer(.95, QEvent::MouseButtonPress, true);
+    sweep(true, true);
+    pointer(.05, QEvent::MouseButtonRelease);
+    sweep(false, false);
+    pointer(1.1);
+    QTRY_COMPARE(pose().z(), 0.f);
+}
+
+void PlaybackPageTest::coverHoverRecovery_data()
+{
+    QTest::addColumn<QString>("action");
+    QTest::addColumn<bool>("held");
+    for (QString action :
+         {"focus", "reopen", "interrupt", "motion", "minimize", "popup", "artwork"})
+        for (bool held : {false, true})
+            QTest::newRow(qPrintable(action + (held ? "-down" : "-hover"))) << action << held;
+}
+
+void PlaybackPageTest::coverHoverRecovery()
+{
+    if (QGuiApplication::platformName() != "offscreen")
+        QSKIP("Window activation and minimization are isolated to the offscreen platform");
+    QFETCH(QString, action);
+    QFETCH(bool, held);
+    Session session;
+    session.theme.setMotionEnabled(true);
+    QVERIFY(session.create());
+    CoverInputIsolation input(session.window);
+    auto *page = session.page();
+    QTRY_VERIFY(page->property("opened").toBool());
+    const auto slot = [&] { return session.item("playbackCoverInteraction"); };
+    QVERIFY(slot());
+    QTRY_VERIFY(slot()->property("live").toBool());
+    auto pointer = [&](qreal x, QEvent::Type type = QEvent::MouseMove) {
+        auto *item = slot();
+        const auto point = item->mapToScene({x * item->width(), item->height() * .5});
+        QMouseEvent event(type, point, session.window->mapToGlobal(point),
+                          type == QEvent::MouseMove ? Qt::NoButton : Qt::LeftButton,
+                          type == QEvent::MouseButtonPress ? Qt::LeftButton : Qt::NoButton,
+                          Qt::NoModifier);
+        QCoreApplication::sendEvent(session.window, &event);
+    };
+    pointer(.8);
+    QTRY_VERIFY(slot()->property("tracking").toBool());
+    if (held) {
+        pointer(.8, QEvent::MouseButtonPress);
+        QVERIFY(slot()->property("pressed").toBool());
+    }
+    // Model a release delivered elsewhere. The first returning move carries
+    // no button and must restore ordinary tracking even without a local release.
+    QWindow other;
+    if (action == "popup") {
+        QVERIFY(QMetaObject::invokeMethod(page, "openSkins"));
+        QPointer<QObject> drawer;
+        QTRY_VERIFY((drawer = page->findChild<QObject *>("lyricSkinDrawer")));
+        QTRY_VERIFY(drawer->property("opened").toBool());
+        pointer(.45);
+        QVERIFY(!slot()->property("tracking").toBool());
+        QVERIFY(QMetaObject::invokeMethod(drawer, "close"));
+        QTRY_VERIFY(!drawer);
+    } else if (action == "artwork") {
+        QImage poster(512, 512, QImage::Format_RGB32);
+        poster.fill(Qt::blue);
+        const auto path = session.directory.filePath("resume.png");
+        QVERIFY(poster.save(path));
+        PlaybackServiceTestAccess::cover(session.playback, QUrl::fromLocalFile(path).toString());
+        QTRY_COMPARE(session.item("playbackPageCover")->property("status").toInt(), 1);
+    } else if (action == "focus") {
+        other.show();
+        other.requestActivate();
+        QTRY_VERIFY(!session.window->isActive());
+        other.hide();
+        session.window->requestActivate();
+    } else if (action == "motion") {
+        session.theme.setMotionEnabled(false);
+        session.theme.setMotionEnabled(true);
+    } else if (action == "minimize") {
+        session.window->showMinimized();
+        QTest::qWait(60);
+        session.window->showNormal();
+        session.window->requestActivate();
+    } else {
+        QVERIFY(QMetaObject::invokeMethod(page, "close"));
+        if (action == "reopen")
+            QTRY_VERIFY(!page->property("visible").toBool());
+        else
+            QTest::qWait(90);
+        QVERIFY(QMetaObject::invokeMethod(page, "open"));
+    }
+    QTRY_VERIFY_WITH_TIMEOUT(page->property("opened").toBool(), 1500);
+    QTRY_VERIFY_WITH_TIMEOUT(slot() && slot()->property("live").toBool(), 1500);
+    const auto pose = [&] { return slot()->property("pose").value<QVector4D>(); };
+    pointer(.15);
+    pointer(.25);
+    QVERIFY(slot()->property("tracking").toBool());
+    QVERIFY(!slot()->property("pressed").toBool());
+    QTRY_COMPARE_WITH_TIMEOUT(pose().x(), -3.5f, 1000);
+    pointer(.75);
+    QTRY_COMPARE_WITH_TIMEOUT(pose().x(), 3.5f, 1000);
+    pointer(.75, QEvent::MouseButtonPress);
+    QVERIFY(slot()->property("pressed").toBool());
+    pointer(.75, QEvent::MouseButtonRelease);
+    QVERIFY(!slot()->property("pressed").toBool());
+    pointer(-.1);
+    QVERIFY(!slot()->property("tracking").toBool());
+}
+
 void PlaybackPageTest::coverPointerPressureAndHighlight()
 {
     Session session;
@@ -3028,7 +3303,9 @@ void PlaybackPageTest::coverPointerPressureAndHighlight()
     pointer(-.1, .5);
     QTRY_COMPARE(pose().z(), 0.f);
     QTRY_COMPARE(slot->property("glare").toReal(), 0.);
-    QVERIFY(!slot->property("highlighted").toBool());
+    QPointer<QQuickItem> material = session.item("playbackCoverGlass");
+    if (session.window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software)
+        QVERIFY(material);
     const auto clip = QFINDTESTDATA("../fixtures/network/silent-video-test.mp4");
     QVERIFY(!clip.isEmpty());
     auto *controller = session.playback.dynamicCover();
@@ -3042,10 +3319,14 @@ void PlaybackPageTest::coverPointerPressureAndHighlight()
     pointer(.8, .8);
     QTRY_COMPARE(pose().z(), 12.f);
     QVERIFY(video && video->isVisible());
+    if (material)
+        QTRY_COMPARE(material->property("video").value<QQuickItem *>(), video.data());
     QVERIFY(video->mapRectToScene(video->boundingRect()).width() < box.width());
     session.theme.setMotionEnabled(false);
     QCOMPARE(pose().z(), 0.f);
     QTRY_VERIFY(!video);
+    if (material)
+        QTRY_VERIFY(!material->property("video").value<QQuickItem *>());
     session.theme.setMotionEnabled(true);
     pointer(.2, .3);
     QTRY_VERIFY(pose().z() > 0);
