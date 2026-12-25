@@ -1473,6 +1473,51 @@ Window {
         QVERIFY(c.imagePreviews().isEmpty());
         api.shutdown();
     }
+    void commentPictureSources()
+    {
+        QTemporaryDir dir;
+        EchoMusic::SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        ApiClient api(DeviceIdentity::temporary());
+        CommentsController controller(api, false, nullptr);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine, "EchoMusic.Details", "CommentRow");
+        const QStringList urls{"http://webimg.bssdl.kugou.com/a.jpg?key=a%2Fb",
+                               "https://cmtimgbssdl.kugou.com/b.jpg"};
+        for (bool reply : {false, true}) {
+            QVariantList images{QVariantMap{{"url", "https://img.kugou.com.invalid/a.jpg"}},
+                                QVariantMap{{"url", "file:///tmp/a.jpg"}}};
+            for (const auto &url : urls)
+                images.append(QVariantMap{{"url", url}});
+            QScopedPointer<QObject> root(component.createWithInitialProperties(
+                {{"controller", QVariant::fromValue(&controller)},
+                 {"entry", QVariantMap{{"images", images}}},
+                 {"rootId", "1"},
+                 {"replyRow", reply},
+                 {"resourceActive", false},
+                 {"width", 720}}));
+            QVERIFY2(root, qPrintable(component.errorString()));
+            auto *grid = visual(qobject_cast<QQuickItem *>(root.data()), "commentPictures");
+            QVERIFY(grid);
+            QStringList sources;
+            for (auto *tile : grid->childItems()) {
+                if (tile->objectName() != "commentPicture")
+                    continue;
+                auto *cover = tile->property("contentItem").value<QQuickItem *>();
+                QVERIFY(cover);
+                sources.append(cover->property("source").toUrl().toString());
+            }
+            QCOMPARE(sources, urls);
+        }
+    }
+    void commentMediaOffscreen_data()
+    {
+        QTest::addColumn<bool>("legacy");
+        QTest::newRow("newest") << false;
+        if (qEnvironmentVariableIsSet("ECHO_COMMENT_MEDIA_LIVE"))
+            QTest::newRow("original-http") << true;
+    }
     void commentMediaOffscreen()
     {
         if (QGuiApplication::platformName() != "offscreen")
@@ -1486,9 +1531,14 @@ Window {
         engine.setNetworkAccessManagerFactory(&factory);
         theme.attachToEngine(engine);
         const bool live = qEnvironmentVariableIsSet("ECHO_COMMENT_MEDIA_LIVE");
+        QFETCH(bool, legacy);
         CommentsController c(api, live, nullptr);
-        c.configure(ApiClient::CommentResource::Music, "27602112", "Song", 27602112,
-                    "7898F6BEEB0C7FF6EA33B9F96C0977D3");
+        if (legacy)
+            c.configure(ApiClient::CommentResource::Music, "129113484", "Song", 129113484,
+                        "b25a7e1a0bbe69bd7d82dc16f223a13a");
+        else
+            c.configure(ApiClient::CommentResource::Music, "27602112", "Song", 27602112,
+                        "7898F6BEEB0C7FF6EA33B9F96C0977D3");
         c.setPresented(true);
         if (!live)
             DetailsTestAccess::comments(c, 5);
@@ -1523,6 +1573,8 @@ Window {
         QCOMPARE(c.tab(), 3);
         QVERIFY(QMetaObject::invokeMethod(tabs, "picked", Q_ARG(int, 2)));
         QCOMPARE(c.tab(), 4);
+        if (legacy)
+            QVERIFY(QMetaObject::invokeMethod(tabs, "picked", Q_ARG(int, 0)));
         QTRY_VERIFY_WITH_TIMEOUT(!c.loading() && c.model()->rowCount() > 0, 20000);
         QTRY_VERIFY(visual(scene, "commentContent"));
         auto *body = visual(scene, "commentContent");
@@ -1580,6 +1632,8 @@ Window {
                 break;
             }
             QVERIFY(row >= 0);
+            if (legacy)
+                QCOMPARE(url.scheme(), "http");
             auto *list = visual(scene, "commentsList");
             QVERIFY(list);
             auto *view = visual(scene, "commentsView");
@@ -1595,10 +1649,18 @@ Window {
             }
             auto *tile = visual(scene, "commentPicture");
             QVERIFY(tile);
+            auto *thumbnail = visual(tile, "coverImage", true);
+            QVERIFY(thumbnail);
+            QTRY_COMPARE(thumbnail->property("source").toUrl(), url);
+            QTRY_COMPARE_WITH_TIMEOUT(thumbnail->property("status").toInt(), 1, 15000);
             QVERIFY(QMetaObject::invokeMethod(tile, "click"));
             QTRY_VERIFY(!popups(window).isEmpty());
             QPointer<QObject> preview = popups(window).first();
             QCOMPARE(preview->objectName(), "commentImagePreview");
+            QTRY_VERIFY(visual(scene, "commentPreviewImage"));
+            auto *picture = visual(scene, "commentPreviewImage");
+            QCOMPARE(picture->property("source").toUrl(), url);
+            QTRY_COMPARE_WITH_TIMEOUT(picture->property("status").toInt(), 1, 15000);
             QVERIFY(QMetaObject::invokeMethod(preview, "close"));
             QTRY_VERIFY(!preview);
         }

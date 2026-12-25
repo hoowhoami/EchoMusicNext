@@ -113,6 +113,7 @@ Item {
                         spacing: 12
                         Image {
                             id: picture
+                            objectName: "commentPreviewImage"
                             Layout.fillWidth: true
                             Layout.preferredHeight: Math.max(0, Math.min(640, dialog.bodyHeightLimit - (nav.visible ? 44 : 0)))
                             Layout.minimumHeight: 0

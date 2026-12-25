@@ -13,10 +13,9 @@ Item {
     required property string rootId
     required property CommentsController controller
     property CommentMedia media
-    readonly property var images: (entry.images || []).filter(i => /^https?:\/\/[a-z0-9.-]+\.kugou\.com\//i.test(i.url || "")).slice(0, 9).map(i => ({
-                url: i.url.replace(/^http:/i, "https:"),
-                label: i.label
-            }))
+    // Older webimg.bssdl links have no matching TLS certificate. Keep the
+    // supplied scheme for thumbnails, previews and clipboard actions alike.
+    readonly property var images: (entry.images || []).filter(i => /^https?:\/\/[a-z0-9.-]+\.kugou\.com\//i.test(i.url || "")).slice(0, 9)
     property bool compact: false
     property real uiScale: 1
     property bool replyRow: false

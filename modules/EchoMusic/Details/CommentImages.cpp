@@ -206,7 +206,8 @@ void CommentsController::copyContent(QObject *host, const QString &text, const Q
     auto *factory =
         engine ? dynamic_cast<QmlImageNetworkFactory *>(engine->networkAccessManagerFactory())
                : nullptr;
-    if (!factory || image.scheme() != "https" || !image.host().endsWith(".kugou.com")) {
+    if (!factory || !image.isValid() || (image.scheme() != "https" && image.scheme() != "http") ||
+        !image.host().endsWith(".kugou.com") || !image.userInfo().isEmpty() || image.port() != -1) {
         emit notice(tr("复制图片失败"), true);
         return;
     }
