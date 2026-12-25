@@ -384,7 +384,6 @@ impl DecoderData {
             return Ok(started.elapsed().as_millis());
         }
 
-        self.seeked_to_end = false;
         self.reader
             .seek(target, SeekMode::Accurate)
             .or_else(|accurate_err| {
@@ -401,6 +400,7 @@ impl DecoderData {
                     )
                 })
             })?;
+        self.seeked_to_end = false;
         // The reader has moved even if cancellation arrives just after seek.
         // Never retain a PCM frame from its previous position in that case.
         self.lookahead = None;
@@ -419,13 +419,24 @@ impl DecoderData {
 
     /// Validate a candidate without discarding its first frame or opening it twice.
     pub(crate) fn prime_stem(&mut self) -> Result<(), String> {
-        let chunk = self
-            .read_chunk()
-            .map_err(|e| e.to_string())?
-            .filter(|chunk| chunk.frames != 0)
-            .ok_or("stem has no playable PCM")?;
-        self.lookahead = Some(Ok(Some(chunk)));
-        Ok(())
+        loop {
+            if self.interrupt.load(Ordering::Acquire) {
+                return Err("stem preparation cancelled".into());
+            }
+            if let Some(timing) = &self.input_timing {
+                timing.check_startup_budget()?;
+            }
+            // A decoder may emit empty frames before the first samples. Reuse
+            // lookahead so a repeated check never advances past playable PCM.
+            let next = self.lookahead.take().unwrap_or_else(|| self.read_chunk());
+            let chunk = next
+                .map_err(|e| e.to_string())?
+                .ok_or("stem has no playable PCM")?;
+            if chunk.frames > 0 {
+                self.lookahead = Some(Ok(Some(chunk)));
+                return Ok(());
+            }
+        }
     }
 
     fn read_chunk(&mut self) -> Result<Option<DecodedAudioChunk>, ChunkReadError> {
@@ -2492,6 +2503,42 @@ mod tests {
             Duration::from_secs(1),
         );
         assert_eq!(result.unwrap_err(), "invalid audio data");
+    }
+
+    #[test]
+    fn stem_priming_skips_empty_frames_and_preserves_pcm_until_seek_moves() {
+        let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("tests/fixtures/gapless-silence.flac");
+        let interrupt = Arc::new(AtomicBool::new(false));
+        let mut decoder = DecoderData::open(
+            path.to_string_lossy().into_owned(),
+            None,
+            interrupt.clone(),
+            PacketCacheOptions::default(),
+            &StreamOptions::default(),
+        )
+        .unwrap();
+        decoder.lookahead = Some(Ok(Some(switch_test_chunk(0., 0))));
+        interrupt.store(true, Ordering::Release);
+        assert!(decoder.prime_stem().unwrap_err().contains("cancelled"));
+        interrupt.store(false, Ordering::Release);
+        decoder.prime_stem().unwrap();
+        decoder.prime_stem().unwrap();
+        assert!(decoder.prepare_cancellable_seek(1., || true).is_err());
+        let first = decoder.decode_next_chunk().unwrap().unwrap();
+        assert_eq!(first.pts_secs, Some(0.));
+        assert!(first.frames > 0);
+        decoder.prime_stem().unwrap();
+        decoder.prepare_cancellable_seek(1., || false).unwrap();
+        assert!(
+            decoder
+                .decode_next_chunk()
+                .unwrap()
+                .unwrap()
+                .pts_secs
+                .unwrap()
+                >= 0.999
+        );
     }
 
     #[test]
