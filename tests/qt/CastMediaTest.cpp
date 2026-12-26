@@ -16,6 +16,10 @@ namespace EchoMusic
 class PlaybackServiceTestAccess
 {
 public:
+    static AudioEngine &engine(PlaybackService &player)
+    {
+        return player.m_engine;
+    }
     static int requestedQuality(const PlaybackService &player)
     {
         return int(player.apiQuality());
@@ -528,6 +532,75 @@ private slots:
         QCOMPARE(events.size(), next);
         output.close();
     }
+    void remoteHandoffReleasesLocalOutput_data()
+    {
+        QTest::addColumn<bool>("paused");
+        QTest::newRow("playing") << false;
+        QTest::newRow("paused") << true;
+    }
+    void remoteHandoffReleasesLocalOutput()
+    {
+        QFETCH(bool, paused);
+        QTemporaryDir dir;
+        QFile file(dir.filePath("track.wav"));
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        const auto bytes = wave();
+        QCOMPARE(file.write(bytes), bytes.size());
+        file.close();
+        SettingsStore prefs(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        NetworkPreferences network(prefs, api);
+        QString state;
+        QVariantMap handshake;
+        PlaybackService player(api, prefs, nullptr, dir.filePath("player.sqlite"), &network);
+        auto *cast = player.cast();
+        cast->setEnabled(true);
+        QVERIFY(cast->publishDevices(
+            "provider",
+            {QVariantMap{
+                {"id", "one"}, {"title", "Speaker"}, {"address", "127.0.0.1"}, {"seek", "relay"}}},
+            [&](const QVariantMap &command) {
+                if (command.value("action") == "connect")
+                    handshake = command;
+            }));
+        connect(&PlaybackServiceTestAccess::engine(player), &AudioEngine::eventReceived, &player,
+                [&](const QJsonObject &event) {
+                    if (event.value("event") == "core-state-change")
+                        state = event.value("core_state").toString();
+                });
+        PlaybackTrack track;
+        track.id = "local";
+        track.title = "Local";
+        track.localPath = file.fileName();
+        track.durationMs = 10000;
+        player.playTracks({track}, 0, "Local", "output:local");
+        QTRY_VERIFY_WITH_TIMEOUT(player.playing() && player.positionMs() > 200, 10000);
+        if (paused) {
+            player.pause();
+            QTRY_COMPARE(state, "paused");
+            QTRY_VERIFY(!player.playing());
+        }
+        cast->connectTarget(cast->index(0).data(CastService::Id).toString());
+        QVERIFY(!handshake.isEmpty());
+        QVERIFY(!cast->remoteMedia());
+        QCOMPARE(player.playing(), !paused);
+        const auto position = player.positionMs();
+        handshake["event"] = "connected";
+        QVERIFY(cast->reportOutput("provider", handshake));
+        QVERIFY(cast->remoteMedia());
+        // The native engine must retire the session, not wait for the 3s idle timer.
+        QTRY_COMPARE_WITH_TIMEOUT(state, "idle", 1500);
+        QVERIFY(cast->remoteMedia());
+        QCOMPARE(player.title(), "Local");
+        QCOMPARE(player.positionMs(), position);
+        cast->useLocal();
+        QTRY_VERIFY_WITH_TIMEOUT(!player.loading() && player.playing() == !paused, 10000);
+        QTRY_VERIFY(player.positionMs() >= position - 100);
+        QSignalSpy closed(&player, &PlaybackService::closed);
+        player.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void pluginOutputRelayQueueAndWithdrawal_data()
     {
         QTest::addColumn<bool>("direct");
@@ -743,10 +816,6 @@ private slots:
         const auto device = QJsonDocument::fromJson(result[3].toByteArray()).object();
         CastServiceTestAccess::add(*cast, device);
         cast->setEnabled(true);
-        cast->connectTarget("test-renderer");
-        QTRY_VERIFY_WITH_TIMEOUT(cast->remoteMedia(), 10000);
-        QCOMPARE(playback.volume(), 40.);
-        QCOMPARE(preferences.value("playback/volume").toDouble(), 65.);
         PlaybackTrack first;
         first.id = "a";
         first.title = "First";
@@ -758,6 +827,22 @@ private slots:
         second.title = "Second";
         second.localPath = directory.filePath("b.wav");
         playback.playTracks({first, second}, 0, "Protocol queue", "dlna-fixture");
+        QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 15000);
+        QSignalSpy engineEvents(&PlaybackServiceTestAccess::engine(playback),
+                                &AudioEngine::eventReceived);
+        cast->connectTarget("test-renderer");
+        QTRY_VERIFY_WITH_TIMEOUT(cast->remoteMedia(), 10000);
+        const auto stopped = [&] {
+            for (const auto &args : engineEvents) {
+                const auto event = args.first().toJsonObject();
+                if (event["event"] == "core-state-change" && event["core_state"] == "idle")
+                    return true;
+            }
+            return false;
+        };
+        QTRY_VERIFY_WITH_TIMEOUT(stopped(), 1500);
+        QCOMPARE(playback.volume(), 40.);
+        QCOMPARE(preferences.value("playback/volume").toDouble(), 65.);
         QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 15000);
         QTRY_COMPARE(renderer.media, bytes.mid(4, 28));
         QVERIFY(renderer.didl.contains("Singer &amp; More"));
