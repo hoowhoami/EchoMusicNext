@@ -1298,11 +1298,14 @@ Window {
         track.hash = QString(32, 'A');
         track.songId = 123;
         track.catalogMetadata["plugin_data"] = QJsonObject{{"song_id", "999"}};
-        repository->record(900001, track, 1000);
+        auto alias = track;
+        alias.id = "other:" + track.hash;
+        repository->record(900001, alias, 1000);
         repository->record(900001, track, 2000);
         service.refresh();
         auto &recent = *service.recent();
         QTRY_COMPARE(service.stats().value("totalPlays").toInt(), 2);
+        QCOMPARE(service.stats().value("totalSongs").toInt(), 1);
         QTRY_COMPARE(recent.songs()->totalCount(), 1);
         const auto ledger = service.stats();
         const QJsonObject cloud{
@@ -1321,20 +1324,45 @@ Window {
         QCOMPARE(tracks.size(), 1);
         QCOMPARE(tracks.first().songId, track.songId);
         QCOMPARE(tracks.first().stableKey(), track.stableKey());
-        QCOMPARE(tracks.first().catalogMetadata.value("history_key").toString(), track.stableKey());
+        QCOMPARE(tracks.first().catalogMetadata.value("history_key").toString(),
+                 QString("catalog:123"));
         QCOMPARE(tracks.first().catalogMetadata.value("play_count").toInt(), 2);
         QCOMPARE(tracks.first().catalogMetadata.value("plugin_data"),
                  track.catalogMetadata.value("plugin_data"));
+        // A provider can reuse the same row id and audio for another release.
+        auto other = track;
+        other.songId = 456;
+        other.title = "另一个版本";
+        repository->record(900001, other, 4000);
+        QTRY_COMPARE(service.stats().value("totalSongs").toInt(), 2);
+        QTRY_COMPARE(recent.songs()->totalCount(), 2);
+        const auto versions = readCatalogTracks(recent.songs());
+        QCOMPARE(versions.size(), 2);
+        QString selected;
+        for (int i = 0; i < versions.size(); ++i) {
+            const auto id = recent.songs()->item(i).value("resourceId").toString();
+            QVERIFY(!id.isEmpty());
+            QCOMPARE(versions[i].id, id);
+            if (versions[i].songId == 123)
+                selected = id;
+        }
+        QVERIFY(!selected.isEmpty());
+        QVERIFY(versions[0].id != versions[1].id);
         using A = HistoryRecentSourceTestAccess;
-        recent.remove(track.id);
+        recent.remove(selected);
         const auto request = ApiClientTestAccess::request(api, A::pending(recent));
         QCOMPARE(request.value("query").toObject().value("song_ids").toArray(), QJsonArray{123});
-        QCOMPARE(service.songs()->totalCount(), 1);
+        QCOMPARE(service.songs()->totalCount(), 2);
         A::finish(recent);
         QTRY_VERIFY(!recent.deleting());
-        QTRY_COMPARE(service.songs()->totalCount(), 0);
+        QTRY_COMPARE(service.songs()->totalCount(), 1);
         QCOMPARE(service.cloudHistory()->songs()->totalCount(), 0);
-        QCOMPARE(recent.songs()->totalCount(), 0);
+        QCOMPARE(recent.songs()->totalCount(), 1);
+        const auto remaining = readCatalogTracks(recent.songs());
+        QCOMPARE(remaining.size(), 1);
+        QCOMPARE(remaining.first().songId, other.songId);
+        QCOMPARE(remaining.first().title, other.title);
+        QCOMPARE(service.stats().value("totalPlays").toInt(), 1);
         service.shutdown();
         QSignalSpy closed(&playback, &PlaybackService::closed);
         playback.shutdown();

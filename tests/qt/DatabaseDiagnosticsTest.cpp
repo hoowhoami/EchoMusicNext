@@ -581,9 +581,10 @@ private slots:
         track.id = "kugou:" + track.hash;
         track.songId = 123;
         playback.record(42, track, 1000);
-        track.id = "other:" + track.hash;
         track.songId = 456;
         playback.record(42, track, 2000);
+        track.songId = 123;
+        playback.addHistoryTime(42, track, 500);
         QSignalSpy history(&playback, &PlaybackStorageWorker::historyLoaded);
         for (const bool projectionsOnly : {true, false}) {
             playback.loadHistory(42, 1, projectionsOnly);
@@ -596,9 +597,76 @@ private slots:
                 durations.insert(entry.value("track").toObject().value("song_id").toString(),
                                  entry.value("listened_ms").toInteger());
             }
-            QCOMPARE(durations.value("123"), 1000);
+            QCOMPARE(durations.value("123"), 1500);
             QCOMPARE(durations.value("456"), 2000);
         }
+    }
+    void historyAccumulatesOneVersionAcrossSourcesAndReopen()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("playback.sqlite");
+        auto first = sampleTrack();
+        first.id = "kugou:first";
+        first.songId = 9007199254740993ULL;
+        auto latest = first;
+        latest.id = "other:second";
+        latest.hash = QString(32, 'b');
+        latest.title = "New title";
+        {
+            PlaybackStorageWorker playback;
+            playback.initialize(path);
+            playback.record(42, first, 1000);
+            playback.record(42, latest, 2000);
+            playback.addHistoryTime(42, first, 500);
+            playback.close();
+        }
+        PlaybackStorageWorker storage;
+        storage.initialize(path);
+        QSignalSpy history(&storage, &PlaybackStorageWorker::historyLoaded);
+        storage.loadHistory(42, 1);
+        QCOMPARE(history.size(), 1);
+        const auto entries = history.first()[2].toJsonArray();
+        QCOMPARE(entries.size(), 1);
+        const auto entry = entries.first().toObject();
+        QCOMPARE(entry["play_count"].toInt(), 2);
+        QCOMPARE(entry["listened_ms"].toInt(), 3500);
+        const auto snapshot = entry["track"].toObject();
+        QCOMPARE(snapshot["id"].toString(), latest.id);
+        QCOMPARE(snapshot["hash"].toString(), latest.hash);
+        QCOMPARE(snapshot["song_id"].toString(), QString("9007199254740993"));
+        QCOMPARE(snapshot["title"].toString(), latest.title);
+        Database db(path);
+        QVERIFY(db.db.open());
+        QSqlQuery query(db.db);
+        QVERIFY(query.exec("SELECT catalog_id,hash FROM playback_history"));
+        QVERIFY(query.next());
+        QCOMPARE(query.value(0).toString(), QString("9007199254740993"));
+        QCOMPARE(query.value(1).toString(), latest.hash);
+    }
+    void historyKeepsPrivateSourcesAndLocalFilesOutOfTheCatalog()
+    {
+        QTemporaryDir directory;
+        PlaybackStorageWorker storage;
+        storage.initialize(directory.filePath("playback.sqlite"));
+        auto track = sampleTrack();
+        track.songId = 42;
+        storage.record(1, track, 100);
+        track.localPath = directory.filePath("one.flac");
+        storage.record(1, track, 200);
+        track.localPath = directory.filePath("two.flac");
+        storage.record(1, track, 300);
+        track.localPath.clear();
+        track.hash.clear();
+        track.id = "plugin:test:one";
+        track.catalogMetadata["plugin_source"] = "test/one";
+        storage.record(1, track, 400);
+        track.id = "plugin:test:two";
+        track.catalogMetadata["plugin_source"] = "test/two";
+        storage.record(1, track, 500);
+        QSignalSpy history(&storage, &PlaybackStorageWorker::historyLoaded);
+        storage.loadHistory(1, 1);
+        QCOMPARE(history.size(), 1);
+        QCOMPARE(history.first()[2].toJsonArray().size(), 5);
     }
     void historyMergeFailureKeepsTheQueryErrorBeforeRollback()
     {

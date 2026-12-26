@@ -1,5 +1,6 @@
 #include "PlaybackRepository_p.h"
 #include "SongIdentity.h"
+#include "SongMetadataService.h"
 #include "DatabaseRecovery.h"
 #include "EmbeddedCoverPresentation.h"
 #include "ArtistCoverPresentation.h"
@@ -21,6 +22,13 @@ namespace EchoMusic
 {
 namespace
 {
+// The history ledger follows the same public version as recent-history deletion.
+// Queue and resume identities still belong to the selected source.
+QString historyKey(const PlaybackTrack &track, const QString &catalogId)
+{
+    return catalogId.isEmpty() ? track.stableKey() : QStringLiteral("catalog:") + catalogId;
+}
+
 QJsonObject historyProjection(const QJsonObject &snapshot)
 {
     auto track = PlaybackTrack::fromSnapshot(snapshot);
@@ -889,6 +897,7 @@ void PlaybackStorageWorker::record(quint64 account, const PlaybackTrack &track, 
     }
     const auto key = QUuid::createUuid().toString(QUuid::WithoutBraces);
     const auto snapshot = track.toDomain();
+    const auto catalogId = SongMetadataService::completionId(snapshot);
     QSqlQuery payload(m_database);
     payload.prepare(
         "INSERT INTO playback_history_payloads(account_id,payload_key,snapshot) VALUES(?,?,?)");
@@ -901,6 +910,7 @@ void PlaybackStorageWorker::record(quint64 account, const PlaybackTrack &track, 
               "listened_ms,play_count,track_snapshot,payload_key,source) "
               "VALUES(?,?,?,?,?,?,?,?,?,1,?,?,?) "
               "ON CONFLICT(account_id,track_key) DO UPDATE SET "
+              "catalog_id=excluded.catalog_id,hash=excluded.hash,"
               "played_at=excluded.played_at,listened_ms=playback_history.listened_ms+excluded."
               "listened_ms,play_count=playback_history.play_count+1,track_snapshot=excluded.track_"
               "snapshot,payload_key=excluded.payload_key,title=excluded.title,artist=excluded."
@@ -909,7 +919,7 @@ void PlaybackStorageWorker::record(quint64 account, const PlaybackTrack &track, 
         return value.isNull() ? QStringLiteral("") : value;
     };
     for (const auto &value :
-         QVariantList{QString::number(account), historyKey(track), clean(track.id),
+         QVariantList{QString::number(account), historyKey(track, catalogId), clean(catalogId),
                       clean(track.hash), clean(track.title), clean(track.artist),
                       clean(hasEmbeddedCover(track.catalogMetadata, track.cover) ||
                                     hasArtistCover(track.catalogMetadata, track.cover)
@@ -941,18 +951,11 @@ void PlaybackStorageWorker::addHistoryTime(quint64 account, const PlaybackTrack 
               "WHERE account_id=? AND track_key=?");
     q.addBindValue(listenedMs);
     q.addBindValue(QString::number(account));
-    q.addBindValue(historyKey(track));
+    q.addBindValue(historyKey(track, SongMetadataService::completionId(track.toDomain())));
     if (!q.exec())
         emit failed(SqlDiagnostics::failure(m_database, "add_history_time", q.lastError()));
     else
         emit fmProfileChanged(account);
-}
-QString PlaybackStorageWorker::historyKey(const PlaybackTrack &track)
-{
-    // Unmatched cloud uploads queue under view identities that changed over
-    // time ("0" before; "cloud:<hash>" now). The stable key converges on the
-    // audio hash so equal hashes share one row.
-    return track.stableKey();
 }
 void PlaybackStorageWorker::loadHistory(quint64 account, quint64 revision, bool projectionsOnly)
 {

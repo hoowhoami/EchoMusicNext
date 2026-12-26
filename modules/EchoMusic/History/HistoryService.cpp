@@ -1,5 +1,4 @@
 #include "HistoryService.h"
-#include "SongIdentity.h"
 #include "PlaybackService.h"
 #include "SongPresentation.h"
 #include <QDate>
@@ -45,20 +44,38 @@ QJsonObject historySong(const QJsonObject &entry)
     song["metadata"] = metadata;
     return song;
 }
-/// Unmatched uploads were stored under the provider placeholder id "0" before
-/// the canonical cloud:<hash> identity existed. Presentations address rows by
-/// this id, so every loaded history row must use the same canonical id as the
-/// cloud/playlist surfaces or facts would fan out across unrelated uploads.
-QJsonObject normalizeHistoryEntry(QJsonObject entry)
+// A plugin may use one source ID for several releases. Resolve collisions before
+// publishing even the first window so playback, statistics and removal agree.
+QSet<QString> repeatedSourceIds(const QJsonArray &entries)
+{
+    QSet<QString> seen, repeated;
+    for (const auto &entry : entries) {
+        const auto id = entry.toObject().value("track").toObject().value("id").toString();
+        if (seen.contains(id))
+            repeated.insert(id);
+        else
+            seen.insert(id);
+    }
+    return repeated;
+}
+QJsonObject normalizeHistoryEntry(QJsonObject entry, const QSet<QString> &repeated)
 {
     auto track = entry["track"].toObject();
-    if (songVersionId(track) || !track["local_path"].toString().isEmpty())
-        return entry;
-    const auto hash = track["hash"].toString().trimmed().toLower();
-    if (hash.isEmpty())
-        return entry;
-    const auto canonical = QStringLiteral("cloud:%1").arg(hash);
-    if (track["id"].toString() == canonical)
+    const auto id = track.value("id").toString();
+    const auto version = SongMetadataService::completionId(track);
+    QString canonical;
+    if (!version.isEmpty()) {
+        if (!repeated.contains(id) && !id.toULongLong())
+            return entry;
+        canonical = version;
+    } else {
+        const auto hash = track["hash"].toString().trimmed().toLower();
+        if (hash.isEmpty() || !track["local_path"].toString().isEmpty() ||
+            !track["metadata"].toObject()["plugin_source"].toString().isEmpty())
+            return entry;
+        canonical = QStringLiteral("cloud:%1").arg(hash);
+    }
+    if (id == canonical)
         return entry;
     track["id"] = canonical;
     entry["track"] = track;
@@ -449,6 +466,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
 {
     if (m_closed)
         return;
+    const auto repeated = repeatedSourceIds(entries);
     if (m_cache) {
         cancelMetadata();
         const auto epoch = ++m_sourceEpoch, session = m_api.sessionRevision();
@@ -456,7 +474,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
         QJsonArray songs, statistics;
         QList<QJsonObject> views;
         for (const auto &value : entries) {
-            auto entry = normalizeHistoryEntry(value.toObject());
+            auto entry = normalizeHistoryEntry(value.toObject(), repeated);
             auto track = entry.value("track").toObject();
             auto view = track.take("_presentation").toObject();
             entry.insert("track", track);
@@ -558,7 +576,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
     m_entries = entries;
     QJsonArray songs;
     for (qsizetype i = 0; i < m_entries.size(); ++i) {
-        const auto entry = normalizeHistoryEntry(m_entries[i].toObject());
+        const auto entry = normalizeHistoryEntry(m_entries[i].toObject(), repeated);
         m_entries[i] = entry;
         songs.append(historySong(entry));
     }

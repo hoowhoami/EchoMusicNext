@@ -40,8 +40,6 @@ public:
     void addHistoryTime(quint64 account, const PlaybackTrack &track, qint64 listenedMs);
     void loadHistory(quint64 account, quint64 revision, bool projectionsOnly = false);
     std::pair<QList<QJsonObject>, QString> historyTracks(quint64 account, const QStringList &);
-    /// Unmatched cloud uploads converge their per-file identities on hash.
-    QString historyKey(const PlaybackTrack &track);
     void removeHistory(quint64 account, const QStringList &keys);
     void clearHistory(quint64 account);
     QString removeHistoryRecords(quint64 account, const QHash<QString, qint64> &);
