@@ -221,7 +221,7 @@ void PlaybackLibraryActions::rebuild()
         const auto id = m_library.cloudIdAt(row);
         const auto i = m_library.index(row);
         rows.append({"playlist/" + QString::number(id->value),
-                     m_library.data(i, UserPlaylistModel::TitleRole).toString(), tr("歌单"),
+                     m_library.data(i, UserPlaylistModel::TitleRole).toString(), tr("我的歌单"),
                      id->value, m_library.data(i, UserPlaylistModel::SongCountRole).toInt()});
     }
     beginResetModel();
