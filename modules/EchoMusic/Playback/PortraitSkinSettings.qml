@@ -46,32 +46,6 @@ ColumnLayout {
             onToggled: value => form.settings.fallbackCover = value
         }
     }
-    LyricSkinSection {
-        heading: qsTr("自动收起")
-        LyricSkinToggleRow {
-            heading: qsTr("歌词自动收起")
-            hint: qsTr("无操作后保留当前句与翻译、音译")
-            checked: form.settings.autoCollapse
-            onToggled: value => form.settings.autoCollapse = value
-        }
-        LyricSkinRangeRow {
-            visible: form.settings.autoCollapse
-            heading: qsTr("收起延迟")
-            valueLabel: value + qsTr(" 秒")
-            value: form.settings.collapseDelay
-            from: 5
-            to: 60
-            stepSize: 1
-            onMoved: value => form.settings.collapseDelay = value
-        }
-        LyricSkinToggleRow {
-            visible: form.settings.autoCollapse
-            heading: qsTr("收起时隐藏控制栏")
-            hint: qsTr("移动鼠标恢复操作")
-            checked: form.settings.hideControls
-            onToggled: value => form.settings.hideControls = value
-        }
-    }
     LyricStyleSections {
         id: styleSections
         appearance: form.appearance

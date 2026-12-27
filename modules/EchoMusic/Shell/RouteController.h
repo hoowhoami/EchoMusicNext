@@ -199,6 +199,11 @@ public:
     /// Read the first shortcut from its existing owner at navigation time.
     void setHomeLayout(SidebarLayoutModel *layout);
     QString homeRoute() const;
+    QString homeResourceId() const;
+    bool changing() const
+    {
+        return m_changing;
+    }
     bool navigateHome(bool replaceCurrent = false);
     /// Explicit login, account switching and logout reset to the current first card.
     void invalidateAccount();
@@ -221,7 +226,6 @@ signals:
     void pageRefreshed(EchoMusic::RouteContext *page);
 
 private:
-    QString homeResourceId() const;
     struct Location
     {
         QString name, resource;
@@ -230,7 +234,7 @@ private:
     bool goTo(const QString &name, const QVariantMap &query, const QString &resourceId,
               bool replace);
     void resetAccount(bool preserveRoute);
-    bool valid(const Location &location) const;
+    bool validateAndNormalize(Location &location) const;
     QString canonical(const Location &location) const;
     void present(const Location &location);
     void removePage(int index);

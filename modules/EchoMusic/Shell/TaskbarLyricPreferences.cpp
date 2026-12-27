@@ -135,6 +135,10 @@ TaskbarLyricPreferences::TaskbarLyricPreferences(EchoMusic::SettingsStore &setti
             .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::InfoOffset,
                    m_infoOffset)
             .toInt());
+    m_singleLine =
+        settings
+            .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::SingleLine, false)
+            .toBool();
     setFontSize(settings
                     .value(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::FontSize,
                            m_fontSize)
@@ -198,12 +202,21 @@ void TaskbarLyricPreferences::setInfoOffset(int value)
     emit changed();
 }
 
+void TaskbarLyricPreferences::setSingleLine(bool value)
+{
+    if (m_singleLine == value)
+        return;
+    m_singleLine = value;
+    m_settings.setValue(SettingsKeys::Taskbar::Prefix + SettingsKeys::TaskbarFields::SingleLine,
+                        value);
+    emit changed();
+}
+
 void TaskbarLyricPreferences::setFontSize(int value)
 {
-    // The range mirrors the settings spin box (11 - 22) and the reference
-    // EchoMusic shared/taskbar.ts clamp; see setMaxWidth for the split of
-    // responsibilities between the picker and the storage guard.
-    value = qBound(11, value, 22);
+    // Only the effective size is capped by the mode. Keep the preferred size
+    // across cover-only and two-line display changes, including a restart.
+    value = qBound(11, value, 48);
     if (m_fontSize == value)
         return;
     m_fontSize = value;

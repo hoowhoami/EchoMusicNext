@@ -173,7 +173,7 @@ bool RouteController::available(const QString &name) const
     return name == "settings" ||
            (m_definitions.contains(name) && !m_definitions.value(name).component.isEmpty());
 }
-bool RouteController::valid(const Location &location) const
+bool RouteController::validateAndNormalize(Location &location) const
 {
     if (!available(location.name) || location.name == "settings" || location.resource.size() > 512)
         return false;
@@ -186,6 +186,14 @@ bool RouteController::valid(const Location &location) const
         if (it.key().size() > 128 || it.value().metaType().id() != QMetaType::QString ||
             it.value().toString().size() > 4096)
             return false;
+    // Detail and comment pages must select the same resource before caching
+    // the route or sending a request. An omitted type already means music.
+    if (location.name == "song-detail" || location.name == "song-comments") {
+        const auto type = location.query.constFind("type");
+        if (type != location.query.cend() && *type != "music" && *type != "album" &&
+            *type != "playlist")
+            location.query.insert("type", QStringLiteral("music"));
+    }
     return true;
 }
 QString RouteController::canonical(const Location &location) const
@@ -228,7 +236,7 @@ bool RouteController::goTo(const QString &name, const QVariantMap &query, const 
     }
     Location location{name, resourceId, query};
     location.query.remove("_t"); // Refresh is a native generation, never a user query parameter.
-    if (!valid(location)) {
+    if (!validateAndNormalize(location)) {
         emit navigationRejected(name);
         return false;
     }
@@ -282,7 +290,7 @@ void RouteController::replaceQuery(const QVariantMap &query)
     auto next = m_history[m_cursor];
     next.query = query;
     next.query.remove("_t");
-    if (!valid(next) || next.query == m_history[m_cursor].query)
+    if (!validateAndNormalize(next) || next.query == m_history[m_cursor].query)
         return;
     QScopedValueRollback<bool> mutation(m_changing, true);
     m_history[m_cursor] = next;

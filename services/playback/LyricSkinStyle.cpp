@@ -10,6 +10,8 @@ LyricSkinStyle::Keys LyricSkinStyle::keysFor(Layout layout)
     switch (layout) {
     case Layout::Cover:
         return {
+            .autoCollapse = AppearanceAutoCollapse,
+            .collapseDelay = AppearanceCollapseDelay,
             .textColor = AppearanceTextColor,
             .useCoverColor = AppearanceUseCoverColor,
             .unplayedTextColor = AppearanceUnplayedTextColor,
@@ -26,6 +28,8 @@ LyricSkinStyle::Keys LyricSkinStyle::keysFor(Layout layout)
         };
     case Layout::FullCover:
         return {
+            .autoCollapse = FullCoverAutoCollapse,
+            .collapseDelay = FullCoverCollapseDelay,
             .textColor = FullCoverTextColor,
             .useCoverColor = FullCoverUseCoverColor,
             .unplayedTextColor = FullCoverUnplayedTextColor,
@@ -42,6 +46,8 @@ LyricSkinStyle::Keys LyricSkinStyle::keysFor(Layout layout)
         };
     case Layout::Simple:
         return {
+            .autoCollapse = SimpleAutoCollapse,
+            .collapseDelay = SimpleCollapseDelay,
             .textColor = SimpleTextColor,
             .useCoverColor = SimpleUseCoverColor,
             .unplayedTextColor = SimpleUnplayedTextColor,
@@ -57,7 +63,9 @@ LyricSkinStyle::Keys LyricSkinStyle::keysFor(Layout layout)
             .alignPosition = SimpleAlignPosition,
         };
     case Layout::PhotoWall:
-        return {.textColor = WallTextColor,
+        return {.autoCollapse = WallAutoCollapse,
+                .collapseDelay = WallCollapseDelay,
+                .textColor = WallTextColor,
                 .useCoverColor = WallUseCoverColor,
                 .unplayedTextColor = WallUnplayedTextColor,
                 .unplayedUseCoverColor = WallUnplayedUseCoverColor,
@@ -72,7 +80,9 @@ LyricSkinStyle::Keys LyricSkinStyle::keysFor(Layout layout)
                 .alignPosition = WallAlignPosition,
                 .defaultPosition = .46};
     case Layout::Portrait:
-        return {.textColor = PortraitTextColor,
+        return {.autoCollapse = PortraitAutoCollapse,
+                .collapseDelay = PortraitCollapseDelay,
+                .textColor = PortraitTextColor,
                 .useCoverColor = PortraitUseCoverColor,
                 .unplayedTextColor = PortraitUnplayedTextColor,
                 .unplayedUseCoverColor = PortraitUnplayedUseCoverColor,
@@ -87,7 +97,9 @@ LyricSkinStyle::Keys LyricSkinStyle::keysFor(Layout layout)
                 .alignPosition = PortraitAlignPosition,
                 .defaultPosition = .55};
     case Layout::Ktv:
-        return {.textColor = KtvTextColor,
+        return {.autoCollapse = KtvAutoCollapse,
+                .collapseDelay = KtvCollapseDelay,
+                .textColor = KtvTextColor,
                 .useCoverColor = KtvUseCoverColor,
                 .unplayedTextColor = KtvUnplayedTextColor,
                 .unplayedUseCoverColor = KtvUnplayedUseCoverColor,
@@ -107,6 +119,8 @@ LyricSkinStyle::LyricSkinStyle(SettingsStore &settings, Layout layout, QObject *
         const auto value = settings.value(key).toString();
         return QColor(value).isValid() ? value : QString();
     };
+    m_autoCollapse = settings.value(m_keys.autoCollapse, false).toBool();
+    m_collapseDelay = qBound(5, settings.value(m_keys.collapseDelay, 5).toInt(), 60);
     m_textColor = loadColor(m_keys.textColor);
     m_unplayedTextColor = loadColor(m_keys.unplayedTextColor);
     m_secondaryTextColor = loadColor(m_keys.secondaryTextColor);
@@ -238,13 +252,31 @@ void LyricSkinStyle::setAlignPosition(double value)
     m_settings.setValue(m_keys.alignPosition, value);
     emit changed();
 }
+void LyricSkinStyle::setAutoCollapse(bool value)
+{
+    if (m_autoCollapse == value)
+        return;
+    m_autoCollapse = value;
+    m_settings.setValue(m_keys.autoCollapse, value);
+    emit changed();
+}
+void LyricSkinStyle::setCollapseDelay(int value)
+{
+    value = qBound(5, value, 60);
+    if (m_collapseDelay == value)
+        return;
+    m_collapseDelay = value;
+    m_settings.setValue(m_keys.collapseDelay, value);
+    emit changed();
+}
 bool LyricSkinStyle::customized() const
 {
-    return typographyCustomized() || !m_textColor.isEmpty() || m_useCoverColor ||
-           !m_unplayedTextColor.isEmpty() || m_unplayedUseCoverColor ||
-           !m_secondaryTextColor.isEmpty() || m_secondaryUseCoverColor || m_highRefreshRate ||
-           m_wordFadeWidth != m_keys.defaultFade || !m_enableSpring || !m_enableBlur ||
-           !m_enableScale || m_hidePassedLines || m_alignPosition != m_keys.defaultPosition;
+    return m_autoCollapse || m_collapseDelay != 5 || typographyCustomized() ||
+           !m_textColor.isEmpty() || m_useCoverColor || !m_unplayedTextColor.isEmpty() ||
+           m_unplayedUseCoverColor || !m_secondaryTextColor.isEmpty() || m_secondaryUseCoverColor ||
+           m_highRefreshRate || m_wordFadeWidth != m_keys.defaultFade || !m_enableSpring ||
+           !m_enableBlur || !m_enableScale || m_hidePassedLines ||
+           m_alignPosition != m_keys.defaultPosition;
 }
 void LyricSkinStyle::resetSkinColors()
 {
@@ -257,6 +289,8 @@ void LyricSkinStyle::resetSkinColors()
 }
 void LyricSkinStyle::resetSkin()
 {
+    setAutoCollapse(false);
+    setCollapseDelay(5);
     resetTypography();
     resetSkinColors();
     setHighRefreshRate(false);

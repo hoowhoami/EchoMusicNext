@@ -11,8 +11,6 @@ class LyricPortraitAppearance final : public LyricSkinStyle
     Q_PROPERTY(bool carouselEnabled READ carouselEnabled WRITE setCarouselEnabled NOTIFY changed)
     Q_PROPERTY(int carouselInterval READ carouselInterval WRITE setCarouselInterval NOTIFY changed)
     Q_PROPERTY(bool fallbackCover READ fallbackCover WRITE setFallbackCover NOTIFY changed)
-    Q_PROPERTY(bool autoCollapse READ autoCollapse WRITE setAutoCollapse NOTIFY changed)
-    Q_PROPERTY(int collapseDelay READ collapseDelay WRITE setCollapseDelay NOTIFY changed)
     Q_PROPERTY(bool hideControls READ hideControls WRITE setHideControls NOTIFY changed)
 public:
     explicit LyricPortraitAppearance(EchoMusic::SettingsStore &settings, QObject *parent = nullptr);
@@ -36,16 +34,6 @@ public:
         return m_fallbackCover;
     }
     void setFallbackCover(bool value);
-    bool autoCollapse() const
-    {
-        return m_autoCollapse;
-    }
-    void setAutoCollapse(bool value);
-    int collapseDelay() const
-    {
-        return m_collapseDelay;
-    }
-    void setCollapseDelay(int value);
     bool hideControls() const
     {
         return m_hideControls;
@@ -59,8 +47,6 @@ private:
     bool m_carouselEnabled = true;
     int m_carouselInterval = 15;
     bool m_fallbackCover = false;
-    bool m_autoCollapse = true;
-    int m_collapseDelay = 5;
     bool m_hideControls = false;
 };
 } // namespace EchoMusic

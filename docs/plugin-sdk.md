@@ -320,6 +320,10 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 
 声明 `ui.navigation` 和 `navigation` 后，先用 `ctx.ui.navigation.available().includes("song-comments")` 检查支持情况。歌曲评论页使用 `ctx.ui.navigation.navigate({ name: "song-comments", resourceId: songId, query: { type: "music", mixSongId: songId, hash } })`，其中 `songId` 为十进制 MixSongID 字符串，未知的 `hash` 可省略。歌曲资料页使用 `song-detail`。
 
+`navigate` 成功时返回实际到达的页面，重复打开当前目标也成功。`home` 返回用户配置的首页及其资源 ID。打开 `settings` 返回 `name: "settings"`、空的 `resourceId` 和传入的 `query`。设置弹窗不写入页面历史，前进、后退状态仍属底层页面，`read()` 和 `observe()` 也继续反映该页面。目标不可用或未到达时操作以 `Unavailable` 失败。
+
+`song-detail` 和 `song-comments` 的 `query.type` 支持 `music`、`album` 和 `playlist`。省略、空字符串或其他字符串均按歌曲处理。所有查询值仍须为字符串。
+
 `ctx.ui.navigation` 接入真实 RouteController 的内置页面、当前首页、设置入口、参数、历史与观察；原 `ui.navigate` 保留本插件注册页语义。`ctx.settings` 提供 playback/shell/appearance/lyrics/mini/desktop/network 和歌词皮肤样式的有限目录、分域类型化读写及合并快照订阅，调用原状态所有者保存，不访问任意 QSettings 或凭证。 `playback.compatibilityMode` 固定为 `true`，目录标记为只读；更新只读项会以 `InvalidArgument` 拒绝整个补丁。`volumeFadeMs` 接受 0–3000 毫秒；`defaultMvQuality` 为 `fhd/hd/qhd/sd/ld`，分别对应1080P/720P/540P/432P/270P，默认1080P。
 
 声明 `settings.host`、`settings.lyricStyle` 并取得 `hostSettings` 授权后，可用 `ctx.settings` 读写和订阅六款内置皮肤的歌词样式。设置域为 `lyrics.cover`、`lyrics.fullCover`、`lyrics.simple`、`lyrics.portrait`、`lyrics.photoWall`、`lyrics.ktv`。字号 `fontScale` 为 0.7–1.4，字重 `fontWeight` 为 100–900 的整百值，句间距 `lineSpacingScale` 为 0.5–2，主副歌词间距 `secondarySpacingScale` 为 0–2。仅使用排版字段时可继续声明 `settings.lyricTypography`。原 `lyrics` 域的排版、皮肤字色和动画控制普通封面，全局颜色仍作为各皮肤的回退。编辑任意皮肤不切换播放页。见[按皮肤调整歌词排版](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/host-access.md#按皮肤调整歌词排版)。

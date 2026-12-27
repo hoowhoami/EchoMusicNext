@@ -2017,6 +2017,24 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(drain.size(), 1, 15000);
         api.shutdown();
     }
+    void songRouteTypeNormalization()
+    {
+        RouteController router;
+        for (const auto &name : {QString("song-detail"), QString("song-comments")}) {
+            QVERIFY(router.registerPage({name, "/" + name + "/:id", QUrl("qrc:/song.qml")}));
+            for (const auto *type : {"music", "album", "playlist"}) {
+                const QVariantMap query{{"type", type}, {"hash", "abc"}};
+                QVERIFY(router.navigate(name, query, "123"));
+                QCOMPARE(router.current()->query(), query);
+            }
+            QVERIFY(!router.navigate(name, {{"type", 12}}, "123"));
+            router.replaceQuery({{"type", "invalid"}, {"hash", "abc"}});
+            QCOMPARE(router.current()->query().value("type").toString(), "music");
+            QCOMPARE(router.current()->query().value("hash").toString(), "abc");
+            QVERIFY(router.replace(name, {{"type", ""}}, "123"));
+            QCOMPARE(router.current()->query().value("type").toString(), "music");
+        }
+    }
     void commentReadsDoNotWaitForDetailsAndDetailsDoNotLoadComments()
     {
         QTemporaryDir dir;
@@ -2042,16 +2060,23 @@ Window {
         const QVariantMap query{{"mixSongId", "32042818"},
                                 {"artistId", "3520"},
                                 {"hash", "105A2705BEEE36A8BED029A8E1A6311D"}};
-        QVERIFY(router.navigate("song-comments", query, "32042818"));
+        auto comments = query;
+        comments.insert("type", "");
+        QVERIFY(router.navigate("song-comments", comments, "32042818"));
+        QCOMPARE(router.current()->query().value("type").toString(), "music");
         QVERIFY(service.songFor(router.current()));
         QTRY_VERIFY(!calls.isEmpty());
         QVERIFY(std::all_of(calls.begin(), calls.end(),
                             [](const QString &call) { return call.startsWith("comment_"); }));
         calls.clear();
-        QVERIFY(router.navigate("song-detail", query, "32042818"));
+        auto unknown = query;
+        unknown.insert("type", "unknown");
+        QVERIFY(router.navigate("song-detail", unknown, "32042818"));
+        QCOMPARE(router.current()->query().value("type").toString(), "music");
         auto *detail = service.songFor(router.current());
         QVERIFY(detail);
-        QTRY_VERIFY(!calls.isEmpty());
+        QTRY_VERIFY(calls.contains("privilege_lite"));
+        QVERIFY(!calls.contains("comment_music_main"));
         DetailsTestAccess::metadata(*detail, {{"id", "32042818"}});
         QTRY_VERIFY(calls.contains("song_exponent") && calls.contains("song_exponent_rank") &&
                     calls.contains("song_exponent_trend"));

@@ -73,12 +73,14 @@ Item {
     }
     function scheduleCollapse(): void {
         collapseDelay.stop();
-        if (!wallpaper && !heldOpen && settings.autoCollapse && !collapsed && !viewport.browsing && !popupOpen && playback.lyrics.scrollable)
+        if (!resourceActive || wallpaper || popupOpen || viewport.browsing)
+            return;
+        // The same deadline either folds the lyrics or ends a temporary reveal.
+        if (collapsed ? settings.hideControls && mouseActive : autoCollapse && !heldOpen && playback.lyrics.scrollable)
             collapseDelay.start();
     }
     function activity(): void {
         mouseActive = true;
-        mouseIdle.restart();
         scheduleCollapse();
     }
     function toggleLyrics(): void {
@@ -89,6 +91,17 @@ Item {
     }
     onGalleryActiveChanged: if (!wallpaper)
         playback.portraits.setActive(galleryActive)
+    readonly property bool autoCollapse: settings.autoCollapse
+    onAutoCollapseChanged: {
+        if (wallpaper)
+            return;
+        heldOpen = false;
+        if (!autoCollapse)
+            collapsed = false;
+        activity();
+    }
+    onResourceActiveChanged: if (initialized)
+        activity()
     onPopupOpenChanged: scheduleCollapse()
     Component.onCompleted: {
         initialized = true;
@@ -139,15 +152,13 @@ Item {
         }
     }
     Timer {
-        id: mouseIdle
-        interval: 3000
-        onTriggered: portrait.mouseActive = false
-    }
-    Timer {
         id: collapseDelay
         objectName: "portraitIdleCollapseTimer"
         interval: portrait.settings.collapseDelay * 1000
-        onTriggered: portrait.collapsed = true
+        onTriggered: {
+            portrait.mouseActive = false;
+            portrait.collapsed = true;
+        }
     }
     PortraitBackdrop {
         id: backdrop

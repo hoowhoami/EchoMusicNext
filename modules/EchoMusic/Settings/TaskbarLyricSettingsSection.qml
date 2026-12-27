@@ -112,12 +112,12 @@ SettingsSection {
     SettingsDivider {}
     SettingsRow {
         heading: qsTr("歌词字号")
-        description: qsTr("任务栏内歌词文字大小（11 - 22 像素，字号超出两行高度时自动只显示单行）")
+        description: section.style.singleLineEffective ? qsTr("单行字号为 11 至 48 像素，实际大小受任务栏高度限制") : qsTr("字号为 11 至 22 像素，高度不足时只显示一行")
         EchoSpinBox {
             implicitWidth: 130
             // Same split as the width picker above.
             from: 11
-            to: 22
+            to: section.style.fontSizeMax
             stepSize: 1
             value: section.style.fontSize
             // Same commit path as the width field above.
@@ -126,11 +126,26 @@ SettingsSection {
     }
     SettingsDivider {}
     SettingsRow {
+        visible: section.style.playingDisplay !== TaskbarLyricPreferences.CoverOnly
+        heading: qsTr("单行模式")
+        description: qsTr("只显示当前歌词，隐藏翻译、音译和下一句")
+        EchoSwitch {
+            colors: Theme.floating
+            checked: section.style.singleLine
+            Accessible.name: qsTr("单行模式")
+            onToggled: section.style.singleLine = checked
+        }
+    }
+    SettingsDivider {
+        visible: section.style.playingDisplay !== TaskbarLyricPreferences.CoverOnly
+    }
+    SettingsRow {
         heading: qsTr("显示翻译")
         description: qsTr("歌词带翻译时在任务栏内一并显示")
         EchoSwitch {
             colors: Theme.floating
-            checked: section.style.showTranslation
+            enabled: !section.style.singleLineEffective
+            checked: !section.style.singleLineEffective && section.style.showTranslation
             Accessible.name: qsTr("显示翻译")
             onToggled: section.style.showTranslation = checked
         }

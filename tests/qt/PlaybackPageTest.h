@@ -110,6 +110,7 @@ private slots:
     void lyricLineBeginningsUseFullInkImmediately();
     void liveWickedWonderlandLineBeginnings();
     void skinSelectionBadgeIsAbovePreviewPixels();
+    void skinIdleControls();
     void skinStyleDefaults();
     void skinSpacingLayoutAndSettings();
     void skinSettingsEditWithoutSwitching();

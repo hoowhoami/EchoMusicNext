@@ -114,8 +114,65 @@ Popup {
     LyricClock {
         id: lyricClock
     }
+    readonly property bool playbackPopupOpen: skinsOwner.visible || sourceDialogOwner.visible || copyDialogOwner.visible || (contentItem.Window.active && !activeFocus)
+    readonly property bool idleControlsEnabled: pressActivity.enabled && !playbackPopupOpen && !pressActivity.active
+    property bool controlsHidden: false
+    property real controlsOpacity: controlsHidden ? 0 : 1
+    Behavior on controlsOpacity {
+        enabled: page.resourceActive && Theme.store.motionEnabled
+        NumberAnimation {
+            id: idleFade
+            duration: Theme.panelDuration
+            easing.type: Easing.BezierSpline
+            easing.bezierCurve: Theme.easeStandard
+        }
+    }
+    Connections {
+        target: Theme.store
+        function onChanged(): void {
+            if (!Theme.store.motionEnabled)
+                idleFade.complete();
+        }
+    }
+    function revealControls(): void {
+        controlsHidden = false;
+        if (idleControlsEnabled)
+            controlsDelay.restart();
+        else
+            controlsDelay.stop();
+    }
+    onActiveLyricStyleChanged: {
+        revealControls();
+        idleFade.complete();
+    }
+    onIdleControlsEnabledChanged: revealControls()
+    Timer {
+        id: controlsDelay
+        objectName: "playbackControlsIdleTimer"
+        interval: page.activeLyricStyle.collapseDelay * 1000
+        onTriggered: page.controlsHidden = page.idleControlsEnabled
+    }
     HoverHandler {
         id: contentHover
+        property point previous: Qt.point(-1, -1)
+        onPointChanged: {
+            // Stationary hover refreshes during lyric animation are not input.
+            const pos = point.scenePosition;
+            if (page.idleControlsEnabled && (pos.x !== previous.x || pos.y !== previous.y)) {
+                previous = pos;
+                page.revealControls();
+            }
+        }
+    }
+    PointHandler {
+        id: pressActivity
+        enabled: page.resourceActive && page.opened && !page.portraitSelected && !skinHost.entry && page.activeLyricStyle.autoCollapse
+        acceptedButtons: Qt.AllButtons
+    }
+    WheelHandler {
+        enabled: page.idleControlsEnabled
+        blocking: false
+        onWheel: page.revealControls()
     }
     function syncClock(reset: bool): void {
         lyricClock.observe(playback.positionMs, playback.playing, playback.speed, reset);
@@ -519,7 +576,7 @@ Popup {
                         controlsAboveReserve: page.controlsTopReserve
                         lyricToolsTop: lyricTools.y
                         lyricToolsLeft: lyricTools.x
-                        popupOpen: skinsOwner.visible || sourceDialogOwner.visible || copyDialogOwner.visible
+                        popupOpen: page.playbackPopupOpen
                     }
                 }
                 Loader {
@@ -612,8 +669,8 @@ Popup {
                 Loader {
                     id: transport
                     objectName: "playbackTransport"
-                    visible: page.portraitControlsOpacity > 0
-                    opacity: motion.hostOpacity * motion.contentOpacity * page.portraitControlsOpacity
+                    visible: page.portraitControlsOpacity > 0 && page.controlsOpacity > 0
+                    opacity: motion.hostOpacity * motion.contentOpacity * page.portraitControlsOpacity * page.controlsOpacity
                     enabled: opacity > 0
                     transform: Translate {
                         y: motion.contentOffset

@@ -26,6 +26,7 @@ class TaskbarLyricPreferencesTest : public QObject
     Q_OBJECT
 private slots:
     void defaultsMatchTheShippedStrip();
+    void singleLineKeepsPreferredSizeAndTranslation();
     void pausedLyricsPersistIndependently();
     void positionOrderIsThePickerOrder();
     void positionRoundTripsThroughItsStorageKey();
@@ -62,6 +63,34 @@ void TaskbarLyricPreferencesTest::defaultsMatchTheShippedStrip()
     TaskbarLyricPreferences restored(settings);
     QCOMPARE(restored.playingDisplay(), 1);
     QCOMPARE(restored.pausedDisplay(), 0);
+}
+
+void TaskbarLyricPreferencesTest::singleLineKeepsPreferredSizeAndTranslation()
+{
+    QTemporaryDir directory;
+    EchoMusic::SettingsStore settings(directory.filePath("taskbar.ini"));
+    TaskbarLyricPreferences style(settings);
+    QVERIFY(!style.singleLine());
+    QCOMPARE(style.fontSizeMax(), 22);
+    style.setSingleLine(true);
+    QVERIFY(style.singleLineEffective());
+    QCOMPARE(style.fontSizeMax(), 48);
+    style.setFontSize(52);
+    QCOMPARE(style.fontSize(), 48);
+    style.setFontSize(44);
+    style.setSingleLine(false);
+    QCOMPARE(style.fontSize(), 22);
+    QCOMPARE(settings.value(taskbarKey("fontSize")).toInt(), 44);
+    style.setSingleLine(true);
+    style.setPlayingDisplay(TaskbarLyricPreferences::CoverOnly);
+    QVERIFY(!style.singleLineEffective());
+    QCOMPARE(style.fontSize(), 22);
+    TaskbarLyricPreferences restored(settings);
+    QVERIFY(restored.singleLine());
+    QVERIFY(!restored.singleLineEffective());
+    restored.setPlayingDisplay(TaskbarLyricPreferences::TextOnly);
+    QCOMPARE(restored.fontSize(), 44);
+    QVERIFY(restored.showTranslation());
 }
 
 void TaskbarLyricPreferencesTest::pausedLyricsPersistIndependently()

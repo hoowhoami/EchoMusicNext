@@ -73,6 +73,31 @@ void PluginRuntimeTest::hostNavigationRoutesHistoryCancellationAndAccount()
     QCOMPARE(host.router.current()->resourceId(), "123");
     QCOMPARE(host.router.current()->query().value("tab").toString(), "songs");
     QVERIFY(!activated.isEmpty());
+    const auto count = activated.size();
+    auto *again = nav->navigate({{"name", "album-detail"},
+                                 {"resourceId", "123"},
+                                 {"query", QVariantMap{{"tab", "songs"}}}});
+    auto keepAgain = host.engine.newQObject(again);
+    QTRY_COMPARE(again->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(again->result(), open->result());
+    QCOMPARE(activated.size(), count);
+    QSignalSpy settings(&host.router, &RouteController::settingsRequested);
+    const QVariantMap section{{"section", "playback"}};
+    auto *dialog = nav->navigate({{"name", "settings"}, {"query", section}, {"replace", true}});
+    auto keepDialog = host.engine.newQObject(dialog);
+    QTRY_COMPARE(dialog->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(settings.size(), 1);
+    QCOMPARE(settings.first().first().toString(), "playback");
+    const QVariantMap expected{{"name", "settings"},
+                               {"resourceId", QString()},
+                               {"query", section},
+                               {"canGoBack", true},
+                               {"canGoForward", false}};
+    QCOMPARE(dialog->result().toMap(), expected);
+    auto *read = nav->read();
+    auto keepRead = host.engine.newQObject(read);
+    QTRY_COMPARE(read->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(read->result(), open->result());
     auto *back = nav->history("back");
     auto keepBack = host.engine.newQObject(back);
     QTRY_COMPARE(back->state(), EchoPluginOperation::Succeeded);
@@ -91,6 +116,15 @@ void PluginRuntimeTest::hostNavigationRoutesHistoryCancellationAndAccount()
     auto *missing = nav->navigate({{"name", "album-detail"}});
     auto keepMissing = host.engine.newQObject(missing);
     QTRY_COMPARE(missing->state(), EchoPluginOperation::Failed);
+    host.settings.setValue("sidebar/shortcuts", QStringList{"explore", "home"});
+    SidebarLayoutModel layout(host.settings, nullptr);
+    host.router.setHomeLayout(&layout);
+    QVERIFY(host.router.registerPage({"explore", "/explore", QUrl("qrc:/explore.qml")}));
+    auto *home = nav->navigate({{"name", "home"}});
+    auto keepHome = host.engine.newQObject(home);
+    QTRY_COMPARE(home->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(home->result().toMap().value("name").toString(), "explore");
+    QCOMPARE(host.router.current()->name(), "explore");
     QVERIFY(!nav->available().contains("song-comments"));
     QVERIFY(host.router.registerPage({"song-comments",
                                       "/main/comments/:id",

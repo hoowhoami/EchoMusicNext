@@ -13,8 +13,6 @@ LyricPortraitAppearance::LyricPortraitAppearance(EchoMusic::SettingsStore &setti
         settings.value(SettingsKeys::Lyrics::PortraitCarouselEnabled, true).toBool());
     setCarouselInterval(settings.value(SettingsKeys::Lyrics::PortraitCarouselInterval, 15).toInt());
     setFallbackCover(settings.value(SettingsKeys::Lyrics::PortraitFallbackCover, false).toBool());
-    setAutoCollapse(settings.value(SettingsKeys::Lyrics::PortraitAutoCollapse, true).toBool());
-    setCollapseDelay(settings.value(SettingsKeys::Lyrics::PortraitCollapseDelay, 5).toInt());
     setHideControls(settings.value(SettingsKeys::Lyrics::PortraitHideControls, false).toBool());
 }
 void LyricPortraitAppearance::setBackdropOpacity(int value)
@@ -53,24 +51,6 @@ void LyricPortraitAppearance::setFallbackCover(bool value)
     m_settings.setValue(SettingsKeys::Lyrics::PortraitFallbackCover, normalized);
     emit changed();
 }
-void LyricPortraitAppearance::setAutoCollapse(bool value)
-{
-    const auto normalized = value;
-    if (m_autoCollapse == normalized)
-        return;
-    m_autoCollapse = normalized;
-    m_settings.setValue(SettingsKeys::Lyrics::PortraitAutoCollapse, normalized);
-    emit changed();
-}
-void LyricPortraitAppearance::setCollapseDelay(int value)
-{
-    const auto normalized = qBound(5, value, 60);
-    if (m_collapseDelay == normalized)
-        return;
-    m_collapseDelay = normalized;
-    m_settings.setValue(SettingsKeys::Lyrics::PortraitCollapseDelay, normalized);
-    emit changed();
-}
 void LyricPortraitAppearance::setHideControls(bool value)
 {
     const auto normalized = value;
@@ -83,8 +63,7 @@ void LyricPortraitAppearance::setHideControls(bool value)
 bool LyricPortraitAppearance::customized() const
 {
     return LyricSkinStyle::customized() || m_backdropOpacity != 50 || !m_carouselEnabled ||
-           m_carouselInterval != 15 || m_fallbackCover || !m_autoCollapse || m_collapseDelay != 5 ||
-           m_hideControls;
+           m_carouselInterval != 15 || m_fallbackCover || m_hideControls;
 }
 void LyricPortraitAppearance::reset()
 {
@@ -93,8 +72,6 @@ void LyricPortraitAppearance::reset()
     setCarouselEnabled(true);
     setCarouselInterval(15);
     setFallbackCover(false);
-    setAutoCollapse(true);
-    setCollapseDelay(5);
     setHideControls(false);
 }
 } // namespace EchoMusic

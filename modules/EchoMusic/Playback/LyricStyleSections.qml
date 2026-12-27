@@ -187,6 +187,33 @@ ColumnLayout {
             }
         }
     }
+    LyricSkinSection {
+        heading: qsTr("自动收起")
+        LyricSkinToggleRow {
+            objectName: "lyricAutoCollapseSetting"
+            heading: settings.portraitMode ? qsTr("歌词自动收起") : qsTr("自动收起控制栏")
+            hint: settings.portraitMode ? qsTr("无操作后保留当前句与翻译、音译") : qsTr("无操作时隐藏底部控制栏，移动鼠标即可恢复")
+            checked: settings.textStyle.autoCollapse
+            onToggled: value => settings.textStyle.autoCollapse = value
+        }
+        LyricSkinRangeRow {
+            visible: settings.textStyle.autoCollapse
+            heading: qsTr("收起延迟")
+            valueLabel: value + qsTr(" 秒")
+            value: settings.textStyle.collapseDelay
+            from: 5
+            to: 60
+            stepSize: 1
+            onMoved: value => settings.textStyle.collapseDelay = value
+        }
+        LyricSkinToggleRow {
+            visible: settings.portraitMode && settings.textStyle.autoCollapse
+            heading: qsTr("收起时隐藏控制栏")
+            hint: qsTr("移动鼠标恢复操作")
+            checked: settings.appearance.portrait.hideControls
+            onToggled: value => settings.appearance.portrait.hideControls = value
+        }
+    }
     function closePopups(): void {
         playedColorPicker.close();
         unplayedColorPicker.close();

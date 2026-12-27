@@ -6,7 +6,7 @@
 namespace EchoMusic
 {
 /// Taskbar lyric presentation preferences (EchoMusic::SettingsStore-backed). The reference
-/// EchoMusic clamps: maxWidth 160-800, fontSize 11-22 (shared/taskbar.ts).
+/// EchoMusic clamps: maxWidth 160-800, fontSize 11-48 (effective maximum 22 in two-line mode).
 ///
 /// The expanded strip always exposes the cover to open the main window.
 class TaskbarLyricPreferences final : public QObject
@@ -102,6 +102,9 @@ public:
     Q_PROPERTY(int maxWidth READ maxWidth WRITE setMaxWidth NOTIFY changed)
     Q_PROPERTY(int infoOffset READ infoOffset WRITE setInfoOffset NOTIFY changed)
     Q_PROPERTY(int infoOffsetMax READ infoOffsetMax CONSTANT)
+    Q_PROPERTY(bool singleLine READ singleLine WRITE setSingleLine NOTIFY changed)
+    Q_PROPERTY(bool singleLineEffective READ singleLineEffective NOTIFY changed)
+    Q_PROPERTY(int fontSizeMax READ fontSizeMax NOTIFY changed)
     Q_PROPERTY(int fontSize READ fontSize WRITE setFontSize NOTIFY changed)
     Q_PROPERTY(bool showTranslation READ showTranslation WRITE setShowTranslation NOTIFY changed)
     Q_PROPERTY(bool wordByWord READ wordByWord WRITE setWordByWord NOTIFY changed)
@@ -135,9 +138,22 @@ public:
         return InfoOffsetMax;
     }
     void setInfoOffset(int value);
+    bool singleLine() const
+    {
+        return m_singleLine;
+    }
+    void setSingleLine(bool value);
+    bool singleLineEffective() const
+    {
+        return m_singleLine && m_playingDisplay != CoverOnly;
+    }
+    int fontSizeMax() const
+    {
+        return singleLineEffective() ? 48 : 22;
+    }
     int fontSize() const
     {
-        return m_fontSize;
+        return qMin(m_fontSize, fontSizeMax());
     }
     void setFontSize(int value);
     bool showTranslation() const
@@ -173,6 +189,7 @@ private:
     /// Defaults to InfoOffsetMax: keeps the shift the strip shipped with
     /// before this preference existed.
     int m_infoOffset = InfoOffsetMax;
+    bool m_singleLine = false;
     int m_fontSize = 14;
     bool m_showTranslation = true;
     bool m_wordByWord = true;

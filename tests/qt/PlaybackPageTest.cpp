@@ -4267,6 +4267,16 @@ void PlaybackPageTest::taskbarPausedLyricsFollowSeek()
     playback.lyricText()->setFilterPattern("看星光|让晚风");
     playback.lyricText()->setFilterEnabled(true);
     QTRY_COMPARE(secondaryText(), QStringLiteral("寄往你住的岛屿"));
+    taskbar.settings()->setSingleLine(true);
+    QTRY_VERIFY(!viewport->property("secondaryShown").toBool());
+    QVERIFY(window->property("secondaryText").toString().isEmpty());
+    QVERIFY(!window->property("secondaryIsPreview").toBool());
+    taskbar.settings()->setFontSize(48);
+    QCOMPARE(window->property("fontSize").toInt(), 48);
+    QVERIFY(window->property("lyricFontSize").toReal() <= taskbar.lyricSingleLineFontSizeCap());
+    taskbar.settings()->setFontSize(14);
+    taskbar.settings()->setSingleLine(false);
+    QTRY_COMPARE(secondaryText(), QStringLiteral("寄往你住的岛屿"));
     QCOMPARE(window->property("lineEndTimeMs").toDouble(), 28000.);
     PlaybackServiceTestAccess::position(playback, 29000);
     QTRY_COMPARE(text(), QStringLiteral("去日落以西等你"));
@@ -4287,6 +4297,18 @@ void PlaybackPageTest::taskbarPausedLyricsFollowSeek()
     QTRY_COMPARE(text(), QStringLiteral("日落以西"));
     QTRY_COMPARE(secondaryText(), QStringLiteral("林屿"));
     QVERIFY(!window->property("showCover").toBool());
+
+    PlaybackServiceTestAccess::seed(playback);
+    playback.lyricText()->setWantTranslation(true);
+    playback.lyricText()->setWantRomanization(true);
+    taskbar.settings()->setPausedDisplay(3);
+    QTRY_COMPARE(secondaryText(), QStringLiteral("Translation / 翻译"));
+    taskbar.settings()->setSingleLine(true);
+    QTRY_VERIFY(secondaryText().isEmpty());
+    taskbar.settings()->setShowTranslation(false);
+    QTRY_VERIFY(secondaryText().isEmpty());
+    taskbar.settings()->setSingleLine(false);
+    QTRY_COMPARE(secondaryText(), QStringLiteral("Romanization"));
 }
 
 void PlaybackPageTest::taskbarLyricsPromotePreviewAndKeepSubtitlesTogether_data()
@@ -6242,6 +6264,84 @@ void PlaybackPageTest::fullCoverTrimSettings()
     QVERIFY(!appearance->coverInteraction());
     QVERIFY(!appearance->fullCoverAutoTrim());
 }
+void PlaybackPageTest::skinIdleControls()
+{
+    Session session;
+    session.theme.setMotionEnabled(false);
+    auto *appearance = session.playback.lyricAppearance();
+    const auto styles = [](LyricAppearance *a) {
+        return QList<LyricSkinStyle *>{a,        a->simple(),  a->wallStyle(), a->fullCoverStyle(),
+                                       a->ktv(), a->portrait()};
+    };
+    int delay = 5;
+    for (auto *style : styles(appearance)) {
+        QVERIFY(!style->autoCollapse());
+        QCOMPARE(style->collapseDelay(), 5);
+        style->setCollapseDelay(100);
+        QCOMPARE(style->collapseDelay(), 60);
+        style->setCollapseDelay(delay++);
+        style->setAutoCollapse(true);
+        QVERIFY(style->customized());
+    }
+    LyricAppearance restored(session.settings);
+    delay = 5;
+    for (auto *style : styles(&restored)) {
+        QVERIFY(style->autoCollapse());
+        QCOMPARE(style->collapseDelay(), delay++);
+    }
+    QVERIFY(session.theme.extensions()->chooseSkin("cover"));
+    QVERIFY(session.create());
+    auto *page = session.page();
+    auto *timer = page->findChild<QObject *>("playbackControlsIdleTimer");
+    auto *bar = session.item("playbackTransport");
+    QVERIFY(timer && bar);
+    QTRY_VERIFY(timer->property("running").toBool());
+    const auto barY = bar->y();
+    QTRY_VERIFY_WITH_TIMEOUT(!bar->isVisible(), 6500);
+    QVERIFY(!bar->isEnabled());
+    QCOMPARE(bar->y(), barY);
+    QTest::mouseMove(session.window, QPoint(210, 214));
+    QTRY_VERIFY(bar->isVisible() && bar->isEnabled());
+    QTRY_VERIFY(timer->property("running").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page, "openSkins"));
+    QTRY_VERIFY(!timer->property("running").toBool());
+    auto *drawer = page->findChild<QObject *>("lyricSkinDrawer");
+    QVERIFY(drawer && QMetaObject::invokeMethod(drawer, "close"));
+    QTRY_VERIFY(timer->property("running").toBool());
+    for (const auto *key : {"lyric", "photoWall", "fullCover", "ktv"}) {
+        QVERIFY(QMetaObject::invokeMethod(timer, "triggered"));
+        QVERIFY(!bar->isVisible());
+        QVERIFY(session.theme.extensions()->chooseSkin(key));
+        QTRY_VERIFY(bar->isVisible() && timer->property("running").toBool());
+    }
+    QVERIFY(QMetaObject::invokeMethod(timer, "triggered"));
+    appearance->ktv()->resetSkin();
+    QVERIFY(!appearance->ktv()->autoCollapse());
+    QCOMPARE(appearance->ktv()->collapseDelay(), 5);
+    QVERIFY(bar->isVisible() && !timer->property("running").toBool());
+    QVERIFY(session.theme.extensions()->chooseSkin("portrait"));
+    QQuickItem *portrait = nullptr;
+    QTRY_VERIFY((portrait = session.item("portraitPlayback")));
+    QVERIFY(!timer->property("running").toBool());
+    auto *portraitTimer = portrait->findChild<QObject *>("portraitIdleCollapseTimer");
+    QVERIFY(portraitTimer);
+    QTRY_VERIFY(portraitTimer->property("running").toBool());
+    appearance->portrait()->setHideControls(true);
+    QVERIFY(QMetaObject::invokeMethod(portraitTimer, "triggered"));
+    QVERIFY(portrait->property("collapsed").toBool());
+    QTRY_VERIFY(!bar->isVisible());
+    QVERIFY(QMetaObject::invokeMethod(portrait, "activity"));
+    QTRY_VERIFY(bar->isVisible());
+    QVERIFY(portrait->property("collapsed").toBool());
+    QVERIFY(QMetaObject::invokeMethod(portrait, "toggleLyrics"));
+    QVERIFY(!portrait->property("collapsed").toBool());
+    QVERIFY(!portraitTimer->property("running").toBool());
+    QVERIFY(session.theme.extensions()->chooseSkin("cover"));
+    QTRY_VERIFY(timer->property("running").toBool());
+    QVERIFY(QMetaObject::invokeMethod(page, "close"));
+    QTRY_VERIFY(!timer->property("running").toBool());
+}
+
 void PlaybackPageTest::skinStyleDefaults()
 {
     using namespace SettingsKeys::Lyrics;
@@ -10016,6 +10116,8 @@ void PlaybackPageTest::portraitSkinPreferencesAndProductionLifecycle()
     QVERIFY(QMetaObject::invokeMethod(session.item("resetPortraitSkin"), "clicked"));
     QCOMPARE(settings->fontWeight(), 700);
     QCOMPARE(appearance->fontWeight(), 900);
+    QVERIFY(!settings->autoCollapse());
+    settings->setAutoCollapse(true);
     // Closing settings resumes the configured idle collapse; browsing/static
     // lyrics cannot be silently collapsed underneath a user interaction.
     auto *drawer = session.page()->findChild<QObject *>("lyricSkinDrawer");

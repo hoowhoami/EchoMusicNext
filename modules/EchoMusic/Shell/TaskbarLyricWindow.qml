@@ -35,7 +35,8 @@ Window {
     // 在小任务栏上失效。两行装得下时保持两行；装不下就改为只显示单行，
     // 而不是把用户字号压回两行的上限。
     readonly property bool lyricTwoLineRoom: controller.lyricTwoLineRoom
-    readonly property bool lyricSecondaryFits: lyricTwoLineRoom && fontSize <= controller.lyricTwoLineFontSizeCap
+    readonly property bool singleLine: controller.settings.singleLineEffective && showLyrics
+    readonly property bool lyricSecondaryFits: !singleLine && lyricTwoLineRoom && fontSize <= controller.lyricTwoLineFontSizeCap
     readonly property real lyricFontSize: lyricSecondaryFits ? fontSize : Math.min(fontSize, controller.lyricSingleLineFontSizeCap)
     readonly property bool showTranslation: controller.showTranslation
     readonly property bool wordByWord: controller.wordByWord
@@ -55,7 +56,8 @@ Window {
     readonly property int lineIndex: playback.lyrics.count > 0 ? playback.lyrics.visibleIndexAt(playback.positionMs) : -1
     // Lyrics can arrive or be replaced at the same position while paused.
     readonly property var lineMap: lineIndex >= 0 && lineIndex < playback.lyrics.count ? playback.lyrics.lineAt(lineIndex) : null
-    readonly property var nextMap: playback.lyrics.count > 0 ? playback.lyrics.lineAt(playback.lyrics.nextVisible(lineIndex)) : null
+    readonly property int nextIndex: !singleLine && playback.lyrics.count > 0 ? playback.lyrics.nextVisible(lineIndex) : -1
+    readonly property var nextMap: nextIndex >= 0 ? playback.lyrics.lineAt(nextIndex) : null
     // LyricModel::lineAt returns an empty map for an out-of-range index, and an
     // empty map is a truthy object in QML. A map check therefore never reports
     // "no line"; the index and the text decide whether a line really exists.
@@ -108,9 +110,11 @@ Window {
     // 恒为「未在播放」，与占位封面（软件图标）、品牌名标题配套。
     readonly property string artist: playback.hasTrack ? (playback.artist || "") : qsTr("未在播放")
     readonly property string primaryText: hasLine ? lineMap.lineText : songTitle
-    readonly property bool secondaryIsLyric: showLyrics && hasLine && ((showTranslation && !!lineMap.translation) || (playback.lyricText.wantRomanization && !!lineMap.romanization) || hasNextLine)
+    readonly property bool secondaryIsLyric: !singleLine && showLyrics && hasLine && ((showTranslation && !!lineMap.translation) || (playback.lyricText.wantRomanization && !!lineMap.romanization) || hasNextLine)
     readonly property color secondaryInk: LyricColors.secondary(controller.settings, Theme.store.lyricAccent(playback.coverColor), muted)
     readonly property string secondaryText: {
+        if (singleLine)
+            return "";
         if (!hasLine)
             return artist;
         if (showTranslation && lineMap.translation)
@@ -138,7 +142,7 @@ Window {
     readonly property real controlSize: Math.max(22, Math.min(window.stripHeight - 16, (Math.max(112, controller.currentWidth) - 112) / 5))
     readonly property real contentWidth: Math.min(maxWidth, Math.max(showCopy ? 100 : 0, naturalWidth + chromeWidth))
     readonly property real coverWidth: Math.max(24, window.stripHeight - 16)
-    readonly property bool secondaryIsPreview: showLyrics && hasLine && hasNextLine && !(showTranslation && lineMap.translation) && !(playback.lyricText.wantRomanization && lineMap.romanization)
+    readonly property bool secondaryIsPreview: !singleLine && showLyrics && hasLine && hasNextLine && !(showTranslation && lineMap.translation) && !(playback.lyricText.wantRomanization && lineMap.romanization)
     // lyricWidth.resolveContentWidth：换行滚动期间窗口宽度只增不减——变宽立即
     // 放行（新行升入途中不被裁），收窄等旧行滑出结束；否则当前行长于下一行
     // 时，换行处会先被截掉一截旧行的尾巴。
@@ -304,6 +308,7 @@ Window {
                         fontSize: window.lyricFontSize
                         // 字号大到两行装不下时由主行独占整块，副行让位。
                         secondaryAllowed: window.lyricSecondaryFits
+                        onSecondaryAllowedChanged: resetTimeline()
                         anchorRight: window.anchorRight
                         foreground: window.showLyrics ? window.lyricUnplayed : window.fg
                         secondaryColor: window.secondaryIsLyric ? window.secondaryInk : window.muted
@@ -311,7 +316,7 @@ Window {
                         source: ({
                                 trackId: window.playback.trackId,
                                 index: window.lineIndex,
-                                nextIndex: window.playback.lyrics.nextVisible(window.lineIndex),
+                                nextIndex: window.nextIndex,
                                 nextStartMs: window.hasNextLine ? window.nextMap.startMs + window.lyricOffset : 0,
                                 hasLine: window.showLyrics ? window.hasLine : window.playback.hasTrack,
                                 primary: window.showLyrics ? window.primaryText : window.songTitle,

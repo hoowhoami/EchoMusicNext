@@ -97,13 +97,31 @@ EchoPluginOperation *EchoPluginNavigation::navigate(const QVariantMap &target)
                 return;
             }
             auto &router = m_scope.host().router;
-            const bool ok = name == "home" ? router.navigateHome(replace)
-                            : replace      ? router.replace(name, query, resource)
-                                           : router.navigate(name, query, resource);
-            if (ok)
-                op->succeed(snapshot());
-            else
+            // A reentrant request would only be queued, with no confirmed result.
+            const bool home = name == "home";
+            const auto destination = home ? router.homeRoute() : name;
+            const auto id = home ? router.homeResourceId() : resource;
+            if (router.changing() || !(home      ? router.navigateHome(replace)
+                                       : replace ? router.replace(name, query, resource)
+                                                 : router.navigate(name, query, resource))) {
                 op->fail("Unavailable", "Host page or resource is unavailable");
+                return;
+            }
+            if (name == "settings") {
+                // Settings opens above the page without changing the history cursor.
+                op->succeed(QVariantMap{{"name", name},
+                                        {"resourceId", QString()},
+                                        {"query", query},
+                                        {"canGoBack", router.canGoBack()},
+                                        {"canGoForward", router.canGoForward()}});
+                return;
+            }
+            const auto *page = router.current();
+            if (!page || page->name() != destination || page->resourceId() != id) {
+                op->fail("Unavailable", "Host did not reach the requested page");
+                return;
+            }
+            op->succeed(snapshot());
         });
 }
 EchoPluginOperation *EchoPluginNavigation::history(const QString &command)

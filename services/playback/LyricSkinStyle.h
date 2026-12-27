@@ -25,12 +25,24 @@ class LyricSkinStyle : public LyricTypography
     Q_PROPERTY(bool enableScale READ enableScale WRITE setEnableScale NOTIFY changed)
     Q_PROPERTY(bool hidePassedLines READ hidePassedLines WRITE setHidePassedLines NOTIFY changed)
     Q_PROPERTY(double alignPosition READ alignPosition WRITE setAlignPosition NOTIFY changed)
+    Q_PROPERTY(bool autoCollapse READ autoCollapse WRITE setAutoCollapse NOTIFY changed)
+    Q_PROPERTY(int collapseDelay READ collapseDelay WRITE setCollapseDelay NOTIFY changed)
     Q_PROPERTY(bool customized READ customized NOTIFY changed)
 public:
     LyricSkinStyle(SettingsStore &settings, Layout layout, QObject *parent);
     virtual bool customized() const;
     Q_INVOKABLE virtual void resetSkin();
     Q_INVOKABLE void resetSkinColors();
+    bool autoCollapse() const
+    {
+        return m_autoCollapse;
+    }
+    void setAutoCollapse(bool value);
+    int collapseDelay() const
+    {
+        return m_collapseDelay;
+    }
+    void setCollapseDelay(int value);
     QString textColor() const
     {
         return m_textColor;
@@ -102,6 +114,7 @@ signals:
 private:
     struct Keys
     {
+        QLatin1StringView autoCollapse{}, collapseDelay{};
         QLatin1StringView textColor{};
         QLatin1StringView useCoverColor{};
         QLatin1StringView unplayedTextColor{};
@@ -126,6 +139,8 @@ private:
     bool m_unplayedUseCoverColor = false;
     QString m_secondaryTextColor = QString();
     bool m_secondaryUseCoverColor = false;
+    bool m_autoCollapse = false;
+    int m_collapseDelay = 5;
     bool m_highRefreshRate = false;
     double m_wordFadeWidth = .5;
     bool m_enableSpring = true;
