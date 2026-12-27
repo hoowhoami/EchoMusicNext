@@ -532,13 +532,13 @@ private slots:
         QCOMPARE(events.size(), next);
         output.close();
     }
-    void remoteHandoffReleasesLocalOutput_data()
+    void remoteHandoffPausesLocalPlayback_data()
     {
         QTest::addColumn<bool>("paused");
         QTest::newRow("playing") << false;
         QTest::newRow("paused") << true;
     }
-    void remoteHandoffReleasesLocalOutput()
+    void remoteHandoffPausesLocalPlayback()
     {
         QFETCH(bool, paused);
         QTemporaryDir dir;
@@ -588,8 +588,8 @@ private slots:
         handshake["event"] = "connected";
         QVERIFY(cast->reportOutput("provider", handshake));
         QVERIFY(cast->remoteMedia());
-        // The native engine must retire the session, not wait for the 3s idle timer.
-        QTRY_COMPARE_WITH_TIMEOUT(state, "idle", 1500);
+        QVERIFY(!cast->reportOutput("provider", handshake));
+        QTRY_COMPARE(state, "paused");
         QVERIFY(cast->remoteMedia());
         QCOMPARE(player.title(), "Local");
         QCOMPARE(player.positionMs(), position);
@@ -832,15 +832,15 @@ private slots:
                                 &AudioEngine::eventReceived);
         cast->connectTarget("test-renderer");
         QTRY_VERIFY_WITH_TIMEOUT(cast->remoteMedia(), 10000);
-        const auto stopped = [&] {
+        const auto paused = [&] {
             for (const auto &args : engineEvents) {
                 const auto event = args.first().toJsonObject();
-                if (event["event"] == "core-state-change" && event["core_state"] == "idle")
+                if (event["event"] == "core-state-change" && event["core_state"] == "paused")
                     return true;
             }
             return false;
         };
-        QTRY_VERIFY_WITH_TIMEOUT(stopped(), 1500);
+        QTRY_VERIFY(paused());
         QCOMPARE(playback.volume(), 40.);
         QCOMPARE(preferences.value("playback/volume").toDouble(), 65.);
         QTRY_VERIFY_WITH_TIMEOUT(playback.playing() && !playback.loading(), 15000);
