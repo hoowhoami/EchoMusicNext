@@ -12,7 +12,7 @@
 | 分发文件 | `.echomod` 插件包，manifest 的 `format` 为 `echomod` |
 | 作者接口 | `EchoMusic.PluginSdk` / `echo:plugin-sdk`，依赖协作使用 `ctx.plugins` 与 `pluginService` |
 | 编辑源码 | `plugins/<pluginId>/` |
-| 官方发布包 | `artifacts/<pluginId>-<version>.echomod`，由作者清单的 `distribution.artifact` 指向 |
+| 官方发布包 | GitHub Release 通用包或按系统与架构区分的多个 .echomod 附件 |
 | 临时构建输出 | `dist/`，不作为第二类扩展或安装状态 |
 
 原生 DSP 使用独立音频 ABI 与生命周期，其音频处理职责与上述插件管理分开。
@@ -23,7 +23,7 @@
 
 管理页的“安装插件”、多文件选择、拖入、本地根目录发现和 `--plugin-dir /path/to/file.echomod` 共用有界提取/校验、内容寻址副本与既有代码/私有数据事务。打开本地插件文件由Qt文件事件/单实例URL转发/启动位置参数接入；macOS bundle声明扩展类型，Windows/Linux安装器文件关联仍需发布侧接入和实机验收。原文件和内部代码存储不属于可导入的业务数据迁移。
 
-官方源 `echo-plugins.json` 使用 schemaVersion=2，只收录 `id/repo/ref/path`；作者 `manifest.json` 的 `distribution` 提供 `artifact/sha256`，构建时剔除该字段。repo 省略时为当前源；空 path 表示作者仓库根，ref 默认为 HEAD。artifact 可为作者仓库内 .echomod 的相对路径或 HTTPS 下载地址。展示信息来自 manifest；安装必须同时通过预期 ID、包 SHA-256、包内清单与资源边界校验。哈希不代替发布者签名或安全沙盒。
+官方源 `echo-plugins.json` 使用 schemaVersion=2，只收录 `id/repo/ref/path`；作者 `manifest.json` 的 `distribution` 提供通用包或各目标包的 `artifact/sha256`，构建时剔除该字段。repo 省略时为当前源；空 path 表示作者仓库根，ref 默认为 HEAD。artifact 可为作者仓库内 .echomod 的相对路径或 HTTPS 下载地址。展示信息来自 manifest；安装必须同时通过预期 ID、包 SHA-256、包内清单与资源边界校验。哈希不代替发布者签名或安全沙盒。
 
 市场按插件 ID 聚合展示，多个收录源只计一款插件。未安装时优先官方源、其次按源顺序确定作者仓库，再取该仓库最高兼容版本；已安装插件可通过任意启用源更新同一作者仓库的版本，安装身份和私有数据保持。不同作者仓库的同 ID 会提示来源冲突，不会自动接管；本地安装仍由本地管理。来源筛选表示该源是否收录此 ID，不改变作者选择；卡片统计取选中的发布记录，不跨源累加。 默认按热度降序展示，同分保留源优先级及源内顺序。卡片“热度:”后的星级表示市场活动热度，支持半星，不是用户评分；悬停可查看安装和更新总量、更新量及热度分值。安装后的统计更新不自动改变正在浏览的顺序。 已安装列表按安装时间倒序（更新保留原时间，重装重新记录）；同ID且作者仓库匹配的市场插件可显示相同热度，本地/未收录/作者不匹配时显示灰色空星。旧安装记录没有时间字段时按原保存顺序倒排。
 
@@ -52,11 +52,24 @@
 }
 ```
 
-`platforms` 为 `windows`、`macos`、`linux` 的非空、不重复组合；省略表示所有平台。声明时必须同时要求 `manifest.platforms`，旧宿主会因缺少该 feature 拒绝加载。
+`requires.platforms` 可列出系统名（`windows`、`macos`、`linux`），也可列出带架构的目标（如 `windows-x64`、`macos-arm64`）。两种写法不能混用。列表非空、无重复，声明时须包含 `manifest.platforms` 功能。省略表示所有平台。
+
+分平台发布仍使用同一个插件 ID、版本和市场条目。作者清单的 `distribution.targets` 按目标分别保存下载地址与 SHA-256，键必须与 `requires.platforms` 完全一致。例如，同一插件可分别提供两个 Windows 安装包。
+
+```json
+{
+  "targets": {
+    "windows-x64": { "artifact": "packages/helper-1.0.0-windows-x64.echomod", "sha256": "<x64 包的 SHA-256>" },
+    "windows-arm64": { "artifact": "packages/helper-1.0.0-windows-arm64.echomod", "sha256": "<ARM64 包的 SHA-256>" }
+  }
+}
+```
+
+每个包内的 `requires.platforms` 只列出自身目标，移除 `distribution` 后其他字段与作者清单一致。宿主按自身构建架构选择下载地址和哈希。无匹配包时显示不兼容，保留已安装版本。手动安装也按包内清单检查，不依赖文件名。发布分包前应先提供支持目标选择的宿主版本。
 
 在线与已安装卡片显示支持平台及不兼容原因；目录缓存按当前宿主重新判断。未安装且不兼容的卡片使用禁用的“不兼容”按钮，已安装且无可用更新时仍可进入“管理”。版本不兼容会区分主程序和插件 SDK，列出要求范围与当前版本；平台不支持的原因优先显示。本地目录、`.echomod`、启动、分享安装及更新共用检查。不兼容更新保留现有版本；已安装插件在另一系统启动时不执行入口，保留数据与启用偏好。必需依赖和已启用的可选依赖传播提供者的不兼容原因，未启用的可选依赖不阻塞。
 
-发布工具允许跨平台构建和发布，例如在 macOS 上生成 Windows 专用的 `.echomod`。`test-host` 按指定真实宿主导出的 `platform` 判断，不用 Node 所在系统推断目标；不适用时报错，不跳过后宣称验收成功。
+发布工具允许跨平台构建和发布，例如在 macOS 上生成 Windows 专用的 `.echomod`。`test-host` 按指定真实宿主导出的 `platform` 和 `target` 判断，不用 Node 所在系统推断目标；不适用时报错，不跳过后宣称验收成功。
 
 ## 依赖声明
 

@@ -13,7 +13,6 @@
 #include <QProcess>
 #include <QProcessEnvironment>
 #include <QRegularExpression>
-#include <QSysInfo>
 #include <QTimer>
 #include <QUuid>
 #include <QtConcurrentRun>
@@ -49,18 +48,11 @@ QString executablePath(const QVariantMap &options)
         QStringLiteral(R"(\A[A-Za-z0-9][A-Za-z0-9._-]{0,127}\z)"));
     if (!validName.match(name).hasMatch() || name.endsWith(".exe", Qt::CaseInsensitive))
         return {};
-    const auto cpu = QSysInfo::buildCpuArchitecture();
-    QString arch;
-    if (cpu == "x86_64")
-        arch = "x64";
-    else if (cpu == "arm64" || cpu == "aarch64")
-        arch = "arm64";
-    else
+    const auto target = PluginPackage::currentTarget();
+    if (target.isEmpty())
         return {};
-    const auto platform = PluginPackage::currentPlatform();
-    if (platform == "unknown")
-        return {};
-    return "bin/" + platform + '-' + arch + '/' + name + (platform == "windows" ? ".exe" : "");
+    return "bin/" + target + '/' + name +
+           (PluginPackage::currentPlatform() == "windows" ? ".exe" : "");
 }
 QByteArray digest(const QString &path, const std::shared_ptr<std::atomic_bool> &cancelled)
 {

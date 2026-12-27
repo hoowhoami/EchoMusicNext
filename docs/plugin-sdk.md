@@ -310,7 +310,7 @@ const menu = ctx.ui.registerSidebarItem('toolbox-entry', {
 
 `direct: true` 让接收设备优先使用宿主解析的酷狗在线歌曲原始 HTTP 或 HTTPS 地址。只允许酷狗子域、协议默认端口和无用户信息的地址，沿用主备顺序，不改写签名。HTTP 未加密，直链发出后不能立即撤回。若同时提供 `address`，本地文件、插件替换的地址等不能直投的音源会使用局域网中转。此时 `seek: "relay"` 仅在实际中转时启用，无地址的直链设备使用 `none` 或 `native`。
 
-一个安装包包含多个平台的辅助程序时，在 `requires.features` 声明 `process.platformSpecific`。调用 `ctx.process.launch({executable: "helper", platformSpecific: true})`，宿主按自身构建架构选择 `bin/<系统>-<架构>/helper`。系统为 windows、macos、linux，架构为 x64、arm64。Windows 自动补 `.exe`。程序名限 1 至 128 位 ASCII 字母、数字、点、下划线或连字符，以字母或数字开头且不含 `.exe` 后缀。没有匹配程序时启动失败，授权仍按实际文件及其摘要确认。省略该选项时继续按包内相对路径启动。
+[按系统和架构分包](plugin-packages.md#支持平台)的辅助程序使用平台目录时，在 `requires.features` 声明 `process.platformSpecific`。调用 `ctx.process.launch({executable: "helper", platformSpecific: true})`，宿主按自身构建架构选择 `bin/<系统>-<架构>/helper`。系统为 windows、macos、linux，架构为 x64、arm64。Windows 自动补 `.exe`。程序名限 1 至 128 位 ASCII 字母、数字、点、下划线或连字符，以字母或数字开头且不含 `.exe` 后缀。没有匹配程序时启动失败，授权仍按实际文件及其摘要确认。省略该选项时继续按包内相对路径启动。
 
 可选的 `process.messages` 通过 `launch({executable, messages: true})` 开启。用 `ctx.process.send(id, object)` 和 `ctx.process.message` 按进程收发逐行 JSON 对象，单条最多 256 KiB。包内程序读到 EOF 应停止设备并退出。详见[投放设备与命令说明](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/remote-output.md)。
 
@@ -447,7 +447,7 @@ lease.dispose();
 
 ## 平台要求
 
-`requires.platforms` 可声明 `windows`、`macos`、`linux` 的非空组合，省略时支持全部平台；同时要求 `manifest.platforms` feature。宿主统一接入在线列表、本地安装、更新、启动和依赖检查，详见[插件包与依赖](plugin-packages.md#支持平台)。
+`requires.platforms` 可声明支持的系统列表或带架构的目标列表，省略时支持全部平台；同时要求 `manifest.platforms` feature。宿主统一接入在线列表、本地安装、更新、启动和依赖检查，详见[插件包与依赖](plugin-packages.md#支持平台)。
 
 ### 共享Dialog与Drawer加载
 

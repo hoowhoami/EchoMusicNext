@@ -5,6 +5,7 @@
 #include "SharingCommands.h"
 #include "NetworkPreferences.h"
 #include "PluginPackage.h"
+#include "PluginSourceEntry.h"
 #include "PluginMarketplaceStats.h"
 #include <QClipboard>
 #include <QDesktopServices>
@@ -50,6 +51,8 @@ PluginManager::PluginManager(PluginRuntime &runtime, EchoMusic::SettingsStore &p
             // wrote a portable cache or to an older SDK feature catalog.
             for (auto &value : m_entries) {
                 auto record = value.toMap();
+                if (record.contains("targetArtifacts"))
+                    PluginSourceEntry::selectCachedTarget(record);
                 const auto package = PluginPackage::inspectManifest(
                     QJsonDocument::fromVariant(record.value("manifest")).toJson());
                 applyPackageCompatibility(record, package);
@@ -129,7 +132,9 @@ void PluginManager::attachRecordStore(JsonRecordStore &store)
             const auto doc = QJsonDocument::fromJson(cache.readAll()).object();
             if (doc.value("schemaVersion").toInt() == 2)
                 for (const auto &value : doc.value("plugins").toArray()) {
-                    const auto record = value.toObject().toVariantMap();
+                    auto record = value.toObject().toVariantMap();
+                    if (record.contains("targetArtifacts"))
+                        PluginSourceEntry::selectCachedTarget(record);
                     records.insert(record.value("key").toString(), record);
                 }
         }
@@ -140,6 +145,8 @@ void PluginManager::attachRecordStore(JsonRecordStore &store)
             if (!record.isEmpty() && record.value("version") == row.value("version") &&
                 record.value("sha256") == row.value("sha256") && record.contains("manifest")) {
                 row.insert("manifest", record.value("manifest"));
+                if (record.contains("targetArtifacts"))
+                    row.insert("targetArtifacts", record.value("targetArtifacts"));
                 value = row;
             } else
                 m_manifestRecovery = true;

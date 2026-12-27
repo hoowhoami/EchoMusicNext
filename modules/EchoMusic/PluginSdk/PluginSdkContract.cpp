@@ -161,6 +161,7 @@ QJsonObject pluginSdkContract()
             {"hostVersion", PluginPackage::hostVersion().toString()},
             {"sdkVersion", PluginPackage::sdkVersion().toString()},
             {"platform", PluginPackage::currentPlatform()},
+            {"target", PluginPackage::currentTarget()},
             {"packageFormat", "echomod"},
             {"qtVersion", QT_VERSION_STR},
             {"module", "echo:plugin-sdk"},

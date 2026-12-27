@@ -20,6 +20,8 @@ struct PluginPackage
     static PluginPackage inspectManifest(const QByteArray &bytes);
     static PluginPackage inspectDirectory(const QString &directory);
     static QString currentPlatform();
+    static QString currentTarget();
+    static bool isTarget(const QString &platform);
     QString platformLabel() const;
     static QVersionNumber hostVersion();
     static QVersionNumber sdkVersion();

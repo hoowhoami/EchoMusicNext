@@ -1,9 +1,15 @@
 #include "PluginRuntimeTest.h"
 #include "PluginRuntimeTestFixture.h"
 #include "PluginDependencyGraph.h"
+#include "PluginSourceEntry.h"
 
 namespace
 {
+QString otherCpu()
+{
+    return PluginPackage::currentPlatform() +
+           (PluginPackage::currentTarget().endsWith("-x64") ? "-arm64" : "-x64");
+}
 QString foreignPlatform()
 {
     return PluginPackage::currentPlatform() == "windows" ? "linux" : "windows";
@@ -28,15 +34,16 @@ QJsonObject onPlatforms(QJsonObject manifest, const QJsonValue &platforms)
 }
 // A small stored ZIP fixture exercises the production .echomod extractor on
 // every platform without depending on an external archiver or Node runtime.
-QByteArray storedArchive(const QJsonObject &manifest)
+QByteArray
+storedArchive(const QJsonObject &manifest,
+              const QByteArray &script = "throw new Error('foreign code must never execute');")
 {
     QByteArray result, central;
     QDataStream out(&result, QIODevice::WriteOnly), directory(&central, QIODevice::WriteOnly);
     out.setByteOrder(QDataStream::LittleEndian);
     directory.setByteOrder(QDataStream::LittleEndian);
     const QList<QPair<QByteArray, QByteArray>> files{
-        {"manifest.json", QJsonDocument(manifest).toJson()},
-        {"entry.mjs", "throw new Error('foreign code must never execute');"}};
+        {"manifest.json", QJsonDocument(manifest).toJson()}, {"entry.mjs", script}};
     for (const auto &[name, bytes] : files) {
         quint32 crc = 0xffffffff;
         for (const auto byte : bytes) {
@@ -124,6 +131,45 @@ void PluginRuntimeTest::platformManifestValidationAndDependencies()
         QVERIFY(!result.error.isEmpty());
         QVERIFY(!result.incompatible); // Malformed metadata is invalid, not another OS.
     }
+    const auto target = PluginPackage::currentTarget();
+    QVERIFY(!target.isEmpty());
+    QVERIFY(inspect(onPlatforms(manifest, QJsonArray{target})).error.isEmpty());
+    QVERIFY(inspect(onPlatforms(manifest, QJsonArray{otherCpu()})).platformIncompatible);
+    for (const auto &invalid : {QJsonArray{"linux-x86"}, QJsonArray{"windows", target}}) {
+        const auto bad = inspect(onPlatforms(manifest, invalid));
+        QVERIFY(!bad.error.isEmpty() && !bad.incompatible);
+    }
+    auto split = onPlatforms(manifest, QJsonArray{otherCpu()});
+    const QJsonObject asset{{"artifact", "foreign.echomod"}, {"sha256", QString(64, 'a')}};
+    split["distribution"] = QJsonObject{{"targets", QJsonObject{{otherCpu(), asset}}}};
+    QString error;
+    const auto parse = [&] {
+        return PluginSourceEntry::publication({{"id", manifest["id"].toString()}},
+                                              QJsonDocument(split).toJson(), error);
+    };
+    auto missing = parse();
+    QVERIFY(error.isEmpty() && !missing.contains("artifactUrl"));
+    QVERIFY(inspect(QJsonObject::fromVariantMap(missing.value("manifest").toMap()))
+                .platformIncompatible);
+    split = onPlatforms(split, QJsonArray{target, otherCpu()});
+    QVERIFY(parse().isEmpty());
+    auto broken = asset;
+    broken["sha256"] = "broken";
+    split["distribution"] =
+        QJsonObject{{"targets", QJsonObject{{target, asset}, {otherCpu(), broken}}}};
+    QVERIFY(parse().isEmpty());
+    const QJsonObject local{{"artifact", "local.echomod"}, {"sha256", QString(64, 'b')}};
+    split["distribution"] =
+        QJsonObject{{"targets", QJsonObject{{target, local}, {otherCpu(), asset}}}};
+    auto cached = parse();
+    QCOMPARE(cached.value("artifact").toString(), "local.echomod");
+    cached["manifest"] = onPlatforms(manifest, QJsonArray{otherCpu()}).toVariantMap();
+    cached["artifact"] = "foreign.echomod";
+    cached["sha256"] = QString(64, 'a');
+    PluginSourceEntry::selectCachedTarget(cached);
+    QCOMPARE(cached.value("artifact").toString(), "local.echomod");
+    QCOMPARE(cached.value("sha256").toString(), QString(64, 'b'));
+    QVERIFY(inspect(QJsonObject::fromVariantMap(cached.value("manifest").toMap())).error.isEmpty());
     auto missingFeature = onPlatforms(manifest, QJsonArray{PluginPackage::currentPlatform()});
     auto requirements = missingFeature["requires"].toObject();
     requirements["features"] = QJsonArray{"lifecycle"};
@@ -168,11 +214,13 @@ void PluginRuntimeTest::platformInstallationUpdateAndStartup()
     QTRY_VERIFY(!manager.busy());
     const auto installation = host.installation();
     QTRY_COMPARE(host.runtime.state(installation), PluginRuntime::Active);
+    // Activation can complete before the queued dependency reconciliation.
+    QTRY_VERIFY(!host.runtime.loading());
     auto *context = host.runtime.context(installation);
     const auto root = context->package().root;
     const PluginPaths paths(host.runtime.directory());
     write(paths.data("test.runtime") + "/kept.txt", "private data");
-    auto incompatible = onPlatforms(original, QJsonArray{foreignPlatform()});
+    auto incompatible = onPlatforms(original, QJsonArray{otherCpu()});
     incompatible["version"] = "2.0.0";
     const auto error = PluginPackage::inspectManifest(QJsonDocument(incompatible).toJson()).error;
     write(source + "/manifest.json", QJsonDocument(incompatible).toJson());
@@ -261,6 +309,7 @@ void PluginRuntimeTest::platformCatalogCacheAndProductionCard()
     QTcpServer server;
     QVERIFY(server.listen(QHostAddress::LocalHost));
     int downloads = 0;
+    QByteArray remoteArchive;
     connect(&server, &QTcpServer::newConnection, &server, [&] {
         auto *socket = server.nextPendingConnection();
         connect(socket, &QTcpSocket::readyRead, socket, [&, socket] {
@@ -274,7 +323,8 @@ void PluginRuntimeTest::platformCatalogCacheAndProductionCard()
                 request.startsWith("GET /echo-plugins.json ")
                     ? QByteArray(
                           R"({"schemaVersion":2,"plugins":[{"id":"test.runtime","path":"plugins/test"}]})")
-                    : publication;
+                : request.contains(".echomod") ? remoteArchive
+                                               : publication;
             socket->write("HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: " +
                           QByteArray::number(body.size()) + "\r\n\r\n" + body);
             socket->disconnectFromHost();
@@ -386,6 +436,31 @@ Window { id:win; required property PluginManager manager; required property var 
     QVERIFY(row.value("updateAvailable").toBool());
     QVERIFY(card->setProperty("record", row));
     QTRY_VERIFY(install->isEnabled());
+    // Replace a universal installation through the real marketplace path.
+    const auto target = PluginPackage::currentTarget();
+    manifest.remove("distribution");
+    remoteArchive =
+        storedArchive(onPlatforms(manifest, QJsonArray{target}), "export function activate(){}");
+    const auto sha = QString::fromLatin1(
+        QCryptographicHash::hash(remoteArchive, QCryptographicHash::Sha256).toHex());
+    manifest = onPlatforms(manifest, QJsonArray{otherCpu(), target});
+    manifest["distribution"] = QJsonObject{
+        {"targets",
+         QJsonObject{
+             {otherCpu(), QJsonObject{{"artifact", "other.echomod"}, {"sha256", QString(64, 'a')}}},
+             {target, QJsonObject{{"artifact", "matching.echomod"}, {"sha256", sha}}}}}};
+    publication = QJsonDocument(manifest).toJson();
+    manager.refreshCatalog(true);
+    QTRY_VERIFY(!manager.catalogLoading());
+    QCOMPARE(manager.catalogCount(), 1);
+    row = manager.catalog()->data(manager.catalog()->index(0), Qt::UserRole + 1).toMap();
+    QCOMPARE(row.value("platforms").toStringList(), QStringList{target});
+    QCOMPARE(row.value("sha256").toString(), sha);
+    QVERIFY(row.value("artifactUrl").toString().endsWith("/matching.echomod"));
+    QVERIFY(manager.install(row.value("key").toString()));
+    QTRY_VERIFY(!manager.busy());
+    QCOMPARE(downloads, 1);
+    QCOMPARE(host.runtime.record(host.installation()).value("version").toString(), "2.0.0");
     restored.shutdown();
     manager.shutdown();
 }

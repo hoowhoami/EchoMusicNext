@@ -17,6 +17,7 @@
 #include <QTemporaryDir>
 #include <QVersionNumber>
 #include <QSet>
+#include <QSysInfo>
 #include <algorithm>
 
 namespace EchoMusic
@@ -179,13 +180,39 @@ QString PluginPackage::currentPlatform()
     return QStringLiteral("unknown");
 #endif
 }
+QString PluginPackage::currentTarget()
+{
+    // A translated process (e.g. Rosetta) needs the build architecture.
+    const auto cpu = QSysInfo::buildCpuArchitecture();
+    if (currentPlatform() == "unknown")
+        return {};
+    if (cpu == "x86_64")
+        return currentPlatform() + "-x64";
+    if (cpu == "arm64" || cpu == "aarch64")
+        return currentPlatform() + "-arm64";
+    return {};
+}
+bool PluginPackage::isTarget(const QString &platform)
+{
+    static const QRegularExpression target(R"(\A(windows|macos|linux)-(x64|arm64)\z)");
+    return target.match(platform).hasMatch();
+}
+static QString platformName(const QString &value)
+{
+    const auto os = value.section('-', 0, 0);
+    const auto label = os == "windows" ? QStringLiteral("Windows")
+                       : os == "macos" ? QStringLiteral("macOS")
+                       : os == "linux" ? QStringLiteral("Linux")
+                                       : os;
+    if (!value.contains('-'))
+        return label;
+    return label + (value.endsWith("-arm64") ? " ARM64" : " x64");
+}
 QString PluginPackage::platformLabel() const
 {
     QStringList names;
     for (const auto &platform : platforms)
-        names.append(platform == "windows" ? QStringLiteral("Windows")
-                     : platform == "macos" ? QStringLiteral("macOS")
-                                           : QStringLiteral("Linux"));
+        names.append(platformName(platform));
     return names.join(QStringLiteral("、"));
 }
 PluginPackage PluginPackage::inspectDirectory(const QString &directory)
@@ -604,10 +631,12 @@ PluginPackage PluginPackage::inspectManifest(const QByteArray &bytes)
     if (requirements.contains("platforms")) {
         QStringList platforms;
         if (!strings(requirements.value("platforms"), platforms) || platforms.isEmpty() ||
-            platforms.size() > 3)
+            platforms.size() > 6)
             return fail("Required platforms must be a non-empty unique string array");
         for (const auto &platform : platforms)
-            if (platform != "windows" && platform != "macos" && platform != "linux")
+            if (isTarget(platform) != isTarget(platforms.first()) ||
+                (!isTarget(platform) && platform != "windows" && platform != "macos" &&
+                 platform != "linux"))
                 return fail("Unknown required platform: " + platform);
         result.platforms = platforms;
         if (!result.features.contains("manifest.platforms"))
@@ -620,15 +649,16 @@ PluginPackage PluginPackage::inspectManifest(const QByteArray &bytes)
         result.incompatible = true;
         return fail("This runtime currently provides the main context only");
     }
-    if (!result.platforms.isEmpty() && !result.platforms.contains(currentPlatform())) {
+    if (!result.platforms.isEmpty() && !result.platforms.contains(currentPlatform()) &&
+        !result.platforms.contains(currentTarget())) {
         result.incompatible = true;
         result.platformIncompatible = true;
-        return fail(QObject::tr("此插件仅支持 %1，当前平台为 %2")
-                        .arg(result.platformLabel(),
-                             currentPlatform() == "windows" ? QStringLiteral("Windows")
-                             : currentPlatform() == "macos" ? QStringLiteral("macOS")
-                             : currentPlatform() == "linux" ? QStringLiteral("Linux")
-                                                            : currentPlatform()));
+        return fail(
+            QObject::tr("此插件仅支持 %1，当前平台为 %2")
+                .arg(result.platformLabel(),
+                     platformName(isTarget(result.platforms.first()) && !currentTarget().isEmpty()
+                                      ? currentTarget()
+                                      : currentPlatform())));
     }
     QStringList versionErrors;
     const auto hostRange = requirements.value("hostVersion").toString();

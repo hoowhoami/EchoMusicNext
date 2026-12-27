@@ -12,6 +12,8 @@ struct PluginSourceEntry
     static QString raw(const QString &repository, const QString &ref, const QString &path);
     static QVariantMap publication(const QVariantMap &entry, const QByteArray &bytes,
                                    QString &error);
+    /// Re-evaluate portable catalog metadata; never reuse another CPU's URL or hash.
+    static void selectCachedTarget(QVariantMap &record);
     static QVariantMap parse(const QVariantMap &record, const QString &sourceRepository,
                              QString &error);
 };

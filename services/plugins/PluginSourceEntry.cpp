@@ -3,6 +3,7 @@
 #include "PluginPackage.h"
 #include <QJsonDocument>
 #include <QJsonObject>
+#include <QJsonArray>
 #include <QRegularExpression>
 namespace EchoMusic
 {
@@ -76,29 +77,12 @@ QVariantMap PluginSourceEntry::parse(const QVariantMap &record, const QString &s
         raw(repo, ref, path.isEmpty() ? "manifest.json" : path + "/manifest.json");
     return result;
 }
-QVariantMap PluginSourceEntry::publication(const QVariantMap &entry, const QByteArray &bytes,
-                                           QString &error)
+static QVariantMap resolveArtifact(const QVariantMap &entry, const QVariantMap &publication,
+                                   QString &error)
 {
-    error.clear();
-    QJsonParseError parse;
-    const auto document = QJsonDocument::fromJson(bytes, &parse);
-    if (parse.error != QJsonParseError::NoError || !document.isObject() ||
-        bytes.size() > 256 * 1024 || !document.object().value("distribution").isObject()) {
-        error = "Invalid published plugin manifest";
-        return {};
-    }
-    auto object = document.object();
-    const auto publication = object.take("distribution").toObject().toVariantMap();
     if (publication.size() != 2 || !publication.contains("artifact") ||
         !publication.contains("sha256")) {
         error = "Invalid plugin distribution fields";
-        return {};
-    }
-    const auto manifest = QJsonDocument(object).toJson(QJsonDocument::Compact);
-    const auto package = PluginPackage::inspectManifest(manifest);
-    if ((!package.error.isEmpty() && !package.incompatible) ||
-        package.id != entry.value("id").toString()) {
-        error = package.error.isEmpty() ? "Published plugin ID differs from index" : package.error;
         return {};
     }
     const auto artifact = publication.value("artifact").toString();
@@ -112,12 +96,13 @@ QVariantMap PluginSourceEntry::publication(const QVariantMap &entry, const QByte
     QString artifactUrl;
     const QUrl absolute(artifact);
     if (absolute.isRelative()) {
-        if (!relativePath(artifact) || !artifact.endsWith(".echomod", Qt::CaseInsensitive)) {
+        if (!PluginSourceEntry::relativePath(artifact) ||
+            !artifact.endsWith(".echomod", Qt::CaseInsensitive)) {
             error = "Invalid plugin artifact path";
             return {};
         }
-        artifactUrl =
-            raw(entry.value("repository").toString(), entry.value("ref").toString(), artifact);
+        artifactUrl = PluginSourceEntry::raw(entry.value("repository").toString(),
+                                             entry.value("ref").toString(), artifact);
     } else {
         if (!absolute.isValid() || absolute.scheme() != "https" || absolute.host().isEmpty() ||
             !absolute.userInfo().isEmpty() || absolute.hasFragment() ||
@@ -131,7 +116,76 @@ QVariantMap PluginSourceEntry::publication(const QVariantMap &entry, const QByte
     result["artifact"] = artifact;
     result["sha256"] = publication.value("sha256");
     result["artifactUrl"] = artifactUrl;
-    result["manifest"] = package.manifest;
     return result;
+}
+QVariantMap PluginSourceEntry::publication(const QVariantMap &entry, const QByteArray &bytes,
+                                           QString &error)
+{
+    error.clear();
+    QJsonParseError parse;
+    const auto document = QJsonDocument::fromJson(bytes, &parse);
+    if (parse.error != QJsonParseError::NoError || !document.isObject() ||
+        bytes.size() > 256 * 1024 || !document.object().value("distribution").isObject()) {
+        error = "Invalid published plugin manifest";
+        return {};
+    }
+    auto object = document.object();
+    const auto publication = object.take("distribution").toObject().toVariantMap();
+    const auto manifest = QJsonDocument(object).toJson(QJsonDocument::Compact);
+    const auto package = PluginPackage::inspectManifest(manifest);
+    if ((!package.error.isEmpty() && !package.incompatible) ||
+        package.id != entry.value("id").toString()) {
+        error = package.error.isEmpty() ? "Published plugin ID differs from index" : package.error;
+        return {};
+    }
+    auto result = entry;
+    if (publication.contains("targets")) {
+        const auto targets = publication.value("targets").toMap();
+        if (publication.size() != 1 || targets.isEmpty() ||
+            targets.size() != package.platforms.size()) {
+            error = "Invalid plugin distribution targets";
+            return {};
+        }
+        // Validate the complete author snapshot, but never select another CPU as a fallback.
+        for (const auto &target : package.platforms) {
+            if (!PluginPackage::isTarget(target)) {
+                error = "Expected a qualified plugin target";
+                return {};
+            }
+            const auto resolved = resolveArtifact(entry, targets.value(target).toMap(), error);
+            if (!error.isEmpty())
+                return {};
+            if (target == PluginPackage::currentTarget()) {
+                result = resolved;
+                auto requirements = object["requires"].toObject();
+                requirements["platforms"] = QJsonArray{target};
+                object["requires"] = requirements;
+            }
+        }
+        // Retain all links in the portable snapshot so a different host can reselect.
+        result["targetArtifacts"] = targets;
+    } else {
+        result = resolveArtifact(entry, publication, error);
+        if (!error.isEmpty())
+            return {};
+    }
+    result["manifest"] = object.toVariantMap();
+    return result;
+}
+void PluginSourceEntry::selectCachedTarget(QVariantMap &record)
+{
+    const auto targets = record.value("targetArtifacts").toMap();
+    auto author = record.value("manifest").toMap();
+    auto requirements = author.value("requires").toMap();
+    requirements["platforms"] = targets.keys();
+    author["requires"] = requirements;
+    author["distribution"] = QVariantMap{{"targets", targets}};
+    for (const auto &field : {"artifact", "artifactUrl", "sha256", "manifest"})
+        record.remove(field);
+    QString error;
+    const auto resolved = publication(
+        record, QJsonDocument::fromVariant(author).toJson(QJsonDocument::Compact), error);
+    if (error.isEmpty())
+        record = resolved;
 }
 } // namespace EchoMusic
