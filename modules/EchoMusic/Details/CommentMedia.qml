@@ -4,11 +4,13 @@ import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
+import EchoMusic.Details
 
 // The view owns both popups. A recycled row never becomes the source of a
 // later copy or a different picture while a preview is open.
 Item {
     id: media
+    objectName: "commentMedia"
     required property CommentsController controller
     required property real uiScale
     function showMenu(anchor: Item, position: point, value: string, image: string, picture: bool): void {
@@ -111,19 +113,120 @@ Item {
                 body: Component {
                     ColumnLayout {
                         spacing: 12
-                        Image {
-                            id: picture
-                            objectName: "commentPreviewImage"
+                        MouseArea {
+                            id: stage
+                            objectName: "commentPreviewStage"
                             Layout.fillWidth: true
                             Layout.preferredHeight: Math.max(0, Math.min(640, dialog.bodyHeightLimit - (nav.visible ? 44 : 0)))
                             Layout.minimumHeight: 0
-                            source: dialog.current
-                            sourceSize: Qt.size(2048, 2048)
-                            asynchronous: true
-                            cache: false
-                            fillMode: Image.PreserveAspectFit
-                            Accessible.name: qsTr("评论图片")
-                            ContextMenu.onRequested: position => media.showMenu(picture, position, "", dialog.current, true)
+                            clip: true
+                            acceptedButtons: Qt.LeftButton
+                            readonly property bool ready: picture.status === Image.Ready && dialog.opened && !menu.visible
+                            property real steps: 0
+                            readonly property real zoom: Math.pow(1.2, steps)
+                            // PreserveAspectFit leaves margins. Only the actual painted image can pan.
+                            readonly property real limitX: Math.max(0, (picture.paintedWidth * zoom - width) / 2)
+                            readonly property real limitY: Math.max(0, (picture.paintedHeight * zoom - height) / 2)
+                            property bool panning: false
+                            property point lastPoint
+                            cursorShape: panning ? Qt.ClosedHandCursor : ready && (limitX > 0 || limitY > 0) ? Qt.OpenHandCursor : Qt.ArrowCursor
+                            function resetView(): void {
+                                panning = false;
+                                steps = 0;
+                                picture.x = 0;
+                                picture.y = 0;
+                            }
+                            function pan(x: real, y: real): void {
+                                picture.x = Math.max(-limitX, Math.min(limitX, x));
+                                picture.y = Math.max(-limitY, Math.min(limitY, y));
+                            }
+                            function zoomBy(delta: real, x: real, y: real): void {
+                                const next = Math.max(-4, Math.min(10, steps + delta));
+                                const ratio = Math.pow(1.2, next - steps);
+                                const dx = x - width / 2;
+                                const dy = y - height / 2;
+                                const offsetX = dx + (picture.x - dx) * ratio;
+                                const offsetY = dy + (picture.y - dy) * ratio;
+                                steps = Math.abs(next) < 0.000001 ? 0 : next;
+                                if (steps <= 0)
+                                    panning = false;
+                                pan(offsetX, offsetY);
+                            }
+                            onLimitXChanged: picture.x = Math.max(-limitX, Math.min(limitX, picture.x))
+                            onLimitYChanged: picture.y = Math.max(-limitY, Math.min(limitY, picture.y))
+                            onWheel: event => {
+                                if (!ready)
+                                    return;
+                                const delta = event.pixelDelta.y || event.pixelDelta.x ? event.pixelDelta.y / 100 : event.angleDelta.y / 120;
+                                if (delta)
+                                    zoomBy(Math.max(-3, Math.min(3, delta)), event.x, event.y);
+                            }
+                            onPressed: mouse => {
+                                panning = ready && (limitX > 0 || limitY > 0);
+                                lastPoint = Qt.point(mouse.x, mouse.y);
+                            }
+                            onPositionChanged: mouse => {
+                                if (!panning)
+                                    return;
+                                pan(picture.x + mouse.x - lastPoint.x, picture.y + mouse.y - lastPoint.y);
+                                lastPoint = Qt.point(mouse.x, mouse.y);
+                            }
+                            onReleased: panning = false
+                            onCanceled: panning = false
+                            onDoubleClicked: resetView()
+                            ContextMenu.onRequested: position => media.showMenu(stage, position, "", dialog.current, true)
+                            Connections {
+                                target: dialog
+                                function onIndexChanged(): void {
+                                    stage.resetView();
+                                }
+                            }
+                            Shortcut {
+                                sequences: ["+", "="]
+                                enabled: stage.ready
+                                onActivated: stage.zoomBy(1, stage.width / 2, stage.height / 2)
+                            }
+                            Shortcut {
+                                sequences: ["-", "_"]
+                                enabled: stage.ready
+                                onActivated: stage.zoomBy(-1, stage.width / 2, stage.height / 2)
+                            }
+                            Shortcut {
+                                sequence: "0"
+                                enabled: stage.ready
+                                onActivated: stage.resetView()
+                            }
+                            Image {
+                                id: picture
+                                objectName: "commentPreviewImage"
+                                width: stage.width
+                                height: stage.height
+                                source: dialog.current
+                                sourceSize: Qt.size(2048, 2048)
+                                asynchronous: true
+                                cache: false
+                                fillMode: Image.PreserveAspectFit
+                                scale: stage.zoom
+                                Accessible.name: qsTr("评论图片")
+                                Accessible.description: qsTr("滚轮或加减键缩放，拖动平移，双击或按 0 还原")
+                            }
+                            Label {
+                                objectName: "commentPreviewZoom"
+                                visible: stage.zoom !== 1
+                                anchors.top: parent.top
+                                anchors.right: parent.right
+                                anchors.margins: 8
+                                text: Math.round(stage.zoom * 100) + "%"
+                                color: "white"
+                                padding: 2
+                                leftPadding: 8
+                                rightPadding: 8
+                                font: Theme.font(12, Theme.mediumWeight)
+                                background: Rectangle {
+                                    radius: height / 2
+                                    color: "#a0000000"
+                                }
+                            }
                             EchoSpinner {
                                 anchors.centerIn: parent
                                 visible: picture.status === Image.Loading

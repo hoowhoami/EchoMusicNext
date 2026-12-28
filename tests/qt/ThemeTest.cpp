@@ -24,6 +24,7 @@
 #include "UiTypography.h"
 #include "WindowController.h"
 #include "WindowBackdrop.h"
+#include "WindowCaption.h"
 #include "HyprlandWindowBackdrop.h"
 #include <QSGRendererInterface>
 #include <QDir>
@@ -1294,6 +1295,17 @@ elif sys.argv[1] == 'dispatch':
             }
         }
     }
+    void snapLayoutAvailability()
+    {
+        using WindowCaption::supportsSnapLayouts;
+        QVERIFY(!supportsSnapLayouts(19045, true, true, false));
+        QVERIFY(!supportsSnapLayouts(22000, false, true, false));
+        QVERIFY(!supportsSnapLayouts(22621, true, false, false));
+        QVERIFY(!supportsSnapLayouts(26100, true, true, true));
+        QVERIFY(supportsSnapLayouts(22000, true, true, false));
+        WindowBackdrop inactive(false);
+        QVERIFY(!inactive.snapLayouts());
+    }
     void mainWindowCompositionFlags()
     {
         ThemeSession session;
@@ -1870,6 +1882,7 @@ elif sys.argv[1] == 'dispatch':
         const auto snapPoint = nativePoint({397, 31});
         SetCursorPos(empty.x, empty.y);
         QTest::qWait(30);
+        QVERIFY(backdrop.snapLayouts());
         QCOMPARE(SendMessageW(handle, WM_NCHITTEST, 0, MAKELPARAM(snapPoint.x, snapPoint.y)),
                  LRESULT(HTMAXBUTTON));
         QSignalSpy snapClicks(snap, SIGNAL(clicked()));

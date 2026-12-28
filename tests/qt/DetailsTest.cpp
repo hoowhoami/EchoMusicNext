@@ -42,6 +42,7 @@
 #include <QQuickWindow>
 #include <QQuickImageProvider>
 #include <QWheelEvent>
+#include <cmath>
 #include <QPersistentModelIndex>
 #include "SettingsStore.h"
 #include <QStyleHints>
@@ -1510,6 +1511,120 @@ Window {
             }
             QCOMPARE(sources, urls);
         }
+    }
+    void commentPreviewZoomAndPan()
+    {
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("settings.ini"));
+        ThemeStore theme(settings);
+        theme.setMotionEnabled(false);
+        ApiClient api(DeviceIdentity::temporary());
+        CommentsController comments(api, false, nullptr);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Details
+Window {
+    id: host
+    width: 900; height: 760; visible: true
+    required property CommentsController controller
+    CommentMedia { anchors.fill: parent; controller: host.controller; uiScale: 1 }
+})",
+                          QUrl("qrc:/preview-test.qml"));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"controller", QVariant::fromValue(&comments)}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *scene = window->contentItem();
+        auto *media = visual(scene, "commentMedia");
+        QVERIFY(media);
+        QVariantList pictures;
+        for (const QSize size : {QSize(120, 800), QSize(900, 120)}) {
+            QImage image(size, QImage::Format_RGB32);
+            image.fill(Qt::blue);
+            const auto path = dir.filePath(QString::number(size.width()) + ".png");
+            QVERIFY(image.save(path));
+            pictures.append(QVariantMap{{"url", QUrl::fromLocalFile(path).toString()}});
+        }
+        const auto open = [&] {
+            return QMetaObject::invokeMethod(media, "preview", Q_ARG(QVariant, QVariant(pictures)),
+                                             Q_ARG(int, 0));
+        };
+        QVERIFY(open());
+        QTRY_VERIFY(!popups(window).isEmpty());
+        QPointer<QObject> dialog = popups(window).first();
+        auto *stage = visual(scene, "commentPreviewStage");
+        auto *picture = visual(scene, "commentPreviewImage");
+        auto *badge = visual(scene, "commentPreviewZoom", true);
+        QVERIFY(stage && picture && badge);
+        QTRY_VERIFY(stage->property("ready").toBool());
+        const auto center = stage->mapToScene(stage->boundingRect().center()).toPoint();
+        const auto wheel = [&](QPoint pixels, QPoint angle) {
+            const QPoint anchor = center + QPoint(0, 80);
+            QWheelEvent event(anchor, window->mapToGlobal(anchor), pixels, angle, Qt::NoButton,
+                              Qt::NoModifier, Qt::NoScrollPhase, false);
+            QGuiApplication::sendEvent(window, &event);
+        };
+        wheel({20, 0}, {});
+        QCOMPARE(picture->scale(), 1.);
+        wheel({0, 10}, {});
+        QVERIFY(picture->scale() > 1 && picture->scale() < 1.03);
+        for (int i = 0; i < 9; ++i)
+            wheel({0, 10}, {});
+        QVERIFY(qAbs(picture->scale() - 1.2) < .001);
+        QVERIFY(qAbs(picture->y() + 16) < 1);
+        QVERIFY(badge->isVisible());
+        QCOMPARE(badge->property("text").toString(), "120%");
+        QContextMenuEvent event(QContextMenuEvent::Mouse, center, window->mapToGlobal(center));
+        QGuiApplication::sendEvent(window, &event);
+        QTRY_COMPARE(popups(window).size(), 2);
+        auto menus = popups(window);
+        menus.removeAll(dialog);
+        QPointer<QObject> menu = menus.first();
+        QCOMPARE(menu->objectName(), "commentCopyMenu");
+        QCOMPARE(menu->property("image"), pictures.first().toMap().value("url"));
+        QVERIFY(QMetaObject::invokeMethod(menu, "close"));
+        QTRY_VERIFY(!menu && stage->property("ready").toBool());
+        QTest::mousePress(window, Qt::LeftButton, {}, center);
+        QTest::mouseMove(window, center + QPoint(175, 220));
+        QCOMPARE(picture->x(), 0.);
+        QVERIFY(stage->property("limitY").toReal() > 0);
+        QCOMPARE(picture->y(), stage->property("limitY").toReal());
+        QTest::keyClick(window, Qt::Key_0);
+        QTest::mouseMove(window, center - QPoint(0, 120));
+        QTest::mouseRelease(window, Qt::LeftButton, {}, center);
+        QCOMPARE(picture->y(), 0.);
+        QCOMPARE(picture->scale(), 1.);
+        QVERIFY(!badge->isVisible());
+        for (int i = 0; i < 14; ++i)
+            wheel({}, {0, 120});
+        QVERIFY(qAbs(picture->scale() - std::pow(1.2, 10)) < .001);
+        for (int i = 0; i < 10; ++i)
+            QTest::keyClick(window, Qt::Key_Minus);
+        QCOMPARE(picture->scale(), 1.);
+        QTest::keyClick(window, Qt::Key_Equal);
+        QVERIFY(picture->scale() > 1);
+        QTest::keyClick(window, Qt::Key_Right);
+        QTRY_COMPARE(dialog->property("index").toInt(), 1);
+        QTRY_VERIFY(stage->property("ready").toBool());
+        QCOMPARE(picture->scale(), 1.);
+        QTest::keyClick(window, Qt::Key_Plus);
+        QVERIFY(stage->property("limitX").toReal() > 0);
+        QCOMPARE(stage->property("limitY").toReal(), 0.);
+        QTest::mouseDClick(window, Qt::LeftButton, {}, center);
+        QCOMPARE(picture->scale(), 1.);
+        wheel({}, {0, 120});
+        QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
+        QTRY_VERIFY(!dialog);
+        QVERIFY(open());
+        QTRY_VERIFY(visual(scene, "commentPreviewImage"));
+        QCOMPARE(visual(scene, "commentPreviewImage")->scale(), 1.);
+        root.reset();
+        comments.shutdown();
+        api.shutdown();
     }
     void commentMediaOffscreen_data()
     {

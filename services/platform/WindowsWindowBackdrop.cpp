@@ -251,6 +251,7 @@ void WindowsWindowBackdrop::attach(QWindow *window)
             qCWarning(windowLog) << "Window input/composition subclass failed" << GetLastError();
     }
     applyWindowPolicy();
+    updateSnapLayouts();
     logState("attach");
 }
 void WindowsWindowBackdrop::releaseSurface()
@@ -784,15 +785,29 @@ void WindowsWindowBackdrop::queueRepair()
                                << windowRect.right << windowRect.bottom << "client"
                                << clientRect.right << clientRect.bottom << "window"
                                << m_window->width() << m_window->height();
+            updateSnapLayouts();
             logState("repair");
         },
         Qt::QueuedConnection);
 }
+bool WindowsWindowBackdrop::snapLayouts() const
+{
+    return m_window && m_handle &&
+           WindowCaption::supportsSnapLayouts(
+               m_build, m_subclassInstalled,
+               GetWindowLongPtrW(m_handle, GWL_STYLE) & WS_MAXIMIZEBOX, fullscreen());
+}
+void WindowsWindowBackdrop::updateSnapLayouts()
+{
+    const bool available = snapLayouts();
+    if (available == m_lastSnapLayouts)
+        return;
+    m_lastSnapLayouts = available;
+    emit snapLayoutsChanged();
+}
 bool WindowsWindowBackdrop::snapButtonAt(POINT screenPoint) const
 {
-    if (m_build < 22000 || !m_window || !m_subclassInstalled || GetCapture() ||
-        !(GetWindowLongPtrW(m_handle, GWL_STYLE) & WS_MAXIMIZEBOX) ||
-        !ScreenToClient(m_handle, &screenPoint))
+    if (!snapLayouts() || GetCapture() || !ScreenToClient(m_handle, &screenPoint))
         return false;
     return WindowCaption::hitsMaximize(m_window, QPointF(screenPoint.x, screenPoint.y) /
                                                      m_window->devicePixelRatio());
@@ -860,6 +875,7 @@ LRESULT CALLBACK WindowsWindowBackdrop::windowProcedure(HWND window, UINT messag
             self->m_handle = nullptr;
             self->m_enabled = self->m_initialized = false;
             self->m_subclassInstalled = false;
+            self->updateSnapLayouts();
         }
         return DefSubclassProc(window, message, wParam, lParam);
     }
@@ -1171,6 +1187,7 @@ bool WindowsWindowBackdrop::nativeEventFilter(const QByteArray &, void *message,
     if (event->message == WM_NCDESTROY) {
         m_handle = nullptr;
         m_enabled = false;
+        updateSnapLayouts();
     }
     // All other messages retain Qt's activation, state and ownership handling.
     return false;

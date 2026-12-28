@@ -208,11 +208,32 @@ static QString platformName(const QString &value)
         return label;
     return label + (value.endsWith("-arm64") ? " ARM64" : " x64");
 }
+bool PluginPackage::architectureIncompatible() const
+{
+    if (!platformIncompatible)
+        return false;
+    const auto prefix = currentPlatform() + '-';
+    return std::any_of(platforms.cbegin(), platforms.cend(),
+                       [&prefix](const QString &p) { return p.startsWith(prefix); });
+}
 QString PluginPackage::platformLabel() const
 {
+    return platformLabel(platforms);
+}
+QString PluginPackage::platformLabel(const QStringList &platforms)
+{
     QStringList names;
-    for (const auto &platform : platforms)
-        names.append(platformName(platform));
+    for (const auto &os :
+         {QStringLiteral("windows"), QStringLiteral("macos"), QStringLiteral("linux")}) {
+        const bool x64 = platforms.contains(os + "-x64");
+        const bool arm = platforms.contains(os + "-arm64");
+        if (platforms.contains(os) || (x64 && arm))
+            names.append(platformName(os));
+        else if (x64 || arm)
+            names.append(platformName(os + (arm ? "-arm64" : "-x64")));
+    }
+    if (platforms.size() == 6 || (platforms.size() == 3 && !isTarget(platforms.first())))
+        return {};
     return names.join(QStringLiteral("、"));
 }
 PluginPackage PluginPackage::inspectDirectory(const QString &directory)
@@ -673,6 +694,7 @@ PluginPackage PluginPackage::inspectManifest(const QByteArray &bytes)
                                       sdkVersion().toString()));
     if (!versionErrors.isEmpty()) {
         result.incompatible = true;
+        result.versionIncompatible = true;
         return fail(QObject::tr("版本不兼容：%1").arg(versionErrors.join(QStringLiteral("；"))));
     }
     for (const auto &feature : result.features)

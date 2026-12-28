@@ -35,6 +35,7 @@ class WindowController final : public QObject
     Q_PROPERTY(EchoMusic::TaskbarButtonController *taskbarButton READ taskbarButton CONSTANT)
     Q_PROPERTY(bool maximized READ maximized NOTIFY changed)
     Q_PROPERTY(bool fullscreen READ fullscreen NOTIFY changed)
+    Q_PROPERTY(bool snapLayouts READ snapLayouts NOTIFY snapLayoutsChanged)
     Q_PROPERTY(bool presentationReady READ presentationReady NOTIFY presentationReadyChanged)
     Q_PROPERTY(bool rememberSize READ rememberSize WRITE setRememberSize NOTIFY changed)
     Q_PROPERTY(bool optimizeDisplayEffects READ optimizeDisplayEffects WRITE
@@ -114,6 +115,10 @@ public:
     QRectF nativeCaptionBounds() const;
     bool maximized() const;
     bool fullscreen() const;
+    bool snapLayouts() const
+    {
+        return m_backdrop.snapLayouts();
+    }
     /// Initial native surface and appearance are configured before first show.
     bool presentationReady() const;
     bool rememberSize() const
@@ -202,6 +207,7 @@ public:
     static QRect restoreBounds(const QRect &saved, const QList<QRect> &areas, const QRect &primary);
 signals:
     void changed();
+    void snapLayoutsChanged();
     void presentationReadyChanged();
     void mainWindowActivated();
     void mainWindowRequested();

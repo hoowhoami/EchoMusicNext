@@ -135,6 +135,20 @@ void PluginRuntimeTest::platformManifestValidationAndDependencies()
     QVERIFY(!target.isEmpty());
     QVERIFY(inspect(onPlatforms(manifest, QJsonArray{target})).error.isEmpty());
     QVERIFY(inspect(onPlatforms(manifest, QJsonArray{otherCpu()})).platformIncompatible);
+    QVERIFY(inspect(onPlatforms(manifest, QJsonArray{otherCpu()})).architectureIncompatible());
+    QVERIFY(
+        !inspect(onPlatforms(manifest, QJsonArray{foreignPlatform()})).architectureIncompatible());
+    QVERIFY(PluginPackage::platformLabel({"windows", "macos", "linux"}).isEmpty());
+    QVERIFY(PluginPackage::platformLabel({"linux-arm64", "macos-x64", "windows-arm64",
+                                          "windows-x64", "macos-arm64", "linux-x64"})
+                .isEmpty());
+    QCOMPARE(PluginPackage::platformLabel({"linux-arm64", "windows-x64", "windows-arm64"}),
+             QString("Windows、Linux ARM64"));
+    auto wrongVersion = manifest;
+    auto requiresHost = manifest["requires"].toObject();
+    requiresHost["hostVersion"] = ">=99.0.0";
+    wrongVersion["requires"] = requiresHost;
+    QVERIFY(inspect(wrongVersion).versionIncompatible);
     for (const auto &invalid : {QJsonArray{"linux-x86"}, QJsonArray{"windows", target}}) {
         const auto bad = inspect(onPlatforms(manifest, invalid));
         QVERIFY(!bad.error.isEmpty() && !bad.incompatible);
@@ -276,6 +290,7 @@ void PluginRuntimeTest::platformInstallationUpdateAndStartup()
         QVERIFY2(failure.isEmpty(), qPrintable(failure));
     });
     QCOMPARE(restarted.runtime.state(installation), PluginRuntime::Incompatible);
+    QVERIFY(restarted.runtime.record(installation).value("needsReinstall").toBool());
     QVERIFY(!restarted.runtime.context(installation));
     QVERIFY(restarted.runtime.record(installation).value("error").toString().contains(error));
     QVERIFY(!restarted.runtime.setEnabled(installation, true));
@@ -455,12 +470,76 @@ Window { id:win; required property PluginManager manager; required property var 
     QCOMPARE(manager.catalogCount(), 1);
     row = manager.catalog()->data(manager.catalog()->index(0), Qt::UserRole + 1).toMap();
     QCOMPARE(row.value("platforms").toStringList(), QStringList{target});
+    QCOMPARE(row.value("platformLabel").toString(),
+             PluginPackage::platformLabel({PluginPackage::currentPlatform()}));
     QCOMPARE(row.value("sha256").toString(), sha);
     QVERIFY(row.value("artifactUrl").toString().endsWith("/matching.echomod"));
     QVERIFY(manager.install(row.value("key").toString()));
     QTRY_VERIFY(!manager.busy());
     QCOMPARE(downloads, 1);
     QCOMPARE(host.runtime.record(host.installation()).value("version").toString(), "2.0.0");
+    QCOMPARE(host.runtime.record(host.installation()).value("platformLabel").toString(),
+             PluginPackage::platformLabel({target}));
+
+    // A copied profile has the same release, but only the other CPU's executable.
+    const auto previous =
+        PluginInstallationStore(host.runtime.directory()).records().first().toMap();
+    const auto installation = host.installation();
+    Host migrated([&](const QString &directory) {
+        const PluginPaths paths(directory);
+        auto foreign = onPlatforms(manifest, QJsonArray{otherCpu()});
+        foreign.remove("distribution");
+        write(paths.code("test.runtime") + "/manifest.json", QJsonDocument(foreign).toJson());
+        write(paths.code("test.runtime") + "/entry.mjs", "throw new Error('must not execute');");
+        write(paths.data("test.runtime") + "/kept.txt", "retained");
+        QVERIFY(PluginInstallationStore(directory).save({previous}).isEmpty());
+    });
+    QCOMPARE(migrated.runtime.state(installation), PluginRuntime::Incompatible);
+    const auto wrong = migrated.runtime.record(installation);
+    QVERIFY(wrong.value("needsReinstall").toBool());
+    QVERIFY(!migrated.runtime.context(installation));
+    PluginManager repair(migrated.runtime, migrated.settings);
+    repair.m_resolveUrl = manager.m_resolveUrl;
+    repair.refreshCatalog(true);
+    QTRY_VERIFY(!repair.catalogLoading());
+    QCOMPARE(repair.updateCount(), 0);
+    const auto offer = [&] {
+        return repair.catalog()->data(repair.catalog()->index(0), Qt::UserRole + 1).toMap();
+    };
+    QVERIFY(offer().value("reinstallAvailable").toBool());
+    QVERIFY(!offer().value("updateAvailable").toBool());
+    QVERIFY(card->setProperty("record", offer()));
+    QTRY_COMPARE(install->property("text").toString(), "重新安装");
+    repair.m_shareTarget = {{"id", "test.runtime"},
+                            {"sourceId", sourceId},
+                            {"path", "plugins/test"},
+                            {"version", "2.0.0"}};
+    const auto publications = repair.m_entries;
+    auto older = publications.first().toMap();
+    older["version"] = "1.0.0";
+    repair.m_entries = {older};
+    repair.resolveShared();
+    QCOMPARE(repair.shareState(), "failed");
+    QVERIFY(repair.shareError().contains("低于"));
+    QVERIFY(!repair.installShared());
+    repair.m_entries = publications;
+    repair.resolveShared();
+    QCOMPARE(repair.shareState(), "ready");
+    QVERIFY(repair.shareRecord().value("reinstallAvailable").toBool());
+    QVERIFY(repair.installShared());
+    QTRY_VERIFY(!repair.busy());
+    QCOMPARE(downloads, 2);
+    QTRY_COMPARE(migrated.runtime.state(installation), PluginRuntime::Active);
+    QCOMPARE(migrated.installation(), installation);
+    QCOMPARE(migrated.runtime.record(installation).value("installedAt"),
+             wrong.value("installedAt"));
+    QVERIFY(!migrated.runtime.record(installation).value("needsReinstall").toBool());
+    QVERIFY(!offer().value("reinstallAvailable").toBool());
+    QTRY_COMPARE(repair.shareState(), "installed");
+    QFile kept(PluginPaths(migrated.runtime.directory()).data("test.runtime") + "/kept.txt");
+    QVERIFY(kept.open(QIODevice::ReadOnly));
+    QCOMPARE(kept.readAll(), "retained");
+    repair.shutdown();
     restored.shutdown();
     manager.shutdown();
 }

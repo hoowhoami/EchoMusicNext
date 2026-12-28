@@ -32,7 +32,13 @@ inline void applyPackageCompatibility(QVariantMap &record, const PluginPackage &
     record["compatible"] = package.error.isEmpty();
     record["error"] = package.error;
     record["platforms"] = package.platforms;
-    record["platformLabel"] = package.platformLabel();
+    // The install manifest names only this host's archive. The publication
+    // retains the author's complete set of validated targets, including on cache reads.
+    const auto targets = record.value("targetArtifacts").toMap();
+    record["platformLabel"] =
+        targets.isEmpty() ? package.platformLabel() : PluginPackage::platformLabel(targets.keys());
+    record["architectureIncompatible"] = package.architectureIncompatible();
+    record["versionIncompatible"] = package.versionIncompatible;
     record["platformIncompatible"] = package.platformIncompatible;
 }
 inline QString raw(const QVariantMap &source, const QString &path)
@@ -63,6 +69,14 @@ inline bool sameMarketplacePublisher(const QVariantMap &installed, const QVarian
            origin.value("repository")
                    .toString()
                    .compare(entry.value("repository").toString(), Qt::CaseInsensitive) == 0;
+}
+// A same-version repair is a manual install, never a batch update, downgrade
+// or implicit replacement of a local installation or another publisher.
+inline bool availableReinstall(const QVariantMap &installed, const QVariantMap &entry)
+{
+    return installed.value("needsReinstall").toBool() && entry.value("compatible").toBool() &&
+           sameMarketplacePublisher(installed, entry) &&
+           installed.value("version") == entry.value("version");
 }
 inline bool availableUpdate(const QVariantMap &installed, const QVariantMap &entry)
 {

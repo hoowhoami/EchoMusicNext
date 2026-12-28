@@ -134,7 +134,26 @@ RoutePage {
                         Label {
                             textFormat: Text.PlainText
                             Layout.fillWidth: true
-                            text: page.manager.busy ? page.manager.shareRecord.updateAvailable ? qsTr("正在更新插件") : qsTr("正在安装插件") : page.manager.catalogLoading ? qsTr("正在处理插件源") : page.resolveState === "need-source" ? qsTr("需要添加插件源") : page.resolveState === "ready" ? page.manager.shareRecord.updateAvailable ? qsTr("更新分享的插件") : qsTr("安装分享的插件") : page.resolveState === "installed" ? qsTr("插件已安装") : page.resolveState === "failed" ? qsTr("分享的插件打不开") : qsTr("正在打开分享的插件")
+                            text: {
+                                const record = page.manager.shareRecord;
+                                if (page.manager.busy) {
+                                    if (record.reinstallAvailable)
+                                        return qsTr("正在重新安装插件");
+                                    return record.updateAvailable ? qsTr("正在更新插件") : qsTr("正在安装插件");
+                                }
+                                if (page.manager.catalogLoading)
+                                    return qsTr("正在处理插件源");
+                                if (page.resolveState === "need-source")
+                                    return qsTr("需要添加插件源");
+                                if (page.resolveState === "ready") {
+                                    if (record.reinstallAvailable)
+                                        return qsTr("重新安装适配当前平台的插件");
+                                    return record.updateAvailable ? qsTr("更新分享的插件") : qsTr("安装分享的插件");
+                                }
+                                if (page.resolveState === "installed")
+                                    return qsTr("插件已安装");
+                                return page.resolveState === "failed" ? qsTr("分享的插件打不开") : qsTr("正在打开分享的插件");
+                            }
                             font: Theme.font(26, Theme.extraBoldWeight)
                             color: Theme.text
                             wrapMode: Text.Wrap
@@ -310,7 +329,7 @@ RoutePage {
                     EchoButton {
                         objectName: "pluginShareInstall"
                         visible: page.resolveState === "ready"
-                        text: page.manager.shareRecord.replacementAvailable ? qsTr("覆盖安装") : page.manager.shareRecord.updateAvailable ? qsTr("更新插件") : qsTr("安装插件")
+                        text: page.manager.shareRecord.reinstallAvailable ? qsTr("重新安装") : page.manager.shareRecord.replacementAvailable ? qsTr("覆盖安装") : page.manager.shareRecord.updateAvailable ? qsTr("更新插件") : qsTr("安装插件")
                         size: EchoControlSize.Standard
                         enabled: !page.working && !!page.manager.shareRecord.compatible
                         onClicked: page.manager.installShared()

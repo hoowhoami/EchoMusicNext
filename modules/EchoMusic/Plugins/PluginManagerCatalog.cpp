@@ -922,13 +922,17 @@ void PluginManager::rebuild()
             m_runtime.record(m_runtime.installationForId(e.value("id").toString()));
         const bool installed = !current.isEmpty();
         const bool update = availableUpdate(current, e);
+        const bool reinstall = availableReinstall(current, e);
+        e["reinstallAvailable"] = reinstall;
         e["installed"] = installed;
         e["updateAvailable"] = update;
         e["installedVersion"] = current.value("version");
         e["installLabel"] = !e.value("compatible").toBool() ? tr("不兼容")
+                            : reinstall                     ? tr("重新安装")
                             : installed                     ? update ? tr("更新") : tr("已安装")
                                                             : tr("安装");
         e["status"] = !e.value("compatible").toBool() ? tr("不兼容")
+                      : reinstall                     ? tr("需重新安装")
                       : update                        ? tr("可更新")
                       : installed                     ? tr("已安装")
                                                       : QString();

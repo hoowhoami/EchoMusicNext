@@ -144,6 +144,8 @@ WindowController::WindowController(EchoMusic::SettingsStore &settings, bool pers
     m_optimizeDisplayEffects =
         settings.value(EchoMusic::SettingsKeys::Window::OptimizeDisplayEffects, false).toBool();
     m_backdrop.setOptimizeResizeSnap(m_optimizeDisplayEffects);
+    connect(&m_backdrop, &WindowBackdrop::snapLayoutsChanged, this,
+            &WindowController::snapLayoutsChanged);
     connect(&m_backdrop, &WindowBackdrop::completed, this, [this](const QString &error) {
         if (m_appearanceError == error)
             return;

@@ -9,7 +9,7 @@ WindowActionGroup {
     id: controls
     required property WindowController service
     property ThemeColors colors: Theme.colors
-    property bool snapLayouts: EchoWindowCaption.snapLayouts
+    property bool snapLayouts: service.snapLayouts
     visible: !service.fullscreen
     EchoIconButton {
         cursorShape: Qt.ArrowCursor

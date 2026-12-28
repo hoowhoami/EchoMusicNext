@@ -621,7 +621,7 @@ Window { id:win; required property PluginManager manager; property var record:({
          {{"compatible", false},
           {"platformIncompatible", true},
           {"error", "此插件仅支持 Windows，当前平台为 macOS"}},
-         "不可用",
+         "平台不支持",
          "不兼容",
          false},
         {"version",
@@ -645,6 +645,33 @@ Window { id:win; required property PluginManager manager; property var record:({
          "有更新",
          "更新",
          true},
+        {"reinstall",
+         true,
+         {{"installed", true}, {"reinstallAvailable", true}},
+         "需重新安装",
+         "重新安装",
+         true},
+        {"unsupported-arch",
+         true,
+         {{"compatible", false},
+          {"platformIncompatible", true},
+          {"architectureIncompatible", true}},
+         "架构不支持",
+         "不兼容",
+         false},
+        {"host-version",
+         true,
+         {{"compatible", false}, {"versionIncompatible", true}},
+         "版本不兼容",
+         "不兼容",
+         false},
+        {"local-reinstall",
+         false,
+         {{"compatible", false}, {"needsReinstall", true}},
+         "需重新安装",
+         "",
+         true},
+        {"universal", true, {{"platformLabel", ""}}, "", "安装", true},
         {"installing", true, {{"busy", true}}, "安装中", "安装", false},
         {"stale", true, {{"stale", true}, {"refreshError", "network"}}, "来源离线", "安装", true},
         {"active", false, {{"active", true}}, "运行中", "", true},
@@ -674,7 +701,7 @@ Window { id:win; required property PluginManager manager; property var record:({
          {{"compatible", false},
           {"platformIncompatible", true},
           {"error", "此插件仅支持 Windows，当前平台为 macOS"}},
-         "不可用",
+         "平台不支持",
          "",
          true}};
     const auto captures = qEnvironmentVariable("ECHO_PLUGIN_CARD_UX_CAPTURES");
@@ -723,7 +750,8 @@ Window { id:win; required property PluginManager manager; property var record:({
                     }
                     auto *reason = visual(card, "pluginCardWarning");
                     auto *platform = visual(card, "pluginCardPlatforms");
-                    QCOMPARE(platform->isVisible(), !reason->isVisible());
+                    QCOMPARE(platform->isVisible(),
+                             !reason->isVisible() && state.name != "universal");
                     if (!heights.contains(state.market))
                         heights[state.market] = card->height();
                     QCOMPARE(card->height(), heights[state.market]);

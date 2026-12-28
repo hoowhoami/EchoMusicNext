@@ -3096,8 +3096,13 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
     auto *maximize = visual(caption, "windowMaximizeAction");
     auto *close = visual(caption, "windowCloseAction");
     QVERIFY(fullscreen && caption && maximize && close);
+    QCOMPARE(caption->property("snapLayouts").toBool(), session.windows.snapLayouts());
+    QVERIFY(caption->setProperty("snapLayouts", false));
+    QCOMPARE(maximize->property("tooltipText").toString(), maximize->property("text").toString());
+    QVERIFY(!maximize->property("tooltipText").toString().isEmpty());
     // Use the production overlay and real registered caption even on offscreen Qt.
     QVERIFY(caption->setProperty("snapLayouts", true));
+    QVERIFY(maximize->property("tooltipText").toString().isEmpty());
     const auto snapHit = [&](QQuickItem *button) {
         return WindowCaption::hitsMaximize(session.window,
                                            button->mapToScene(button->boundingRect().center()));
@@ -3311,6 +3316,7 @@ void DesktopPagesTest::productionHeaderWindowActionsStayAtRightEdge()
     auto *overlayFullscreen = visual(overlayActions, "windowFullscreenAction");
     auto *overlayCaption = visual(overlayActions, "windowCaptionControls");
     QVERIFY(overlayFullscreen && overlayCaption);
+    QCOMPARE(overlayCaption->property("snapLayouts").toBool(), session.windows.snapLayouts());
     QVERIFY(overlayCaption->setProperty("snapLayouts", true));
     auto *overlayMaximize = visual(overlayCaption, "windowMaximizeAction");
     QVERIFY(overlayMaximize);

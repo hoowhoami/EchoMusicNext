@@ -457,6 +457,13 @@ QVariantMap PluginRuntime::record(const QString &installation) const
     result.insert("platforms", entry->package.platforms);
     result.insert("platformLabel", entry->package.platformLabel());
     result.insert("platformIncompatible", entry->package.platformIncompatible);
+    result.insert("architectureIncompatible", entry->package.architectureIncompatible());
+    result.insert("versionIncompatible", entry->package.versionIncompatible);
+    // A split archive declares its one exact target. Never infer a previous CPU
+    // from a universal package, an OS-only constraint or a version failure.
+    result.insert("needsReinstall", entry->package.platformIncompatible &&
+                                        entry->package.platforms.size() == 1 &&
+                                        PluginPackage::isTarget(entry->package.platforms.first()));
     result.insert("dependencyBlocked", entry->state == Blocked);
     result.insert("error", entry->error);
     result.insert("failure", entry->failure);

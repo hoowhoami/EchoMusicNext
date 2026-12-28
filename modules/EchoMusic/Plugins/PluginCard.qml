@@ -27,9 +27,15 @@ Rectangle {
     // One state decision feeds the badge, explanation and tone. Buttons express
     // action availability; platform metadata and an unavailable reason never repeat.
     readonly property var presentation: {
+        if (!marketplace && record.needsReinstall)
+            return {
+                label: qsTr("需重新安装"),
+                severity: "warning",
+                detail: record.origin?.kind === "marketplace" ? qsTr("已安装的是 %1 版，请到插件市场重新安装适配版本").arg(record.platformLabel) : qsTr("已安装的是 %1 版，请重新安装适配当前系统和架构的本地包").arg(record.platformLabel)
+            };
         if (!record.compatible)
             return {
-                label: qsTr("不可用"),
+                label: record.architectureIncompatible ? qsTr("架构不支持") : record.platformIncompatible ? qsTr("平台不支持") : record.versionIncompatible ? qsTr("版本不兼容") : qsTr("不可用"),
                 severity: "warning",
                 detail: record.platformIncompatible && record.platformLabel ? qsTr("仅支持 %1").arg(record.platformLabel) : record.error || qsTr("当前主程序无法加载此插件。")
             };
@@ -47,7 +53,7 @@ Rectangle {
             };
         if (record.busy)
             return {
-                label: marketplace ? record.installed ? qsTr("更新中") : qsTr("安装中") : qsTr("处理中"),
+                label: marketplace ? record.reinstallAvailable ? qsTr("重装中") : record.installed ? qsTr("更新中") : qsTr("安装中") : qsTr("处理中"),
                 severity: "neutral",
                 detail: ""
             };
@@ -56,6 +62,12 @@ Rectangle {
                 label: qsTr("未加载"),
                 severity: "warning",
                 detail: qsTr("安全模式已暂停插件加载。")
+            };
+        if (marketplace && record.reinstallAvailable)
+            return {
+                label: qsTr("需重新安装"),
+                severity: "warning",
+                detail: qsTr("已安装的版本与当前系统或处理器架构不匹配")
             };
         if (record.stale)
             return {
@@ -361,8 +373,8 @@ Rectangle {
                 objectName: "pluginCardPlatforms"
                 width: visible ? Math.min(Math.ceil(implicitWidth), parent.width) : 0
                 height: parent.height
-                visible: !card.presentation.detail
-                text: qsTr("平台：%1").arg(card.record.platformLabel || qsTr("全部"))
+                visible: !card.presentation.detail && !!card.record.platformLabel
+                text: visible ? qsTr("平台：%1").arg(card.record.platformLabel) : ""
                 font: Theme.font(12, Theme.regularWeight)
                 color: Theme.secondaryText
                 elide: Text.ElideRight
@@ -632,9 +644,9 @@ Rectangle {
                 PluginActionButton {
                     objectName: "pluginMarketplaceReplace"
                     visible: card.managingInstalled && !!card.record.compatible
-                    text: qsTr("覆盖安装")
-                    enabled: !card.busy && !card.manager.runtime.loading
-                    onClicked: card.manager.install(card.record.key)
+                    text: card.record.reinstallAvailable ? qsTr("管理") : qsTr("覆盖安装")
+                    enabled: card.record.reinstallAvailable || !card.busy && !card.manager.runtime.loading
+                    onClicked: card.record.reinstallAvailable ? card.manageRequested(card.record.id) : card.manager.install(card.record.key)
                 }
                 PluginActionButton {
                     objectName: "pluginMarketplaceInstall"
@@ -642,11 +654,12 @@ Rectangle {
                     implicitWidth: Math.max(64, Math.ceil(contentItem.implicitWidth + leftPadding + rightPadding))
                     Layout.minimumWidth: implicitWidth
                     accent: true
-                    glyph: card.managingInstalled ? "adjustments-horizontal" : card.record.updateAvailable ? "refresh" : "arrow-bar-to-down"
+                    readonly property bool manage: card.managingInstalled && !card.record.reinstallAvailable
+                    glyph: manage ? "adjustments-horizontal" : card.record.updateAvailable || card.record.reinstallAvailable ? "refresh" : "arrow-bar-to-down"
                     loading: !!card.record.busy
-                    text: card.managingInstalled ? qsTr("管理") : !card.record.compatible ? qsTr("不兼容") : card.record.updateAvailable ? qsTr("更新") : qsTr("安装")
-                    enabled: card.managingInstalled || !card.busy && !!card.record.compatible
-                    onClicked: card.managingInstalled ? card.manageRequested(card.record.id) : card.manager.install(card.record.key)
+                    text: card.record.reinstallAvailable ? qsTr("重新安装") : manage ? qsTr("管理") : !card.record.compatible ? qsTr("不兼容") : card.record.updateAvailable ? qsTr("更新") : qsTr("安装")
+                    enabled: manage || !card.busy && !!card.record.compatible && !card.manager.runtime.loading
+                    onClicked: manage ? card.manageRequested(card.record.id) : card.manager.install(card.record.key)
                 }
                 EchoSwitch {
                     visible: !card.marketplace

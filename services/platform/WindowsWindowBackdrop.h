@@ -22,6 +22,7 @@ public:
     static Qt::WindowFlags windowFlags(int build);
     void attach(QWindow *window);
     bool supported() const;
+    bool snapLayouts() const;
     QString apply(bool enabled, bool dark, int transparency = 0);
     /// Call right before the app minimizes, maximizes or restores the window.
     /// All three add the transient caption that gates the DWM window
@@ -44,6 +45,7 @@ public:
     bool nativeEventFilter(const QByteArray &type, void *message, qintptr *result) override;
 
 signals:
+    void snapLayoutsChanged();
     void completed(const QString &error);
 
 private:
@@ -64,6 +66,8 @@ private:
     void applyFullscreenGeometry();
     void applyFullscreenGeometryNow();
     void queueRepair();
+    void updateSnapLayouts();
+    bool m_lastSnapLayouts = false;
     bool snapButtonAt(POINT screenPoint) const;
     bool hitTest(const MSG &event, qintptr *result) const;
     QMetaObject::Connection m_visibilityConnection;

@@ -25,6 +25,7 @@ public:
     /// Opt-in resize snapping; see WindowsWindowBackdrop::setOptimizeResizeSnap.
     void setOptimizeResizeSnap(bool enabled);
     bool supported() const;
+    bool snapLayouts() const;
     QString apply(bool enabled, bool dark, int transparency = 0);
     /// Call right before minimizing/maximizing/restoring the window so the
     /// DWM window transitions animate (a transient caption on Windows;
@@ -32,6 +33,7 @@ public:
     void prepareWindowTransition(bool maximizing = false);
 
 signals:
+    void snapLayoutsChanged();
     void completed(const QString &error);
     void supportedChanged();
 

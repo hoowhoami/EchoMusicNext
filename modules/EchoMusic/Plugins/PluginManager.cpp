@@ -206,6 +206,8 @@ void PluginManager::cacheManifests()
                                           "platforms",
                                           "platformLabel",
                                           "platformIncompatible",
+                                          "architectureIncompatible",
+                                          "versionIncompatible",
                                           "stale",
                                           "refreshError",
                                           "refreshErrorDetail"};

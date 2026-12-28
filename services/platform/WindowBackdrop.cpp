@@ -21,6 +21,8 @@ WindowBackdrop::WindowBackdrop(bool native) : m_native(native)
 #ifdef Q_OS_WIN
     if (native) {
         m_windows = std::make_unique<WindowsWindowBackdrop>();
+        connect(m_windows.get(), &WindowsWindowBackdrop::snapLayoutsChanged, this,
+                &WindowBackdrop::snapLayoutsChanged, Qt::QueuedConnection);
         connect(m_windows.get(), &WindowsWindowBackdrop::completed, this,
                 &WindowBackdrop::reportError);
     }
@@ -84,6 +86,14 @@ void WindowBackdrop::attach(QWindow *window)
 #ifdef Q_OS_WIN
     if (m_windows)
         m_windows->attach(window);
+#endif
+}
+bool WindowBackdrop::snapLayouts() const
+{
+#ifdef Q_OS_WIN
+    return m_windows && m_windows->snapLayouts();
+#else
+    return false;
 #endif
 }
 void WindowBackdrop::setOptimizeResizeSnap(bool enabled)

@@ -17,12 +17,15 @@ struct PluginPackage
     QString error;
     bool incompatible = false;
     bool platformIncompatible = false;
+    bool versionIncompatible = false;
+    bool architectureIncompatible() const;
     static PluginPackage inspectManifest(const QByteArray &bytes);
     static PluginPackage inspectDirectory(const QString &directory);
     static QString currentPlatform();
     static QString currentTarget();
     static bool isTarget(const QString &platform);
     QString platformLabel() const;
+    static QString platformLabel(const QStringList &platforms);
     static QVersionNumber hostVersion();
     static QVersionNumber sdkVersion();
     static QStringList supportedFeatures();

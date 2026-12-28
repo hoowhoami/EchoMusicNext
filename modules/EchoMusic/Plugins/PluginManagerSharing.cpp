@@ -169,7 +169,20 @@ void PluginManager::resolveShared()
             const bool update = availableUpdate(current, record);
             const bool replacement =
                 !current.isEmpty() && !sameMarketplacePublisher(current, record);
-            state = !current.isEmpty() && !update && !replacement ? "installed" : "ready";
+            const bool reinstall = availableReinstall(current, record);
+            if (current.isEmpty() || update || replacement || reinstall) {
+                state = "ready";
+            } else if (current.value("needsReinstall").toBool()) {
+                // An older release from this publisher must not become a one-click downgrade.
+                state = "failed";
+                error = record.value("compatible").toBool()
+                            ? tr("插件源中的 v%1 低于已安装的 v%2，请选择同版本或更新的适配包。")
+                                  .arg(version, current.value("version").toString())
+                            : record.value("error").toString();
+            } else {
+                state = "installed";
+            }
+            record["reinstallAvailable"] = reinstall;
             record["replacementAvailable"] = replacement;
             record["installedVersion"] = current.value("version");
             record["updateAvailable"] = update;
