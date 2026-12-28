@@ -41,6 +41,7 @@
 #include <QQuickItem>
 #include <QQuickWindow>
 #include <QQuickImageProvider>
+#include <QNativeGestureEvent>
 #include <QWheelEvent>
 #include <cmath>
 #include <QPersistentModelIndex>
@@ -1562,8 +1563,32 @@ Window {
         QVERIFY(stage && picture && badge);
         QTRY_VERIFY(stage->property("ready").toBool());
         const auto center = stage->mapToScene(stage->boundingRect().center()).toPoint();
+        // A native trackpad pinch reaches the window separately from pixel scrolling.
+        QPointingDevice pad("preview pad", 9006, QInputDevice::DeviceType::TouchPad,
+                            QPointingDevice::PointerType::Finger,
+                            QInputDevice::Capability::Position, 2, 0);
+        const auto pinch = [&](QPoint anchor, int fingers, std::initializer_list<qreal> changes) {
+            const auto send = [&](Qt::NativeGestureType type, qreal value) {
+                QNativeGestureEvent event(type, &pad, fingers, anchor, anchor,
+                                          window->mapToGlobal(anchor), value, {});
+                QGuiApplication::sendEvent(window, &event);
+            };
+            send(Qt::BeginNativeGesture, 0);
+            for (const auto change : changes)
+                send(Qt::ZoomNativeGesture, change);
+            send(Qt::EndNativeGesture, 0);
+        };
+        const auto anchor = center + QPoint(0, 80);
+        pinch(anchor, 2, {.25, .2});
+        QVERIFY(qAbs(picture->scale() - 1.5) < .001);
+        QVERIFY(qAbs(picture->y() + 40) < 1);
+        QCOMPARE(picture->x(), 0.);
+        QCOMPARE(badge->property("text").toString(), "150%");
+        pinch(anchor, 0, {-.2});
+        QVERIFY(qAbs(picture->scale() - 1.2) < .001);
+        QVERIFY(qAbs(picture->y() + 16) < 1);
+        QTest::keyClick(window, Qt::Key_0);
         const auto wheel = [&](QPoint pixels, QPoint angle) {
-            const QPoint anchor = center + QPoint(0, 80);
             QWheelEvent event(anchor, window->mapToGlobal(anchor), pixels, angle, Qt::NoButton,
                               Qt::NoModifier, Qt::NoScrollPhase, false);
             QGuiApplication::sendEvent(window, &event);
@@ -1586,6 +1611,8 @@ Window {
         QPointer<QObject> menu = menus.first();
         QCOMPARE(menu->objectName(), "commentCopyMenu");
         QCOMPARE(menu->property("image"), pictures.first().toMap().value("url"));
+        pinch(anchor, 2, {.5});
+        QVERIFY(qAbs(picture->scale() - 1.2) < .001);
         QVERIFY(QMetaObject::invokeMethod(menu, "close"));
         QTRY_VERIFY(!menu && stage->property("ready").toBool());
         QTest::mousePress(window, Qt::LeftButton, {}, center);

@@ -123,7 +123,8 @@ Item {
                             acceptedButtons: Qt.LeftButton
                             readonly property bool ready: picture.status === Image.Ready && dialog.opened && !menu.visible
                             property real steps: 0
-                            readonly property real zoom: Math.pow(1.2, steps)
+                            readonly property real stepFactor: 1.2
+                            readonly property real zoom: Math.pow(stepFactor, steps)
                             // PreserveAspectFit leaves margins. Only the actual painted image can pan.
                             readonly property real limitX: Math.max(0, (picture.paintedWidth * zoom - width) / 2)
                             readonly property real limitY: Math.max(0, (picture.paintedHeight * zoom - height) / 2)
@@ -142,7 +143,7 @@ Item {
                             }
                             function zoomBy(delta: real, x: real, y: real): void {
                                 const next = Math.max(-4, Math.min(10, steps + delta));
-                                const ratio = Math.pow(1.2, next - steps);
+                                const ratio = Math.pow(stepFactor, next - steps);
                                 const dx = x - width / 2;
                                 const dy = y - height / 2;
                                 const offsetX = dx + (picture.x - dx) * ratio;
@@ -175,6 +176,15 @@ Item {
                             onCanceled: panning = false
                             onDoubleClicked: resetView()
                             ContextMenu.onRequested: position => media.showMenu(stage, position, "", dialog.current, true)
+                            PinchHandler {
+                                target: null
+                                enabled: stage.ready
+                                // Native pinches report a relative factor. Share the wheel's anchor and limits.
+                                onScaleChanged: delta => {
+                                    if (active && delta > 0 && delta !== 1)
+                                        stage.zoomBy(Math.log(delta) / Math.log(stage.stepFactor), centroid.position.x, centroid.position.y);
+                                }
+                            }
                             Connections {
                                 target: dialog
                                 function onIndexChanged(): void {
@@ -208,7 +218,7 @@ Item {
                                 fillMode: Image.PreserveAspectFit
                                 scale: stage.zoom
                                 Accessible.name: qsTr("评论图片")
-                                Accessible.description: qsTr("滚轮或加减键缩放，拖动平移，双击或按 0 还原")
+                                Accessible.description: qsTr("双指捏合、滚轮或加减键缩放，拖动平移，双击或按 0 还原")
                             }
                             Label {
                                 objectName: "commentPreviewZoom"
