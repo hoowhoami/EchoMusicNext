@@ -13,7 +13,8 @@ Rectangle {
     required property var modelData
     required property PlaybackAudioControls audio
     objectName: "dspProviderControl-" + modelData.id
-    readonly property bool editable: modelData.ownership === "provider" && !audio.effectPending
+    readonly property bool providerOwned: modelData.ownership === "provider"
+    readonly property bool editable: providerOwned && !audio.effectPending
     readonly property var options: modelData.options || []
     readonly property var range: modelData.range || {}
     readonly property var option: options.find(o => JSON.stringify(o.value) === JSON.stringify(modelData.value))
@@ -26,7 +27,8 @@ Rectangle {
     implicitHeight: visible ? content.implicitHeight + 24 : 0
     radius: Theme.controlRadius
     color: Theme.floating.mutedSurface
-    opacity: editable ? 1 : 0.42
+    // Pending writes lock input without dimming the whole editor.
+    opacity: providerOwned ? 1 : 0.42
     ColumnLayout {
         id: content
         x: 12
@@ -77,7 +79,7 @@ Rectangle {
                 Accessible.name: card.modelData.label
                 property bool dirty: false
                 Binding on value {
-                    when: !number.pressed
+                    when: !number.pressed && !number.dirty
                     value: card.modelData.type === "number" ? Number(card.modelData.value) : number.from
                     restoreMode: Binding.RestoreNone
                 }
@@ -88,8 +90,8 @@ Rectangle {
                         card.audio.setProviderControl(card.modelData.id, value);
                 }
                 onPressedChanged: if (!pressed && dirty) {
-                    dirty = false;
                     card.audio.setProviderControl(card.modelData.id, value);
+                    dirty = false;
                 }
             }
             RowLayout {
@@ -130,7 +132,9 @@ Rectangle {
                 Layout.maximumWidth: implicitWidth
                 colors: Theme.floating
                 checked: card.modelData.value === true
-                enabled: card.editable && (card.options.length === 0 || card.options.some(o => o.value === !checked && !o.disabled))
+                readonly property bool canToggle: card.providerOwned && (card.options.length === 0 || card.options.some(o => o.value === !checked && !o.disabled))
+                enabled: canToggle && !card.audio.effectPending
+                indicator.opacity: canToggle ? 1 : 0.6
                 Accessible.name: card.modelData.label
                 onToggled: card.audio.setProviderControl(card.modelData.id, checked)
             }
@@ -150,6 +154,7 @@ Rectangle {
             options: card.options
             value: card.modelData.value
             enabled: card.editable
+            opacity: card.providerOwned ? 1 : 0.5
             Accessible.name: card.modelData.label
             onValueEdited: nextValue => card.audio.setProviderControl(card.modelData.id, nextValue)
         }

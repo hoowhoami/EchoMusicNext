@@ -416,6 +416,7 @@ GridView {
                 accent: false
                 colors: Theme.floating
                 enabled: !panel.audio.effectPending
+                opacity: 1
                 onClicked: panel.audio.resetProviderControls()
             }
         }
@@ -429,7 +430,10 @@ GridView {
                 targetView: controls
             }
             clip: true
-            model: panel.audio.providerControls
+            // Manifest rows keep their order, including conditional controls.
+            // Replacing a QVariantList model on each edit resets delegates and scrolling.
+            readonly property var rows: controlDialog.visible ? panel.audio.providerControls : []
+            model: rows.length
             leftMargin: 14
             rightMargin: 14
             bottomMargin: 14
@@ -445,6 +449,13 @@ GridView {
                 wrapMode: Text.Wrap
             }
             delegate: DspProviderControlCard {
+                required property int index
+                // Pooled delegates can outlive their row when the editor closes.
+                modelData: controls.rows[index] ?? ({
+                        id: "",
+                        label: "",
+                        shown: false
+                    })
                 width: controls.width - 28
                 height: implicitHeight
                 audio: panel.audio

@@ -833,14 +833,23 @@ void PlaybackAudioControls::selectProviderPreset(const QString &id)
 }
 QVariantList PlaybackAudioControls::providerControls() const
 {
-    const auto editing = m_editingPreset.isEmpty() ? providerPresetId() : m_editingPreset;
-    const auto recipe = editing == providerPresetId()
-                            ? m_providerPreset
-                            : m_settings
-                                  .value(presetBankKey(m_providerId, m_providerMode, editing),
-                                         defaultPreset(editing))
-                                  .toString();
-    const auto preset = QJsonDocument::fromJson(recipe.toUtf8()).object();
+    auto preset = QJsonDocument::fromJson(m_providerPreset.toUtf8()).object();
+    const auto active = preset.value("presetId").toString();
+    const auto editing = m_editingPreset.isEmpty() ? active : m_editingPreset;
+    if (editing != active) {
+        const auto saved =
+            m_settings
+                .value(presetBankKey(m_providerId, m_providerMode, editing), defaultPreset(editing))
+                .toString();
+        preset = QJsonDocument::fromJson(saved.toUtf8()).object();
+    } else if (m_effectPending && m_targetProvider == m_providerId &&
+               m_targetMode == m_providerMode) {
+        // Keep the submitted values visible only in the matching editor.
+        // The applied preset and its saved bank still change only on acknowledgement.
+        const auto target = QJsonDocument::fromJson(m_targetPreset.toUtf8()).object();
+        if (target.value("presetId").toString() == editing)
+            preset = target;
+    }
     const auto values = preset.value("controls").toObject();
     QVariantList controls;
     for (const auto &entry : providerPresets()) {

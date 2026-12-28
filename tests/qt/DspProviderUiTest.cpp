@@ -3,6 +3,7 @@
 #include "PlaybackAudioControls.h"
 #include "ThemeStore.h"
 #include <QDir>
+#include <QPointer>
 #include <QQmlComponent>
 #include <QQmlEngine>
 #include <QQuickItem>
@@ -43,6 +44,61 @@ class DspProviderUiTest : public QObject
             if (auto *found = namedItem(child, name))
                 return found;
         return nullptr;
+    }
+    static void verifySliderRelease(QQuickWindow *window, PlaybackAudioControls &audio,
+                                    const QString &id, const QString &capture)
+    {
+        const auto findCard = [&] {
+            return namedItem(window->contentItem(), "dspProviderControl-" + id);
+        };
+        QPointer<QQuickItem> card = findCard();
+        QVERIFY(card);
+        QPointer<QQuickItem> slider;
+        for (auto *item : card->findChildren<QQuickItem *>())
+            if (item->inherits("QQuickSlider"))
+                slider = item;
+        QVERIFY(slider && slider->isEnabled());
+        auto *handle = slider->property("handle").value<QQuickItem *>();
+        QVERIFY(handle);
+        const auto start = handle->mapToScene(handle->boundingRect().center()).toPoint();
+        const bool toLeft = slider->property("position").toDouble() > .5;
+        const auto end =
+            slider->mapToScene({toLeft ? 0. : slider->width(), slider->height() / 2}).toPoint();
+        const auto expected = slider->property(toLeft ? "from" : "to").toDouble();
+        const auto previous = audio.providerControls();
+        QTest::mousePress(window, Qt::LeftButton, {}, start);
+        QTest::mouseMove(window, end);
+        QVERIFY(slider && slider->property("pressed").toBool());
+        QCOMPARE(slider->property("value").toDouble(), expected);
+        QVERIFY(!audio.effectPending());
+        QCOMPARE(audio.providerControls(), previous);
+
+        // Compare the rendered heading (including the value) while the real
+        // engine reply is still queued. The slider track itself has hover feedback.
+        const auto dpr = window->devicePixelRatio();
+        const auto origin = card->mapToScene(QPointF()) * dpr;
+        const QSizeF heading(card->width(), slider->mapToItem(card, QPointF()).y());
+        const auto bounds = QRectF(origin, heading * dpr).toAlignedRect();
+        QVERIFY(!bounds.isEmpty());
+        const auto preview = window->grabWindow();
+        QVERIFY(!preview.isNull());
+        QTest::mouseRelease(window, Qt::LeftButton, {}, end);
+        QVERIFY(audio.effectPending());
+        const auto pending = window->grabWindow();
+        if (!capture.isEmpty()) {
+            QVERIFY(preview.save(capture + "/drag.png"));
+            QVERIFY(pending.save(capture + "/pending.png"));
+        }
+        QVERIFY(card && card == findCard() && slider);
+        QCOMPARE(card->opacity(), 1.);
+        QVERIFY(!slider->isEnabled());
+        QCOMPARE(slider->property("value").toDouble(), expected);
+        QCOMPARE(pending.copy(bounds), preview.copy(bounds));
+        QTRY_VERIFY_WITH_TIMEOUT(!audio.effectPending(), 10000);
+        QVERIFY2(audio.errorMessage().isEmpty(), qPrintable(audio.errorMessage()));
+        QVERIFY(card && card == findCard() && slider && slider->isEnabled());
+        QCOMPARE(slider->property("value").toDouble(), expected);
+        QCOMPARE(window->grabWindow().copy(bounds), preview.copy(bounds));
     }
 private slots:
     void productionSurfaces()
@@ -179,11 +235,34 @@ private slots:
             QTest::qWait(100);
             auto *back = button(window->contentItem(), QStringLiteral("返回引擎预设"));
             QVERIFY(back);
+            const auto controlId = audio.providerId() == "echomusic-viper" ? QStringLiteral("aging")
+                                                                           : QStringLiteral("gain");
+            verifySliderRelease(window, audio, controlId, capture);
             if (!capture.isEmpty())
                 QVERIFY(window->grabWindow().save(capture + (mode == ThemeStore::Dark
                                                                  ? "/controls-dark.png"
                                                                  : "/controls-light.png")));
             QVERIFY(QMetaObject::invokeMethod(back, "clicked"));
+        }
+        if (audio.providerId() == "test-dsp") {
+            // Reject one edit at the UI event boundary using its real revision.
+            const auto applied = audio.providerControls();
+            const auto saved = settings.value("audio/providerPreset");
+            disconnect(&engine, &AudioEngine::eventReceived, &audio,
+                       &PlaybackAudioControls::handleEvent);
+            connect(&engine, &AudioEngine::eventReceived, &audio, [&audio](QJsonObject event) {
+                if (event.value("event") == "effect-applied")
+                    event.insert("event", "control-error");
+                audio.handleEvent(event);
+            });
+            audio.setProviderControl("gain", 1.5);
+            QVERIFY(audio.effectPending());
+            QCOMPARE(audio.providerControls().first().toMap().value("value").toDouble(), 1.5);
+            QCOMPARE(settings.value("audio/providerPreset"), saved);
+            QTRY_VERIFY_WITH_TIMEOUT(!audio.effectPending(), 10000);
+            QVERIFY(!audio.errorMessage().isEmpty());
+            QCOMPARE(audio.providerControls(), applied);
+            QCOMPARE(settings.value("audio/providerPreset"), saved);
         }
         for (const auto &entry : warnings)
             qWarning() << entry;
