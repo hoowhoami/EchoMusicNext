@@ -3114,16 +3114,6 @@
     </message>
     <message>
         <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="434"/>
-        <source>等待应用 · 滑杆松手后生效</source>
-        <translation>等待应用 · 滑杆松手后生效</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="434"/>
-        <source>已应用 · 滑杆松手后生效</source>
-        <translation>已应用 · 滑杆松手后生效</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="434"/>
         <source>参数自动保存，选用此音效时生效</source>
         <translation>参数自动保存，选用此音效时生效</translation>
     </message>
@@ -4355,6 +4345,26 @@
         <source>请选择本地音效引擎文件</source>
         <translation>请选择本地音效引擎文件</translation>
     </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="292"/>
+        <source>未能读取已安装的音效引擎</source>
+        <translation>未能读取已安装的音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="299"/>
+        <source>已取消安装音效引擎</source>
+        <translation>已取消安装音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="339"/>
+        <source>音效引擎安装已取消或引擎正在使用</source>
+        <translation>音效引擎安装已取消或引擎正在使用</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="387"/>
+        <source>内置音效引擎</source>
+        <translation>内置音效引擎</translation>
+    </message>
 </context>
 <context>
     <name>EchoMusic::DspProviderStore</name>
@@ -4425,6 +4435,26 @@
         <location filename="../services/playback/DspProviderRegistry.cpp" line="228"/>
         <source>无法读取音效引擎目录</source>
         <translation>无法读取音效引擎目录</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="124"/>
+        <source>音效引擎文件与授权时的校验值不一致</source>
+        <translation>音效引擎文件与授权时的校验值不一致</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="140"/>
+        <source>已保存的音效引擎文件校验失败</source>
+        <translation>已保存的音效引擎文件校验失败</translation>
+    </message>
+</context>
+<context>
+    <name>EchoMusic::EchoPluginAudio</name>
+    <message>
+        <location filename="../modules/EchoMusic/PluginSdk/EchoPluginAudio.cpp" line="112"/>
+        <source>只允许可信来源。安装后可在音效面板切换。停用或卸载插件不会移除引擎。
+SHA-256：%1</source>
+        <translation>只允许可信来源。安装后可在音效面板切换。停用或卸载插件不会移除引擎。
+SHA-256：%1</translation>
     </message>
 </context>
 <context>
@@ -11588,6 +11618,11 @@
         <source>重置</source>
         <translation>重置</translation>
     </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="130"/>
+        <source>切换音效引擎</source>
+        <translation>切换音效引擎</translation>
+    </message>
 </context>
 <context>
     <name>PlaybackEqualizerPane</name>
@@ -14594,6 +14629,11 @@
         <location filename="../services/plugins/PluginPackage.cpp" line="504"/>
         <source>版本不兼容：%1</source>
         <translation>版本不兼容：%1</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/PluginSdk/EchoPluginPermissions.cpp" line="104"/>
+        <source>安装或更新音效引擎，原生代码会在播放器进程中运行</source>
+        <translation>安装或更新音效引擎，原生代码会在播放器进程中运行</translation>
     </message>
 </context>
 <context>

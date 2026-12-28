@@ -1557,6 +1557,15 @@ endforeach()
 add_library(echo-dsp-test-provider SHARED DspTestProvider.cpp)
 target_include_directories(echo-dsp-test-provider PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(echo-dsp-test-provider PRIVATE Qt6::Core)
+add_dependencies(echo-plugin-runtime-test echo-dsp-test-provider)
+set_source_files_properties(
+    plugins/PluginRuntimeManagement.cpp
+    PROPERTIES COMPILE_DEFINITIONS "DSP_TEST_LIBRARY=\"$<TARGET_FILE:echo-dsp-test-provider>\""
+)
+add_test(NAME plugin-runtime-dsp COMMAND echo-plugin-runtime-test bundledDspEngineInstallation)
+set_tests_properties(
+    plugin-runtime-dsp PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60
+)
 add_library(echo-dsp-bare-test-provider SHARED DspTestProvider.cpp)
 target_include_directories(echo-dsp-bare-test-provider PRIVATE "${PROJECT_SOURCE_DIR}/include")
 target_link_libraries(echo-dsp-bare-test-provider PRIVATE Qt6::Core)

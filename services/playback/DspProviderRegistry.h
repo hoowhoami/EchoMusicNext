@@ -3,6 +3,7 @@
 #include <QAbstractListModel>
 #include <QThread>
 #include <QUrl>
+#include <functional>
 
 namespace EchoMusic
 {
@@ -13,6 +14,7 @@ class DspProviderStore;
 class DspProviderRegistry final : public QAbstractListModel
 {
     Q_OBJECT
+    Q_PROPERTY(QVariantList options READ options NOTIFY changed)
     Q_PROPERTY(int count READ count NOTIFY changed)
     Q_PROPERTY(bool busy READ busy NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
@@ -34,8 +36,15 @@ public:
     {
         return m_error;
     }
+    QVariantList options() const;
     QVariantMap record(const QString &id) const;
     Q_INVOKABLE void importFile(const QUrl &url);
+    // A bundled import is verified before inspection and registered without
+    // changing playback. Both callbacks run on the registry thread.
+    using InstallGuard = std::function<bool(const QString &providerId)>;
+    using InstallResult = std::function<void(const QVariantMap &, const QString &)>;
+    bool installBundled(const QString &path, const QString &digest, InstallGuard permitted,
+                        InstallResult finished);
     void remove(const QString &id);
 signals:
     void changed();
@@ -44,7 +53,10 @@ signals:
     void notice(const QString &message, bool success);
 
 private:
+    void prepareImport(const QString &path, const QString &digest);
     void fail(const QString &message);
+    InstallGuard m_permitted;
+    InstallResult m_finished;
     NativeBridge &m_native;
     QThread m_thread;
     DspProviderStore *m_store;

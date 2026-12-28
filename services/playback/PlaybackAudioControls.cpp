@@ -768,7 +768,7 @@ QString PlaybackAudioControls::providerPresetId() const
 }
 void PlaybackAudioControls::activateProvider(const QString &id)
 {
-    if (m_effectPending || m_providers.record(id).isEmpty())
+    if (m_effectPending || m_providers.busy() || m_providers.record(id).isEmpty())
         return;
     m_targetProvider = id;
     m_providerNotice = tr("已启用“%1”").arg(m_providers.record(id).value("name").toString());

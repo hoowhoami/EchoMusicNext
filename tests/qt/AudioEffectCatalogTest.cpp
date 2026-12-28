@@ -1,3 +1,4 @@
+#include "DspSliderTest.h"
 #include "PlaybackService.h"
 #include "AudioEffectCatalogCache.h"
 #include "AudioEffectSearch.h"
@@ -389,6 +390,56 @@ Window {
         QTRY_VERIFY2_WITH_TIMEOUT(
             !audio->effectPending() && !audio->providerId().isEmpty(),
             qPrintable(audio->errorMessage() + " / " + audio->providers()->errorMessage()), 15000);
+        // Switching the engine must work from the popup in both directions,
+        // without closing it or changing the current library tab.
+        QQuickItem *picker = nullptr;
+        QTRY_VERIFY(picker = visual(window->contentItem(), "effectEnginePicker"));
+        const auto pick = [&](int index, const QString &id) {
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              picker->mapToScene(picker->boundingRect().center()).toPoint());
+            QPointer<QQuickItem> option;
+            QTRY_VERIFY(
+                option = visual(window->contentItem(), "selectOption-" + QString::number(index)));
+            QTRY_VERIFY(option->width() > 0 && option->isVisible());
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              option->mapToScene(option->boundingRect().center()).toPoint());
+            QTRY_VERIFY(!audio->effectPending() && audio->providerId() == id);
+            QTRY_VERIFY(!option);
+            QCOMPARE(picker->property("currentIndex").toInt(), index);
+            QCOMPARE(popup->property("libraryTab").toInt(), 1);
+            QVERIFY(popup->property("opened").toBool());
+        };
+        pick(0, {});
+        pick(1, "test-dsp");
+        auto *sidebar = visual(window->contentItem(), "effectSidebar");
+        auto *body = visual(window->contentItem(), "effectPaneHost");
+        QVERIFY(sidebar && body);
+        const auto frame = window->grabWindow();
+        QVERIFY(!frame.isNull());
+        const auto sample = [&](QQuickItem *item, QPointF point) {
+            return frame.pixelColor((item->mapToScene(point) * frame.devicePixelRatio()).toPoint());
+        };
+        QCOMPARE(sample(sidebar, {2, 24}), sample(body, {6, 24}));
+        QVERIFY(popup->setProperty("libraryTab", 0));
+        const auto click = [&](const QString &name) {
+            QQuickItem *button = nullptr;
+            QTRY_VERIFY((button = Test::dspItem(body, name)) && button->isEnabled() &&
+                        button->width() > 0);
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              button->mapToScene(button->boundingRect().center()).toPoint());
+        };
+        click("dspPresetButton-gain");
+        QTRY_VERIFY(!audio->effectPending() && audio->providerPresetId() == "gain");
+        click("dspPresetSettings-gain");
+        QTRY_VERIFY(Test::dspItem(window->contentItem(), "dspProviderControl-gain"));
+        QTest::qWait(80);
+        Test::verifySliderRelease(window, *audio, "gain", {});
+        auto *back = Test::dspItem(window->contentItem(), "dspPresetEditorBack");
+        QVERIFY(back);
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          back->mapToScene(back->boundingRect().center()).toPoint());
+        QTRY_VERIFY(!back->isVisible());
+        QVERIFY(popup->setProperty("libraryTab", 1));
         auto &catalog = s.catalog();
         AudioEffectCatalogTestAccess::blockAutomaticRequests(catalog);
         QTRY_VERIFY(AudioEffectCatalogTestAccess::ready(catalog));

@@ -175,6 +175,7 @@ void PluginRuntimeTest::installedPluginAuthorizationAndLifetime()
                                         {{"capabilities", QJsonArray{cap}}});
         return PluginPackage::inspectDirectory(path).error;
     };
+    QVERIFY(invalid("dspInstall").contains("audio.dsp.install"));
     QVERIFY(invalid("pluginsRead").contains("plugins.management"));
     QVERIFY(invalid("pluginsControl").contains("pluginsRead"));
     auto *scope = controller(host);
@@ -188,6 +189,7 @@ void PluginRuntimeTest::installedPluginAuthorizationAndLifetime()
     const auto target = host.runtime.installationForId("test.target");
     auto *ordinary = host.runtime.context(target);
     QVERIFY(ordinary);
+    QCOMPARE(ordinary->audio()->installDspEngine("x", "")->errorCode(), "CapabilityDenied");
     QCOMPARE(ordinary->pluginManagement()->list()->errorCode(), "CapabilityDenied");
     QCOMPARE(api->setEnabled(target, false)->errorCode(), "PermissionDenied");
     QCOMPARE(api->setEnabled("unknown", false)->errorCode(), "PermissionDenied");
@@ -328,4 +330,98 @@ void PluginRuntimeTest::installedPluginDependencyProtection()
     QVERIFY(QFile::rename(catalog + ".bak", catalog));
     QCOMPARE(change("test.blocked", false)->state(), EchoPluginOperation::Succeeded);
     QCOMPARE(host.runtime.state(blocked), PluginRuntime::Disabled);
+}
+
+void PluginRuntimeTest::bundledDspEngineInstallation()
+{
+    Host host;
+    auto *audio = host.playback.audioControls();
+    auto *registry = audio->providers();
+    QTRY_VERIFY_WITH_TIMEOUT(host.playback.engineReady() && !registry->busy(), 15000);
+    // Optionally exercise a real SDK-built test.runtime archive carrying ViPER.
+    const auto archive = qEnvironmentVariable("ECHO_DSP_VIPER_TEST_PACKAGE");
+    const auto engineId =
+        archive.isEmpty() ? QStringLiteral("test-dsp") : QStringLiteral("echomusic-viper");
+    const QString relative = "engines/test." + QFileInfo(DSP_TEST_LIBRARY).suffix();
+    auto source = archive;
+    if (source.isEmpty()) {
+        source = package(host.temporary.path(), noop, {"audio.dsp.install"}, {"dspInstall"});
+        QFile library(DSP_TEST_LIBRARY);
+        QVERIFY(library.open(QIODevice::ReadOnly));
+        write(source + '/' + relative, library.readAll());
+    }
+    host.runtime.importDirectory(source);
+    QTRY_VERIFY_WITH_TIMEOUT(!host.runtime.loading(), 15000);
+    auto *scope = host.runtime.context(host.runtime.installationForId("test.runtime"));
+    QVERIFY(scope);
+    QFile bundled(scope->package().resolve(relative));
+    QVERIFY(bundled.open(QIODevice::ReadOnly));
+    QCryptographicHash hash(QCryptographicHash::Sha256);
+    QVERIFY(hash.addData(&bundled));
+    const auto digest = QString::fromLatin1(hash.result().toHex());
+    bundled.close();
+    auto *store = host.runtime.permissions();
+    QSignalSpy prompts(store, &PluginPermissionStore::confirmationRequested);
+    auto *api = scope->audio();
+    QCOMPARE(api->installDspEngine("../" + relative, digest)->errorCode(), "InvalidArgument");
+    QCOMPARE(api->installDspEngine(DSP_TEST_LIBRARY, digest)->errorCode(), "InvalidArgument");
+    QCOMPARE(api->installDspEngine(relative, "")->errorCode(), "InvalidArgument");
+    QCOMPARE(scope->permissions()->request("dspInstall")->errorCode(), "InvalidArgument");
+    auto *denied = api->installDspEngine(relative, digest);
+    QTRY_COMPARE(prompts.size(), 1);
+    QCOMPARE(prompts.last()[1].toMap().value("resource").toString(), relative + ':' + digest);
+    store->decide(prompts.last()[0].toString(), false);
+    QCOMPARE(denied->errorCode(), "PermissionDenied");
+    QCOMPARE(registry->count(), 0);
+    auto *stale = api->installDspEngine(relative, digest);
+    QTRY_COMPARE(prompts.size(), 2);
+    host.api.advanceSession();
+    QCOMPARE(stale->state(), EchoPluginOperation::Canceled);
+    store->decide(prompts.last()[0].toString(), true);
+    QVERIFY(store->records().isEmpty());
+
+    auto *wrong = api->installDspEngine(relative, QString(64, '0'));
+    QTRY_COMPARE(prompts.size(), 3);
+    store->decide(prompts.last()[0].toString(), true);
+    QCOMPARE(settle(host, wrong)->errorCode(), "InstallFailed");
+    QCOMPARE(registry->count(), 0);
+    auto *cancel = api->installDspEngine(relative, digest);
+    QTRY_COMPARE(prompts.size(), 4);
+    store->decide(prompts.last()[0].toString(), true);
+    QVERIFY(registry->busy());
+    for (const auto &entry : store->records()) {
+        const auto grant = entry.toMap();
+        if (grant.value("resource").toString() == relative + ':' + digest)
+            QVERIFY(store->revoke(grant.value("id").toString()));
+    }
+    QCOMPARE(cancel->state(), EchoPluginOperation::Canceled);
+    QTRY_VERIFY(!registry->busy());
+    QCOMPARE(registry->count(), 0);
+
+    // Call the actual author-facing object and observe its JS result.
+    host.engine.globalObject().setProperty("ctx", host.engine.newQObject(scope));
+    host.engine.globalObject().setProperty("file", relative);
+    host.engine.globalObject().setProperty("sha", digest);
+    js(host, "var install = ctx.audio.installDspEngine(file, sha)");
+    QTRY_COMPARE(prompts.size(), 5);
+    store->decide(prompts.last()[0].toString(), true);
+    QTRY_COMPARE_WITH_TIMEOUT(registry->count(), 1, 10000);
+    QCOMPARE(js(host, "Object.keys(install.result).sort().join(',')").toString(),
+             "id,name,version");
+    QCOMPARE(js(host, "install.result.id").toString(), engineId);
+    QCOMPARE(registry->record(engineId).value("contentHash").toString(), digest);
+    QVERIFY(audio->providerId().isEmpty());
+    auto *repeat = api->installDspEngine(relative, digest);
+    QCOMPARE(settle(host, repeat)->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(prompts.size(), 5);
+    QCOMPARE(registry->count(), 1);
+    audio->activateProvider(engineId);
+    QTRY_VERIFY(!audio->effectPending() && audio->providerId() == engineId);
+    auto *retired = api->installDspEngine(relative, digest);
+    QVERIFY(host.runtime.setEnabled(scope->installationId(), false));
+    QCOMPARE(retired->state(), EchoPluginOperation::Canceled);
+    QTRY_VERIFY(!host.runtime.loading());
+    QCOMPARE(audio->providerId(), engineId);
+    QCOMPARE(registry->count(), 1);
+    QVERIFY(QFileInfo::exists(registry->record(engineId).value("path").toString()));
 }

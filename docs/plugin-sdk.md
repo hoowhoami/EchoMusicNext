@@ -46,6 +46,8 @@
 
 `ctx.ui.setState` 发布最多 1 MiB 的 JSON 对象，供同一插件的设置和绘制组件共享只读界面状态。`registerSurface(id, target, packageRelativeQml)` 支持 `playerbar.background`、`mini.background` 和 `lyrics.aboveControls`。宿主隐藏、最小化或插件停用时销毁挂载实例，恢复显示时按需创建。
 
+声明 `audio.dsp.install` feature 和 `dspInstall` capability 的插件可在激活后调用 `ctx.audio.installDspEngine(path, sha256)` 安装包内原生音效引擎。首次使用按插件内容、文件路径和摘要授权，校验通过后才在播放器进程加载原生代码并检查 ABI。操作返回引擎的 `id`、`name` 和 `version`。用户在音效面板选择引擎，在设置中移除。停用插件保留已安装引擎。详见[作者指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sdk.md#安装音效引擎)。
+
 声明 `audio.spectrum` feature 和 `audioSpectrum` capability 后，可订阅播放器实际输出的 PCM 频谱。订阅提供帧、状态及暂停/释放操作；`dispose` 后句柄失效。多个订阅共享分析，暂停或没有可见订阅时停止采集与 FFT 请求。
 
 需要逐帧数据时声明 `audio.spectrum.frames`，在 `frameChanged` 读取 `currentFrame`。标量和预声明的线性频段均值可直接读取。调用 `copyBins()`、`copyWaveform()` 可保留独立的 Float64Array；没有样本时返回零长度数组，可直接传给标准 TypedArray 方法。

@@ -13,7 +13,7 @@ public:
     explicit DspProviderStore(QString directory);
     ~DspProviderStore() override;
     void open();
-    void prepare(const QString &path);
+    void prepare(const QString &path, const QString &expectedDigest);
     void commit(const QVariantMap &record);
     void remove(const QString &id);
     void discard(const QString &path);

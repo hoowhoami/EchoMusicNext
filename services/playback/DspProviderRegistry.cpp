@@ -79,7 +79,7 @@ void DspProviderStore::open()
     collect();
     publish();
 }
-void DspProviderStore::prepare(const QString &path)
+void DspProviderStore::prepare(const QString &path, const QString &expectedDigest)
 {
     if (!m_database.isOpen()) {
         emit failed(tr("音效引擎目录未就绪"));
@@ -118,16 +118,29 @@ void DspProviderStore::prepare(const QString &path)
         }
         hash.addData(bytes);
     }
+    const auto digest = QString::fromLatin1(hash.result().toHex());
+    if (!expectedDigest.isEmpty() && digest != expectedDigest) {
+        out.cancelWriting();
+        emit failed(tr("音效引擎文件与授权时的校验值不一致"));
+        return;
+    }
     if (!out.commit()) {
         emit failed(tr("无法发布音效引擎文件"));
         return;
     }
-    const auto digest = QString::fromLatin1(hash.result().toHex());
     const auto target = m_directory + "/" + digest + extension;
     // Identical reimports are safe even when Windows currently maps this file.
-    if (QFileInfo::exists(target))
+    if (QFileInfo::exists(target)) {
         QFile::remove(staging);
-    else if (!QFile::rename(staging, target)) {
+        QFile installed(target);
+        QCryptographicHash existing(QCryptographicHash::Sha256);
+        if (QFileInfo(target).isSymLink() || !installed.open(QIODevice::ReadOnly) ||
+            installed.size() != total || !existing.addData(&installed) ||
+            existing.result() != hash.result()) {
+            emit failed(tr("已保存的音效引擎文件校验失败"));
+            return;
+        }
+    } else if (!QFile::rename(staging, target)) {
         QFile::remove(staging);
         emit failed(tr("无法发布音效引擎文件"));
         return;
@@ -260,6 +273,10 @@ DspProviderRegistry::DspProviderRegistry(NativeBridge &native, const QString &di
         beginResetModel();
         m_rows = rows;
         endResetModel();
+        const auto id = std::exchange(m_importing, {});
+        auto finished = std::exchange(m_finished, {});
+        m_permitted = {};
+        const auto installed = record(id);
         m_busy = false;
         m_error.clear();
         emit changed();
@@ -271,13 +288,17 @@ DspProviderRegistry::DspProviderRegistry(NativeBridge &native, const QString &di
             m_removing.clear();
             emit notice(tr("音效引擎已删除，文件将在引擎释放后完成清理"), true);
         }
-        if (!m_importing.isEmpty()) {
-            const auto id = std::exchange(m_importing, {});
+        if (finished)
+            finished(installed, installed.isEmpty() ? tr("未能读取已安装的音效引擎") : QString());
+        else if (!id.isEmpty())
             emit imported(id);
-        }
     });
     connect(m_store, &DspProviderStore::prepared, this, [this](const QVariantMap &candidate) {
         m_candidate = candidate;
+        if (m_permitted && !m_permitted({})) {
+            fail(tr("已取消安装音效引擎"));
+            return;
+        }
         m_probe = m_native.submit(NativeBridge::InspectDsp, candidate.value("path").toString(), 0);
         if (!m_probe)
             fail(tr("音效引擎检查未被接受"));
@@ -312,6 +333,10 @@ DspProviderRegistry::DspProviderRegistry(NativeBridge &native, const QString &di
                      (parseError.error != QJsonParseError::NoError || !document.isObject())) ||
                     (declared && manifest.value("schemaVersion").toInt() != 1)) {
                     fail(tr("音效引擎身份或manifest无效"));
+                    return;
+                }
+                if (m_permitted && !m_permitted(providerId)) {
+                    fail(tr("音效引擎安装已取消或引擎正在使用"));
                     return;
                 }
                 auto record = m_candidate;
@@ -357,6 +382,15 @@ QHash<int, QByteArray> DspProviderRegistry::roleNames() const
 {
     return {{Qt::UserRole, "details"}};
 }
+QVariantList DspProviderRegistry::options() const
+{
+    QVariantList choices{QVariantMap{{"label", tr("内置音效引擎")}, {"value", QString()}}};
+    for (const auto &row : m_rows) {
+        const auto engine = row.toMap();
+        choices.append(QVariantMap{{"label", engine.value("name")}, {"value", engine.value("id")}});
+    }
+    return choices;
+}
 QVariantMap DspProviderRegistry::record(const QString &id) const
 {
     for (const auto &r : m_rows)
@@ -372,11 +406,25 @@ void DspProviderRegistry::importFile(const QUrl &url)
         fail(tr("请选择本地音效引擎文件"));
         return;
     }
+    prepareImport(url.toLocalFile(), {});
+}
+bool DspProviderRegistry::installBundled(const QString &path, const QString &digest,
+                                         InstallGuard permitted, InstallResult finished)
+{
+    if (m_busy || digest.isEmpty() || !permitted || !finished)
+        return false;
+    m_permitted = std::move(permitted);
+    m_finished = std::move(finished);
+    prepareImport(path, digest);
+    return true;
+}
+void DspProviderRegistry::prepareImport(const QString &path, const QString &digest)
+{
     m_busy = true;
     m_error.clear();
     emit changed();
-    QMetaObject::invokeMethod(
-        m_store, [store = m_store, path = url.toLocalFile()] { store->prepare(path); });
+    QMetaObject::invokeMethod(m_store,
+                              [store = m_store, path, digest] { store->prepare(path, digest); });
 }
 void DspProviderRegistry::remove(const QString &id)
 {
@@ -394,11 +442,15 @@ void DspProviderRegistry::fail(const QString &message)
         QMetaObject::invokeMethod(m_store, [store = m_store, path] { store->discard(path); });
     m_candidate.clear();
     m_importing.clear();
+    auto finished = std::exchange(m_finished, {});
+    m_permitted = {};
     m_busy = false;
     m_error = message;
     m_removing.clear();
     emit changed();
-    if (m_restored)
+    if (finished)
+        finished({}, message);
+    else if (m_restored)
         emit notice(message, false);
 }
 } // namespace EchoMusic

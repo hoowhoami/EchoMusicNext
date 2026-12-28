@@ -351,6 +351,7 @@ QStringList PluginPackage::supportedFeatures()
                          "plugins.catalog",
                          "plugins.commands",
                          "plugins.management",
+                         "audio.dsp.install",
                          "audio.spectrum",
                          "audio.spectrum.frames",
                          "ui.surfaces",
@@ -413,24 +414,42 @@ QStringList PluginPackage::supportedFeatures()
 }
 QStringList PluginPackage::supportedCapabilities()
 {
-    return {"graphics",      "localFiles",
-            "downloads",     "unrestrictedNetwork",
-            "audioSpectrum", "audioSource",
-            "remoteOutput",  "remoteDirect",
-            "mediaRead",     "lyrics",
-            "lyricEffects",  "kugouApi",
-            "kugouAuth",     "kugouVerification",
-            "backups",       "sqlite",
-            "theme",         "lyricsPage",
-            "tcp",           "webServer",
-            "webSocket",     "windows",
-            "process",       "serverIntercept",
-            "navigation",    "hostSettings",
-            "cover",         "appearance",
-            "appIcons",      "clipboardRead",
-            "backdropRead",  "sharing",
-            "pluginsRead",   "pluginsControl",
-            "nativeTouchpad"};
+    return {"graphics",
+            "localFiles",
+            "downloads",
+            "unrestrictedNetwork",
+            "audioSpectrum",
+            "audioSource",
+            "remoteOutput",
+            "remoteDirect",
+            "mediaRead",
+            "lyrics",
+            "lyricEffects",
+            "kugouApi",
+            "kugouAuth",
+            "kugouVerification",
+            "backups",
+            "sqlite",
+            "theme",
+            "lyricsPage",
+            "tcp",
+            "webServer",
+            "webSocket",
+            "windows",
+            "process",
+            "serverIntercept",
+            "navigation",
+            "hostSettings",
+            "cover",
+            "appearance",
+            "appIcons",
+            "clipboardRead",
+            "backdropRead",
+            "sharing",
+            "pluginsRead",
+            "pluginsControl",
+            "nativeTouchpad",
+            "dspInstall"};
 }
 namespace
 {
@@ -622,6 +641,9 @@ PluginPackage PluginPackage::inspectManifest(const QByteArray &bytes)
     if (!strings(object.value("capabilities"), result.capabilities) ||
         !strings(requirements.value("features"), result.features))
         return fail("Capabilities and required features must be unique string arrays");
+    if (result.capabilities.contains("dspInstall") &&
+        !result.features.contains("audio.dsp.install"))
+        return fail("dspInstall requires audio.dsp.install feature");
     if (result.capabilities.contains("pluginsControl") &&
         !result.capabilities.contains("pluginsRead"))
         return fail("pluginsControl requires pluginsRead capability");

@@ -1,7 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Controls.Basic
-import QtQuick.Shapes
 import EchoMusic.Theme
 import EchoMusic.Controls
 import EchoMusic.Playback
@@ -31,23 +30,6 @@ EchoAnchoredPopup {
             objectName: "effectSidebar"
             width: 88
             height: parent.height
-            // Clip to the popover's rounded outline.
-            // A single path avoids alpha seams from overlapping rectangles.
-            Shape {
-                anchors.fill: parent
-                ShapePath {
-                    strokeWidth: 0
-                    fillColor: Theme.floating.mutedSurface
-                    PathRectangle {
-                        width: sidebar.width
-                        height: sidebar.height
-                        topLeftRadius: Theme.popoverRadius
-                        bottomLeftRadius: Theme.popoverRadius
-                        topRightRadius: 0
-                        bottomRightRadius: 0
-                    }
-                }
-            }
             EchoDivider {
                 anchors.right: parent.right
                 height: parent.height
@@ -132,6 +114,34 @@ EchoAnchoredPopup {
                     font: Theme.font(14, Theme.boldWeight)
                     lineHeight: 21
                     color: Theme.floating.text
+                }
+                Loader {
+                    id: enginePickerHost
+                    readonly property PlaybackAudioControls audio: popup.audio
+                    active: popup.tab === 2 && enginePickerHost.audio.providers.count > 0
+                    anchors.right: parent.right
+                    anchors.rightMargin: 10
+                    anchors.verticalCenter: parent.verticalCenter
+                    width: Math.max(0, Math.min(200, parent.width - 100))
+                    sourceComponent: EchoSelect {
+                        objectName: "effectEnginePicker"
+                        size: EchoControlSize.Compact
+                        colors: Theme.floating
+                        Accessible.name: qsTr("切换音效引擎")
+                        enabled: !enginePickerHost.audio.effectPending && !enginePickerHost.audio.providers.busy
+                        options: enginePickerHost.audio.providers.options
+                        value: enginePickerHost.audio.providerId
+                        onValueEdited: id => {
+                            if (id === enginePickerHost.audio.providerId)
+                                return;
+                            if (id.length)
+                                enginePickerHost.audio.activateProvider(id);
+                            else
+                                enginePickerHost.audio.deactivateProvider();
+                            // Selection follows the engine acknowledgement, including rejection.
+                            syncValue();
+                        }
+                    }
                 }
                 EchoButton {
                     size: EchoControlSize.Compact

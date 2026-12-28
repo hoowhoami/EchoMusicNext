@@ -3,6 +3,9 @@
 #include "PlaybackService.h"
 #include "PlayerSpectrum.h"
 #include <QUuid>
+#include <QFileInfo>
+#include <QDir>
+#include <QRegularExpression>
 #include <utility>
 namespace EchoMusic
 {
@@ -66,9 +69,75 @@ QVariant EchoPluginSpectrumFrame::legacy() const
     m_legacy = frame;
     return m_legacy;
 }
-EchoPluginAudio::EchoPluginAudio(EchoPluginContext &scope) : QObject(&scope), m_spectrum(scope)
+EchoPluginAudio::EchoPluginAudio(EchoPluginContext &scope)
+    : QObject(&scope), m_scope(scope), m_spectrum(scope)
 {
     m_spectrum.setParent(this);
+}
+EchoPluginOperation *EchoPluginAudio::installDspEngine(const QString &path, const QString &sha256)
+{
+    auto *permissions = m_scope.host().permissions;
+    if (!permissions || !m_scope.package().capabilities.contains("dspInstall"))
+        return m_scope.rejected("CapabilityDenied", "Declare dspInstall capability");
+    if (!m_scope.committed())
+        return m_scope.rejected("Unavailable", "Install after plugin activation");
+    static const QRegularExpression digestPattern(QStringLiteral(R"(\A[0-9a-fA-F]{64}\z)"));
+    static const QRegularExpression unsafePath(QStringLiteral(R"([:\p{Cc}\p{Cf}])"));
+    if (path.size() > 512 || unsafePath.match(path).hasMatch() || QDir::cleanPath(path) != path ||
+        !digestPattern.match(sha256).hasMatch())
+        return m_scope.rejected("InvalidArgument", "Expected a package path and SHA-256 digest");
+    const auto library = m_scope.package().resolve(path);
+    const auto suffix = PluginPackage::currentPlatform() == "windows" ? "dll"
+                        : PluginPackage::currentPlatform() == "macos" ? "dylib"
+                                                                      : "so";
+    if (library.isEmpty() || library != QDir(m_scope.package().root).filePath(path) ||
+        QFileInfo(library).suffix().toLower() != suffix)
+        return m_scope.rejected("InvalidArgument", "Expected a bundled library for this platform");
+
+    QPointer<EchoPluginOperation> op = m_scope.operation();
+    if (op->finished())
+        return op;
+    op->start();
+    const auto digest = sha256.toLower();
+    const auto resource = path + ':' + digest;
+    const auto revoked = connect(
+        permissions, &PluginPermissionStore::revoked, op,
+        [op, caller = m_scope.installationId()](const QString &installation, const QString &cap) {
+            if (installation == caller && cap == "dspInstall")
+                op->cancel();
+        });
+    connect(op, &EchoPluginOperation::completed, op, [revoked] { disconnect(revoked); });
+    permissions->authorize(
+        m_scope, "dspInstall",
+        tr("只允许可信来源。安装后可在音效面板切换。停用或卸载插件不会移除引擎。\nSHA-256：%1")
+            .arg(digest),
+        op,
+        [this, library, digest, op] {
+            auto *audio = m_scope.host().playback.audioControls();
+            auto *registry = audio->providers();
+            // Revocation, account changes and retirement all cancel the scoped operation.
+            // Never replace the library behind a running graph.
+            const auto permitted = [op, audio, digest](const QString &id) {
+                return op && !op->finished() &&
+                       (id.isEmpty() || id != audio->providerId() ||
+                        audio->providerInfo().value("contentHash").toString() == digest);
+            };
+            const auto complete = [op](const QVariantMap &record, const QString &error) {
+                if (!op || op->finished())
+                    return;
+                if (!error.isEmpty())
+                    op->fail("InstallFailed", error);
+                else
+                    op->succeed(QVariantMap{{"id", record.value("id")},
+                                            {"name", record.value("name")},
+                                            {"version", record.value("version")}});
+            };
+            if (audio->effectPending() ||
+                !registry->installBundled(library, digest, permitted, complete))
+                op->fail("Busy", "Audio engine change already in progress");
+        },
+        resource);
+    return op;
 }
 EchoPluginSpectrumSubscription::EchoPluginSpectrumSubscription(EchoPluginContext &scope,
                                                                EchoPluginRegistration &lease,

@@ -100,6 +100,8 @@ QString label(const QString &cap)
         return QObject::tr("连接远端 WebSocket 服务");
     if (cap == "webServer")
         return QObject::tr("启动本机 HTTP / WebSocket 服务");
+    if (cap == "dspInstall")
+        return QObject::tr("安装或更新音效引擎，原生代码会在播放器进程中运行");
     if (cap == "process")
         return QObject::tr("运行插件附带的程序");
     if (cap == "kugouAuth")
@@ -114,7 +116,8 @@ bool supported(const QString &cap)
         "webSocket",       "tcp",          "webServer",    "windows",     "process",
         "serverIntercept", "navigation",   "hostSettings", "cover",       "appearance",
         "remoteOutput",    "remoteDirect", "appIcons",     "kugouAuth",   "mediaRead",
-        "clipboardRead",   "sharing",      "backdropRead", "pluginsRead", "pluginsControl"}
+        "clipboardRead",   "sharing",      "backdropRead", "pluginsRead", "pluginsControl",
+        "dspInstall"}
         .contains(cap);
 }
 } // namespace
@@ -281,6 +284,10 @@ void PluginPermissionStore::authorize(EchoPluginContext &scope, const QString &c
                                       const QString &purpose, EchoPluginOperation *op,
                                       std::function<void()> ready, const QString &resource)
 {
+    if (cap == "dspInstall" && resource.isEmpty()) {
+        op->fail("InvalidArgument", "Use audio.installDspEngine to authorize a specific library");
+        return;
+    }
     if (cap == "process" && resource.isEmpty()) {
         op->fail("InvalidArgument", "Use process.launch to authorize a specific executable");
         return;

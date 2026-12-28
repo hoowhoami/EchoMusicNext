@@ -1,3 +1,4 @@
+#include "DspSliderTest.h"
 #include "AudioEngine.h"
 #include "NativeBridge.h"
 #include "PlaybackAudioControls.h"
@@ -36,70 +37,6 @@ class DspProviderUiTest : public QObject
                 return found;
         return nullptr;
     }
-    static QQuickItem *namedItem(QQuickItem *root, const QString &name)
-    {
-        if (root->isVisible() && root->objectName() == name)
-            return root;
-        for (auto *child : root->childItems())
-            if (auto *found = namedItem(child, name))
-                return found;
-        return nullptr;
-    }
-    static void verifySliderRelease(QQuickWindow *window, PlaybackAudioControls &audio,
-                                    const QString &id, const QString &capture)
-    {
-        const auto findCard = [&] {
-            return namedItem(window->contentItem(), "dspProviderControl-" + id);
-        };
-        QPointer<QQuickItem> card = findCard();
-        QVERIFY(card);
-        QPointer<QQuickItem> slider;
-        for (auto *item : card->findChildren<QQuickItem *>())
-            if (item->inherits("QQuickSlider"))
-                slider = item;
-        QVERIFY(slider && slider->isEnabled());
-        auto *handle = slider->property("handle").value<QQuickItem *>();
-        QVERIFY(handle);
-        const auto start = handle->mapToScene(handle->boundingRect().center()).toPoint();
-        const bool toLeft = slider->property("position").toDouble() > .5;
-        const auto end =
-            slider->mapToScene({toLeft ? 0. : slider->width(), slider->height() / 2}).toPoint();
-        const auto expected = slider->property(toLeft ? "from" : "to").toDouble();
-        const auto previous = audio.providerControls();
-        QTest::mousePress(window, Qt::LeftButton, {}, start);
-        QTest::mouseMove(window, end);
-        QVERIFY(slider && slider->property("pressed").toBool());
-        QCOMPARE(slider->property("value").toDouble(), expected);
-        QVERIFY(!audio.effectPending());
-        QCOMPARE(audio.providerControls(), previous);
-
-        // Compare the rendered heading (including the value) while the real
-        // engine reply is still queued. The slider track itself has hover feedback.
-        const auto dpr = window->devicePixelRatio();
-        const auto origin = card->mapToScene(QPointF()) * dpr;
-        const QSizeF heading(card->width(), slider->mapToItem(card, QPointF()).y());
-        const auto bounds = QRectF(origin, heading * dpr).toAlignedRect();
-        QVERIFY(!bounds.isEmpty());
-        const auto preview = window->grabWindow();
-        QVERIFY(!preview.isNull());
-        QTest::mouseRelease(window, Qt::LeftButton, {}, end);
-        QVERIFY(audio.effectPending());
-        const auto pending = window->grabWindow();
-        if (!capture.isEmpty()) {
-            QVERIFY(preview.save(capture + "/drag.png"));
-            QVERIFY(pending.save(capture + "/pending.png"));
-        }
-        QVERIFY(card && card == findCard() && slider);
-        QCOMPARE(card->opacity(), 1.);
-        QVERIFY(!slider->isEnabled());
-        QCOMPARE(slider->property("value").toDouble(), expected);
-        QCOMPARE(pending.copy(bounds), preview.copy(bounds));
-        QTRY_VERIFY_WITH_TIMEOUT(!audio.effectPending(), 10000);
-        QVERIFY2(audio.errorMessage().isEmpty(), qPrintable(audio.errorMessage()));
-        QVERIFY(card && card == findCard() && slider && slider->isEnabled());
-        QCOMPARE(slider->property("value").toDouble(), expected);
-        QCOMPARE(window->grabWindow().copy(bounds), preview.copy(bounds));
-    }
 private slots:
     void productionSurfaces()
     {
@@ -134,7 +71,8 @@ private slots:
             theme.setMode(mode);
             QVERIFY(QMetaObject::invokeMethod(manager, "open"));
             QTRY_VERIFY_WITH_TIMEOUT(manager->property("opacity").toDouble() > 0.999, 5000);
-            auto *empty = namedItem(window->contentItem(), QStringLiteral("dspProviderEmptyState"));
+            auto *empty =
+                Test::dspItem(window->contentItem(), QStringLiteral("dspProviderEmptyState"));
             auto *heading = textItem(window->contentItem(), QStringLiteral("音效引擎"));
             auto *import = button(window->contentItem(), QStringLiteral("导入音效引擎"));
             QVERIFY(empty && heading && import);
@@ -166,10 +104,10 @@ private slots:
             auto *import = button(window->contentItem(), QStringLiteral("导入音效引擎"));
             QVERIFY(import);
             QCOMPARE(import->height(), 36.);
-            auto *card = namedItem(window->contentItem(), QStringLiteral("dspProviderCard"));
+            auto *card = Test::dspItem(window->contentItem(), QStringLiteral("dspProviderCard"));
             auto *heading = textItem(window->contentItem(), QStringLiteral("音效引擎"));
             QVERIFY(card && heading);
-            auto *list = namedItem(window->contentItem(), QStringLiteral("dspProviderList"));
+            auto *list = Test::dspItem(window->contentItem(), QStringLiteral("dspProviderList"));
             QVERIFY(list);
             QTRY_VERIFY(card->mapToScene({0, card->height()}).y() <=
                         list->mapToScene({0, list->height()}).y() - 1.5);
@@ -219,7 +157,8 @@ private slots:
             const auto label = audio.providerId() == "echomusic-viper"
                                    ? QStringLiteral("黑胶唱片设置")
                                    : QStringLiteral("Gain设置");
-            auto *presets = namedItem(window->contentItem(), QStringLiteral("productionDspPanel"));
+            auto *presets =
+                Test::dspItem(window->contentItem(), QStringLiteral("productionDspPanel"));
             QVERIFY(presets);
             int presetIndex = 0;
             const auto availablePresets = audio.providerPresets();
@@ -237,7 +176,7 @@ private slots:
             QVERIFY(back);
             const auto controlId = audio.providerId() == "echomusic-viper" ? QStringLiteral("aging")
                                                                            : QStringLiteral("gain");
-            verifySliderRelease(window, audio, controlId, capture);
+            Test::verifySliderRelease(window, audio, controlId, capture);
             if (!capture.isEmpty())
                 QVERIFY(window->grabWindow().save(capture + (mode == ThemeStore::Dark
                                                                  ? "/controls-dark.png"

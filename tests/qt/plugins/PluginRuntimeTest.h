@@ -140,6 +140,7 @@ private slots:
     void codeAndDataJournalRecovery();
     void dataManagementProductionDialogAndRetirement();
     void hostNavigationRoutesHistoryCancellationAndAccount();
+    void bundledDspEngineInstallation();
     void installedPluginDirectoryAndControl();
     void installedPluginAuthorizationAndLifetime();
     void installedPluginDependencyProtection();

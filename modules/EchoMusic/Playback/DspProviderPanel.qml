@@ -439,14 +439,18 @@ GridView {
             bottomMargin: 14
             spacing: 7
             ScrollBar.vertical: EchoScrollBar {}
-            header: Label {
-                width: controls.width - 28
-                topPadding: 6
-                bottomPadding: 12
-                text: panel.audio.providerEditingPreset === panel.audio.providerPresetId ? panel.audio.effectPending ? qsTr("等待应用 · 滑杆松手后生效") : qsTr("已应用 · 滑杆松手后生效") : qsTr("参数自动保存，选用此音效时生效")
-                font: Theme.font(11, Theme.regularWeight)
-                color: Theme.floating.secondaryText
-                wrapMode: Text.Wrap
+            header: panel.audio.providerEditingPreset !== panel.audio.providerPresetId ? savedNote : null
+            Component {
+                id: savedNote
+                Label {
+                    width: controls.width - 28
+                    topPadding: 6
+                    bottomPadding: 12
+                    text: qsTr("参数自动保存，选用此音效时生效")
+                    font: Theme.font(11, Theme.regularWeight)
+                    color: Theme.floating.secondaryText
+                    wrapMode: Text.Wrap
+                }
             }
             delegate: DspProviderControlCard {
                 required property int index

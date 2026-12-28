@@ -7,6 +7,7 @@
 namespace EchoMusic
 {
 class EchoPluginContext;
+class EchoPluginOperation;
 class PlayerSpectrum;
 class EchoPluginSpectrumFrame final : public QObject
 {
@@ -166,12 +167,15 @@ class EchoPluginAudio final : public QObject
     Q_PROPERTY(EchoMusic::EchoPluginSpectrum *spectrum READ spectrum CONSTANT)
 public:
     explicit EchoPluginAudio(EchoPluginContext &scope);
+    Q_INVOKABLE EchoMusic::EchoPluginOperation *installDspEngine(const QString &path,
+                                                                 const QString &sha256);
     EchoPluginSpectrum *spectrum()
     {
         return &m_spectrum;
     }
 
 private:
+    EchoPluginContext &m_scope;
     EchoPluginSpectrum m_spectrum;
 };
 } // namespace EchoMusic
