@@ -105,6 +105,7 @@ qt_add_qml_module(
     PlaybackEqualizerPane.qml
     PlaybackImpulseEffectPane.qml
     PlaybackEffectPlaza.qml
+    PlaybackArtistEffectSwitch.qml
     PlaybackEffectCard.qml
     DspProviderDialog.qml
     DspProviderPanel.qml

@@ -71,7 +71,8 @@ ColumnLayout {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: pane.audio.impulseEnabled && pane.selectedFile && pane.selectedFile.partial ? pane.selectedFile.support_text : pane.audio.providerId.length > 0 ? pane.audio.providerName : qsTr("由内置音效引擎处理")
+                    readonly property string detail: pane.audio.impulseEnabled && pane.selectedFile && pane.selectedFile.partial ? pane.selectedFile.support_text : pane.audio.providerId.length > 0 ? pane.audio.providerName : qsTr("由内置音效引擎处理")
+                    text: pane.audio.artistEffectActive ? qsTr("歌手自动启用 · %1").arg(detail) : detail
                     color: Theme.floating.secondaryText
                     font: Theme.font(9, 550)
                     elide: Text.ElideRight
@@ -279,6 +280,13 @@ ColumnLayout {
                 }
             }
         }
+    }
+    PlaybackArtistEffectSwitch {
+        audio: pane.audio
+        visible: pane.libraryTab === 1 && pane.sources[pane.sourceTab] === "artist"
+        Layout.fillWidth: true
+        Layout.leftMargin: 14
+        Layout.rightMargin: 14
     }
     Item {
         Layout.fillWidth: true

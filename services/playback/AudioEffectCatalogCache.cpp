@@ -31,7 +31,7 @@ QJsonObject publicRow(const QJsonObject &row)
 {
     QJsonObject result;
     for (const auto *field : {"id", "source", "name", "author", "intro", "labels", "icon_url",
-                              "model_count", "user_count", "aliases"})
+                              "model_count", "user_count", "aliases", "artist_id", "artist_name"})
         if (row.contains(field))
             result[field] = row[field];
     return result;

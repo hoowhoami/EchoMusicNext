@@ -1,5 +1,6 @@
 #include "DspSliderTest.h"
 #include "PlaybackService.h"
+#include "SettingsKeys.h"
 #include "AudioEffectCatalogCache.h"
 #include "AudioEffectSearch.h"
 #include "ThemeStore.h"
@@ -129,6 +130,24 @@ public:
         return catalog.m_pendingWindows.size();
     }
 };
+class PlaybackServiceTestAccess
+{
+public:
+    static void song(PlaybackService &playback, const QString &name, const QJsonArray &refs = {})
+    {
+        playback.m_track.localPath = "/local/artist-test.wav";
+        playback.m_track.artist = name;
+        playback.m_track.catalogMetadata["artist_refs"] = refs;
+        playback.m_loaded = true;
+        playback.m_trackCompleted = false;
+        emit playback.changed();
+    }
+    static void end(PlaybackService &playback)
+    {
+        playback.m_trackCompleted = true;
+        emit playback.playbackEnded();
+    }
+};
 class ApiClientTestAccess
 {
 public:
@@ -141,6 +160,23 @@ public:
 } // namespace EchoMusic
 namespace
 {
+void writeImpulse(const QString &path)
+{
+    QFile file(path);
+    QVERIFY(file.open(QIODevice::WriteOnly));
+    QDataStream wave(&file);
+    wave.setByteOrder(QDataStream::LittleEndian);
+    wave.writeRawData("RIFF", 4);
+    wave << quint32(36 + 128);
+    wave.writeRawData("WAVEfmt ", 8);
+    wave << quint32(16) << quint16(1) << quint16(1) << quint32(48000) << quint32(96000)
+         << quint16(2) << quint16(16);
+    wave.writeRawData("data", 4);
+    wave << quint32(128);
+    for (int j = 0; j < 64; ++j)
+        wave << qint16(j == 0 ? 32767 : 0);
+    file.close();
+}
 struct Session
 {
     QTemporaryDir directory;
@@ -199,6 +235,208 @@ class AudioEffectCatalogTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void artistEffectSwitching()
+    {
+        using namespace SettingsKeys::Audio;
+        Session s;
+        auto *audio = s.playback.audioControls();
+        auto &catalog = s.catalog();
+        AudioEffectCatalogTestAccess::blockAutomaticRequests(catalog);
+        QTRY_VERIFY_WITH_TIMEOUT(s.playback.engineReady() && !audio->providers()->busy(), 15000);
+        QTRY_VERIFY(AudioEffectCatalogTestAccess::ready(catalog));
+        const auto install = [&](int id, QString singer, QString name) {
+            const auto path = s.directory.filePath(QString::number(id) + ".wav");
+            writeImpulse(path);
+            audio->registerImpulseResponse(path, "Preset", "artist-" + QString::number(id));
+            audio->rememberArtistEffect(
+                {{"source", "artist"}, {"id", id}, {"artist_id", singer}, {"artist_name", name}});
+            return path;
+        };
+        const auto manual = s.directory.filePath("manual.wav");
+        writeImpulse(manual);
+        audio->registerImpulseResponse(manual, "manual");
+        audio->selectImpulseResponse(manual);
+        QTRY_VERIFY(!audio->effectPending());
+        const auto alice = install(1, "0017", "Alice");
+        const auto first = QJsonObject{{"id", 17}, {"name", "Alice"}};
+        const auto other = QJsonObject{{"id", 18}, {"name", "Alice"}};
+        const auto song = [&](QString name, QJsonArray refs = {}) {
+            PlaybackServiceTestAccess::song(s.playback, name, refs);
+            QTRY_VERIFY(!audio->effectPending());
+        };
+        song("Alice", {first});
+        QVERIFY(!audio->artistAutoSwitch());
+        QCOMPARE(audio->impulseResponse(), manual);
+        audio->setArtistAutoSwitch(true);
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->impulseResponse(), alice);
+        QVERIFY(audio->artistEffectActive());
+        QCOMPARE(s.settings.value(ImpulseResponse).toString(), manual);
+        s.playback.pause();
+        QVERIFY(audio->artistEffectActive());
+        audio->renameImpulseResponse(alice, "Renamed");
+        song("Alias", {QJsonObject{{"id", "17"}, {"name", "Alias"}}});
+        QCOMPARE(audio->impulseResponse(), alice);
+        song("Alice", {other});
+        QCOMPARE(audio->impulseResponse(), manual);
+        song("Alice / Bob", {first});
+        QCOMPARE(audio->impulseResponse(), manual);
+        song("Alice feat. Bob", {first});
+        QCOMPARE(audio->impulseResponse(), manual);
+        song("Alice", {first, other});
+        QCOMPARE(audio->impulseResponse(), manual);
+        song("Alice / Bob", {first, QJsonObject{{"id", 19}, {"name", "Bob"}}});
+        QCOMPARE(audio->impulseResponse(), manual);
+        song(" ALICE ");
+        QCOMPARE(audio->impulseResponse(), alice);
+        const auto newest = install(2, "17", "Alice");
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->impulseResponse(), newest);
+        audio->removeImpulseResponse(newest);
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->impulseResponse(), alice);
+        const auto corrupt = s.directory.filePath("broken.wav");
+        QFile file(corrupt);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        file.write("invalid");
+        file.close();
+        song("Alice", {first});
+        QSignalSpy warnings(audio, &PlaybackAudioControls::fileNotice);
+        audio->registerImpulseResponse(corrupt, "broken", "artist-4");
+        audio->rememberArtistEffect({{"id", 4}, {"source", "artist"}, {"artist_id", "17"}});
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->impulseResponse(), alice);
+        QCOMPARE(warnings.size(), 1);
+        song("Alias", {first});
+        QCOMPARE(warnings.size(), 1);
+        audio->removeImpulseResponse(corrupt);
+        audio->setImpulseEnabled(false);
+        QTRY_VERIFY(!audio->effectPending());
+        song("Alice", {first});
+        QVERIFY(!audio->impulseEnabled());
+        song("Bob");
+        song("Alice", {first});
+        QVERIFY(audio->artistEffectActive());
+        audio->selectImpulseResponse(manual);
+        QTRY_VERIFY(!audio->effectPending());
+        song("Alice", {first, first});
+        QCOMPARE(audio->impulseResponse(), manual);
+        audio->setArtistAutoSwitch(false);
+        audio->setArtistAutoSwitch(true);
+        QTRY_VERIFY(!audio->effectPending());
+        QVERIFY(audio->artistEffectActive());
+        s.playback.stop();
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->impulseResponse(), manual);
+        const auto band = install(3, "", "AC/DC");
+        song("ac/dc");
+        QCOMPARE(audio->impulseResponse(), band);
+        PlaybackServiceTestAccess::end(s.playback);
+        QTRY_VERIFY(!audio->artistEffectActive() && !audio->effectPending());
+        QCOMPARE(audio->impulseResponse(), manual);
+        song("Alice", {first});
+        // Commands in flight can complete after another song has already won.
+        PlaybackServiceTestAccess::song(s.playback, "AC/DC");
+        PlaybackServiceTestAccess::song(s.playback, "Unmatched");
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->impulseResponse(), manual);
+        QVERIFY(audio->errorMessage().isEmpty());
+        song("Alice", {first});
+        QVERIFY(QFile::remove(manual));
+        song("Bob");
+        QVERIFY(!audio->impulseEnabled());
+        QCOMPARE(s.settings.value(ImpulseResponse).toString(), manual);
+        QVERIFY(s.settings.value(ImpulseEnabled).toBool());
+    }
+    void artistEffectReopen()
+    {
+        QTemporaryDir directory;
+        const auto settings = directory.filePath("settings.ini");
+        const auto path = directory.filePath("artist.wav");
+        writeImpulse(path);
+        {
+            Session s(settings);
+            auto *audio = s.playback.audioControls();
+            audio->registerImpulseResponse(path, "Custom title", "artist-8");
+            audio->rememberArtistEffect({{"source", "artist"}, {"id", 8}, {"artist_name", "Band"}});
+            audio->setArtistAutoSwitch(true);
+            PlaybackServiceTestAccess::song(s.playback, "Band");
+            QVERIFY(audio->artistEffectActive());
+        }
+        Session reopened(settings);
+        auto *audio = reopened.playback.audioControls();
+        QVERIFY(audio->artistAutoSwitch());
+        QVERIFY(!audio->artistEffectActive());
+        QVERIFY(!audio->impulseEnabled());
+        QVERIFY(!audio->needsArtistMetadata());
+        PlaybackServiceTestAccess::song(reopened.playback, "band");
+        QCOMPARE(audio->impulseResponse(), path);
+        QVERIFY(audio->artistEffectActive());
+    }
+    void artistEffectCatalogAndProvider()
+    {
+        Session s;
+        auto *audio = s.playback.audioControls();
+        auto &catalog = s.catalog();
+        AudioEffectCatalogTestAccess::blockAutomaticRequests(catalog);
+        QTRY_VERIFY_WITH_TIMEOUT(s.playback.engineReady() && !audio->providers()->busy(), 15000);
+        QTRY_VERIFY(AudioEffectCatalogTestAccess::ready(catalog));
+        audio->providers()->importFile(QUrl::fromLocalFile(DSP_TEST_LIBRARY));
+        QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && !audio->providerId().isEmpty(), 15000);
+        audio->selectProviderPreset("gain");
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->providerPresetId(), "gain");
+        const auto recipe = s.settings.value(SettingsKeys::Audio::ProviderPreset);
+        const auto path = s.directory.filePath("older.wav");
+        writeImpulse(path);
+        audio->registerImpulseResponse(path, "Custom title", "artist-7");
+        PlaybackServiceTestAccess::song(s.playback, "Alice");
+        audio->setArtistAutoSwitch(true);
+        QVERIFY(audio->needsArtistMetadata());
+        QVERIFY(!audio->artistEffectActive());
+        QSignalSpy notices(audio, &PlaybackAudioControls::fileNotice);
+        auto row = effect(7, "Custom title", "Some author");
+        row["artist_name"] = "Alice";
+        row["artist_id"] = "17";
+        AudioEffectCatalogTestAccess::page(catalog, s.api, {row}, 1);
+        QTRY_VERIFY(!audio->effectPending());
+        QVERIFY(!audio->needsArtistMetadata());
+        QVERIFY2(notices.isEmpty(), qPrintable(notices.value(0).value(0).toString()));
+        QVERIFY2(audio->artistEffectActive(), qPrintable(audio->errorMessage()));
+        QCOMPARE(audio->impulseResponse(), path);
+        QVERIFY(audio->providerPresetId().isEmpty());
+        QCOMPARE(s.settings.value(SettingsKeys::Audio::ProviderPreset), recipe);
+        audio->editProviderPreset("gain");
+        audio->setProviderControl("gain", 0.5);
+        QVERIFY(audio->artistEffectActive());
+        QVERIFY(!audio->effectPending());
+        QCOMPARE(audio->providerControls().first().toMap().value("value").toDouble(), 0.5);
+        audio->setArtistAutoSwitch(false);
+        QTRY_VERIFY(!audio->effectPending());
+        QCOMPARE(audio->providerPresetId(), "gain");
+        QCOMPARE(audio->providerControls().first().toMap().value("value").toDouble(), 0.5);
+        QVERIFY(!audio->impulseEnabled());
+        audio->setArtistAutoSwitch(true);
+        QTRY_VERIFY(!audio->effectPending());
+        audio->selectProviderPreset("");
+        QTRY_VERIFY(!audio->effectPending());
+        QVERIFY(!audio->artistEffectActive());
+        QVERIFY(!audio->providerEffectActive());
+        QVERIFY(!audio->impulseEnabled());
+        audio->setArtistAutoSwitch(false);
+        audio->providers()->importFile(QUrl::fromLocalFile(DSP_BARE_TEST_LIBRARY));
+        QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && audio->providerId() == "test-dsp-bare",
+                                 15000);
+        notices.clear();
+        audio->setArtistAutoSwitch(true);
+        QVERIFY(!audio->artistEffectActive());
+        QVERIFY(!audio->effectPending());
+        QVERIFY(notices.isEmpty());
+        audio->deactivateProvider();
+        QTRY_VERIFY(!audio->effectPending());
+        QVERIFY(audio->artistEffectActive());
+        QCOMPARE(audio->impulseResponse(), path);
+    }
     void productionEffectNamesStayWithinRows_data()
     {
         QTest::addColumn<int>("mode");
@@ -236,20 +474,7 @@ private slots:
         auto *audio = s.playback.audioControls();
         for (int i = names.size() - 1; i >= 0; --i) {
             const auto path = s.directory.filePath(QString("name-%1.wav").arg(i));
-            QFile file(path);
-            QVERIFY(file.open(QIODevice::WriteOnly));
-            QDataStream wave(&file);
-            wave.setByteOrder(QDataStream::LittleEndian);
-            wave.writeRawData("RIFF", 4);
-            wave << quint32(36 + 128);
-            wave.writeRawData("WAVEfmt ", 8);
-            wave << quint32(16) << quint16(1) << quint16(1) << quint32(48000) << quint32(96000)
-                 << quint16(2) << quint16(16);
-            wave.writeRawData("data", 4);
-            wave << quint32(128);
-            for (int j = 0; j < 64; ++j)
-                wave << qint16(j == 0 ? 32767 : 0);
-            file.close();
+            writeImpulse(path);
             audio->registerImpulseResponse(path, names[i]);
         }
         QCOMPARE(audio->impulseResponses().size(), names.size());
@@ -514,9 +739,24 @@ Window {
             QVERIFY(option->height() < providerGrid->property("cellHeight").toReal());
             QVERIFY(popup->setProperty("libraryTab", 1));
             for (int source = 0; source < sources.size(); ++source) {
-                QVERIFY(popup->setProperty("librarySourceTab", source));
                 QQuickItem *sourceGrid = nullptr;
                 QTRY_VERIFY(sourceGrid = visual(window->contentItem(), "myEffectGrid"));
+                auto *tab = visual(window->contentItem(), QString("myEffectSource-%1").arg(source));
+                QVERIFY(tab && tab->isVisible());
+                QTest::qWait(40);
+                QTest::mouseClick(window, Qt::LeftButton, {},
+                                  tab->mapToScene(tab->boundingRect().center()).toPoint());
+                QTRY_COMPARE(popup->property("librarySourceTab").toInt(), source);
+                if (source == 1) {
+                    QTest::qWait(40);
+                    auto *toggle = visual(window->contentItem(), "artistEffectAutoSwitch");
+                    QVERIFY(toggle && toggle->isVisible());
+                    QVERIFY(!toggle->property("checked").toBool());
+                    QTest::mouseClick(
+                        window, Qt::LeftButton, {},
+                        toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+                    QTRY_VERIFY(audio->artistAutoSwitch());
+                }
                 const int expectedCount = source == 0 ? names.size() : 1;
                 QTRY_COMPARE(sourceGrid->property("count").toInt(), expectedCount);
                 QTest::qWait(80); // Model replacement retires the previous delegate.
@@ -530,6 +770,11 @@ Window {
             QTest::qWait(100);
             QQuickItem *card = nullptr;
             QTRY_VERIFY(card = visual(window->contentItem(), "effectCardName"));
+            auto *toggle = visual(window->contentItem(), "artistEffectAutoSwitch");
+            QVERIFY(toggle && toggle->isVisible() && toggle->property("checked").toBool());
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+            QTRY_VERIFY(!audio->artistAutoSwitch());
             auto *cardItem = card->parentItem()->parentItem()->parentItem();
             checkName(card, cardItem, stressName);
             auto *cardTip = cardItem->findChild<QObject *>("effectCardToolTip");

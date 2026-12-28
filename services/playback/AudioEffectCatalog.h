@@ -193,6 +193,7 @@ private:
     QString m_requestScope, m_pendingActivation, m_cacheError, m_projectionView;
     quint64 m_projectionGeneration = 0, m_appliedProjection = 0;
     int m_closedParts = 0;
+    bool m_artistLookup = false, m_restartArtistLookup = false;
     bool m_active = false, m_cacheReady = false, m_firstRequest = false, m_searching = false;
     QVariantMap decorate(QVariantMap effect) const;
     void finishDownload(bool success, const QString &error = {});

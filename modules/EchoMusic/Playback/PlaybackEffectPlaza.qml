@@ -10,6 +10,7 @@ Item {
     id: plaza
     objectName: "effectPlaza"
     required property AudioEffectCatalog catalog
+    required property PlaybackAudioControls audio
     required property Popup surface
     property bool resourceActive: false
     property string displayedView: ""
@@ -241,14 +242,12 @@ Item {
                 Layout.fillWidth: true
             }
         }
-        Label {
+        PlaybackArtistEffectSwitch {
+            audio: plaza.audio
             visible: plaza.catalog.category === "artist"
             Layout.fillWidth: true
             Layout.leftMargin: 14
             Layout.rightMargin: 14
-            text: qsTr("手动应用于播放，不会按歌曲歌手自动切换。")
-            font: Theme.font(10, Theme.regularWeight)
-            color: Theme.floating.secondaryText
         }
         Item {
             Layout.fillWidth: true

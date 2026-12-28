@@ -107,6 +107,18 @@ AudioEffectCatalog::AudioEffectCatalog(ApiClient &api, PlaybackAudioControls &co
             emit dataChanged(index(0), index(rowCount() - 1));
         emit changed();
     });
+    // Older downloads know their catalog identity, not necessarily their
+    // singer. Reuse the paged reader only on opt-in, never download files here.
+    const auto lookup = [this] {
+        m_artistLookup = m_controls.artistAutoSwitch() && m_controls.needsArtistMetadata();
+        m_restartArtistLookup = m_artistLookup;
+        if (m_artistLookup && !m_closing) {
+            m_cache->load();
+            schedule();
+        }
+    };
+    connect(&controls, &PlaybackAudioControls::artistAutoSwitchChanged, this, lookup);
+    lookup();
     m_revision = api.sessionRevision();
     connect(&api, &ApiClient::succeeded, this, &AudioEffectCatalog::succeeded);
     connect(&api, &ApiClient::failed, this, [this](quint64 id, int, const QByteArray &payload) {
@@ -255,6 +267,8 @@ void AudioEffectCatalog::setBrowsingActive(bool value)
             m_api.cancel(m_request);
             m_request = 0;
         }
+        if (m_artistLookup)
+            schedule();
         if (m_common && m_pendingActivation != "common") {
             m_api.cancel(m_common);
             m_common = 0;
@@ -489,10 +503,20 @@ void AudioEffectCatalog::step()
     if (m_closing || !m_cacheReady || m_writing || m_selecting || m_request ||
         !m_downloading.isEmpty() || m_pendingActivation == "common")
         return;
-    const auto key = validating() ? m_pendingActivation.section('|', 0, 0) : scope();
+    if (m_artistLookup && !m_controls.needsArtistMetadata())
+        m_artistLookup = false;
+    const bool lookup =
+        m_artistLookup && !validating() && (scope() == "artist" || (!m_active && !m_firstRequest));
+    if (lookup && m_restartArtistLookup) {
+        m_restartArtistLookup = false;
+        resetScope("artist");
+    }
+    const auto key = validating() ? m_pendingActivation.section('|', 0, 0)
+                     : lookup     ? QStringLiteral("artist")
+                                  : scope();
     const auto bucket = m_buckets.value(key);
-    if ((!m_active && !m_firstRequest && !validating()) || bucket.complete || bucket.limited ||
-        !bucket.error.isEmpty())
+    if ((!m_active && !m_firstRequest && !validating() && !lookup) || bucket.complete ||
+        bucket.limited || !bucket.error.isEmpty())
         return;
     m_requestScope = key;
     requestPage();
@@ -521,6 +545,8 @@ void AudioEffectCatalog::requestPage()
 void AudioEffectCatalog::failRead(const QString &message)
 {
     m_request = 0;
+    if (m_requestScope == "artist")
+        m_artistLookup = false;
     m_buckets[m_requestScope.isEmpty() ? scope() : m_requestScope].error = message;
     m_error = message;
     if (validating()) {
@@ -605,8 +631,11 @@ void AudioEffectCatalog::acceptPage(const QString &key, const QJsonObject &page)
             m_error.clear();
             m_cacheError.clear();
             QVariantMap selected;
+            const bool learnArtists = key == "artist" && m_controls.needsArtistMetadata();
             for (const auto &value : rows) {
                 auto row = value.toObject().toVariantMap();
+                if (learnArtists)
+                    m_controls.rememberArtistEffect(row);
                 row["_verified"] = revision;
                 row["_verifiedAt"] = QDateTime::currentMSecsSinceEpoch();
                 const auto rowKey = row.value("key").toString();
@@ -623,6 +652,11 @@ void AudioEffectCatalog::acceptPage(const QString &key, const QJsonObject &page)
                     emit dataChanged(index(position), index(position));
                 }
                 m_verified.insert(rowKey, row, 60000, cost);
+            }
+            if (key == "artist" && m_artistLookup) {
+                const auto &artist = m_buckets[key];
+                m_artistLookup = m_controls.needsArtistMetadata() && !artist.complete &&
+                                 !artist.limited && artist.error.isEmpty();
             }
             if (key == scope())
                 project();
@@ -1019,6 +1053,7 @@ void AudioEffectCatalog::finishDownload(bool success, const QString &error)
         m_controls.registerImpulseResponse(m_destination, m_downloading.value("name").toString(),
                                            identity(m_downloading), !m_vpfDestination.isEmpty(),
                                            m_vpfDestination);
+        m_controls.rememberArtistEffect(m_downloading);
         m_error.clear();
         emit downloaded(identity(m_downloading), m_downloading.value("name").toString());
     } else {

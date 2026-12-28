@@ -5,6 +5,8 @@
 #include "ImpulseResponseImporter.h"
 #include "SettingsStore.h"
 #include <QTimer>
+#include <QJsonArray>
+#include <QSet>
 #include <QVariantList>
 namespace EchoMusic
 {
@@ -23,6 +25,9 @@ class PlaybackAudioControls final : public QObject
     Q_PROPERTY(QString outputDevice READ outputDevice WRITE setOutputDevice NOTIFY changed)
     Q_PROPERTY(QString appliedOutputDevice READ appliedOutputDevice NOTIFY changed)
     Q_PROPERTY(bool exclusive READ exclusive WRITE setExclusive NOTIFY changed)
+    Q_PROPERTY(bool artistAutoSwitch READ artistAutoSwitch WRITE setArtistAutoSwitch NOTIFY changed)
+    Q_PROPERTY(bool artistEffectActive READ artistEffectActive NOTIFY changed)
+    Q_PROPERTY(QString manualImpulseResponse READ manualImpulseResponse NOTIFY changed)
     Q_PROPERTY(QString impulseResponse READ impulseResponse NOTIFY changed)
     Q_PROPERTY(double impulseMix READ impulseMix WRITE setImpulseMix NOTIFY changed)
     Q_PROPERTY(QString impulseMixMode READ impulseMixMode WRITE setImpulseMixMode NOTIFY changed)
@@ -91,15 +96,31 @@ public:
     }
     QString impulseResponse() const
     {
+        return artistEffectActive() ? m_artistOverride : m_irs;
+    }
+    QString manualImpulseResponse() const
+    {
         return m_irs;
     }
+    bool artistEffectActive() const
+    {
+        return !m_artistOverride.isEmpty();
+    }
+    bool artistAutoSwitch() const
+    {
+        return m_artistAutoSwitch;
+    }
+    void setArtistAutoSwitch(bool enabled);
+    void setArtistTrack(const QString &artist, const QJsonArray &refs);
+    void rememberArtistEffect(const QVariantMap &row);
+    bool needsArtistMetadata() const;
     double impulseMix() const
     {
         return m_mix;
     }
     bool impulseEnabled() const
     {
-        return m_irsEnabled;
+        return artistEffectActive() || m_irsEnabled;
     }
     QString errorMessage() const
     {
@@ -188,7 +209,7 @@ public:
     // A custom provider recipe remains active even without a named preset ID.
     bool providerEffectActive() const
     {
-        return !m_providerPreset.trimmed().isEmpty();
+        return !artistEffectActive() && !m_providerPreset.trimmed().isEmpty();
     }
     bool effectPending() const
     {
@@ -214,8 +235,26 @@ signals:
     void fileNotice(const QString &message, bool success);
     void importsClosed();
     void selectedOutputDisconnected();
+    void artistAutoSwitchChanged();
 
 private:
+    // The override never replaces the user's selected file or provider preset.
+    struct Artist
+    {
+        QString id, name;
+        bool matches(const Artist &other) const;
+    };
+    Artist m_artist;
+    QString m_trackArtist, m_artistOverride;
+    QJsonArray m_artistRefs;
+    QHash<QString, Artist> m_artistFiles;
+    QSet<QString> m_failedArtistFiles;
+    bool m_artistAutoSwitch = false, m_artistSuppressed = false, m_combinedArtist = false;
+    void restoreArtistFiles();
+    void manualSelection();
+    void commitPresetEdit(const QString &id, const QString &json);
+    QString artistCandidate() const;
+    void refreshArtistEffect();
     ImpulseResponseImporter m_importer;
     friend class PlaybackAudioControlsTestAccess;
     void saveEqualizer();

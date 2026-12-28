@@ -8,7 +8,7 @@
 namespace
 {
 constexpr const char *manifest =
-    R"({"schemaVersion":1,"displayName":"Test DSP","presets":[{"id":"gain","label":"Gain","controls":[{"id":"gain","type":"number","label":"Gain","defaultValue":2,"ownership":"provider","range":{"min":0.5,"max":2,"step":0.5}}]}]})";
+    R"({"schemaVersion":1,"displayName":"Test DSP","resources":[{"kind":"impulse-response"}],"presets":[{"id":"gain","label":"Gain","controls":[{"id":"gain","type":"number","label":"Gain","defaultValue":2,"ownership":"provider","range":{"min":0.5,"max":2,"step":0.5}}]}]})";
 std::atomic<int> active{0}, processed{0}, configured{0};
 struct Instance
 {

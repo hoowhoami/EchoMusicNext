@@ -192,6 +192,19 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
     m_queueController = std::make_unique<PlaybackQueueController>(*this);
     connect(&m_songCommands, &SongCommands::sharingChanged, this, &PlaybackService::sharingChanged);
 
+    // A paused reader still owns the song. A stopped or restored queue selection does not.
+    const auto syncArtistEffect = [this] {
+        if (m_closing)
+            return;
+        if (hasTrack() && !m_trackCompleted && (m_playing || m_loaded || m_loading))
+            m_audioControls.setArtistTrack(m_track.artist,
+                                           m_track.catalogMetadata.value("artist_refs").toArray());
+        else
+            m_audioControls.setArtistTrack({}, {});
+    };
+    connect(this, &PlaybackService::changed, this, syncArtistEffect);
+    // Let synchronous EOF handoffs publish the next song before deciding to restore.
+    connect(this, &PlaybackService::playbackEnded, this, syncArtistEffect, Qt::QueuedConnection);
     connect(this, &PlaybackService::changed, this, &PlaybackService::publishProgressStatus);
     connect(this, &PlaybackService::changed, this, [this] { syncClock(); });
     connect(this, &PlaybackService::positionChanged, this, [this] { syncClock(true); });

@@ -13,7 +13,7 @@ EchoAnchoredPopup {
     readonly property AudioEffectCatalog catalog: playback.effectCatalog
     property int tab: 0
     property int libraryTab: 0
-    property int librarySourceTab: Math.max(0, ["local", "artist", "headphone", "market"].indexOf((audio.impulseResponses.find(file => file.path === audio.impulseResponse) || {}).source || "local"))
+    property int librarySourceTab: Math.max(0, ["local", "artist", "headphone", "market"].indexOf((audio.impulseResponses.find(file => file.path === audio.manualImpulseResponse) || {}).source || "local"))
     readonly property bool spatialEffectActive: audio.impulseEnabled ? audio.impulseResponses.some(file => file.path === audio.impulseResponse) : audio.providerEffectActive
     preferredWidth: 540
     maximumHeight: 460
@@ -203,6 +203,7 @@ EchoAnchoredPopup {
                 anchors.fill: parent
                 active: popup.tab === 3
                 sourceComponent: PlaybackEffectPlaza {
+                    audio: popup.audio
                     resourceActive: popup.visible
                     catalog: popup.catalog
                     surface: popup

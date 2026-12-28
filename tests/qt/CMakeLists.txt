@@ -1138,7 +1138,8 @@ add_test(
         completenessPauseResumeAndRepeatedPage diskCacheNeverRestoresAuthorizationOrSignedUrls
         validationFindsLaterPagesAndRetiresRemovedEntries cacheFailuresAndTruncatedCoverage
         largeDirectorySearchAndCoverageLimit cachedRevalidationKeepsStableRowsAndCovers
-        combinedEffectsExposeIrWithoutClaimingVpfSupport
+        combinedEffectsExposeIrWithoutClaimingVpfSupport artistEffectSwitching
+        artistEffectCatalogAndProvider artistEffectReopen
         windowedReadsStayBoundedAndRestoreColdAnchors
         completelyLostCacheRefetchesWithoutLosingSearchOrPosition
         unlinkedCachePreservesReadableRecords legacyCacheUpgradeAndOversizedRecordsStayReadable
@@ -2917,9 +2918,11 @@ set_tests_properties(
                TIMEOUT 90
 )
 
-add_dependencies(echo-effect-catalog-test echo-dsp-test-provider)
+add_dependencies(echo-effect-catalog-test echo-dsp-test-provider echo-dsp-bare-test-provider)
 target_compile_definitions(
-    echo-effect-catalog-test PRIVATE DSP_TEST_LIBRARY="$<TARGET_FILE:echo-dsp-test-provider>"
+    echo-effect-catalog-test
+    PRIVATE DSP_TEST_LIBRARY="$<TARGET_FILE:echo-dsp-test-provider>"
+            DSP_BARE_TEST_LIBRARY="$<TARGET_FILE:echo-dsp-bare-test-provider>"
 )
 add_test(NAME effect-name-layout COMMAND echo-effect-catalog-test
                                          productionEffectNamesStayWithinRows

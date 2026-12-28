@@ -32,6 +32,7 @@ add_library(
     EqualizerPresets.h
     PlaybackAudioControls.h
     PlaybackAudioControls.cpp
+    PlaybackArtistEffects.cpp
     NativeBridge.h
     NativeBridge.cpp
     PlaybackQueueCatalog.h

@@ -5,6 +5,10 @@ use serde::{Deserialize, Serialize};
 #[derive(Serialize)]
 pub struct Effect {
     pub id: u64,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub artist_id: Option<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub artist_name: String,
     pub name: String,
     pub author: String,
     pub intro: String,
@@ -52,6 +56,10 @@ pub struct CatalogRow {
     pub filesize: Option<u64>,
     #[serde(default, deserialize_with = "crate::util::response::optional")]
     pub singer_privilege: Option<u32>,
+    #[serde(default, deserialize_with = "crate::util::response::optional")]
+    pub singerid: Option<u64>,
+    #[serde(default, deserialize_with = "crate::util::response::text")]
+    pub singername: String,
 }
 #[derive(Deserialize)]
 pub struct Headphone {
@@ -86,6 +94,8 @@ fn urls(backups: Vec<String>, primary: String) -> Vec<String> {
 fn base(sound: Sound, source: &'static str) -> Result<Effect, ApiError> {
     Ok(Effect {
         id: sound.id,
+        artist_id: None,
+        artist_name: String::new(),
         name: sound.name,
         author: String::new(),
         intro: String::new(),
@@ -105,6 +115,10 @@ fn base(sound: Sound, source: &'static str) -> Result<Effect, ApiError> {
 }
 pub fn catalog(row: CatalogRow, source: &'static str) -> Result<Effect, ApiError> {
     let mut e = base(row.sound, source)?;
+    if source == "artist" {
+        e.artist_id = row.singerid.filter(|id| *id > 0).map(|id| id.to_string());
+        e.artist_name = row.singername.trim().to_owned();
+    }
     e.author = row.author;
     e.intro = row.intro;
     e.icon_url = image(row.icon_url);
@@ -183,6 +197,16 @@ mod tests {
             .unwrap();
             assert_eq!(page.items.len(), 20);
             assert!(page.items.iter().all(|e| e.source == source && e.id > 0));
+            if source == "artist" {
+                assert_eq!(page.items[0].artist_id.as_deref(), Some("6811"));
+                assert_eq!(page.items[0].artist_name, "张韶涵");
+            } else {
+                assert!(
+                    page.items
+                        .iter()
+                        .all(|e| e.artist_id.is_none() && e.artist_name.is_empty())
+                );
+            }
         }
         let file = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
             .join("../../tests/fixtures/api/effects_brand_detail/brand-77-playback-20261013.json");

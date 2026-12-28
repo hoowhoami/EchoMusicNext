@@ -38,6 +38,20 @@ QString effectNameKey(const QString &path, const QString &root)
                    QCryptographicHash::Sha256)
                    .toHex());
 }
+// Match the native engine's resource admission by kind or file extension.
+bool providerSupportsImpulse(const QVariantMap &record, const QString &suffix)
+{
+    const auto resources = record.value("manifest").toMap().value("resources").toList();
+    for (const auto &resource : resources) {
+        const auto entry = resource.toMap();
+        if (entry.value("kind") == "impulse-response")
+            return true;
+        for (const auto &extension : entry.value("extensions").toList())
+            if (extension.toString().compare("." + suffix, Qt::CaseInsensitive) == 0)
+                return true;
+    }
+    return false;
+}
 bool providerSupportsVpf(const QVariantMap &record)
 {
     const auto resources = record.value("manifest").toMap().value("resources").toList();
@@ -73,6 +87,10 @@ QString presetBankKey(const QString &provider, const QString &mode, const QStrin
     return EchoMusic::SettingsKeys::Audio::ProviderPresetsPrefix + hash(provider) + "/" + mode +
            "/" + hash(preset);
 }
+QString presetId(const QString &json)
+{
+    return QJsonDocument::fromJson(json.toUtf8()).object().value("presetId").toString();
+}
 QString defaultPreset(const QString &id)
 {
     return QString::fromUtf8(
@@ -105,11 +123,13 @@ PlaybackAudioControls::PlaybackAudioControls(AudioEngine &engine, NativeBridge &
                     for (const auto &path : m_importBatchPaths)
                         m_irsPaths.removeAll(path);
                     m_irsPaths = m_importBatchPaths + m_irsPaths;
+                    const bool wasAutomatic = artistEffectActive();
+                    manualSelection();
                     m_irs = m_importBatchPaths.first();
                     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseResponses,
                                         m_irsPaths);
                     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseResponse, m_irs);
-                    if (m_irsEnabled)
+                    if (m_irsEnabled || wasAutomatic)
                         applyEffect();
                     emit changed();
                     emit impulseFilesImported();
@@ -191,6 +211,7 @@ PlaybackAudioControls::PlaybackAudioControls(AudioEngine &engine, NativeBridge &
     m_irs = settings.value(EchoMusic::SettingsKeys::Audio::ImpulseResponse).toString();
     m_irsEnabled = settings.value(EchoMusic::SettingsKeys::Audio::ImpulseEnabled, false).toBool();
     m_irsPaths = settings.value(EchoMusic::SettingsKeys::Audio::ImpulseResponses).toStringList();
+    restoreArtistFiles();
     const auto mix = settings.value(EchoMusic::SettingsKeys::Audio::ImpulseMix, 1.).toDouble();
     m_mix = std::isfinite(mix) ? qBound(0., mix, 1.) : 1.;
     m_mixMode = settings.value(EchoMusic::SettingsKeys::Audio::ImpulseMixMode, "blend").toString();
@@ -254,6 +275,8 @@ void PlaybackAudioControls::registerImpulseResponse(const QString &path, const Q
     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseVpfPrefix +
                             effectNameKey(path, m_settings.portableFilesRoot()).section('/', -1),
                         vpfPath);
+    if (identity.startsWith("artist-") && !m_artistFiles.contains(path))
+        m_artistFiles.insert(path, Artist{});
     if (!identity.isEmpty())
         m_settings.setValue(EchoMusic::SettingsKeys::Audio::DownloadedEffectsPrefix + identity,
                             path);
@@ -300,7 +323,7 @@ void PlaybackAudioControls::initialize()
     applyNormalization();
     requestOutput();
     m_engine.refreshDevices();
-    if (m_irsEnabled || !m_targetProvider.isEmpty())
+    if (impulseEnabled() || !m_targetProvider.isEmpty())
         applyEffect();
 }
 double PlaybackAudioControls::normalizationGainDb() const
@@ -416,6 +439,15 @@ void PlaybackAudioControls::handleEvent(const QJsonObject &event)
             m_targetMode = m_providerMode;
             m_removingProvider.clear();
             m_error = event.value("message").toString(tr("音效引擎操作失败"));
+            // Never retry a rejected file on each playback notification. A
+            // different song credit or an explicit re-enable resets the failure.
+            if (artistEffectActive()) {
+                m_failedArtistFiles.insert(m_artistOverride);
+                emit fileNotice(m_error, false);
+                m_providerNotice.clear();
+                refreshArtistEffect();
+                return;
+            }
         }
         if (!m_providerNotice.isEmpty()) {
             const auto message = std::exchange(m_providerNotice, {});
@@ -617,6 +649,7 @@ void PlaybackAudioControls::selectImpulseResponse(const QString &path)
         emit changed();
         return;
     }
+    manualSelection();
     m_targetPreset.clear();
     m_irs = path;
     m_irsEnabled = true;
@@ -645,15 +678,24 @@ void PlaybackAudioControls::removeImpulseResponse(const QString &path)
     m_settings.remove(EchoMusic::SettingsKeys::Audio::ImpulseVpfPrefix +
                       effectNameKey(path, m_settings.portableFilesRoot()).section('/', -1));
     for (const auto &key : m_settings.allKeys())
-        if (key.startsWith(EchoMusic::SettingsKeys::Audio::DownloadedEffectsPrefix) &&
-            m_settings.value(key).toString() == path)
+        if (key.startsWith(SettingsKeys::Audio::DownloadedEffectsPrefix) &&
+            m_settings.value(key).toString() == path) {
+            m_settings.remove(SettingsKeys::Audio::ArtistEffectMetadataPrefix +
+                              key.section('/', -1));
             m_settings.remove(key);
+        }
+    m_artistFiles.remove(path);
+    m_failedArtistFiles.remove(path);
     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseResponses, m_irsPaths);
     if (path == m_irs) {
         m_irs.clear();
         m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseResponse, m_irs);
-        setImpulseEnabled(false);
+        m_irsEnabled = false;
+        m_settings.setValue(SettingsKeys::Audio::ImpulseEnabled, false);
+        if (!artistEffectActive())
+            applyEffect();
     }
+    refreshArtistEffect();
     // Remove owned resources without touching the user's original file.
     // Canonical containment excludes symlinks to external resources.
     const auto directory = QFileInfo(effectFilesRoot()).canonicalFilePath();
@@ -677,7 +719,7 @@ void PlaybackAudioControls::setImpulseMix(double mix)
         return;
     m_mix = qBound(0., mix, 1.);
     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseMix, m_mix);
-    if (m_irsEnabled && m_targetProvider.isEmpty())
+    if (impulseEnabled() && m_targetProvider.isEmpty())
         applyEffect(true);
     emit changed();
 }
@@ -687,22 +729,52 @@ void PlaybackAudioControls::setImpulseMixMode(const QString &mode)
         return;
     m_mixMode = mode;
     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseMixMode, mode);
-    if (m_irsEnabled && m_targetProvider.isEmpty())
+    if (impulseEnabled() && m_targetProvider.isEmpty())
         applyEffect(true);
     emit changed();
 }
 void PlaybackAudioControls::setImpulseEnabled(bool enabled)
 {
+    manualSelection();
     m_irsEnabled = enabled;
     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseEnabled, enabled);
     applyEffect();
     emit changed();
 }
+QString PlaybackAudioControls::artistCandidate() const
+{
+    if (!m_artistAutoSwitch || m_artistSuppressed || m_artistFiles.isEmpty() ||
+        (m_artist.id.isEmpty() && m_artist.name.isEmpty()))
+        return {};
+    // The managed list is newest first. Use the target engine's capabilities
+    // when replacing it, but never load an unsupported VPF as an impulse.
+    const auto provider = m_providers.record(m_targetProvider);
+    for (const auto &path : m_irsPaths) {
+        const auto artist = m_artistFiles.constFind(path);
+        if (artist == m_artistFiles.cend() || m_failedArtistFiles.contains(path))
+            continue;
+        if (m_combinedArtist ? m_artist.name.isEmpty() || m_artist.name != artist->name
+                             : !m_artist.matches(*artist))
+            continue;
+        const QFileInfo file(path);
+        if (file.suffix() == "vpf"
+                ? !providerSupportsVpf(provider)
+                : !m_targetProvider.isEmpty() && !providerSupportsImpulse(provider, file.suffix()))
+            continue;
+        if (file.isFile() && file.isReadable())
+            return path;
+    }
+    return {};
+}
 void PlaybackAudioControls::applyEffect(bool parametersOnly)
 {
     if (!m_ready)
         return;
-    if (!parametersOnly && m_irsEnabled && !QFileInfo(m_irs).isReadable()) {
+    if (m_targetProvider != m_providerId)
+        m_artistOverride = artistCandidate();
+    const auto path = impulseResponse();
+    const bool enabled = impulseEnabled();
+    if (!parametersOnly && enabled && !QFileInfo(path).isReadable()) {
         m_error = tr("脉冲响应文件不可读取");
         if (!m_providerNotice.isEmpty()) {
             m_providerNotice.clear();
@@ -712,15 +784,15 @@ void PlaybackAudioControls::applyEffect(bool parametersOnly)
         return;
     }
     const auto record = m_providers.record(m_targetProvider);
-    const bool vpfOnly = QFileInfo(m_irs).suffix() == "vpf";
-    const auto vpf = m_irsEnabled ? vpfImpulseResponse(m_irs) : QString();
-    if (m_irsEnabled && vpfOnly && m_targetProvider.isEmpty()) {
+    const bool vpfOnly = QFileInfo(path).suffix() == "vpf";
+    const auto vpf = enabled ? vpfImpulseResponse(path) : QString();
+    if (enabled && vpfOnly && m_targetProvider.isEmpty()) {
         m_error = tr("此音效仅含 VPF 参数，需要启用支持 VPF 的音效引擎");
         emit changed();
         return;
     }
     QJsonObject configuration{
-        {"impulseResponsePath", m_irsEnabled && !vpfOnly ? QJsonValue(m_irs) : QJsonValue()},
+        {"impulseResponsePath", enabled && !vpfOnly ? QJsonValue(path) : QJsonValue()},
         {"impulseResponseMix", m_mix},
         {"impulseResponseMixMode", m_mixMode},
         {"impulseResponseParametersOnly", parametersOnly}};
@@ -746,7 +818,7 @@ void PlaybackAudioControls::applyEffect(bool parametersOnly)
                 return;
             }
         }
-        if (!m_targetPreset.isEmpty())
+        if (!artistEffectActive() && !m_targetPreset.isEmpty())
             configuration.insert("providerPresetJson", m_targetPreset);
     }
     m_effectPending = true;
@@ -764,7 +836,7 @@ QVariantList PlaybackAudioControls::providerPresets() const
 }
 QString PlaybackAudioControls::providerPresetId() const
 {
-    return QJsonDocument::fromJson(m_providerPreset.toUtf8()).object().value("presetId").toString();
+    return artistEffectActive() ? QString() : presetId(m_providerPreset);
 }
 void PlaybackAudioControls::activateProvider(const QString &id)
 {
@@ -806,7 +878,7 @@ void PlaybackAudioControls::setProviderMode(const QString &mode)
         return;
     m_targetMode = mode;
     m_editingPreset.clear();
-    const auto id = providerPresetId();
+    const auto id = presetId(m_providerPreset);
     if (!id.isEmpty())
         m_targetPreset =
             m_settings.value(presetBankKey(m_providerId, mode, id), defaultPreset(id)).toString();
@@ -822,6 +894,7 @@ void PlaybackAudioControls::selectProviderPreset(const QString &id)
             found = true;
     if (!found)
         return;
+    manualSelection();
     m_irsEnabled = false;
     m_settings.setValue(EchoMusic::SettingsKeys::Audio::ImpulseEnabled, false);
     m_targetPreset =
@@ -916,8 +989,9 @@ void PlaybackAudioControls::setProviderControl(const QString &id, const QVariant
                 return;
         } else
             return;
-        const auto editing = m_editingPreset.isEmpty() ? providerPresetId() : m_editingPreset;
-        const auto recipe = editing == providerPresetId()
+        const auto selected = presetId(m_providerPreset);
+        const auto editing = m_editingPreset.isEmpty() ? selected : m_editingPreset;
+        const auto recipe = editing == selected
                                 ? m_providerPreset
                                 : m_settings
                                       .value(presetBankKey(m_providerId, m_providerMode, editing),
@@ -928,13 +1002,7 @@ void PlaybackAudioControls::setProviderControl(const QString &id, const QVariant
         values.insert(id, QJsonObject{{"value", QJsonValue::fromVariant(value)}});
         preset.insert("controls", values);
         const auto json = QString::fromUtf8(QJsonDocument(preset).toJson(QJsonDocument::Compact));
-        if (editing == providerPresetId()) {
-            m_targetPreset = json;
-            applyEffect();
-        } else {
-            m_settings.setValue(presetBankKey(m_providerId, m_providerMode, editing), json);
-            emit changed();
-        }
+        commitPresetEdit(editing, json);
         return;
     }
 }
@@ -953,14 +1021,22 @@ void PlaybackAudioControls::resetProviderControls()
 {
     if (m_effectPending || m_providerId.isEmpty() || m_editingPreset.isEmpty())
         return;
-    const auto json = defaultPreset(m_editingPreset);
-    if (m_editingPreset == providerPresetId()) {
+    commitPresetEdit(m_editingPreset, defaultPreset(m_editingPreset));
+}
+void PlaybackAudioControls::commitPresetEdit(const QString &id, const QString &json)
+{
+    if (id == presetId(m_providerPreset)) {
         m_targetPreset = json;
-        applyEffect();
-    } else {
-        m_settings.setValue(presetBankKey(m_providerId, m_providerMode, m_editingPreset), json);
-        emit changed();
+        if (!artistEffectActive()) {
+            applyEffect();
+            return;
+        }
+        // Editing the underlying preset must not replace the temporary artist effect.
+        m_providerPreset = json;
+        m_settings.setValue(SettingsKeys::Audio::ProviderPreset, json);
     }
+    m_settings.setValue(presetBankKey(m_providerId, m_providerMode, id), json);
+    emit changed();
 }
 
 } // namespace EchoMusic
