@@ -859,6 +859,13 @@ QSGNode *LyricLine::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             node->setFlag(QSGNode::OwnsGeometry);
             auto *material = new LyricMaterial;
             material->texture = window()->createTextureFromImage(m_atlases[page]);
+            if (!material->texture) {
+                delete material;
+                delete node;
+                delete root;
+                m_renderBatches.store(0, std::memory_order_relaxed);
+                return nullptr;
+            }
             m_textureUploads.fetch_add(1, std::memory_order_relaxed);
             material->texture->setFiltering(QSGTexture::Linear);
             node->setMaterial(material);

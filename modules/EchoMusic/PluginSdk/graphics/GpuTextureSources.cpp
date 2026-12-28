@@ -46,8 +46,10 @@ bool GpuRenderState::updateTextureSource(NativeGpuResource &native,
 {
     const auto &source = description.textureSource;
     const auto reject = [&](const QString &reason) {
+        topology = true;
         source->ready = false;
         native.ready = false;
+        native.texture.reset();
         error = reason;
         return false;
     };
@@ -78,16 +80,22 @@ bool GpuRenderState::updateTextureSource(NativeGpuResource &native,
         native.revision = description.revision;
         return true;
     }
-    if (!source->active || !provider || !provider->texture())
+    QPointer<QSGTextureProvider> owner(provider);
+    QPointer<QSGTexture> texture = owner ? owner->texture() : nullptr;
+    if (!source->active || !texture)
         return reject("Texture source is not ready; use an explicit layer/texture provider");
-    auto *texture = provider->texture();
     if (texture->isAtlasTexture())
         return reject("Atlas texture sources require an explicit full-item layer");
     // Qt's layer renders on this same frame/command buffer, before our sampling
     // pass. This is GPU-to-GPU; no grabToImage/readback or CPU upload is involved.
-    if (auto *dynamic = qobject_cast<QSGDynamicTexture *>(texture))
+    if (auto *dynamic = qobject_cast<QSGDynamicTexture *>(texture.data())) {
         dynamic->updateTexture();
+        if (!owner || !texture || owner->texture() != texture)
+            return reject("Texture source changed during layer update");
+    }
     texture->commitTextureOperations(rhi, updates);
+    if (!owner || !texture || owner->texture() != texture)
+        return reject("Texture source changed during upload");
     auto *handle = texture->rhiTexture();
     if (!handle || handle->rhi() != rhi)
         return reject("Texture source is unavailable on this RHI device");

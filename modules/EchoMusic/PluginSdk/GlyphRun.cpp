@@ -145,7 +145,7 @@ std::shared_ptr<TexturePage> staticAtlasPage(const std::shared_ptr<StaticAtlasCa
             },
             Qt::DirectConnection);
         cache->pages[index] = page;
-        uploaded = true;
+        uploaded = page->texture != nullptr;
     }
     return page;
 }
@@ -2325,6 +2325,11 @@ QSGNode *GlyphRun::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
             };
             root->bodies = upload(d->atlases);
             root->effects = upload(d->effectsAtlases);
+            if (retiredPages(root->bodies) || retiredPages(root->effects)) {
+                delete root;
+                d->batches.store(0);
+                return nullptr;
+            }
         }
         // Consecutive batches preserve the explicit instance paint order even across atlas pages.
         for (int index = 0; index < d->draws.size(); ++index) {

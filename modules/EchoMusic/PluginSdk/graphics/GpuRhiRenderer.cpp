@@ -131,8 +131,10 @@ void GpuRenderer::render(QRhiCommandBuffer *cb)
         s.generation = ++s.bridge->generation;
         s.objects = 1;
         s.frameUniform.reset(rhi()->newBuffer(QRhiBuffer::Dynamic, QRhiBuffer::UniformBuffer, 96));
-        if (!s.frameUniform->create())
+        if (!s.frameUniform->create()) {
+            s.frameUniform.reset();
             s.error = "Cannot allocate frame uniforms";
+        }
     }
     s.pumpReadbacks(cb);
     auto *updates = rhi()->nextResourceUpdateBatch();
@@ -170,9 +172,12 @@ void GpuRenderer::render(QRhiCommandBuffer *cb)
     }
     cb->resourceUpdate(updates);
     if (resourcesReady)
-        for (auto &upload : s.uploads)
+        for (auto &upload : s.uploads) {
             if (!s.transfer(cb, upload))
                 break;
+            const auto id = upload.definition.value("destination").toString();
+            s.resources.at(id)->revision = m_snapshot.resources.value(id).revision;
+        }
     const auto format = renderTarget()->renderPassDescriptor()->serializedFormat();
     if (resourcesReady &&
         (s.frameRevision != m_snapshot.frameRevision || s.outputFormat != format)) {

@@ -47,7 +47,7 @@ qint64 Memory::highWater()
 #include <QtQuick/private/qquickwindow_p.h>
 #include <QtQuick/private/qsgrenderer_p.h>
 #include <QtQuick/private/qsgcurvefillnode_p.h>
-#include <rhi/qrhi.h>
+#include "graphics/RhiResource_p.h"
 #include <cmath>
 #include <cstring>
 #include <map>
@@ -288,7 +288,7 @@ struct InkLocation
 };
 struct InkPage
 {
-    std::unique_ptr<QRhiTexture> texture;
+    RhiResourcePtr<QRhiTexture> texture;
     QList<QRect> free{{0, 0, 1024, 1024}};
     std::shared_ptr<Memory> memory;
     bool place(QSize size, QRect &out)
@@ -444,17 +444,16 @@ public:
         QStringLiteral("glyph-canvas:") + QUuid::createUuid().toString(QUuid::WithoutBraces);
     QQuickWindow *window = nullptr;
     QRhi *rhi = nullptr;
-    std::array<std::unique_ptr<QRhiTexture>, 4> textures;
-    std::array<std::unique_ptr<QRhiTextureRenderTarget>, 4> targets;
-    std::array<std::unique_ptr<QRhiRenderPassDescriptor>, 4> passes;
-    std::unique_ptr<QRhiSampler> sampler;
+    std::array<RhiResourcePtr<QRhiTexture>, 4> textures;
+    std::array<RhiResourcePtr<QRhiTextureRenderTarget>, 4> targets;
+    std::array<RhiResourcePtr<QRhiRenderPassDescriptor>, 4> passes;
+    RhiResourcePtr<QRhiSampler> sampler;
     // Compatible compute pipelines belong to the window pool, not every glyph
     // item. Layout objects remain alive with the pipelines but are never bound
     // for dispatch; each recording node uses its own frame's dynamic uniforms.
-    std::unique_ptr<QRhiBuffer> computeLayoutUniform;
-    std::unique_ptr<QRhiShaderResourceBindings> verticalLayout, horizontalLayout;
-    std::unique_ptr<QRhiComputePipeline> verticalPipeline, verticalSmallPipeline,
-        horizontalPipeline;
+    RhiResourcePtr<QRhiBuffer> computeLayoutUniform;
+    RhiResourcePtr<QRhiShaderResourceBindings> verticalLayout, horizontalLayout;
+    RhiResourcePtr<QRhiComputePipeline> verticalPipeline, verticalSmallPipeline, horizontalPipeline;
     qint64 computeMetadataBytes = 0;
     std::unique_ptr<QSGRenderer> renderer;
     std::unique_ptr<QSGRootNode> root;
@@ -645,7 +644,7 @@ public:
             return false;
         const auto layout = [&](int source, int target, bool readWrite) {
             auto binding =
-                std::unique_ptr<QRhiShaderResourceBindings>(rhi->newShaderResourceBindings());
+                RhiResourcePtr<QRhiShaderResourceBindings>(rhi->newShaderResourceBindings());
             binding->setBindings(
                 {QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                      0, QRhiShaderResourceBinding::ComputeStage, computeLayoutUniform.get(),
@@ -671,7 +670,7 @@ public:
         if (!verticalLayout || (horizontalComputeEnabled && !horizontalLayout))
             return false;
         const auto pipeline = [&](const QShader &shader, QRhiShaderResourceBindings *bindings) {
-            auto result = std::unique_ptr<QRhiComputePipeline>(rhi->newComputePipeline());
+            auto result = RhiResourcePtr<QRhiComputePipeline>(rhi->newComputePipeline());
             result->setShaderStage({QRhiShaderStage::Compute, shader});
             result->setShaderResourceBindings(bindings);
             if (!result->create())
@@ -845,6 +844,63 @@ public:
         QQuickWindowPrivate::get(window)->context->renderNextFrame(renderer.get());
     }
 };
+// Each prepare or atlas export owns one unsubmitted batch. New slots are
+// visible to repeated masks in this batch, but may only survive its commit.
+// Render-thread operations are synchronous, so rollback never touches another
+// node's entries. Previously submitted pages keep their existing contents.
+class InkBatch final
+{
+    Pool &pool;
+    const qsizetype originalPages;
+    const std::array<Shelf, 4> originalFields;
+    QList<QByteArray> inserted;
+    QRhiResourceUpdateBatch *updates;
+
+public:
+    explicit InkBatch(Pool &owner)
+        : pool(owner), originalPages(owner.inkPages.size()), originalFields(owner.fields),
+          updates(owner.rhi->nextResourceUpdateBatch())
+    {
+    }
+    Q_DISABLE_COPY_MOVE(InkBatch)
+    ~InkBatch()
+    {
+        if (!updates)
+            return;
+        updates->release();
+        pool.fields = originalFields;
+        for (const auto &key : inserted) {
+            const auto slot = pool.locations.take(key).location;
+            if (slot.page < originalPages)
+                pool.inkPages[slot.page]->release(slot.pixels);
+        }
+        pool.inkPages.resize(originalPages);
+    }
+    bool place(const std::shared_ptr<const Ink> &mask, InkLocation &location)
+    {
+        bool uploaded = false;
+        if (!mask || !pool.ink(mask, location, updates, uploaded))
+            return false;
+        if (uploaded)
+            inserted.append(mask->key);
+        return true;
+    }
+    QRhiResourceUpdateBatch *commands() const
+    {
+        return updates;
+    }
+    qsizetype submit(QRhiCommandBuffer *cb)
+    {
+        cb->resourceUpdate(std::exchange(updates, nullptr));
+        return inserted.size();
+    }
+    qsizetype mergeInto(QRhiResourceUpdateBatch *destination)
+    {
+        destination->merge(updates);
+        std::exchange(updates, nullptr)->release();
+        return inserted.size();
+    }
+};
 std::shared_ptr<Pool> windowPool(QQuickWindow *window, const QString &domain)
 {
     static QMutex mutex;
@@ -874,27 +930,28 @@ public:
     std::shared_ptr<Pool> pool;
     qreal maximumScale = 32;
     bool screen = false;
+    bool failed = false;
     std::shared_ptr<Memory> memory = std::make_shared<Memory>();
     // Host writes to Dynamic UBOs accumulate until the QRhi frame ends.
     // A later layer/capture must use a different retained buffer and SRBs.
     struct UniformSlot
     {
-        std::unique_ptr<QRhiBuffer> uniforms;
+        RhiResourcePtr<QRhiBuffer> uniforms;
         QHash<quint64, std::shared_ptr<QRhiShaderResourceBindings>> bindings;
-        std::array<std::unique_ptr<QRhiShaderResourceBindings>, 3> computeBindings;
-        std::array<std::unique_ptr<QRhiShaderResourceBindings>, 6> horizontalBindings;
+        std::array<RhiResourcePtr<QRhiShaderResourceBindings>, 3> computeBindings;
+        std::array<RhiResourcePtr<QRhiShaderResourceBindings>, 6> horizontalBindings;
         int bytes = 0;
     };
     std::vector<std::unique_ptr<UniformSlot>> uniformSlots;
     UniformSlot *uniformSlot = nullptr;
     quint64 uniformFrame = std::numeric_limits<quint64>::max();
     int nextUniformSlot = 0;
-    std::array<std::unique_ptr<QRhiGraphicsPipeline>, 4> pipelines;
-    std::array<std::unique_ptr<QRhiGraphicsPipeline>, 4> finalPipelines;
+    std::array<RhiResourcePtr<QRhiGraphicsPipeline>, 4> pipelines;
+    std::array<RhiResourcePtr<QRhiGraphicsPipeline>, 4> finalPipelines;
     struct MainPipeline
     {
-        std::unique_ptr<QRhiRenderPassDescriptor> pass;
-        std::unique_ptr<QRhiGraphicsPipeline> pipeline;
+        RhiResourcePtr<QRhiRenderPassDescriptor> pass;
+        RhiResourcePtr<QRhiGraphicsPipeline> pipeline;
         int samples = 1;
     };
     std::vector<std::unique_ptr<MainPipeline>> mainPipelines;
@@ -979,11 +1036,13 @@ public:
     }
     void report(const QString &error)
     {
-        const auto notify = status->changed;
-        releaseResources();
-        input.reset();
-        if (notify)
-            notify(error);
+        // An earlier capture may already have recorded this node's pipelines,
+        // curves and uniforms. Retire the node at the next sync, after submission.
+        failed = true;
+        status->ready = false;
+        status->batches = 0;
+        if (status->changed)
+            status->changed(error);
     }
     Params base(QSize size, const Fragment &f, const std::array<InkLocation, 4> &locations,
                 const QTransform &device, qreal scale)
@@ -1020,8 +1079,8 @@ public:
         auto existing = uniformSlot->bindings.value(key);
         if (existing)
             return existing.get();
-        auto s =
-            std::shared_ptr<QRhiShaderResourceBindings>(pool->rhi->newShaderResourceBindings());
+        auto s = std::shared_ptr<QRhiShaderResourceBindings>(pool->rhi->newShaderResourceBindings(),
+                                                             RhiResourceDeleter{});
         std::vector<QRhiShaderResourceBinding> bindings{
             QRhiShaderResourceBinding::uniformBufferWithDynamicOffset(
                 0,
@@ -1096,10 +1155,10 @@ public:
             binding.reset();
         return binding.get();
     }
-    std::unique_ptr<QRhiGraphicsPipeline> pipeline(QString fragment, QRhiRenderPassDescriptor *rp,
-                                                   int samples, bool blend, int channel = -1)
+    RhiResourcePtr<QRhiGraphicsPipeline> pipeline(QString fragment, QRhiRenderPassDescriptor *rp,
+                                                  int samples, bool blend, int channel = -1)
     {
-        auto ps = std::unique_ptr<QRhiGraphicsPipeline>(pool->rhi->newGraphicsPipeline());
+        auto ps = RhiResourcePtr<QRhiGraphicsPipeline>(pool->rhi->newGraphicsPipeline());
         ps->setTopology(QRhiGraphicsPipeline::TriangleStrip);
         ps->setSampleCount(samples);
         ps->setDepthTest(false);
@@ -1131,7 +1190,7 @@ public:
     void prepare() override;
     void render(const RenderState *state) override
     {
-        if (!status->ready || !mainPipeline)
+        if (failed || !status->ready || !mainPipeline)
             return;
         pool->passRendered = true;
         auto *cb = commandBuffer();
@@ -1157,6 +1216,8 @@ public:
 };
 void CanvasNode::prepare()
 {
+    if (failed)
+        return;
     if (!input || input->fragments.isEmpty()) {
         const bool changed = !status->ready.exchange(true) || status->batches.load() != 0;
         status->batches = 0;
@@ -1178,21 +1239,6 @@ void CanvasNode::prepare()
         pool->fields = {};
         pool->passRendered = false;
     }
-    auto *updates = pool->rhi->nextResourceUpdateBatch();
-    ink.resize(input->fragments.size());
-    for (int i = 0; i < input->fragments.size(); ++i)
-        for (int level = 0; level < 4; ++level) {
-            bool uploaded = false;
-            if (!input->fragments[i].ink[level] ||
-                !pool->ink(input->fragments[i].ink[level], ink[i][level], updates, uploaded)) {
-                updates->release();
-                report("Canvas masks exceed the eight-page 32 MiB ink texture budget");
-                return;
-            }
-            if (uploaded)
-                status->uploads.fetch_add(1);
-        }
-    commandBuffer()->resourceUpdate(updates);
     const qreal dpr = window->effectiveDevicePixelRatio();
     const auto parent = matrix()->toTransform();
     const auto deviceToClip =
@@ -1293,6 +1339,14 @@ void CanvasNode::prepare()
         report("Canvas binding forecast exceeds the native budget");
         return;
     }
+    InkBatch batch(*pool);
+    ink.resize(input->fragments.size());
+    for (int i = 0; i < input->fragments.size(); ++i)
+        for (int level = 0; level < 4; ++level)
+            if (!batch.place(input->fragments[i].ink[level], ink[i][level])) {
+                report("Canvas masks exceed the eight-page 32 MiB ink texture budget");
+                return;
+            }
     QSet<quint64> prospectiveBindings;
     for (int i = 0; i < input->fragments.size(); ++i)
         for (int source = 0; source < 4; ++source) {
@@ -1581,11 +1635,13 @@ void CanvasNode::prepare()
                 }
     }
     mainPipeline = mainPipelines[pipelineIndex]->pipeline.get();
-    updates = pool->rhi->nextResourceUpdateBatch();
+    // No fallible validation or allocation remains before the first GPU command.
     if (!params.bytes.isEmpty())
-        updates->updateDynamicBuffer(uniformSlot->uniforms.get(), 0, params.bytes.size(),
-                                     params.bytes.constData());
-    commandBuffer()->resourceUpdate(updates);
+        batch.commands()->updateDynamicBuffer(uniformSlot->uniforms.get(), 0, params.bytes.size(),
+                                              params.bytes.constData());
+    const auto uploads = batch.submit(commandBuffer());
+    if (uploads)
+        status->uploads.fetch_add(uploads);
     for (const auto &effect : effects) {
         if (effect.plan.outline)
             pool->curve(
@@ -1668,19 +1724,17 @@ NativeGlyphAtlas acquireAtlas(QQuickWindow *window, const QString &domain,
         std::shared_ptr<const Prepared> input;
     };
     result.retained = std::make_shared<Retained>(Retained{pool, prepared});
+    InkBatch batch(*pool);
     QHash<int, int> pages;
     for (int i = 0; i < prepared->fragments.size(); ++i) {
         auto fragment = metadata.value(i).toMap();
         QVariantList levels;
         for (int level = 0; level < 4; ++level) {
             InkLocation location;
-            bool uploaded = false;
-            if (!prepared->fragments[i].ink[level] ||
-                !pool->ink(prepared->fragments[i].ink[level], location, updates, uploaded)) {
+            if (!batch.place(prepared->fragments[i].ink[level], location)) {
                 error = "Glyph ink atlas exceeds the eight-page 32 MiB budget";
-                return result;
+                return {};
             }
-            result.uploads += uploaded;
             if (!pages.contains(location.page)) {
                 pages[location.page] = int(result.textures.size());
                 result.textures.push_back(pool->inkPages[location.page]->texture.get());
@@ -1698,6 +1752,7 @@ NativeGlyphAtlas acquireAtlas(QQuickWindow *window, const QString &domain,
         fragment["levels"] = levels;
         result.fragments.append(fragment);
     }
+    result.uploads = batch.mergeInto(updates);
     return result;
 }
 QSGNode *updateNode(QSGNode *old, QQuickWindow *window,
@@ -1706,7 +1761,8 @@ QSGNode *updateNode(QSGNode *old, QQuickWindow *window,
                     const QString &domain)
 {
     auto *node = dynamic_cast<CanvasNode *>(old);
-    if (node && (node->input != input || node->screen != screen || node->domain != domain)) {
+    if (node && (node->failed || node->input != input || node->screen != screen ||
+                 node->domain != domain)) {
         delete node;
         node = nullptr;
         old = nullptr;

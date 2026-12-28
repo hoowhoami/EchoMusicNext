@@ -7,7 +7,7 @@
 #include <QSGTexture>
 #include <QSGTextureProvider>
 #include <QtEndian>
-#include <rhi/qrhi.h>
+#include "graphics/RhiResource_p.h"
 #include <cmath>
 #include <cstring>
 #include <limits>
@@ -36,7 +36,7 @@ struct FloatTexture::Native : std::enable_shared_from_this<Native>
         QByteArray bytes;
         QSize size;
         std::shared_ptr<Reservation> reservation;
-        std::unique_ptr<QRhiTexture> value;
+        RhiResourcePtr<QRhiTexture> value;
         std::function<void(qint64, bool, const QString &)> report;
         bool pending = true;
         qint64 comparisonKey() const override

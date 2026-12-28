@@ -1,7 +1,7 @@
 #pragma once
 #include "EchoGpuSurface.h"
 #include "../GlyphAtlas_p.h"
-#include <rhi/qrhi.h>
+#include "RhiResource_p.h"
 #include <QElapsedTimer>
 #include <QQuickWindow>
 #include <QMatrix4x4>
@@ -40,23 +40,24 @@ struct NativeGpuResource
 {
     ~NativeGpuResource();
     bool reserve(qint64 bytes);
+    void refund(qint64 bytes);
     std::shared_ptr<GpuMemoryBudget> sharedBudget;
     std::shared_ptr<GpuSharedResourceState> shared;
     qint64 charged = 0;
     QString identity;
-    std::unique_ptr<QRhiBuffer> buffer;
+    RhiResourcePtr<QRhiBuffer> buffer;
     // Borrowed scenegraph textures use a no-op deleter; Qt retains ownership.
     std::shared_ptr<QRhiTexture> texture;
     std::shared_ptr<GpuResourceDescription::TextureSource> textureSource;
-    std::map<int, std::unique_ptr<QRhiTexture>> depths;
-    std::map<int, std::unique_ptr<QRhiTexture>> multisamples;
+    std::map<int, RhiResourcePtr<QRhiTexture>> depths;
+    std::map<int, RhiResourcePtr<QRhiTexture>> multisamples;
     QSet<int> initializedSamples;
     bool depthInitialized = false, needsColorInitialization = false;
-    std::unique_ptr<QRhiRenderPassDescriptor> initialColorDescriptor;
-    std::unique_ptr<QRhiTextureRenderTarget> initialColorTarget;
-    std::unique_ptr<QRhiRenderPassDescriptor> initialDepthDescriptor;
-    std::unique_ptr<QRhiTextureRenderTarget> initialDepthTarget;
-    std::unique_ptr<QRhiSampler> sampler;
+    RhiResourcePtr<QRhiRenderPassDescriptor> initialColorDescriptor;
+    RhiResourcePtr<QRhiTextureRenderTarget> initialColorTarget;
+    RhiResourcePtr<QRhiRenderPassDescriptor> initialDepthDescriptor;
+    RhiResourcePtr<QRhiTextureRenderTarget> initialDepthTarget;
+    RhiResourcePtr<QRhiSampler> sampler;
     quint64 revision = 0;
     bool ready = false;
     QString kind;
@@ -65,12 +66,12 @@ struct NativeGpuResource
 struct NativeGpuPass
 {
     QList<QPair<std::shared_ptr<NativeGpuResource>, int>> initializedSamples, discardedSamples;
-    std::unique_ptr<QRhiShaderResourceBindings> bindings;
-    std::unique_ptr<QRhiGraphicsPipeline> graphics;
-    std::unique_ptr<QRhiComputePipeline> compute;
-    std::unique_ptr<QRhiTextureRenderTarget> target;
-    std::unique_ptr<QRhiRenderPassDescriptor> descriptor;
-    std::unique_ptr<QRhiBuffer> transferUniform, stagingBuffer;
+    RhiResourcePtr<QRhiShaderResourceBindings> bindings;
+    RhiResourcePtr<QRhiGraphicsPipeline> graphics;
+    RhiResourcePtr<QRhiComputePipeline> compute;
+    RhiResourcePtr<QRhiTextureRenderTarget> target;
+    RhiResourcePtr<QRhiRenderPassDescriptor> descriptor;
+    RhiResourcePtr<QRhiBuffer> transferUniform, stagingBuffer;
     QVariantMap definition;
 };
 struct PendingGpuReadback
@@ -84,7 +85,7 @@ struct PendingGpuReadback
     qint64 bytes = 0;
     std::shared_ptr<GpuSubmission> submission;
     QRhiReadbackResult result, fence;
-    std::unique_ptr<QRhiBuffer> gpuSnapshot;
+    RhiResourcePtr<QRhiBuffer> gpuSnapshot;
     NativeGpuPass copyPass;
     bool fenceReady = false, bufferReadScheduled = false;
     QPointer<EchoPluginOperation> operation;
@@ -136,20 +137,20 @@ struct GpuRenderState
     QHash<QString, QList<QMetaObject::Connection>> textureSourceConnections;
     std::vector<NativeGpuPass> passes, uploads;
     std::vector<std::shared_ptr<PendingGpuReadback>> reads;
-    std::unique_ptr<QRhiComputePipeline> copyPipeline;
-    std::unique_ptr<QRhiShaderResourceBindings> copyLayout;
-    std::unique_ptr<QRhiBuffer> copySource, copyDestination, copyUniform;
+    RhiResourcePtr<QRhiComputePipeline> copyPipeline;
+    RhiResourcePtr<QRhiShaderResourceBindings> copyLayout;
+    RhiResourcePtr<QRhiBuffer> copySource, copyDestination, copyUniform;
     quint64 copyPipelineBuilds = 0;
-    std::unique_ptr<QRhiBuffer> frameUniform;
-    std::unique_ptr<QRhiTexture> workingTexture;
-    std::unique_ptr<QRhiTexture> workingDepth;
-    std::unique_ptr<QRhiTexture> workingMultisample;
-    std::unique_ptr<QRhiTextureRenderTarget> workingTarget;
-    std::unique_ptr<QRhiRenderPassDescriptor> workingDescriptor;
-    std::unique_ptr<QRhiSampler> outputSampler;
-    std::unique_ptr<QRhiShaderResourceBindings> outputBindings;
-    std::unique_ptr<QRhiGraphicsPipeline> outputPipeline;
-    std::unique_ptr<QRhiRenderPassDescriptor> outputDescriptor;
+    RhiResourcePtr<QRhiBuffer> frameUniform;
+    RhiResourcePtr<QRhiTexture> workingTexture;
+    RhiResourcePtr<QRhiTexture> workingDepth;
+    RhiResourcePtr<QRhiTexture> workingMultisample;
+    RhiResourcePtr<QRhiTextureRenderTarget> workingTarget;
+    RhiResourcePtr<QRhiRenderPassDescriptor> workingDescriptor;
+    RhiResourcePtr<QRhiSampler> outputSampler;
+    RhiResourcePtr<QRhiShaderResourceBindings> outputBindings;
+    RhiResourcePtr<QRhiGraphicsPipeline> outputPipeline;
+    RhiResourcePtr<QRhiRenderPassDescriptor> outputDescriptor;
     bool reportHdrRequested = false, workingNeedsClear = false, workingWithDepth = false;
     quint64 pipelineBuilds = 0;
     quint64 reportGeneration = 0;

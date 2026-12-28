@@ -4,6 +4,7 @@
 #include <rhi/qshader.h>
 #include <cstring>
 #include <QSet>
+#include <QScopeGuard>
 namespace EchoMusic
 {
 namespace
@@ -170,10 +171,16 @@ bool GpuRenderState::updateResources(QRhiResourceUpdateBatch *updates,
                 topology = true;
                 break;
             }
-    if (topology) {
+    if (topology)
         passes.clear();
-        frameRevision = 0;
-    }
+    // A later resource may fail after a provider already changed its handle.
+    // Invalidate cached bindings on every exit, including partial updates.
+    const auto invalidatePasses = qScopeGuard([&] {
+        if (topology) {
+            passes.clear();
+            frameRevision = 0;
+        }
+    });
     for (auto it = resources.begin(); it != resources.end();) {
         if (!descriptions.contains(it->first)) {
             it = resources.erase(it);
@@ -183,11 +190,11 @@ bool GpuRenderState::updateResources(QRhiResourceUpdateBatch *updates,
     }
     for (auto it = descriptions.begin(); it != descriptions.end(); ++it) {
         const auto &d = it.value();
-        auto [found, inserted] = resources.try_emplace(it.key());
         if (d.shared && (!d.shared->active || (d.lease && !*d.lease))) {
             error = "Shared GPU resource or import lease has retired";
             return false;
         }
+        auto [found, inserted] = resources.try_emplace(it.key());
         if (inserted) {
             found->second = d.shared ? sharedAllocation(d) : std::make_shared<NativeGpuResource>();
             if (!found->second) {
@@ -291,15 +298,16 @@ bool GpuRenderState::updateResources(QRhiResourceUpdateBatch *updates,
                 }
                 const QSize extent(d.definition.value("width").toInt(),
                                    d.definition.value("height").toInt());
+                RhiResourcePtr<QRhiTexture> owned;
                 if (volume)
-                    native.texture.reset(rhi->newTexture(f, extent.width(), extent.height(),
-                                                         d.definition.value("depth").toInt(), 1,
-                                                         flags));
+                    owned.reset(rhi->newTexture(f, extent.width(), extent.height(),
+                                                d.definition.value("depth").toInt(), 1, flags));
                 else if (array)
-                    native.texture.reset(rhi->newTextureArray(
-                        f, d.definition.value("layers").toInt(), extent, 1, flags));
+                    owned.reset(rhi->newTextureArray(f, d.definition.value("layers").toInt(),
+                                                     extent, 1, flags));
                 else
-                    native.texture.reset(rhi->newTexture(f, extent, 1, flags));
+                    owned.reset(rhi->newTexture(f, extent, 1, flags));
+                native.texture = std::move(owned);
                 native.needsColorInitialization =
                     !array && !cube && !volume && f != QRhiTexture::D32F &&
                     usage.contains("render-target") && d.data.isEmpty();
@@ -349,6 +357,7 @@ bool GpuRenderState::updateResources(QRhiResourceUpdateBatch *updates,
                     if (!buildTransfer(upload))
                         return false;
                     uploads.push_back(std::move(upload));
+                    continue; // A later allocation can still cancel the staging pass.
                 } else
                     updates->uploadStaticBuffer(native.buffer.get(), d.data);
             } else if (native.texture && !d.data.isEmpty()) {
@@ -366,11 +375,7 @@ bool GpuRenderState::updateResources(QRhiResourceUpdateBatch *updates,
             native.revision = d.revision;
         }
     }
-    if (topology) {
-        passes.clear();
-        frameRevision = 0;
-    }
-    objects = int(resources.size()) + int(passes.size()) + bool(frameUniform);
+    objects = int(resources.size()) + (topology ? 0 : int(passes.size())) + bool(frameUniform);
     return true;
 }
 void GpuRenderState::readback(

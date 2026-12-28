@@ -104,7 +104,7 @@ public:
     {
         setFlag(Blending);
     }
-    QSGTexture *texture = nullptr;
+    QPointer<QSGTexture> texture;
     QVector4D pose;
     QSGMaterialType *type() const override
     {
@@ -136,7 +136,11 @@ void Shader::updateSampledImage(RenderState &state, int binding, QSGTexture **te
 {
     if (binding != 1)
         return;
-    auto *source = static_cast<Material *>(material)->texture;
+    auto *source = static_cast<Material *>(material)->texture.data();
+    if (!source) {
+        *texture = nullptr;
+        return;
+    }
     source->setFiltering(QSGTexture::Linear);
     source->setHorizontalWrapMode(QSGTexture::MirroredRepeat);
     source->setVerticalWrapMode(QSGTexture::MirroredRepeat);
@@ -150,10 +154,11 @@ public:
                          (edge - 1) * (edge - 1) * 6};
     Material material;
     QPointer<QSGTextureProvider> provider;
-    QMetaObject::Connection changed;
+    QMetaObject::Connection changed, destroyed;
     ~MeshNode() override
     {
         QObject::disconnect(changed);
+        QObject::disconnect(destroyed);
     }
     QSizeF size;
     quint32 seed = 0;
@@ -179,12 +184,24 @@ public:
     }
     void preprocess() override
     {
-        if (provider) {
-            material.texture = provider->texture();
-            if (auto *dynamic = dynamic_cast<QSGDynamicTexture *>(material.texture))
-                if (dynamic->updateTexture())
-                    markDirty(DirtyMaterial);
+        // A layer may release or replace its texture between sync and sampling.
+        auto *texture = provider ? provider->texture() : nullptr;
+        auto *dynamic = dynamic_cast<QSGDynamicTexture *>(texture);
+        const bool updated = dynamic && dynamic->updateTexture();
+        texture = provider ? provider->texture() : nullptr;
+        if (updated || material.texture != texture) {
+            material.texture = texture;
+            markDirty(DirtyMaterial);
         }
+        if (blocked != !texture) {
+            blocked = !texture;
+            markDirty(DirtySubtreeBlocked);
+        }
+    }
+    bool blocked = false;
+    bool isSubtreeBlocked() const override
+    {
+        return blocked;
     }
     void rebuild(quint32 newSeed, QSizeF newSize)
     {
@@ -316,12 +333,19 @@ QSGNode *BackgroundMesh::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         node = new MeshNode;
     if (node->provider != provider) {
         disconnect(node->changed);
+        disconnect(node->destroyed);
         node->provider = provider;
+        node->destroyed =
+            connect(provider, &QObject::destroyed, this, &QQuickItem::update, Qt::QueuedConnection);
         node->changed = connect(provider, &QSGTextureProvider::textureChanged, this,
                                 &QQuickItem::update, Qt::QueuedConnection);
     }
     if (node->seed != m_seed || node->size != size())
         node->rebuild(m_seed, size());
+    if (node->blocked) {
+        node->blocked = false;
+        node->markDirty(QSGNode::DirtySubtreeBlocked);
+    }
     node->material.texture = provider->texture();
     const float angle = m_phase * .2 + 2 * m_pulse;
     const float scale = 1 - 2 * m_pulse;

@@ -82,7 +82,7 @@ bool GpuRenderState::buildBufferCopy(NativeGpuPass &pass, QRhiBuffer *source,
             error = "Cannot create copy pipeline layout";
             return false;
         }
-        auto pipeline = std::unique_ptr<QRhiComputePipeline>(rhi->newComputePipeline());
+        auto pipeline = RhiResourcePtr<QRhiComputePipeline>(rhi->newComputePipeline());
         pipeline->setShaderStage({QRhiShaderStage::Compute, shader});
         pipeline->setShaderResourceBindings(copyLayout.get());
         if (!pipeline->create()) {

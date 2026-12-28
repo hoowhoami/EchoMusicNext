@@ -119,7 +119,9 @@ bool GpuRenderState::buildPasses(const QVariantMap &frame, QRhiRenderTarget *out
         return true;
     }
     ++pipelineBuilds;
-    passes.clear();
+    // A rejected frame must never become a reusable prefix of the pass cache.
+    std::vector<NativeGpuPass> built;
+    built.reserve(incoming.size());
     QSet<QString> plannedClears;
     for (int passIndex = 0; passIndex < incoming.size(); ++passIndex) {
         const auto passValue = incoming[passIndex];
@@ -130,7 +132,7 @@ bool GpuRenderState::buildPasses(const QVariantMap &frame, QRhiRenderTarget *out
         if (command != "render" && command != "compute") {
             if (!buildTransfer(pass))
                 return false;
-            passes.push_back(std::move(pass));
+            built.push_back(std::move(pass));
             continue;
         }
         const auto pipeline = resources.find(p.value("pipeline").toString());
@@ -407,8 +409,9 @@ bool GpuRenderState::buildPasses(const QVariantMap &frame, QRhiRenderTarget *out
                 return false;
             }
         }
-        passes.push_back(std::move(pass));
+        built.push_back(std::move(pass));
     }
+    passes = std::move(built);
     objects = int(resources.size()) + int(passes.size()) + bool(frameUniform);
     return true;
 }

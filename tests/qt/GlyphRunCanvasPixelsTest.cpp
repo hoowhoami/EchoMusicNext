@@ -1,4 +1,5 @@
 #include "GlyphRun.h"
+#include "graphics/RhiResource_p.h"
 #include "GlyphRunCanvas_p.h"
 #include "GlyphRunStaticLayout_p.h"
 #include "GlyphAtlas_p.h"
@@ -13,6 +14,7 @@
 #include <QtQuick/private/qquickwindow_p.h>
 #include <QtTest>
 #include <rhi/qrhi.h>
+#include <QtGui/private/qrhi_p.h>
 #include <cmath>
 #include <array>
 #include <algorithm>
@@ -117,6 +119,131 @@ class GlyphRunCanvasPixelsTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void recordedTextureSurvivesLastOwner()
+    {
+        // Also observe the destruction point on immediate backends, where
+        // readback alone could succeed even with a premature delete.
+        struct Lifetime final : QRhiResource
+        {
+            Lifetime(QRhiImplementation *device, bool &flag) : QRhiResource(device), destroyed(flag)
+            {
+            }
+            ~Lifetime() override
+            {
+                destroyed = true;
+            }
+            Type resourceType() const override
+            {
+                return Texture;
+            }
+            void destroy() override {}
+            bool &destroyed;
+        };
+        bool destroyed = false;
+        GlyphTarget scene;
+        QVERIFY(scene.create(1));
+        QRhiReadbackResult read;
+        QImage image(1024, 1024, QImage::Format_RGBA8888_Premultiplied);
+        image.fill(Qt::green);
+        scene.read([&](QRhi *rhi, QRhiCommandBuffer *cb) {
+            EchoMusic::RhiResourcePtr<QRhiTexture> texture(rhi->newTexture(
+                QRhiTexture::RGBA8, image.size(), 1, QRhiTexture::UsedAsTransferSource));
+            QVERIFY(texture->create());
+            auto *updates = rhi->nextResourceUpdateBatch();
+            EchoMusic::RhiResourcePtr<Lifetime> probe(
+                new Lifetime(QRhiResourceUpdateBatchPrivate::get(updates)->rhi, destroyed));
+            updates->uploadTexture(texture.get(), image);
+            updates->readBackTexture(texture.get(), &read);
+            cb->resourceUpdate(updates);
+            texture.reset(); // Before endFrame, including deferred D3D11 command replay.
+            probe.reset();
+            QVERIFY(!destroyed);
+        });
+        QVERIFY(destroyed);
+        QCOMPARE(read.pixelSize, image.size());
+        QVERIFY(read.data == QByteArrayView(reinterpret_cast<const char *>(image.constBits()),
+                                            image.sizeInBytes()));
+    }
+    void failedAtlasExportRollsBackOnlyNewSlots()
+    {
+        using namespace EchoMusic::GlyphCanvas;
+        GlyphTarget scene;
+        QVERIFY(scene.create(1));
+        auto input = std::make_shared<Prepared>();
+        const auto append = [&](int size) {
+            auto mask = std::make_shared<Ink>();
+            mask->key = QByteArray::number(input->fragments.size());
+            mask->image = QImage(size, size, QImage::Format_RGBA8888_Premultiplied);
+            mask->image.fill(Qt::white);
+            Fragment fragment;
+            fragment.ink.fill(mask);
+            input->fragments.append(fragment);
+        };
+        append(32);
+        const auto seed = std::make_shared<Prepared>(*input);
+        append(32);
+        append(540);
+        const auto retry = std::make_shared<Prepared>(*input);
+        for (int i = 0; i < 8; ++i)
+            append(540);
+        EchoMusic::NativeGlyphAtlas live, rejected, recovered, reused;
+        QString error;
+        scene.read([&](QRhi *rhi, QRhiCommandBuffer *cb) {
+            auto *updates = rhi->nextResourceUpdateBatch();
+            const auto acquire = [&](const auto &prepared) {
+                return acquireAtlas(&scene.window, "rollback", prepared, {}, updates, error);
+            };
+            live = acquire(seed);
+            const auto *batch = QRhiResourceUpdateBatchPrivate::get(updates);
+            const auto originalCommands = batch->activeTextureOpCount;
+            rejected = acquire(input);
+            QCOMPARE(batch->activeTextureOpCount, originalCommands);
+            recovered = acquire(retry);
+            reused = acquire(retry);
+            cb->resourceUpdate(updates);
+        });
+        QCOMPARE(live.uploads, 1);
+        QVERIFY(error.contains("eight-page"));
+        QVERIFY(!rejected.retained && rejected.textures.empty());
+        QCOMPARE(recovered.uploads, 2);
+        QCOMPARE(recovered.textures.front(), live.textures.front());
+        QVERIFY(reused.retained);
+        QCOMPARE(reused.uploads, 0);
+    }
+    void rejectedCanvasScaleCanRecover()
+    {
+        GlyphTarget scene;
+        QVERIFY(scene.create(1));
+        QQuickItem parent(scene.window.contentItem());
+        parent.setScale(1.25);
+        EchoMusic::GlyphRun glyph(&parent);
+        glyph.setSize(scene.window.size());
+        glyph.setHaloSampling("canvas");
+        glyph.setMaximumRasterScale(1);
+        const QVariantList runs{QVariantMap{
+            {"key", "ink"}, {"text", "A"}, {"size", 32}, {"maxBlur", 0}, {"maxHaloRadius", 0}}};
+        for (const auto scale : {1.25, 1.}) {
+            parent.setScale(scale);
+            glyph.setRuns(runs);
+            QTRY_VERIFY_WITH_TIMEOUT(!glyph.preparing() && !glyph.metrics().isEmpty(), 5000);
+            glyph.setPoses({QVariantMap{{"key", "ink"}, {"x", 12}, {"y", 40}}});
+            const auto pixels = scene.read();
+            if (scale > 1) {
+                QTRY_VERIFY2(glyph.errorString().contains("maximumRasterScale"),
+                             qPrintable(glyph.errorString()));
+                QVERIFY(!glyph.ready());
+                QCOMPARE(glyph.textureUploads(), 0);
+            } else {
+                QVERIFY2(glyph.ready(), qPrintable(glyph.errorString()));
+                QVERIFY(glyph.textureUploads() > 0);
+                int ink = 0;
+                for (int y = 0; y < pixels.height(); ++y)
+                    for (int x = 0; x < pixels.width(); ++x)
+                        ink += qAlpha(pixels.pixel(x, y)) > 32;
+                QVERIFY(ink > 50);
+            }
+        }
+    }
     void staticLiveLayoutsKeepIndependentPixelsAndRetirement_data()
     {
         QTest::addColumn<qreal>("ratio");

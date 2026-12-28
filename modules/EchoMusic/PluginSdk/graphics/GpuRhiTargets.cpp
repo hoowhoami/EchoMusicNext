@@ -57,12 +57,15 @@ QRhiRenderTarget *GpuRenderState::buildRenderTarget(NativeGpuPass &pass,
             const int bytes = format == QRhiTexture::RGBA32F   ? 16
                               : format == QRhiTexture::RGBA16F ? 8
                                                                : 4;
-            if (!resource->reserve(qint64(size.width()) * size.height() * samples * bytes)) {
+            const auto allocation = qint64(size.width()) * size.height() * samples * bytes;
+            if (!resource->reserve(allocation)) {
                 error = "Multisample attachment exceeds native GPU budget";
                 return nullptr;
             }
             texture.reset(rhi->newTexture(format, size, samples, QRhiTexture::RenderTarget));
             if (!texture->create()) {
+                texture.reset();
+                resource->refund(allocation);
                 error = "Cannot allocate multisample attachment";
                 return nullptr;
             }
@@ -153,13 +156,16 @@ QRhiRenderTarget *GpuRenderState::buildRenderTarget(NativeGpuPass &pass,
             const int key = gpuDepthKey(first) * 16 + samples;
             auto &attachment = resource->depths[key];
             if (!attachment) {
-                if (!resource->reserve(qint64(extent.width()) * extent.height() * 4 * samples)) {
+                const auto allocation = qint64(extent.width()) * extent.height() * 4 * samples;
+                if (!resource->reserve(allocation)) {
                     error = "Shared depth allocation exceeds GPU budget";
                     return nullptr;
                 }
                 attachment.reset(
                     rhi->newTexture(QRhiTexture::D32F, extent, samples, QRhiTexture::RenderTarget));
                 if (!attachment->create()) {
+                    attachment.reset();
+                    resource->refund(allocation);
                     error = "Cannot create offscreen depth attachment";
                     return nullptr;
                 }

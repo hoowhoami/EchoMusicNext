@@ -31,6 +31,7 @@ qt_add_qml_module(
     EchoGpuSurface.h
     EchoGpuSurface.cpp
     graphics/GpuRhi_p.h
+    graphics/RhiResource_p.h
     graphics/GpuTextureLayout_p.h
     graphics/GpuRhiResources.cpp
     graphics/GpuSubmissions.cpp

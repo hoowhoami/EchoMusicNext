@@ -36,8 +36,14 @@ NativeGpuResource::~NativeGpuResource()
     texture.reset();
     buffer.reset();
     sampler.reset();
-    if (sharedBudget && charged)
-        sharedBudget->native.release(charged);
+    refund(charged);
+}
+void NativeGpuResource::refund(qint64 bytes)
+{
+    if (sharedBudget && bytes) {
+        sharedBudget->native.release(bytes);
+        charged -= bytes;
+    }
 }
 bool NativeGpuResource::reserve(qint64 bytes)
 {

@@ -130,6 +130,7 @@ private slots:
     void fullCoverTrimRendering();
     void fullCoverTrimCachedFrame();
     void backgroundMemoryAndLifecycle();
+    void backgroundMeshProviderRetirement();
     void backgroundMeshQualityAndRhythmBudget();
     void backgroundMeshReferenceAndCoverTransitions();
     void fullCoverSurvivesWindowMaterials();

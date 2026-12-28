@@ -39,6 +39,7 @@ bool GpuRenderState::prepareOutput(QRhiRenderTarget *output)
     workingMultisample.reset();
     workingTexture.reset();
     frameRevision = 0;
+    outputFormat.clear();
     const auto workFormat =
         rhi->isTextureFormatSupported(QRhiTexture::RGBA16F, QRhiTexture::RenderTarget)
             ? QRhiTexture::RGBA16F
@@ -102,6 +103,7 @@ bool GpuRenderState::prepareOutput(QRhiRenderTarget *output)
     blend.enable = true;
     outputPipeline->setTargetBlends({blend});
     if (!outputPipeline->create()) {
+        outputPipeline.reset();
         error = "Cannot create HDR/SDR output pipeline";
         return false;
     }

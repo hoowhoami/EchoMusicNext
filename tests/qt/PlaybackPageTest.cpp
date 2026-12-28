@@ -74,6 +74,9 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSGRendererInterface>
+#include <QSGTextureProvider>
+#include <QSGTexture>
+#include <QSGNode>
 #include <QSignalSpy>
 #include <QSignalMapper>
 #include <QStyleHints>
@@ -8308,6 +8311,72 @@ void PlaybackPageTest::artworkStylesAndFullCover()
     QTRY_VERIFY(!selector->isVisible());
     QVERIFY(warnings.isEmpty());
 }
+void PlaybackPageTest::backgroundMeshProviderRetirement()
+{
+    struct Texture final : QSGTexture
+    {
+        qint64 comparisonKey() const override
+        {
+            return 1;
+        }
+        QSize textureSize() const override
+        {
+            return {32, 32};
+        }
+        bool hasAlphaChannel() const override
+        {
+            return true;
+        }
+        bool hasMipmaps() const override
+        {
+            return false;
+        }
+    };
+    struct Provider final : QSGTextureProvider
+    {
+        std::unique_ptr<Texture> current = std::make_unique<Texture>();
+        QSGTexture *texture() const override
+        {
+            return current.get();
+        }
+    };
+    struct Source final : QQuickItem
+    {
+        std::unique_ptr<Provider> provider = std::make_unique<Provider>();
+        bool isTextureProvider() const override
+        {
+            return true;
+        }
+        QSGTextureProvider *textureProvider() const override
+        {
+            return provider.get();
+        }
+    } source;
+    struct Mesh final : BackgroundMesh
+    {
+        using BackgroundMesh::updatePaintNode;
+    } mesh;
+    mesh.setSize({100, 100});
+    mesh.setSource(&source);
+    std::unique_ptr<QSGNode> node(mesh.updatePaintNode(nullptr, nullptr));
+    QVERIFY(node);
+    node->preprocess();
+    QVERIFY(!node->isSubtreeBlocked());
+    source.provider->current.reset();
+    node->preprocess();
+    QVERIFY(node->isSubtreeBlocked());
+    source.provider->current = std::make_unique<Texture>();
+    node.reset(mesh.updatePaintNode(node.release(), nullptr));
+    QVERIFY(node);
+    node->preprocess();
+    QVERIFY(!node->isSubtreeBlocked());
+    source.provider.reset();
+    node->preprocess();
+    QVERIFY(node->isSubtreeBlocked());
+    node.reset(mesh.updatePaintNode(node.release(), nullptr));
+    QVERIFY(!node);
+}
+
 void PlaybackPageTest::backgroundMeshQualityAndRhythmBudget()
 {
     Session session;
