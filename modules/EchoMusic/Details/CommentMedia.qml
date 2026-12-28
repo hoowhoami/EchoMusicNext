@@ -129,10 +129,12 @@ Item {
                             readonly property real limitX: Math.max(0, (picture.paintedWidth * zoom - width) / 2)
                             readonly property real limitY: Math.max(0, (picture.paintedHeight * zoom - height) / 2)
                             property bool panning: false
+                            property bool allowMomentum: false
                             property point lastPoint
                             cursorShape: panning ? Qt.ClosedHandCursor : ready && (limitX > 0 || limitY > 0) ? Qt.OpenHandCursor : Qt.ArrowCursor
                             function resetView(): void {
                                 panning = false;
+                                allowMomentum = false;
                                 steps = 0;
                                 picture.x = 0;
                                 picture.y = 0;
@@ -142,6 +144,7 @@ Item {
                                 picture.y = Math.max(-limitY, Math.min(limitY, y));
                             }
                             function zoomBy(delta: real, x: real, y: real): void {
+                                allowMomentum = false;
                                 const next = Math.max(-4, Math.min(10, steps + delta));
                                 const ratio = Math.pow(stepFactor, next - steps);
                                 const dx = x - width / 2;
@@ -155,14 +158,30 @@ Item {
                             }
                             onLimitXChanged: picture.x = Math.max(-limitX, Math.min(limitX, picture.x))
                             onLimitYChanged: picture.y = Math.max(-limitY, Math.min(limitY, picture.y))
+                            onReadyChanged: if (!ready)
+                                allowMomentum = false
                             onWheel: event => {
-                                if (!ready)
+                                event.accepted = true;
+                                if (!ready || pinch.active || panning)
                                     return;
-                                const delta = event.pixelDelta.y || event.pixelDelta.x ? event.pixelDelta.y / 100 : event.angleDelta.y / 120;
-                                if (delta)
-                                    zoomBy(Math.max(-3, Math.min(3, delta)), event.x, event.y);
+                                const pixels = event.pixelDelta;
+                                const angle = event.angleDelta;
+                                // Cocoa can supply pixels for a notched wheel too. Respect the
+                                // device and scroll phase before falling back to pixel-only input.
+                                if (event.device?.type === PointerDevice.TouchPad || event.phase !== Qt.NoScrollPhase || (!angle.x && !angle.y)) {
+                                    // Use native inertia only for a pan that started on this image.
+                                    if (event.phase === Qt.ScrollMomentum && !allowMomentum)
+                                        return;
+                                    allowMomentum = event.phase !== Qt.ScrollEnd && (limitX > 0 || limitY > 0);
+                                    const movement = pixels.x || pixels.y ? pixels : angle;
+                                    // Wheel deltas are in window coordinates. The dialog scales its content.
+                                    pan(picture.x + movement.x / dialog.uiScale, picture.y + movement.y / dialog.uiScale);
+                                } else if (angle.y) {
+                                    zoomBy(Math.max(-3, Math.min(3, angle.y / 120)), event.x, event.y);
+                                }
                             }
                             onPressed: mouse => {
+                                allowMomentum = false;
                                 panning = ready && (limitX > 0 || limitY > 0);
                                 lastPoint = Qt.point(mouse.x, mouse.y);
                             }
@@ -177,6 +196,7 @@ Item {
                             onDoubleClicked: resetView()
                             ContextMenu.onRequested: position => media.showMenu(stage, position, "", dialog.current, true)
                             PinchHandler {
+                                id: pinch
                                 target: null
                                 enabled: stage.ready
                                 // Native pinches report a relative factor. Share the wheel's anchor and limits.
@@ -218,7 +238,7 @@ Item {
                                 fillMode: Image.PreserveAspectFit
                                 scale: stage.zoom
                                 Accessible.name: qsTr("评论图片")
-                                Accessible.description: qsTr("双指捏合、滚轮或加减键缩放，拖动平移，双击或按 0 还原")
+                                Accessible.description: qsTr("双指捏合、滚轮或加减键缩放，放大后双指滑动或拖动平移，双击或按 0 还原")
                             }
                             Label {
                                 objectName: "commentPreviewZoom"

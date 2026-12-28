@@ -1513,8 +1513,15 @@ Window {
             QCOMPARE(sources, urls);
         }
     }
+    void commentPreviewZoomAndPan_data()
+    {
+        QTest::addColumn<qreal>("uiScale");
+        QTest::newRow("default") << 1.;
+        QTest::newRow("scaled-dialog") << 1.25;
+    }
     void commentPreviewZoomAndPan()
     {
+        QFETCH(qreal, uiScale);
         QTemporaryDir dir;
         SettingsStore settings(dir.filePath("settings.ini"));
         ThemeStore theme(settings);
@@ -1542,6 +1549,7 @@ Window {
         auto *scene = window->contentItem();
         auto *media = visual(scene, "commentMedia");
         QVERIFY(media);
+        QVERIFY(media->setProperty("uiScale", uiScale));
         QVariantList pictures;
         for (const QSize size : {QSize(120, 800), QSize(900, 120)}) {
             QImage image(size, QImage::Format_RGB32);
@@ -1563,6 +1571,10 @@ Window {
         QVERIFY(stage && picture && badge);
         QTRY_VERIFY(stage->property("ready").toBool());
         const auto center = stage->mapToScene(stage->boundingRect().center()).toPoint();
+        const auto offset = [&] {
+            return picture->mapToScene(picture->boundingRect().center()) -
+                   stage->mapToScene(stage->boundingRect().center());
+        };
         // A native trackpad pinch reaches the window separately from pixel scrolling.
         QPointingDevice pad("preview pad", 9006, QInputDevice::DeviceType::TouchPad,
                             QPointingDevice::PointerType::Finger,
@@ -1579,28 +1591,49 @@ Window {
             send(Qt::EndNativeGesture, 0);
         };
         const auto anchor = center + QPoint(0, 80);
+        QPointingDevice mouse("preview mouse", 9007, QInputDevice::DeviceType::Mouse,
+                              QPointingDevice::PointerType::Generic,
+                              QInputDevice::Capability::Position, 1, 3);
+        const auto scroll = [&](const QPointingDevice &device, QPoint pixels, QPoint angle,
+                                Qt::ScrollPhase phase = Qt::NoScrollPhase) {
+            QWheelEvent event(anchor, window->mapToGlobal(anchor), pixels, angle, Qt::NoButton,
+                              Qt::NoModifier, phase, false, Qt::MouseEventNotSynthesized, &device);
+            QGuiApplication::sendEvent(window, &event);
+            QVERIFY(event.isAccepted());
+        };
+        scroll(pad, {}, {}, Qt::ScrollBegin);
+        scroll(pad, {14, 25}, {28, 50}, Qt::ScrollUpdate);
+        scroll(pad, {}, {}, Qt::ScrollEnd);
+        QCOMPARE(picture->scale(), 1.);
+        QCOMPARE(picture->position(), QPointF());
+        QCOMPARE(dialog->property("index").toInt(), 0);
         pinch(anchor, 2, {.25, .2});
         QVERIFY(qAbs(picture->scale() - 1.5) < .001);
-        QVERIFY(qAbs(picture->y() + 40) < 1);
+        scroll(pad, {0, 12}, {}, Qt::ScrollMomentum);
+        QVERIFY(qAbs(offset().y() + 40) < 1);
         QCOMPARE(picture->x(), 0.);
         QCOMPARE(badge->property("text").toString(), "150%");
         pinch(anchor, 0, {-.2});
         QVERIFY(qAbs(picture->scale() - 1.2) < .001);
-        QVERIFY(qAbs(picture->y() + 16) < 1);
-        QTest::keyClick(window, Qt::Key_0);
-        const auto wheel = [&](QPoint pixels, QPoint angle) {
-            QWheelEvent event(anchor, window->mapToGlobal(anchor), pixels, angle, Qt::NoButton,
-                              Qt::NoModifier, Qt::NoScrollPhase, false);
-            QGuiApplication::sendEvent(window, &event);
-        };
-        wheel({20, 0}, {});
-        QCOMPARE(picture->scale(), 1.);
-        wheel({0, 10}, {});
-        QVERIFY(picture->scale() > 1 && picture->scale() < 1.03);
-        for (int i = 0; i < 9; ++i)
-            wheel({0, 10}, {});
+        QVERIFY(qAbs(offset().y() + 16) < 1);
+        const auto beforePan = offset().y();
+        scroll(pad, {}, {}, Qt::ScrollBegin);
+        scroll(pad, {20, 12}, {40, 24}, Qt::ScrollUpdate);
+        QCOMPARE(picture->x(), 0.);
+        QCOMPARE(offset().y(), beforePan + 12);
+        scroll(pad, {0, 6}, {0, 12}, Qt::ScrollMomentum);
+        QCOMPARE(offset().y(), beforePan + 18);
+        scroll(pad, {}, {}, Qt::ScrollEnd);
+        scroll(pad, {0, -400}, {0, -800});
+        QCOMPARE(picture->y(), -stage->property("limitY").toReal());
         QVERIFY(qAbs(picture->scale() - 1.2) < .001);
-        QVERIFY(qAbs(picture->y() + 16) < 1);
+        QTest::keyClick(window, Qt::Key_0);
+        scroll(mouse, {20, 0}, {});
+        QCOMPARE(picture->scale(), 1.);
+        // Cocoa may also report pixel deltas for a notched mouse wheel.
+        scroll(mouse, {0, 20}, {0, 120});
+        QVERIFY(qAbs(picture->scale() - 1.2) < .001);
+        QVERIFY(qAbs(offset().y() + 16) < 1);
         QVERIFY(badge->isVisible());
         QCOMPARE(badge->property("text").toString(), "120%");
         QContextMenuEvent event(QContextMenuEvent::Mouse, center, window->mapToGlobal(center));
@@ -1613,6 +1646,7 @@ Window {
         QCOMPARE(menu->property("image"), pictures.first().toMap().value("url"));
         pinch(anchor, 2, {.5});
         QVERIFY(qAbs(picture->scale() - 1.2) < .001);
+        QVERIFY(qAbs(offset().y() + 16) < 1);
         QVERIFY(QMetaObject::invokeMethod(menu, "close"));
         QTRY_VERIFY(!menu && stage->property("ready").toBool());
         QTest::mousePress(window, Qt::LeftButton, {}, center);
@@ -1627,7 +1661,7 @@ Window {
         QCOMPARE(picture->scale(), 1.);
         QVERIFY(!badge->isVisible());
         for (int i = 0; i < 14; ++i)
-            wheel({}, {0, 120});
+            scroll(mouse, {}, {0, 120});
         QVERIFY(qAbs(picture->scale() - std::pow(1.2, 10)) < .001);
         for (int i = 0; i < 10; ++i)
             QTest::keyClick(window, Qt::Key_Minus);
@@ -1641,9 +1675,17 @@ Window {
         QTest::keyClick(window, Qt::Key_Plus);
         QVERIFY(stage->property("limitX").toReal() > 0);
         QCOMPARE(stage->property("limitY").toReal(), 0.);
+        scroll(pad, {18, 0}, {}, Qt::ScrollMomentum);
+        QCOMPARE(picture->position(), QPointF());
+        scroll(pad, {-22, 5}, {-44, 10});
+        QCOMPARE(offset(), QPointF(-22, 0));
+        scroll(pad, {-500, 0}, {});
+        QCOMPARE(picture->x(), -stage->property("limitX").toReal());
+        QCOMPARE(dialog->property("index").toInt(), 1);
+        QVERIFY(qAbs(picture->scale() - 1.2) < .001);
         QTest::mouseDClick(window, Qt::LeftButton, {}, center);
         QCOMPARE(picture->scale(), 1.);
-        wheel({}, {0, 120});
+        scroll(mouse, {}, {0, 120});
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog);
         QVERIFY(open());
