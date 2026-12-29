@@ -17,7 +17,6 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QSignalSpy>
-#include <QScopeGuard>
 #include <QTemporaryDir>
 #include <QtTest>
 #include <memory>
@@ -52,6 +51,30 @@ struct Session
     {
         theme.setMotionEnabled(false);
         theme.attachToEngine(engine);
+    }
+};
+struct ManagementSession : Session
+{
+    ApiClient api{DeviceIdentity::temporary()};
+    AccountService account{api};
+    PlaybackService playback{api, preferences, nullptr, directory.filePath("playback.sqlite")};
+    RouteController router;
+    ShellSettings settings{preferences};
+    ShellController shell{preferences, router};
+    PluginRuntime runtime{engine,
+                          preferences,
+                          {playback, theme, shell, router, account, api},
+                          directory.filePath("plugins")};
+    PluginManager manager{runtime, preferences};
+    ~ManagementSession()
+    {
+        root.reset();
+        QSignalSpy closed(&runtime, &PluginRuntime::closed);
+        runtime.shutdown();
+        const bool drained = QTest::qWaitFor([&] { return closed.count() == 1; }, 7000);
+        playback.shutdown();
+        api.shutdown();
+        QVERIFY(drained);
     }
 };
 } // namespace
@@ -455,30 +478,84 @@ ApplicationWindow {
         }
         QVERIFY(warnings.isEmpty());
     }
+    void cardHoverFollowsCorners()
+    {
+        ManagementSession session;
+        session.runtime.start();
+        QTRY_VERIFY(!session.runtime.loading());
+        session.theme.setMotionEnabled(true);
+        QQmlComponent component(&session.engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Plugins
+Window {
+    id: win
+    required property PluginManager manager
+    visible: true
+    width: 640; height: 460
+    PluginCard {
+        objectName: "card"
+        x: 24; y: 24; width: 440; height: 304
+        transformOrigin: Item.TopLeft
+        manager: win.manager
+        record: ({id: "corner-test", name: "Corner test", version: "1.0.0",
+                  enabled: true, compatible: true, active: true})
+    }
+})",
+                          QUrl("qrc:/plugin-card-hover.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        session.root.reset(component.createWithInitialProperties(
+            {{"manager", QVariant::fromValue(&session.manager)}}));
+        auto *window = qobject_cast<QQuickWindow *>(session.root.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        auto *card = visual(window->contentItem(), "card");
+        QVERIFY(card);
+        auto *ring = visual(card, "pluginCardLocateRing");
+        auto *lift = card->findChild<QObject *>("pluginCardLift");
+        QVERIFY(ring && lift);
+        QSignalSpy transitions(lift, SIGNAL(runningChanged(bool)));
+        QVERIFY(transitions.isValid());
+        const QPoint outside(2, 2);
+        for (bool market : {false, true}) {
+            card->setProperty("marketplace", market);
+            session.theme.setMode(market ? ThemeStore::Dark : ThemeStore::Light);
+            for (qreal scale : {1., 1.25}) {
+                card->setScale(scale);
+                card->setProperty("highlighted", market);
+                QTest::mouseMove(window, outside);
+                const auto origin = card->mapToScene(QPointF());
+                const auto original = ring->mapToScene(QPointF());
+                const auto move = [&](qreal x, qreal y) {
+                    QTest::mouseMove(window, (origin + QPointF(x, y) * scale).toPoint());
+                };
+                const auto w = card->width(), h = card->height();
+                transitions.clear();
+                for (auto point :
+                     {QPointF(1, 1), QPointF(w - 1, 1), QPointF(1, h - 1), QPointF(w - 1, h - 1)}) {
+                    QVERIFY(!card->contains(point));
+                    move(point.x(), point.y());
+                    QCOMPARE(transitions.size(), 0);
+                    QCOMPARE(ring->mapToScene(QPointF()), original);
+                }
+                // The arc is not a rectangular inset. The adjacent part of the
+                // rounded corner and the last pixel of a straight edge must lift.
+                move(4, 4);
+                QTRY_COMPARE(ring->mapToScene(QPointF()), original - QPointF(0, scale));
+                move(w / 2, h - 1);
+                QTest::qWait(250);
+                QCOMPARE(transitions.size(), 2);
+                move(w - 1, h - 1);
+                QTRY_COMPARE(ring->mapToScene(QPointF()), original);
+                QTRY_COMPARE(transitions.size(), 4);
+            }
+        }
+    }
     void completePageKeepsDividerAndFilters()
     {
-        Session session;
-        ApiClient api(DeviceIdentity::temporary());
-        AccountService account(api);
-        PlaybackService playback(api, session.preferences, nullptr,
-                                 session.directory.filePath("playback.sqlite"));
-        RouteController router;
-        ShellSettings settings(session.preferences);
-        ShellController shell(session.preferences, router);
-        PluginRuntime runtime(session.engine, session.preferences,
-                              {playback, session.theme, shell, router, account, api},
-                              session.directory.filePath("plugins"));
-        PluginManager manager(runtime, session.preferences);
-        const auto close = qScopeGuard([&] {
-            session.root.reset();
-            QSignalSpy closed(&runtime, &PluginRuntime::closed);
-            runtime.shutdown();
-            QVERIFY(QTest::qWaitFor([&] { return closed.count() == 1; }, 7000));
-            playback.shutdown();
-            api.shutdown();
-        });
-        runtime.start();
-        QTRY_VERIFY(!runtime.loading());
+        ManagementSession session;
+        session.runtime.start();
+        QTRY_VERIFY(!session.runtime.loading());
+        auto &router = session.router;
         QVERIFY(router.registerPage({"plugin-management",
                                      "/plugins",
                                      QUrl("qrc:/qt/qml/EchoMusic/Plugins/PluginManagementPage.qml"),
@@ -528,10 +605,10 @@ Window {
                     // tree without starting a remote marketplace request.
                     QVERIFY(router.navigate("other"));
                     session.root.reset(component.createWithInitialProperties(
-                        {{"manager", QVariant::fromValue(&manager)},
+                        {{"manager", QVariant::fromValue(&session.manager)},
                          {"router", QVariant::fromValue(&router)},
                          {"context", QVariant::fromValue(context)},
-                         {"settings", QVariant::fromValue(&settings)},
+                         {"settings", QVariant::fromValue(&session.settings)},
                          {"marketplace", marketplace},
                          {"pageWidth", pageWidth}}));
                     QVERIFY2(session.root, qPrintable(component.errorString()));

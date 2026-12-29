@@ -228,6 +228,7 @@ qt_add_qml_module(
     EchoGlassSurface.qml
     EchoPopupSurface.qml
     EchoRoundedRect.qml
+    EchoRoundedHitMask.qml
     EchoDialogCloseButton.qml
     EchoCountLabel.qml
     EchoDetailTabs.qml

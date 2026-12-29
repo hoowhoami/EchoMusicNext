@@ -7,7 +7,7 @@ import EchoMusic.Theme
 import EchoMusic.Controls
 import EchoMusic.Plugins
 
-Rectangle {
+Item {
     id: card
     required property var record
     required property PluginManager manager
@@ -100,36 +100,47 @@ Rectangle {
     }
     readonly property var displayTags: Array.from(new Set(record.displayTags || record.tags || []))
     implicitHeight: content.implicitHeight + 34
-    radius: Theme.cardRadius
-    opacity: !marketplace && !record.enabled ? 0.72 : warning ? 0.9 : 1
-    color: warning ? Theme.withAlpha("#f59e0b", 0.1) : currentFailure ? Theme.withAlpha(Theme.colors.danger, 0.1) : Theme.mutedSurface
-    border.color: highlighted ? Theme.mix(Theme.subtleBorder, Theme.accent, 0.72) : warning ? Theme.mix(Theme.subtleBorder, "#f59e0b", 0.34) : currentFailure ? Theme.mix(Theme.subtleBorder, Theme.colors.danger, 0.3) : "transparent"
-    Rectangle {
-        objectName: "pluginCardLocateRing"
-        anchors.fill: parent
-        anchors.margins: -3
-        radius: card.radius + 3
-        color: "transparent"
-        border.width: 3
-        border.color: Theme.withAlpha(Theme.accent, 0.14)
-        visible: card.highlighted
+    readonly property real radius: Theme.cardRadius
+    containmentMask: EchoRoundedHitMask {
+        target: card
+        radius: card.radius
     }
-    // Hover lifts the card without adding a border.
-    transform: Translate {
-        y: card.resourceActive && hover.hovered && Theme.store.motionEnabled ? -1 : 0
-        Behavior on y {
-            enabled: motion.allowed
-            NumberAnimation {
-                id: lift
-                objectName: "pluginCardLift"
-                duration: Theme.normalDuration
-                easing.type: Easing.BezierSpline
-                easing.bezierCurve: Theme.easeStandard
+    opacity: !marketplace && !record.enabled ? 0.72 : warning ? 0.9 : 1
+    readonly property color color: warning ? Theme.withAlpha("#f59e0b", 0.1) : currentFailure ? Theme.withAlpha(Theme.colors.danger, 0.1) : Theme.mutedSurface
+    // Keep the hit area stationary when the artwork rises under the pointer.
+    Rectangle {
+        id: surface
+        anchors.fill: parent
+        radius: card.radius
+        color: card.color
+        border.color: card.highlighted ? Theme.mix(Theme.subtleBorder, Theme.accent, 0.72) : card.warning ? Theme.mix(Theme.subtleBorder, "#f59e0b", 0.34) : card.currentFailure ? Theme.mix(Theme.subtleBorder, Theme.colors.danger, 0.3) : "transparent"
+        Rectangle {
+            objectName: "pluginCardLocateRing"
+            anchors.fill: parent
+            anchors.margins: -3
+            radius: card.radius + 3
+            color: "transparent"
+            border.width: 3
+            border.color: Theme.withAlpha(Theme.accent, 0.14)
+            visible: card.highlighted
+        }
+        transform: Translate {
+            y: card.resourceActive && hover.hovered && Theme.store.motionEnabled ? -1 : 0
+            Behavior on y {
+                enabled: motion.allowed
+                NumberAnimation {
+                    id: lift
+                    objectName: "pluginCardLift"
+                    duration: Theme.normalDuration
+                    easing.type: Easing.BezierSpline
+                    easing.bezierCurve: Theme.easeStandard
+                }
             }
         }
     }
     HoverHandler {
         id: hover
+        enabled: card.resourceActive
     }
     EchoMotionScope {
         id: motion
@@ -139,6 +150,7 @@ Rectangle {
     }
     ColumnLayout {
         id: content
+        parent: surface
         x: 17
         y: 17
         width: card.width - 34

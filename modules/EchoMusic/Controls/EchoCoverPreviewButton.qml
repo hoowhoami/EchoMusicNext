@@ -14,6 +14,10 @@ EchoActionButton {
     padding: 0
     visible: cover !== null && cover.resourceActive && cover.status === Image.Ready
     Accessible.name: qsTr("预览%1").arg(previewTitle)
+    containmentMask: EchoRoundedHitMask {
+        target: button
+        radius: button.cover?.cornerRadius ?? 0
+    }
     background: Rectangle {
         visible: button.enabled && (button.hovered || button.visualFocus)
         color: button.down ? "#66000000" : "#44000000"

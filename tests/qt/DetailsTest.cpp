@@ -565,6 +565,14 @@ void checkArtwork(QQuickWindow *window, const QString &url, const QString &title
     QTRY_VERIFY(button = visual(scene, "coverPreviewButton"));
     QCOMPARE(button->property("previewTitle").toString(), title);
     QVERIFY(button->isEnabled());
+    const auto corner =
+        title == "歌手头像" ? QPointF(button->width() * .1, button->height() * .1) : QPointF(1, 1);
+    QVERIFY(!button->contains(corner));
+    const auto outside = button->mapToScene(corner).toPoint();
+    QTest::mouseMove(window, outside);
+    QVERIFY(!button->property("hovered").toBool());
+    QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, outside);
+    QVERIFY(!imagePreview(window));
     click(window, button);
     QPointer<QObject> dialog;
     QTRY_VERIFY((dialog = imagePreview(window)) && dialog->property("opened").toBool());
