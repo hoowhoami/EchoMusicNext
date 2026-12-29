@@ -383,12 +383,14 @@ void PlaybackStorageWorker::initialize(const QString &path)
             SqlDiagnostics::failure(m_database, "initialize.commit", m_database.lastError()));
         return;
     }
-    for (const auto *sql :
-         {"PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL", "PRAGMA synchronous=NORMAL",
-          "CREATE INDEX IF NOT EXISTS playback_history_payload_ref ON "
-          "playback_history(payload_key)",
-          "CREATE INDEX IF NOT EXISTS playback_queue_payload_ref ON "
-          "playback_tracks(payload_key)"})
+    // Queue restore and history reads scan many pages once. Keep a small
+    // connection-local working set for later checkpoints and payload lookups.
+    for (const auto *sql : {"PRAGMA foreign_keys=ON", "PRAGMA journal_mode=WAL",
+                            "PRAGMA synchronous=NORMAL", "PRAGMA cache_size=-512",
+                            "CREATE INDEX IF NOT EXISTS playback_history_payload_ref ON "
+                            "playback_history(payload_key)",
+                            "CREATE INDEX IF NOT EXISTS playback_queue_payload_ref ON "
+                            "playback_tracks(payload_key)"})
         if (!q.exec(QString::fromLatin1(sql))) {
             emit failed(
                 SqlDiagnostics::failure(m_database, "initialize.configure_wal", q.lastError()));
@@ -452,6 +454,7 @@ void PlaybackStorageWorker::load(quint64 account, quint64 revision, bool project
             return;
         }
         QSqlQuery tracks(m_database);
+        tracks.setForwardOnly(true);
         tracks.prepare(
             "SELECT "
             "catalog_id,hash,title,artist,album,cover,local_path,album_id,song_id,duration_ms,next_"
@@ -963,7 +966,10 @@ void PlaybackStorageWorker::loadHistory(quint64 account, quint64 revision, bool 
         emit historyFailed(tr("播放历史存储不可用"), account, revision);
         return;
     }
+    // Only the parsed snapshots need to live past each row. Avoid retaining a
+    // second result set with every serialized snapshot in the SQL driver.
     QSqlQuery q(m_database);
+    q.setForwardOnly(true);
     q.prepare(
         QString(
             "SELECT h.track_key,h.played_at,h.listened_ms,h.play_count,%1,h.rowid,h.payload_key "

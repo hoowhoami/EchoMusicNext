@@ -82,11 +82,12 @@ struct SessionDatabase::State
     static QString configure(QSqlDatabase &database)
     {
         // These settings apply only to disposable session data. Durable queues,
-        // history and accounts keep their existing repository settings.
+        // history and accounts keep their own repository settings. The pager
+        // supplements the domain presentation caches, including after recovery.
         QSqlQuery query(database);
         for (const auto *sql :
              {"PRAGMA foreign_keys=ON", "PRAGMA journal_mode=TRUNCATE", "PRAGMA synchronous=OFF",
-              "PRAGMA cache_size=-4096", "PRAGMA temp_store=FILE"})
+              "PRAGMA cache_size=-1024", "PRAGMA temp_store=FILE"})
             if (!query.exec(QString::fromLatin1(sql)))
                 return QObject::tr("初始化会话缓存失败：%1")
                     .arg(failure("configure", query.lastError()));

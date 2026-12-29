@@ -299,7 +299,7 @@ private slots:
             return result;
         });
         QVERIFY(settings.error.isEmpty());
-        QCOMPARE(settings.payload, QByteArray("17,1,-4096,2,1,"));
+        QCOMPARE(settings.payload, QByteArray("17,1,-1024,2,1,"));
         close(database);
         QVERIFY(QDir(root).entryList({"run-*"}, QDir::Dirs | QDir::NoDotAndDotDot).isEmpty());
 #endif

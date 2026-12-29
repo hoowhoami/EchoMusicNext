@@ -574,6 +574,42 @@ private slots:
         music.close();
         playback.close();
     }
+    void historyScansKeepLatestThousandInOrderAcrossPageEviction()
+    {
+        QTemporaryDir directory;
+        const auto path = directory.filePath("playback.sqlite");
+        PlaybackStorageWorker storage;
+        QSignalSpy errors(&storage, &PlaybackStorageWorker::failed);
+        QSignalSpy history(&storage, &PlaybackStorageWorker::historyLoaded);
+        storage.initialize(path);
+        auto track = sampleTrack();
+        track.catalogMetadata.insert("extension", QString(2048, 'x'));
+        for (int i = 1; i <= 1001; ++i) {
+            track.songId = i;
+            track.title = QString::number(i);
+            storage.record(42, track, i);
+        }
+        QVERIFY(errors.isEmpty());
+        // Make the rowid tie-break deterministic, independently of clock precision.
+        Database observer(path);
+        QVERIFY(observer.db.open());
+        QSqlQuery query(observer.db);
+        QVERIFY(query.exec("UPDATE playback_history SET played_at=100"));
+        for (const bool projectionsOnly : {true, false}) {
+            storage.loadHistory(42, 1, projectionsOnly);
+            QCOMPARE(history.size(), 1);
+            const auto entries = history.takeFirst()[2].toJsonArray();
+            QCOMPARE(entries.size(), 1000);
+            for (int i = 0; i < entries.size(); ++i) {
+                const auto entry = entries[i].toObject();
+                const auto snapshot = entry["track"].toObject();
+                QCOMPARE(entry["listened_ms"].toInt(), 1001 - i);
+                QCOMPARE(snapshot["song_id"].toString(), QString::number(1001 - i));
+                if (!projectionsOnly)
+                    QCOMPARE(snapshot["metadata"].toObject()["extension"].toString().size(), 2048);
+            }
+        }
+    }
     void historyKeepsDistinctCatalogVersionsWithTheSameHash()
     {
         QTemporaryDir directory;
