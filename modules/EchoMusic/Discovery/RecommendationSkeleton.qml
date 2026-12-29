@@ -2,6 +2,7 @@ pragma ComponentBehavior: Bound
 import QtQuick
 import QtQuick.Layouts
 import EchoMusic.Controls
+import EchoMusic.Theme
 
 // Match the bounded preview shapes without creating song delegates or images.
 Item {
@@ -17,6 +18,25 @@ Item {
     clip: true
     component Bone: EchoSkeleton {
         animate: skeleton.resourceActive
+    }
+    // The six song slots mount and retire together. Their highlights use
+    // one phase and one overlay while each bone keeps its own native layout.
+    EchoSkeletonSweep {
+        id: sweep
+        objectName: "recommendationSweep"
+        anchors.fill: parent
+        z: 1
+        visible: skeleton.presentationMode === 0 && skeleton.resourceActive && Theme.store.motionEnabled && Window.window !== null && Window.window.visible && Window.window.visibility !== Window.Minimized
+        shimmerColor: Theme.mix(Theme.mutedSurface, Theme.hover, 0.72)
+        EchoSkeletonAnimation {
+            target: sweep
+            running: sweep.visible
+        }
+    }
+    component SongBone: Bone {
+        shimmer: false
+        Component.onCompleted: sweep.track(this, radius)
+        onRadiusChanged: sweep.track(this, radius)
     }
     Loader {
         anchors.fill: parent
@@ -36,7 +56,7 @@ Item {
                         anchors.fill: parent
                         anchors.margins: 6
                         spacing: 10
-                        Bone {
+                        SongBone {
                             Layout.preferredWidth: 54
                             Layout.preferredHeight: 54
                         }
@@ -49,13 +69,13 @@ Item {
                                 anchors.right: parent.right
                                 anchors.verticalCenter: parent.verticalCenter
                                 spacing: 8
-                                Bone {
+                                SongBone {
                                     objectName: "recommendationSkeletonTitle"
                                     width: parent.width * .72
                                     height: 13
                                     variant: EchoSkeleton.Text
                                 }
-                                Bone {
+                                SongBone {
                                     width: parent.width * .42
                                     height: 11
                                     variant: EchoSkeleton.Text

@@ -224,6 +224,108 @@ class HomeResourceTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void recommendationSweepMatchesIndividualBones()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        Scene scene;
+        QVERIFY(scene.create());
+        QQmlComponent component(&engine);
+        component.loadFromModule("EchoMusic.Discovery", "RecommendationSkeleton");
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner, qPrintable(component.errorString()));
+        auto *root = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY(root);
+        root->setParentItem(scene.window.contentItem());
+        root->setTransformOrigin(QQuickItem::TopLeft);
+        auto *sweep = find(root, "recommendationSweep");
+        QVERIFY(sweep);
+
+        QList<QQuickItem *> bones;
+        const auto collect = [&](auto &&self, QQuickItem *item) -> void {
+            if (item->metaObject()->indexOfProperty("shimmer") >= 0)
+                bones.append(item);
+            for (auto *child : item->childItems())
+                self(self, child);
+        };
+        collect(collect, root);
+        QCOMPARE(bones.size(), 18);
+        auto capture = [&]() {
+            scene.frame();
+            auto *rhi = scene.control.rhi();
+            QRhiReadbackResult result;
+            auto *updates = rhi->nextResourceUpdateBatch();
+            updates->readBackTexture(QRhiReadbackDescription(scene.color.get()), &result);
+            QRhiCommandBuffer *commands = nullptr;
+            if (rhi->beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+                return QByteArray();
+            commands->resourceUpdate(updates);
+            rhi->endOffscreenFrame();
+            rhi->finish();
+            return result.data;
+        };
+        for (const int columns : {1, 2}) {
+            theme.setMotionEnabled(false);
+            theme.setMode(columns == 1 ? ThemeStore::Dark : ThemeStore::Light);
+            scene.window.setColor(theme.main());
+            QVERIFY(!sweep->isVisible());
+            root->setProperty("songColumns", columns);
+            root->setSize(QSizeF(columns == 1 ? 473 : 840, 504 / columns));
+            root->setScale(columns == 1 ? 1.25 : 1.);
+            root->setOpacity(columns == 1 ? .65 : 1.);
+            theme.setMotionEnabled(true);
+            scene.frame();
+            QVERIFY(sweep->isVisible());
+            for (auto *bone : bones) {
+                QVERIFY(!bone->property("shimmer").toBool());
+                QVERIFY(bone->width() > 0);
+            }
+            QTRY_VERIFY_WITH_TIMEOUT(sweep->property("phase").toReal() > 0., 1000);
+            sweep->setProperty("phase", 0.);
+            const auto base = capture();
+            QVERIFY(!base.isEmpty());
+            for (qreal phase : {.18, .57, .94}) {
+                sweep->setOpacity(1.);
+                sweep->setProperty("phase", phase);
+                const auto grouped = capture();
+                QCOMPARE(grouped.size(), base.size());
+                QVERIFY(grouped != base);
+                sweep->setOpacity(0.);
+                // The shared EchoSkeleton effect is the pixel reference. Render
+                // both at a fixed phase without advancing the animation clock.
+                for (auto *bone : bones) {
+                    bone->setProperty("shimmer", true);
+                    const auto loaders = bone->childItems();
+                    QCOMPARE(loaders.size(), 1);
+                    const auto effects = loaders.first()->childItems();
+                    QCOMPARE(effects.size(), 1);
+                    QVERIFY(effects.first()->setProperty("phase", phase));
+                }
+                const auto individual = capture();
+                QCOMPARE(individual.size(), grouped.size());
+                QVERIFY(individual != base);
+                QVERIFY(grouped == individual);
+                for (auto *bone : bones)
+                    bone->setProperty("shimmer", false);
+            }
+            sweep->setOpacity(1.);
+            root->setProperty("resourceActive", false);
+            QVERIFY(!sweep->isVisible());
+            const auto stopped = sweep->property("phase");
+            QTest::qWait(50);
+            QCOMPARE(sweep->property("phase"), stopped);
+            root->setProperty("resourceActive", true);
+            QTRY_VERIFY_WITH_TIMEOUT(sweep->property("phase") != stopped, 1000);
+            root->setVisible(false);
+            QVERIFY(!sweep->isVisible());
+            root->setVisible(true);
+            QVERIFY(sweep->isVisible());
+        }
+    }
+
     void cjkGlyphCacheChurnIsBounded()
     {
         QTemporaryDir dir;

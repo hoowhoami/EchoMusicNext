@@ -109,6 +109,8 @@ qt_add_qml_module(
     EchoItemObserver.cpp
     EchoPixelSnap.h
     EchoPixelSnap.cpp
+    EchoSkeletonSweep.h
+    EchoSkeletonSweep.cpp
     EchoDashedFrameSurface.h
     EchoDashedFrameSurface.cpp
     EchoColorValue.h
@@ -181,6 +183,7 @@ qt_add_qml_module(
     EchoStatusDot.qml
     EchoSoftButton.qml
     EchoSkeleton.qml
+    EchoSkeletonAnimation.qml
     EchoScrollBar.qml
     EchoToolTip.qml
     EchoToolTipPopup.qml
@@ -401,13 +404,24 @@ qt_add_resources(
 
 qt_add_shaders(
     echo_controls
+    echo_skeleton_shaders
+    BATCHABLE
+    PREFIX
+    /qt/qml/EchoMusic/Controls
+    FILES
+    shaders/skeleton-sweep.vert
+    shaders/skeleton-sweep.frag
+    shaders/skeleton-shimmer.frag
+)
+
+qt_add_shaders(
+    echo_controls
     echo_action_shaders
     PREFIX
     /qt/qml/EchoMusic/Controls
     FILES
     shaders/action-shadow.vert
     shaders/action-shadow.frag
-    shaders/skeleton-shimmer.frag
     shaders/liquid-glass.frag
     vendor/liquidglass/shaders/liquidglass.vert
     vendor/liquidglass/shaders/liquidglass.frag
