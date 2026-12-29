@@ -201,7 +201,7 @@ Item {
                                 motion: camera.motion
                                 quality: layout.quality
                                 lift: wall.appearance.wallLift * Math.max(0, layout.quality - 1) / 3
-                                radius: 14 * layout.cardUnit
+                                radius: layout.cardRadius
                             }
                         }
                     }

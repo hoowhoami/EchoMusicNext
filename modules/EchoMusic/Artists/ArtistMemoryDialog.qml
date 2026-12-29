@@ -105,8 +105,9 @@ EchoDialog {
                 objectName: "artistMemorySong-" + index
                 width: grid.cellWidth
                 height: grid.cellHeight
-                EchoActionButton {
+                EchoCardButton {
                     id: entry
+                    cornerRadius: Theme.controlRadius
                     width: Math.min(song.width - 6, implicitWidth)
                     height: song.height - 6
                     horizontalPadding: 10
@@ -117,7 +118,7 @@ EchoDialog {
                     enabled: song.resourceId.length > 0 && song.title.length > 0
                     onClicked: dialog.section.actions.playNow(song.resourceId)
                     background: Rectangle {
-                        radius: Theme.controlRadius
+                        radius: entry.cornerRadius
                         color: song.artistListened ? Theme.withAlpha(Theme.floating.accent, entry.hovered ? .2 : .12) : entry.hovered ? Theme.floating.mutedSurface : "transparent"
                     }
                     contentItem: EchoTextLine {

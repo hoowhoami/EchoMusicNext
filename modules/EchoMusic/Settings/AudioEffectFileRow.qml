@@ -7,6 +7,10 @@ import EchoMusic.Playback
 
 Rectangle {
     id: row
+    containmentMask: EchoRoundedHitMask {
+        target: row
+        radius: row.radius
+    }
     required property var file
     property bool editing: false
     property string draft: ""
@@ -26,12 +30,12 @@ Rectangle {
         radius: Theme.itemRadius
     }
     HoverHandler {
-        id: hovered
+        id: rowHover
     }
     EchoToolTip {
         parent: row
         text: row.file.name
-        requestedVisible: hovered.hovered && !row.editing && name.truncated
+        requestedVisible: rowHover.hovered && !row.editing && name.truncated
     }
     RowLayout {
         anchors.fill: parent

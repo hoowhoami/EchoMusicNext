@@ -8,6 +8,12 @@ import EchoMusic.Theme
 // The directory intentionally differs from the metadata-rich search artist card.
 ItemDelegate {
     id: entry
+    containmentMask: EchoRoundedHitMask {
+        target: entry
+        radius: artwork.cornerRadius
+        bounds: Qt.rect(entry.leftPadding + artwork.x, entry.topPadding + artwork.y, artwork.width, artwork.height)
+        caption: captionLabel
+    }
     EchoActionCursor {
         enabled: entry.navigationAvailable && entry.resourceId.length > 0
     }
@@ -67,7 +73,7 @@ ItemDelegate {
             }
         }
         EchoTextTagRow {
-            id: caption
+            id: captionLabel
             objectName: "artistDirectoryCaption"
             Layout.fillWidth: true
             Layout.preferredHeight: 28
@@ -99,7 +105,7 @@ ItemDelegate {
     }
     EchoToolTip {
         parent: entry
-        requestedVisible: entry.resourceActive && entry.hovered && caption.truncated
+        requestedVisible: entry.resourceActive && entry.hovered && captionLabel.truncated
         text: entry.title
     }
 }

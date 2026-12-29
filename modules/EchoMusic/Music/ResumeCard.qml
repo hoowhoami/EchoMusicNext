@@ -41,6 +41,11 @@ Item {
     }
     AbstractButton {
         id: openButton
+        containmentMask: EchoRoundedHitMask {
+            target: openButton
+            radius: Theme.mediaRadius
+            bounds: Qt.rect(0, 0, card.width, card.height)
+        }
         anchors.fill: parent
         anchors.rightMargin: 42
         hoverEnabled: true

@@ -343,7 +343,7 @@ Item {
                         font: Theme.font(11, Theme.boldWeight)
                     }
                 }
-                delegate: EchoActionButton {
+                delegate: EchoCardButton {
                     id: brand
                     required property int index
                     required property var effect
@@ -385,12 +385,12 @@ Item {
                         }
                     }
                     background: Rectangle {
-                        radius: Theme.cardRadius
+                        radius: brand.cornerRadius
                         EchoDashedFrame {
                             anchors.fill: parent
                             solid: true
                             strokeColor: brand.hovered ? Theme.floating.accent : Theme.floating.controlBorder
-                            radius: Theme.cardRadius
+                            radius: brand.cornerRadius
                         }
                         color: brand.hovered ? Theme.withAlpha(Theme.floating.accent, .07) : Theme.floating.mutedSurface
                     }

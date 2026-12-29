@@ -35,6 +35,7 @@ private slots:
     void progressReleaseWaitsForSeekConfirmation();
     void photoWallSkinPreview();
     void photoWallResizeKeepsCardGeometry();
+    void photoWallRoundedHits();
     void photoWallKeepsLoadedPosters();
     void photoWallPlayerLayoutDrag_data();
     void photoWallPlayerLayoutDrag();

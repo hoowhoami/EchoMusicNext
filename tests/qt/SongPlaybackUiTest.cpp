@@ -156,6 +156,7 @@ Window {
         QVERIFY(!row->property("contentReady").toBool());
         auto *navigation = find(window->contentItem(), "navigationProbe");
         QVERIFY(navigation && Test::settleNativeItem(navigation));
+        QVERIFY(!navigation->contains(QPointF(1, 1)));
         const auto point = navigation->mapToScene(navigation->boundingRect().center()).toPoint();
         Test::moveNativePointer(window, point);
         QTest::mouseMove(window, point);

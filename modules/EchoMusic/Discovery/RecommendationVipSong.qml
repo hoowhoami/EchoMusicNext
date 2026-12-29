@@ -7,6 +7,12 @@ import EchoMusic.Theme
 
 Item {
     id: vip
+    containmentMask: EchoRoundedHitMask {
+        target: vip
+        radius: Theme.cardRadius
+        bounds: Qt.rect(sleeve.x, sleeve.y, sleeve.width, sleeve.height)
+        includeSurroundings: true
+    }
     required property var entry
     required property SongCatalogActions commands
     required property real sleeveHeight

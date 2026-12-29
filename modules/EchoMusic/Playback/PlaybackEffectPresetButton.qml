@@ -6,6 +6,10 @@ import EchoMusic.Theme
 // Shared song/EQ/library action reserves the same two-line name slot.
 EchoSoftButton {
     id: button
+    containmentMask: EchoRoundedHitMask {
+        target: button
+        radius: (button.background as EchoActionBackground)?.radius ?? Theme.controlRadius
+    }
     property real minimumHeight: 38
     colors: Theme.floating
     font: Theme.font(12, Theme.semiboldWeight)

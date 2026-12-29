@@ -8,6 +8,10 @@ import EchoMusic.Playback
 
 Rectangle {
     id: card
+    containmentMask: EchoRoundedHitMask {
+        target: card
+        radius: card.radius
+    }
     required property var effect
     required property AudioEffectCatalog catalog
     required property int row
@@ -19,7 +23,7 @@ Rectangle {
     EchoDashedFrame {
         anchors.fill: parent
         solid: true
-        strokeColor: hovered.hovered || effect.active ? Theme.withAlpha(Theme.floating.accent, .5) : Theme.floating.controlBorder
+        strokeColor: hovered.hovered || card.effect.active ? Theme.withAlpha(Theme.floating.accent, .5) : Theme.floating.controlBorder
         radius: Theme.cardRadius
     }
     HoverHandler {

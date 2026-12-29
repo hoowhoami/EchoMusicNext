@@ -38,8 +38,9 @@ Rectangle {
                 Layout.fillWidth: true
                 Layout.fillHeight: false
                 spacing: 14
-                EchoActionButton {
+                EchoCardButton {
                     id: avatarButton
+                    cornerRadius: width / 2
                     objectName: "profileChangeAvatar"
                     Layout.preferredWidth: 56
                     Layout.preferredHeight: 56
@@ -50,7 +51,7 @@ Rectangle {
                     Layout.minimumHeight: 56
                     Layout.maximumHeight: 56
                     padding: 0
-                    // EchoActionButton preserves Qt's extra horizontal padding;
+                    // The button preserves Qt's extra horizontal padding;
                     // clear it here to keep the inner avatar exactly 56x56.
                     horizontalPadding: 0
                     enabled: !overview.uploadingAvatar

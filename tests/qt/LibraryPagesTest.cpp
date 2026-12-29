@@ -6866,6 +6866,27 @@ Window {
         const auto beforeMedia = media->mapToScene(QPointF());
         const auto beforeCaption = caption->mapToScene(QPointF());
         const auto beforeCard = card->mapRectToScene(card->boundingRect());
+        QSignalSpy opened(card, SIGNAL(openRequested(QString)));
+        // The gallery reserves a lift gutter and may centre a smaller circle.
+        auto *artwork = media->findChild<QQuickItem *>("coverImage");
+        const auto area = artwork ? artwork->mapRectToItem(card, artwork->boundingRect())
+                                  : media->mapRectToItem(card, media->boundingRect());
+        const auto inset = person ? 0.1 * area.width() : 1.;
+        for (const auto corner :
+             {area.topLeft() + QPointF(inset, inset), area.bottomRight() - QPointF(inset, inset)}) {
+            QVERIFY(!card->contains(corner));
+            const auto point = card->mapToScene(corner).toPoint();
+            QTest::mouseMove(window, point);
+            QVERIFY(!card->property("hovered").toBool());
+            QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);
+            QCOMPARE(opened.size(), 0);
+        }
+        const auto textPoint = caption->mapToScene(caption->boundingRect().center()).toPoint();
+        QTest::mouseMove(window, textPoint);
+        QTRY_VERIFY(card->property("hovered").toBool());
+        QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, textPoint);
+        QCOMPARE(opened.size(), 1);
+        opened.clear();
         const auto target = card->mapToScene(QPointF(100, 60)).toPoint();
         QTest::mouseMove(window, target);
         QTRY_VERIFY(card->property("hovered").toBool());
@@ -6884,7 +6905,6 @@ Window {
             QVERIFY(play->mapRectToScene(play->boundingRect())
                         .intersects(media->mapRectToScene(media->boundingRect())));
         }
-        QSignalSpy opened(card, SIGNAL(openRequested(QString)));
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, target);
         QCOMPARE(opened.size(), 1);
         QCOMPARE(opened.first().first().toString(), QString("42"));

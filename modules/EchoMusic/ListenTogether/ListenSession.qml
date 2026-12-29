@@ -245,7 +245,7 @@ Item {
                                     required property int index
                                     width: songList.width
                                     height: 62
-                                    EchoActionButton {
+                                    EchoCardButton {
                                         id: songRow
                                         readonly property bool current: session.room.currentSong.hash === rowData.hash
                                         objectName: "listenRoomSongButton"
@@ -258,7 +258,7 @@ Item {
                                         hoverEnabled: session.room.owner
                                         enabled: session.room.owner
                                         background: Rectangle {
-                                            radius: Theme.cardRadius
+                                            radius: songRow.cornerRadius
                                             color: songRow.current ? Theme.withAlpha(Theme.accent, 0.12) : songRow.hovered ? Theme.colors.hover : "transparent"
                                         }
                                         contentItem: RowLayout {

@@ -8,6 +8,10 @@ import EchoMusic.Theme
 // Selection changes color and opacity without changing intrinsic geometry.
 EchoSoftButton {
     id: option
+    containmentMask: EchoRoundedHitMask {
+        target: option
+        radius: surface.radius
+    }
     property bool selected: false
     implicitHeight: 40
     leftPadding: 10

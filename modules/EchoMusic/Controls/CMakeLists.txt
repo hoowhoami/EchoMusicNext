@@ -153,6 +153,7 @@ qt_add_qml_module(
     EchoScrollLoadMore.qml
     EchoControlSize.qml
     EchoActionButton.qml
+    EchoCardButton.qml
     EchoNavigationButton.qml
     EchoButton.qml
     EchoSendButton.qml

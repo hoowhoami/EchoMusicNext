@@ -108,6 +108,10 @@ Item {
     }
     EchoFloatingSurface {
         id: card
+        containmentMask: EchoRoundedHitMask {
+            target: card
+            radius: card.radius
+        }
         objectName: "toastCard"
         width: Math.min(viewport.width, content.implicitWidth + (viewport.service.standard ? viewport.service.title.length ? 28 : 32 : 24))
         height: viewport.service.standard ? Math.max(48, content.implicitHeight + (viewport.service.title.length ? 20 : 24)) : 36

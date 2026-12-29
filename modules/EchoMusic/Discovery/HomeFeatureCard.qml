@@ -1,11 +1,10 @@
 pragma ComponentBehavior: Bound
 import QtQuick
-import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
 
-EchoActionButton {
+EchoCardButton {
     id: card
     required property string label
     required property string description
@@ -20,17 +19,18 @@ EchoActionButton {
     hoverEnabled: true
     Accessible.name: label
     background: Rectangle {
+        transform: card.lift
         color: Theme.mutedSurface
-        radius: Theme.cardRadius
+        radius: card.cornerRadius
         EchoDashedFrame {
             anchors.fill: parent
             solid: true
             strokeColor: card.visualFocus ? Theme.accent : Theme.subtleBorder
-            radius: Theme.cardRadius
+            radius: card.cornerRadius
             thickness: card.visualFocus ? 2 : 1
         }
     }
-    transform: Translate {
+    readonly property Translate lift: Translate {
         y: card.resourceActive && card.hovered && Theme.store.motionEnabled ? -1 : 0
         Behavior on y {
             NumberAnimation {
@@ -39,6 +39,7 @@ EchoActionButton {
         }
     }
     contentItem: RowLayout {
+        transform: card.lift
         spacing: 14
         Rectangle {
             Layout.preferredWidth: 44

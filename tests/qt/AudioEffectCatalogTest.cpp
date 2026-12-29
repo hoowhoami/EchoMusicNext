@@ -722,6 +722,9 @@ Window {
             QTRY_VERIFY(option = visual(providerGrid, "dspPresetOption-gain"));
             auto *provider = visual(option, "dspPresetButton-gain");
             QVERIFY(provider);
+            QVERIFY(!option->contains(QPointF(1, 1)));
+            QVERIFY(!provider->contains(QPointF(1, 1)));
+            QVERIFY(provider->contains(provider->boundingRect().center()));
             auto data = option->parentItem()->property("modelData").toMap();
             data["recommendedDevice"] = "headphone";
             data["label"] = stressName;
@@ -777,6 +780,8 @@ Window {
             QTRY_VERIFY(!audio->artistAutoSwitch());
             auto *cardItem = card->parentItem()->parentItem()->parentItem();
             checkName(card, cardItem, stressName);
+            QVERIFY(!cardItem->contains(QPointF(1, 1)));
+            QVERIFY(cardItem->contains(cardItem->boundingRect().center()));
             auto *cardTip = cardItem->findChild<QObject *>("effectCardToolTip");
             QVERIFY(cardTip);
             QCOMPARE(cardTip->property("text").toString(), stressName);

@@ -99,8 +99,9 @@ Rectangle {
             reuseItems: true
             spacing: group.compact ? 5 : 8
             boundsBehavior: Flickable.StopAtBounds
-            delegate: EchoActionButton {
+            delegate: EchoCardButton {
                 id: device
+                cornerRadius: Theme.controlRadius
                 required property int index
                 required property string targetId
                 required property string sourceLabel
@@ -130,7 +131,7 @@ Rectangle {
                         group.connectDevice(targetId, "");
                 }
                 background: Rectangle {
-                    radius: Theme.controlRadius
+                    radius: device.cornerRadius
                     color: group.compact && device.deviceActive ? Theme.withAlpha(Theme.floating.accent, 0.06) : device.hovered || device.deviceActive || device.deviceConnecting || device.expanded ? Theme.floating.hover : group.compact ? "transparent" : Theme.floating.elevated
                     border.color: device.hovered || device.deviceActive || device.deviceConnecting || device.expanded ? Theme.withAlpha(Theme.floating.accent, group.compact ? 0.20 : 0.24) : "transparent"
                     Rectangle {

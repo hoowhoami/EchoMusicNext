@@ -370,6 +370,58 @@ class DiscoveryTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void roundedCardsKeepStationaryHitAreas()
+    {
+        if (QGuiApplication::platformName() != "offscreen")
+            QSKIP("Local pointer regression");
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        theme.setMotionEnabled(true);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QSignalSpy warnings(&engine, &QQmlEngine::warnings);
+        QQmlComponent component(&engine);
+        component.setData(R"(
+            import QtQuick
+            import EchoMusic.Discovery
+            Window {
+                visible: true; width: 500; height: 400
+                HomeFeatureCard {
+                    x: 20; y: 20; width: 320; objectName: "feature"
+                    label: "Test"; description: "Card"; emblem: "music"
+                }
+                PersonalFmVinyl { x: 20; y: 150; objectName: "disc" }
+            })",
+                          QUrl());
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window && QTest::qWaitForWindowExposed(window));
+        for (const auto &name : {QStringLiteral("feature"), QStringLiteral("disc")}) {
+            auto *card = findVisual(window->contentItem(), name);
+            QVERIFY(card);
+            QTest::mouseMove(window, QPoint(450, 350));
+            auto *background = card->property("background").value<QQuickItem *>();
+            QVERIFY(background);
+            const auto origin = card->mapToScene(QPointF());
+            const auto top = background->mapToScene(QPointF());
+            const auto inset = name == "disc" ? 20. : 1.;
+            const auto corner = (origin + QPointF(inset, inset)).toPoint();
+            QTest::mouseMove(window, corner);
+            QVERIFY(!card->property("hovered").toBool());
+            QTest::mouseMove(window,
+                             (origin + QPointF(card->width() / 2, card->height() - 1)).toPoint());
+            QTRY_COMPARE(background->mapToScene(QPointF()),
+                         top - QPointF(0, name == "disc" ? 2 : 1));
+            QCOMPARE(card->mapToScene(QPointF()), origin);
+            QTest::mouseMove(window, corner);
+            QTRY_VERIFY(!card->property("hovered").toBool());
+            QTRY_COMPARE(background->mapToScene(QPointF()), top);
+        }
+        QVERIFY(warnings.isEmpty());
+    }
+
     void discoverFlowFollowsAutomaticTrackAfterColdRead()
     {
         QTemporaryDir dir;
@@ -2655,6 +2707,13 @@ ApplicationWindow {
         QVERIFY(groupArtwork && groupInformation);
         QTRY_COMPARE(groupArtwork->property("status").toInt(), 1);
         QTRY_VERIFY(std::abs(groupArtwork->height() - groupInformation->height()) < 1);
+        auto *group = findVisual(neighbor, "recommendationGroupCard");
+        QVERIFY(group);
+        QVERIFY(!group->contains(groupArtwork->mapToItem(group, QPointF(1, 1))));
+        QVERIFY(
+            group->contains(groupArtwork->mapToItem(group, groupArtwork->boundingRect().center())));
+        QVERIFY(group->contains(
+            groupInformation->mapToItem(group, groupInformation->boundingRect().center())));
         QCOMPARE(groupArtwork->y(), groupInformation->y());
         QVERIFY(countVisual(window->contentItem(), "recommendationGroupCard") <= 8);
         auto *groupPanel = findVisual(window->contentItem(), "recommendationPanel-3103");
@@ -2795,6 +2854,11 @@ ApplicationWindow {
         QTRY_VERIFY(!play->isVisible());
         auto *vipItem = findVisual(features, "recommendationVipSong");
         QVERIFY(vipItem);
+        QVERIFY(!vipItem->contains(vipSleeve->mapToItem(vipItem, QPointF(1, 1))));
+        QVERIFY(
+            vipItem->contains(vipCaption->mapToItem(vipItem, vipCaption->boundingRect().center())));
+        QTest::mouseMove(window, vipSleeve->mapToScene(QPointF(1, 1)).toPoint());
+        QVERIFY(!play->isVisible());
         vipItem->forceActiveFocus(Qt::TabFocusReason);
         QTRY_VERIFY(play->isVisible());
         vipItem->setFocus(false);
@@ -5206,7 +5270,13 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QQuickItem *row = nullptr;
         QTRY_VERIFY((row = findVisual(window->contentItem(), "conceptPreviewRow")));
         QSignalSpy opened(row, SIGNAL(openRequested())), played(row, SIGNAL(playRequested()));
+        // The centred delegate moves when the window receives its first size.
+        QVERIFY(QTest::qWaitForWindowExposed(window));
         QVERIFY(Test::prepareNativeInput(window));
+        const auto corner = row->mapToScene({1, 1}).toPoint();
+        Test::moveNativePointer(window, corner);
+        QVERIFY(!row->property("hovered").toBool());
+        QVERIFY(!row->contains(QPointF(1, 1)));
         const auto point = row->mapToScene({260, 42}).toPoint();
         Test::moveNativePointer(window, point);
         QTest::mouseClick(window, Qt::LeftButton, Qt::NoModifier, point);

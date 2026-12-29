@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import EchoMusic.Theme
 import EchoMusic.Controls
 
-EchoActionButton {
+EchoCardButton {
     id: card
     required property string themeName
     required property string description
@@ -27,13 +27,13 @@ EchoActionButton {
     hoverEnabled: true
     onClicked: chosen()
     background: Rectangle {
-        radius: Theme.cardRadius
+        radius: card.cornerRadius
         color: Theme.mutedSurface
         EchoDashedFrame {
             anchors.fill: parent
             solid: true
             strokeColor: card.visualFocus ? Theme.accent : "transparent"
-            radius: Theme.cardRadius
+            radius: card.cornerRadius
             thickness: card.visualFocus ? 2 : 1
         }
     }

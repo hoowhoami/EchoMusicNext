@@ -8,6 +8,10 @@ import EchoMusic.Theme
 
 Rectangle {
     id: row
+    containmentMask: EchoRoundedHitMask {
+        target: row
+        radius: row.radius
+    }
     objectName: "contentBlacklistRow"
     required property ContentBlacklistService service
     required property string entryKey

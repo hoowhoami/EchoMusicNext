@@ -149,6 +149,10 @@ RoutePage {
                 }
                 EchoIconButton {
                     id: addCard
+                    containmentMask: EchoRoundedHitMask {
+                        target: addCard
+                        radius: Theme.cardRadius
+                    }
                     objectName: "recommendationAddCard"
                     Layout.preferredWidth: 36
                     Layout.preferredHeight: 36

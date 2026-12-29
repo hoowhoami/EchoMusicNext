@@ -132,8 +132,9 @@ EchoDialog {
                     }
                     DelegateChoice {
                         roleValue: false
-                        delegate: EchoActionButton {
+                        delegate: EchoCardButton {
                             id: target
+                            cornerRadius: Theme.itemRadius
                             required property int sourceRow
                             required property string targetKey
                             required property string targetTitle
@@ -156,7 +157,7 @@ EchoDialog {
                             onClicked: dialog.actions.choose(sourceRow)
                             background: Rectangle {
                                 id: targetBackground
-                                radius: Theme.itemRadius
+                                radius: target.cornerRadius
                                 color: Theme.withAlpha(Theme.floating.tone, .07)
                                 // The pixel-snapped frame keeps row outlines stable
                                 // while the window resizes; a Shape path re-tessellates
@@ -166,7 +167,7 @@ EchoDialog {
                                     anchors.fill: parent
                                     solid: target.targetSection !== qsTr("播放队列")
                                     strokeColor: target.selected || target.hovered ? Theme.accent : Theme.floating.controlBorder
-                                    radius: Theme.itemRadius
+                                    radius: target.cornerRadius
                                 }
                             }
                             contentItem: RowLayout {

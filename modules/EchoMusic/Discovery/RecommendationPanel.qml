@@ -9,6 +9,10 @@ import EchoMusic.Shell
 
 Item {
     id: panel
+    containmentMask: EchoRoundedHitMask {
+        target: panel
+        radius: Theme.cardRadius
+    }
     objectName: "recommendationPanel-" + card.key
     required property RecommendationCard card
     required property DiscoveryService service

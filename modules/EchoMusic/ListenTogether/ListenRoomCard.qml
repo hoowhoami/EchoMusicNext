@@ -5,7 +5,7 @@ import QtQuick.Layouts
 import EchoMusic.Controls
 import EchoMusic.Theme
 
-EchoActionButton {
+EchoCardButton {
     id: card
     required property var room
     objectName: "listenRoomCard"
@@ -28,13 +28,13 @@ EchoActionButton {
         return String(value).replace(/\s+/g, " ").trim();
     }
     background: Rectangle {
-        radius: Theme.cardRadius
+        radius: card.cornerRadius
         color: Theme.card
         EchoDashedFrame {
             anchors.fill: parent
             solid: true
             strokeColor: card.hovered ? Theme.mix(Theme.border, Theme.accent, 0.32) : Theme.border
-            radius: Theme.cardRadius
+            radius: card.cornerRadius
         }
     }
     contentItem: Item {
@@ -63,7 +63,7 @@ EchoActionButton {
             ListenSurface {
                 anchors.fill: parent
                 kind: 1
-                radius: Theme.cardRadius
+                radius: card.cornerRadius
             }
             ListenLiveBadge {
                 x: 13

@@ -59,7 +59,7 @@ EchoDialog {
                     Layout.fillHeight: true
                     clip: true
                     model: dialog.picker?.playlists ?? null
-                    delegate: EchoActionButton {
+                    delegate: EchoCardButton {
                         id: playlistRow
                         required property var rowData
                         width: playlistList.width
@@ -67,7 +67,7 @@ EchoDialog {
                         padding: 8
                         hoverEnabled: true
                         background: Rectangle {
-                            radius: Theme.cardRadius
+                            radius: playlistRow.cornerRadius
                             color: playlistRow.rowData.id === dialog.picker?.playlistId || playlistRow.hovered ? Theme.floating.hover : "transparent"
                         }
                         contentItem: RowLayout {
@@ -102,7 +102,7 @@ EchoDialog {
                         active: dialog.visible
                         rowHeight: 62
                     }
-                    delegate: EchoActionButton {
+                    delegate: EchoCardButton {
                         id: songRow
                         required property string resourceId
                         required property string title
@@ -114,7 +114,7 @@ EchoDialog {
                         padding: 8
                         hoverEnabled: true
                         background: Rectangle {
-                            radius: Theme.cardRadius
+                            radius: songRow.cornerRadius
                             color: songRow.hovered || songRow.selected ? Theme.floating.hover : "transparent"
                         }
                         contentItem: RowLayout {

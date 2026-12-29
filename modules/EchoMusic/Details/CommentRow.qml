@@ -272,8 +272,9 @@ Item {
                 spacing: row.replyRow ? 5 : 6
                 Repeater {
                     model: row.images
-                    delegate: EchoActionButton {
+                    delegate: EchoCardButton {
                         id: tile
+                        cornerRadius: Theme.itemRadius
                         required property int index
                         required property var modelData
                         objectName: "commentPicture"
@@ -286,7 +287,7 @@ Item {
                             resourceActive: row.resourceActive
                             source: tile.modelData.url
                             placeholderGlyph: "photo"
-                            cornerRadius: Theme.itemRadius
+                            cornerRadius: tile.cornerRadius
                         }
                         onClicked: row.media?.preview(row.images, index)
                         ContextMenu.onRequested: position => row.media?.showMenu(tile, position, "", modelData.url, true)

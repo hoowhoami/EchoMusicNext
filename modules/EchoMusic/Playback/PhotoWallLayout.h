@@ -33,7 +33,7 @@ class PhotoWallLayout : public QAbstractListModel
     Q_PROPERTY(int selection READ selection NOTIFY selectionChanged FINAL)
     Q_PROPERTY(QMatrix4x4 projection READ projection NOTIFY projectionChanged FINAL)
     Q_PROPERTY(QMatrix4x4 cardTransform READ cardTransform NOTIFY cardTransformChanged FINAL)
-    Q_PROPERTY(qreal cardUnit READ cardUnit NOTIFY cardUnitChanged FINAL)
+    Q_PROPERTY(qreal cardRadius READ cardRadius NOTIFY cardUnitChanged FINAL)
     Q_PROPERTY(QList<int> pages READ pages NOTIFY pagesChanged FINAL)
 public:
     explicit PhotoWallLayout(QObject *parent = nullptr);
@@ -65,9 +65,9 @@ public:
     {
         return m_cardTransform;
     }
-    qreal cardUnit() const
+    qreal cardRadius() const
     {
-        return m_cardUnit;
+        return CornerRadius * m_cardUnit;
     }
     QList<int> pages() const
     {
@@ -116,6 +116,7 @@ private:
     qreal updateCardTransform(QPointF center, qreal extent, qreal unit);
     int songAt(QPoint address) const;
     static constexpr int Columns = 36;
+    static constexpr qreal CornerRadius = 14;
     QSizeF m_viewport;
     QPointF m_pan, m_pointer{-1, -1}, m_tilt;
     qreal m_zoom = 1, m_cardScale = 1, m_speed = 1;

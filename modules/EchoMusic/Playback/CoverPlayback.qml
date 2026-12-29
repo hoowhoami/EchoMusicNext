@@ -64,6 +64,10 @@ EchoUiGrid {
         }
         CoverInteraction {
             id: pressure
+            containmentMask: EchoRoundedHitMask {
+                target: pressure
+                radius: albumCover.cornerRadius
+            }
             objectName: "playbackCoverInteraction"
             interactive: body.coverInteraction && body.pointerAllowed && body.resourceActive && !body.fullCover && !body.pageMotion.coverFlight && body.pageMotion.hostOpacity === 1
             // Lift the square by 11% of window height within the classic stage.

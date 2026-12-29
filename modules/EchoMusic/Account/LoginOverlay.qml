@@ -332,7 +332,7 @@ Item {
                                         glyph: "user"
                                     }
                                 ]
-                                delegate: EchoActionButton {
+                                delegate: EchoCardButton {
                                     id: methodButton
                                     objectName: "loginMethod-" + method
                                     required property var modelData
@@ -346,13 +346,13 @@ Item {
                                     Accessible.name: modelData.label
                                     onClicked: page.service.method = methodButton.method
                                     background: Rectangle {
-                                        radius: Theme.cardRadius
+                                        radius: methodButton.cornerRadius
                                         color: methodButton.selected ? Theme.withAlpha(Theme.accent, 0.11) : methodButton.hovered ? Theme.withAlpha(Theme.accent, 0.07) : "transparent"
                                         EchoDashedFrame {
                                             anchors.fill: parent
                                             solid: true
                                             strokeColor: methodButton.selected ? Theme.withAlpha(Theme.accent, 0.28) : "transparent"
-                                            radius: Theme.cardRadius
+                                            radius: methodButton.cornerRadius
                                         }
                                     }
                                     contentItem: Item {

@@ -1,19 +1,26 @@
 pragma ComponentBehavior: Bound
 import QtQuick
 
-// Qt Quick's containmentMask receives points in the target's local coordinates.
-// Test against the same clamped corner radius as Rectangle, without a visual mask.
+// Bounds are in the target's resting coordinates, independent of any lift.
+// A poster also owns its caption. Inline artwork only cuts out its corners.
 QtObject {
     required property Item target
     required property real radius
+    property rect bounds: Qt.rect(0, 0, target.width, target.height)
+    property Item caption
+    property bool includeSurroundings: false
     function contains(position: point): bool {
-        const w = target.width;
-        const h = target.height;
-        if (position.x < 0 || position.y < 0 || position.x >= w || position.y >= h)
+        if (position.x < 0 || position.y < 0 || position.x >= target.width || position.y >= target.height)
             return false;
+        const x = position.x - bounds.x;
+        const y = position.y - bounds.y;
+        const w = bounds.width;
+        const h = bounds.height;
+        if (x < 0 || y < 0 || x >= w || y >= h)
+            return includeSurroundings || (caption !== null && caption.contains(caption.mapFromItem(target, position)));
         const r = Math.max(0, Math.min(radius, w / 2, h / 2));
-        const dx = Math.max(0, r - Math.min(position.x, w - position.x));
-        const dy = Math.max(0, r - Math.min(position.y, h - position.y));
+        const dx = Math.max(0, r - Math.min(x, w - x));
+        const dy = Math.max(0, r - Math.min(y, h - y));
         return dx * dx + dy * dy <= r * r;
     }
 }

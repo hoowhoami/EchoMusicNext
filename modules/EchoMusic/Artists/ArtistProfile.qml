@@ -147,7 +147,7 @@ EchoTextDialog {
             rowSpacing: 8
             Repeater {
                 model: profile.author.collaborators || []
-                delegate: EchoActionButton {
+                delegate: EchoCardButton {
                     id: partner
                     objectName: "artistCollaborator-" + String(modelData.id || "")
                     required property var modelData
@@ -162,7 +162,7 @@ EchoTextDialog {
                         profile.router.navigate("artist-detail", {}, String(modelData.id));
                     }
                     background: Rectangle {
-                        radius: Theme.cardRadius
+                        radius: partner.cornerRadius
                         color: partner.hovered ? Theme.withAlpha(Theme.floating.accentText, .12) : Theme.floating.mutedSurface
                     }
                     contentItem: RowLayout {

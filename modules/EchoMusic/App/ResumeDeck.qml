@@ -5,9 +5,18 @@ import EchoMusic.Controls
 import EchoMusic.Music
 import EchoMusic.Playback
 import EchoMusic.Shell
+import EchoMusic.Theme
 
 ColumnLayout {
     id: deck
+    // Only the collapsed deck expires. Keep the expand action reachable
+    // without pausing the countdown over the card's transparent corners.
+    containmentMask: EchoRoundedHitMask {
+        target: deck
+        radius: Theme.mediaRadius
+        bounds: Qt.rect(cards.x, cards.y, cards.width, cards.height)
+        includeSurroundings: true
+    }
     required property PlaybackService playback
     required property RouteController router
     required property real availableHeight

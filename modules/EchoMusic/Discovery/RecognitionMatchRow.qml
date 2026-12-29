@@ -8,6 +8,10 @@ import EchoMusic.Music
 
 Rectangle {
     id: row
+    containmentMask: EchoRoundedHitMask {
+        target: row
+        radius: row.radius
+    }
     required property string songId
     required property string title
     required property string artist

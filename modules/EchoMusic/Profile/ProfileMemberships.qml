@@ -81,7 +81,7 @@ ColumnLayout {
                     label: qsTr("畅听会员")
                 }
             ]
-            delegate: EchoActionButton {
+            delegate: EchoCardButton {
                 id: member
                 required property var modelData
                 required property int index
@@ -104,12 +104,12 @@ ColumnLayout {
                     });
                 }
                 background: Rectangle {
-                    radius: Theme.cardRadius
+                    radius: member.cornerRadius
                     color: member.hovered ? Theme.withAlpha(Theme.secondaryText, 0.12) : Theme.mutedSurface
                     EchoDashedFrame {
                         anchors.fill: parent
                         solid: true
-                        radius: Theme.cardRadius
+                        radius: member.cornerRadius
                         strokeColor: Theme.accent
                         visible: member.visualFocus
                     }

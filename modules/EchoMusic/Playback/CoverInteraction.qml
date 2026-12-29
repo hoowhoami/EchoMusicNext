@@ -71,7 +71,7 @@ Item {
         retarget(Qt.vector4d(0, 0, 0, 1), immediate ? 0 : Theme.coverReleaseDuration, false);
     }
     function updatePointer(position: point, down: bool): void {
-        if (!live || position.x < 0 || position.x > width || position.y < 0 || position.y > height) {
+        if (!live || !slot.contains(position)) {
             reset(!live);
             return;
         }

@@ -7,6 +7,10 @@ import EchoMusic.Theme
 
 ItemDelegate {
     id: row
+    containmentMask: EchoRoundedHitMask {
+        target: row
+        radius: rowSurface.radius
+    }
     EchoActionCursor {}
     objectName: "sidebarPlaylistRow"
     required property string title
@@ -32,6 +36,7 @@ ItemDelegate {
     Accessible.name: title
     onClicked: openRequested(cloudListId)
     background: Rectangle {
+        id: rowSurface
         radius: Theme.cardRadius + (Theme.controlRadius - Theme.cardRadius) * row.collapseProgress
         color: row.selected ? Theme.selected : row.hovered || row.visualFocus ? Theme.rowHover : "transparent"
     }

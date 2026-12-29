@@ -10,6 +10,12 @@ import EchoMusic.Playback
 
 Item {
     id: group
+    containmentMask: EchoRoundedHitMask {
+        target: group
+        radius: groupArtwork.cornerRadius
+        bounds: Qt.rect(artworkSlot.x, artworkSlot.y, artworkSlot.width, artworkSlot.height)
+        includeSurroundings: true
+    }
     objectName: "recommendationGroupCard"
     required property int index
     required property DiscoveryService service
@@ -53,10 +59,12 @@ Item {
         anchors.fill: parent
         spacing: 18
         Item {
+            id: artworkSlot
             Layout.preferredWidth: Math.min(180, group.width * .36)
             Layout.preferredHeight: Math.min(group.height, information.implicitHeight)
             Layout.alignment: Qt.AlignTop
             EchoCover {
+                id: groupArtwork
                 objectName: "recommendationGroupArtwork"
                 anchors.fill: parent
                 source: group.entry.cover_url || ""

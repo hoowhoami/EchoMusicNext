@@ -7,6 +7,12 @@ import EchoMusic.Controls
 
 ItemDelegate {
     id: card
+    containmentMask: EchoRoundedHitMask {
+        target: card
+        radius: artwork.cornerRadius
+        bounds: Qt.rect(card.leftPadding + media.x + artwork.x, card.topPadding + media.y + artwork.y, artwork.width, artwork.height)
+        caption: labels
+    }
     EchoActionCursor {
         enabled: card.navigationAllowed
     }
@@ -73,6 +79,7 @@ ItemDelegate {
             Layout.fillWidth: true
             Layout.preferredHeight: width / (card.video ? 1.78 : 1)
             EchoCover {
+                id: artwork
                 coverScope: "card"
                 anchors.centerIn: parent
                 width: card.artist ? Math.min(parent.width * 0.82, 180) : parent.width
@@ -126,6 +133,7 @@ ItemDelegate {
             }
         }
         ColumnLayout {
+            id: labels
             Layout.fillWidth: true
             objectName: "contentCardCaption"
             Layout.preferredHeight: card.artist ? 40 : 58

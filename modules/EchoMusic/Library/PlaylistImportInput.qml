@@ -18,7 +18,7 @@ ColumnLayout {
         spacing: 12
         Repeater {
             model: [qsTr("链接导入"), qsTr("截图导入")]
-            delegate: EchoActionButton {
+            delegate: EchoCardButton {
                 id: choice
                 required property int index
                 required property string modelData
@@ -33,7 +33,7 @@ ColumnLayout {
                         pane.importer.refreshTargets();
                 }
                 background: Rectangle {
-                    radius: Theme.cardRadius
+                    radius: choice.cornerRadius
                     color: choice.hovered || pane.draft.mode === choice.index ? Theme.withAlpha(Theme.floating.accent, 0.09) : Theme.floating.mutedSurface
                     border.color: pane.draft.mode === choice.index ? Theme.mix(Theme.floating.controlBorder, Theme.floating.accent, 0.5) : Theme.floating.controlBorder
                 }
@@ -99,14 +99,14 @@ ColumnLayout {
         visible: pane.draft.mode === 1
         Layout.fillWidth: true
         spacing: 12
-        EchoActionButton {
+        EchoCardButton {
             id: dropzone
             objectName: "playlistImportImages"
             Layout.fillWidth: true
             implicitHeight: 126
             onClicked: pane.pickImages()
             background: Rectangle {
-                radius: Theme.cardRadius
+                radius: dropzone.cornerRadius
                 color: dropzone.hovered ? Theme.withAlpha(Theme.floating.accent, 0.07) : Theme.floating.mutedSurface
             }
             contentItem: ColumnLayout {

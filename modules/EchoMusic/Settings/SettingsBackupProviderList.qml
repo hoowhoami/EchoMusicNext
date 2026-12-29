@@ -65,6 +65,10 @@ ColumnLayout {
         }
         delegate: ItemDelegate {
             id: entry
+            containmentMask: EchoRoundedHitMask {
+                target: entry
+                radius: 10
+            }
             EchoActionCursor {}
             required property var modelData
             width: ListView.view.width

@@ -194,7 +194,7 @@ EchoDialog {
                     spacing: 12
                     Repeater {
                         model: row.classificationRow.cards
-                        delegate: EchoActionButton {
+                        delegate: EchoCardButton {
                             id: tile
                             required property var modelData
                             objectName: "favoriteClassificationCard-" + modelData.key
@@ -238,7 +238,7 @@ EchoDialog {
                             }
                             onClicked: dialog.categories.choose(modelData.key)
                             background: EchoActionBackground {
-                                radius: Theme.cardRadius
+                                radius: tile.cornerRadius
                                 colors: Theme.floating
                                 accent: tile.selected
                                 pressed: tile.down

@@ -8,6 +8,12 @@ import EchoMusic.Theme
 
 Item {
     id: story
+    containmentMask: EchoRoundedHitMask {
+        target: story
+        radius: Theme.mediaRadius
+        bounds: story.portrait ? Qt.rect(info.x + portraitSlot.x, info.y + portraitSlot.y, portraitSlot.width, portraitSlot.height) : Qt.rect(landscapeSlot.x, landscapeSlot.y, landscapeSlot.width, landscapeSlot.height)
+        includeSurroundings: true
+    }
     required property var entry
     required property SongCatalogActions commands
     property bool portrait: false
@@ -29,6 +35,7 @@ Item {
         anchors.fill: parent
         spacing: 16
         Loader {
+            id: landscapeSlot
             Layout.preferredWidth: story.artworkWidth
             Layout.preferredHeight: story.artworkHeight
             Layout.alignment: Qt.AlignTop
@@ -37,6 +44,7 @@ Item {
             sourceComponent: artwork
         }
         ColumnLayout {
+            id: info
             Layout.fillWidth: true
             Layout.fillHeight: true
             Layout.minimumWidth: 0
@@ -74,6 +82,7 @@ Item {
                 font: Theme.font(12, Theme.regularWeight)
             }
             Loader {
+                id: portraitSlot
                 Layout.fillWidth: true
                 Layout.fillHeight: true
                 Layout.minimumHeight: 60

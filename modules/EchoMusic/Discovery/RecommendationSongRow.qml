@@ -8,6 +8,10 @@ import EchoMusic.Theme
 
 ItemDelegate {
     id: row
+    containmentMask: EchoRoundedHitMask {
+        target: row
+        radius: Theme.controlRadius
+    }
     required property var entry
     required property SongCatalogActions commands
     property bool resourceActive: true

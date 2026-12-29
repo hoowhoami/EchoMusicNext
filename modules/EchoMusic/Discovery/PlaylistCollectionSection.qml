@@ -9,6 +9,10 @@ import EchoMusic.Shell
 
 Item {
     id: collectionSection
+    containmentMask: EchoRoundedHitMask {
+        target: collectionSection
+        radius: Theme.cardRadius
+    }
     objectName: "playlistSection-" + stateKey
     required property string heading
     required property string stateKey

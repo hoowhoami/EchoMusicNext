@@ -56,7 +56,7 @@ EchoDialog {
                 Layout.leftMargin: 12
                 Layout.rightMargin: 12
                 spacing: 10
-                EchoActionButton {
+                EchoCardButton {
                     id: spectrumAction
                     objectName: "colorSpectrumAction"
                     implicitWidth: 36
@@ -68,13 +68,13 @@ EchoDialog {
                         });
                     }
                     background: Rectangle {
-                        radius: Theme.cardRadius
+                        radius: spectrumAction.cornerRadius
                         color: picker.normalized
                         EchoDashedFrame {
                             anchors.fill: parent
                             solid: true
                             strokeColor: Theme.floatingBorder
-                            radius: Theme.cardRadius
+                            radius: spectrumAction.cornerRadius
                         }
                     }
                 }
@@ -108,7 +108,7 @@ EchoDialog {
                 // The finite preset palette is not a scrolling business model.
                 Repeater {
                     model: picker.presets
-                    delegate: EchoActionButton {
+                    delegate: EchoCardButton {
                         id: swatch
                         required property string modelData
                         required property int index
@@ -119,8 +119,8 @@ EchoDialog {
                         Accessible.role: Accessible.CheckBox
                         Accessible.checked: !picker.dynamicDraft && picker.normalized === EchoColorValue.normalize(modelData)
                         hoverEnabled: true
-                        scale: hovered ? 1.06 : 1
-                        Behavior on scale {
+                        property real feedbackScale: hovered ? 1.06 : 1
+                        Behavior on feedbackScale {
                             NumberAnimation {
                                 duration: Theme.fastDuration > 0 ? 150 : 0
                                 easing.type: Easing.BezierSpline
@@ -132,18 +132,20 @@ EchoDialog {
                             picker.dynamicDraft = false;
                         }
                         background: Rectangle {
-                            radius: Theme.cardRadius
+                            scale: swatch.feedbackScale
+                            radius: swatch.cornerRadius
                             color: swatch.modelData
                             EchoDashedFrame {
                                 anchors.fill: parent
                                 solid: true
                                 // A white-only outline disappears on light swatches/surfaces.
                                 strokeColor: swatch.visualFocus ? Theme.accent : Theme.floating.controlBorder
-                                radius: Theme.cardRadius
+                                radius: swatch.cornerRadius
                                 thickness: swatch.visualFocus ? 2 : 1
                             }
                         }
                         contentItem: Item {
+                            scale: swatch.feedbackScale
                             EchoIcon {
                                 anchors.centerIn: parent
                                 width: 16
@@ -156,7 +158,7 @@ EchoDialog {
                     }
                 }
             }
-            EchoActionButton {
+            EchoCardButton {
                 id: dynamicAction
                 objectName: "colorDynamicAction"
                 visible: picker.dynamicLabel.length > 0
@@ -174,7 +176,7 @@ EchoDialog {
                 Accessible.role: Accessible.CheckBox
                 Accessible.checked: picker.dynamicDraft
                 onClicked: picker.dynamicDraft = true
-                transform: Translate {
+                readonly property Translate lift: Translate {
                     y: dynamicAction.hovered && Theme.store.motionEnabled ? -1 : 0
                     Behavior on y {
                         NumberAnimation {
@@ -183,13 +185,14 @@ EchoDialog {
                     }
                 }
                 background: Rectangle {
-                    radius: Theme.cardRadius
+                    transform: dynamicAction.lift
+                    radius: dynamicAction.cornerRadius
                     color: picker.dynamicDraft ? Theme.withAlpha(Theme.accent, .1) : Theme.withAlpha(Theme.floating.tone, .05)
                     EchoDashedFrame {
                         anchors.fill: parent
                         solid: true
                         strokeColor: picker.dynamicDraft ? Theme.withAlpha(Theme.accent, .6) : dynamicAction.hovered || dynamicAction.visualFocus ? Theme.withAlpha(Theme.accent, .4) : Theme.floating.controlBorder
-                        radius: Theme.cardRadius
+                        radius: dynamicAction.cornerRadius
                         thickness: dynamicAction.visualFocus ? 2 : 1
                         Behavior on strokeColor {
                             enabled: Theme.colorFeedbackDuration > 0
@@ -206,6 +209,7 @@ EchoDialog {
                     }
                 }
                 contentItem: RowLayout {
+                    transform: dynamicAction.lift
                     spacing: 12
                     Item {
                         objectName: "colorDynamicSwatch"
@@ -243,7 +247,7 @@ EchoDialog {
                                     y: .5
                                     width: 33
                                     height: 33
-                                    radius: Theme.cardRadius
+                                    radius: dynamicAction.cornerRadius
                                 }
                             }
                         }

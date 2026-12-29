@@ -6,6 +6,10 @@ import EchoMusic.Theme
 
 Rectangle {
     id: entry
+    containmentMask: EchoRoundedHitMask {
+        target: entry
+        radius: entry.radius
+    }
     objectName: "sidebarEditorEntryContent"
     required property var entryData
     property bool resourceActive: true

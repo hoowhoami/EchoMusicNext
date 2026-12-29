@@ -2571,8 +2571,8 @@ Window {
             theme.setMode(mode);
             QColor resting;
             for (const bool hover : {false, true}) {
-                QTest::mouseMove(window,
-                                 hover ? card->mapToScene({80, 40}).toPoint() : QPoint(5, 5));
+                const auto point = hover ? QPointF(80, 40) : QPointF(1, 1);
+                QTest::mouseMove(window, card->mapToScene(point).toPoint());
                 auto grab = card->grabToImage();
                 QVERIFY(grab);
                 QSignalSpy ready(grab.data(), &QQuickItemGrabResult::ready);

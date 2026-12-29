@@ -3262,6 +3262,8 @@ void PlaybackPageTest::coverContinuousHover()
     };
     pointer(-.1);
     QTRY_COMPARE(pose().z(), 0.f);
+    QTest::mouseMove(session.window, slot->mapToScene(QPointF(1, 1)).toPoint());
+    QVERIFY(!slot->property("tracking").toBool());
     // Keep sending new samples faster than display refresh. Each transition
     // must complete while the pointer is still travelling across the cover.
     const auto sweep = [&](bool reverse, bool down) {
@@ -9213,6 +9215,36 @@ void PlaybackPageTest::photoWallSkinPreview()
     }
 }
 
+void PlaybackPageTest::photoWallRoundedHits()
+{
+    PhotoWallLayout wall;
+    wall.setProperty("songs", 12);
+    const int hoverRole = wall.roleNames().key("pointerInside");
+    const int boxRole = wall.roleNames().key("bounds");
+    for (bool compact : {true, false}) {
+        if (compact != wall.compact())
+            wall.toggleMode();
+        for (qreal zoom : {.75, 1., 1.25}) {
+            wall.setProperty("zoom", zoom);
+            wall.setProperty("viewport", QSizeF(950 + 100 * zoom, 780));
+            wall.advance(0);
+            QVERIFY(wall.rowCount() > 0);
+            const auto poster = wall.index(0);
+            const auto box = poster.data(boxRole).toRectF();
+            const auto matrix = (wall.projection() * wall.cardTransform()).toTransform();
+            for (qreal fraction : {.1, .4, .1}) {
+                const auto d = fraction * wall.cardRadius();
+                const auto point = matrix.map(box.topLeft() + QPointF(d, d));
+                const bool inside = fraction > .3;
+                QCOMPARE(!wall.hit(point).isEmpty(), inside);
+                wall.setProperty("pointer", point);
+                wall.advance(0);
+                QCOMPARE(poster.data(hoverRole).toBool(), inside);
+            }
+        }
+    }
+}
+
 void PlaybackPageTest::photoWallResizeKeepsCardGeometry()
 {
     Session session;
@@ -9249,6 +9281,12 @@ void PlaybackPageTest::photoWallResizeKeepsCardGeometry()
         const auto hit = layout->hit(point);
         QVERIFY(hit.contains("address"));
         QCOMPARE(hit.value("address").toPoint(), address);
+        const auto r = card->property("radius").toReal();
+        QVERIFY(r > 0);
+        QVERIFY(layout->hit(card->mapToItem(canvas, QPointF(r * .1, r * .1))).isEmpty());
+        const auto inner = layout->hit(card->mapToItem(canvas, QPointF(r * .4, r * .4)));
+        QVERIFY(inner.contains("address"));
+        QCOMPARE(inner.value("address").toPoint(), address);
     };
     // The wall merges viewport and camera input with Qt.callLater.
     const auto flushLayout = [] {

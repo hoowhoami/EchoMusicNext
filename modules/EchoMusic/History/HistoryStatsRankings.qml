@@ -115,7 +115,7 @@ GridLayout {
             }
         }
     }
-    component SongTile: EchoActionButton {
+    component SongTile: EchoCardButton {
         id: song
         required property var modelData
         required property int index
@@ -130,7 +130,7 @@ GridLayout {
         Accessible.name: text
         onClicked: rankings.playRequested(String(modelData.id))
         background: Rectangle {
-            radius: Theme.cardRadius
+            radius: song.cornerRadius
             color: song.hovered ? Theme.rowHover : Theme.hotCard
         }
         contentItem: ColumnLayout {

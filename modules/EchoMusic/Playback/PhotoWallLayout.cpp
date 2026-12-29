@@ -31,6 +31,15 @@ qreal rowTop(int lane, int row)
         y += heights[wrap(lane + k, 4)] + 8;
     return y;
 }
+// Both pointer samples and clicks use the unprojected, unlifted poster.
+bool containsPoster(const QRectF &box, QPointF point, qreal radius)
+{
+    if (!box.contains(point))
+        return false;
+    const auto dx = qMax(0., radius - qMin(point.x() - box.left(), box.right() - point.x()));
+    const auto dy = qMax(0., radius - qMin(point.y() - box.top(), box.bottom() - point.y()));
+    return dx * dx + dy * dy <= radius * radius;
+}
 QRectF interpolate(QRectF start, QRectF end, qreal t)
 {
     return {start.topLeft() * (1 - t) + end.topLeft() * t, start.size() * (1 - t) + end.size() * t};
@@ -163,8 +172,9 @@ QPointF PhotoWallLayout::unproject(QPointF point) const
 QVariantMap PhotoWallLayout::hit(QPointF point) const
 {
     const auto local = unproject(point);
+    const qreal radius = cardRadius() * m_cardTransform(0, 0);
     for (const auto &tile : m_tiles)
-        if (tile.song >= 0 && tile.box.contains(local))
+        if (tile.song >= 0 && containsPoster(tile.box, local, radius))
             return {{"address", tile.address}, {"song", tile.song}};
     return {};
 }
@@ -315,6 +325,9 @@ void PhotoWallLayout::advance(qreal seconds)
         top(focal, m_anchor.y()) + focusHeight / 2 + m_anchorPhase * stride / pitch;
     const qreal halfExtra = m_compact ? (expanded - focusHeight) / 2 : 0;
     const bool drift = m_animate && quality > 0 && m_speed > 0;
+    const qreal factor =
+        updateCardTransform(center, (m_compact ? expanded : square) * scale, scale);
+    const qreal radius = cardRadius() * factor;
     QList<Tile> candidates;
     int hovered = -1;
     qreal start = center.x() - laneWidth(focal) * scale / 2;
@@ -348,7 +361,7 @@ void PhotoWallLayout::advance(qreal seconds)
                 continue;
             if (m_transition < 1)
                 box = interpolate(m_previous.value(address, box), box, ease);
-            const bool hover = pointing && box.contains(mouse) && m_transition >= 1;
+            const bool hover = pointing && m_transition >= 1 && containsPoster(box, mouse, radius);
             if (hover)
                 hovered = lane;
             candidates.append({address, box, songAt(address), selected, hover, {}});
@@ -373,8 +386,6 @@ void PhotoWallLayout::advance(qreal seconds)
     candidates.resize(qMin<int>(candidates.size(), qMin(336, qMax(limit, visible + 8))));
     if (m_songs < 1)
         candidates.clear();
-    const qreal factor =
-        updateCardTransform(center, (m_compact ? expanded : square) * scale, scale);
     // All crops in a lane share a square decode key. The animated box can
     // still belong to the old mode or be halfway between two different crops.
     const qreal thumbnail = std::ranges::max(heights) * m_cardUnit;

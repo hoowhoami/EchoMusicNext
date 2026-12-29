@@ -360,6 +360,10 @@ RoutePage {
                             model: page.detail.sources
                             delegate: AbstractButton {
                                 id: source
+                                containmentMask: EchoRoundedHitMask {
+                                    target: source
+                                    radius: Theme.cardRadius
+                                }
                                 EchoActionCursor {}
                                 objectName: "mvSourceCard"
                                 required property var modelData

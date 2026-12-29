@@ -199,6 +199,10 @@ GridView {
         // the cells so both outside edges stay flush with the engine card.
         Item {
             id: presetOption
+            containmentMask: EchoRoundedHitMask {
+                target: presetOption
+                radius: Theme.itemRadius
+            }
             objectName: "dspPresetOption-" + preset.modelData.id
             x: preset.index % 2 * panel.presetGap / 2
             width: preset.width - panel.presetGap / 2
@@ -216,6 +220,11 @@ GridView {
             }
             EchoActionButton {
                 id: presetButton
+                containmentMask: EchoRoundedHitMask {
+                    target: presetButton
+                    radius: Theme.itemRadius
+                    bounds: Qt.rect(0, 0, presetOption.width, presetOption.height)
+                }
                 objectName: "dspPresetButton-" + preset.modelData.id
                 anchors.left: parent.left
                 anchors.top: parent.top

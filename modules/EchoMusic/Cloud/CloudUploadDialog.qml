@@ -89,6 +89,10 @@ EchoDialog {
                 ]
                 delegate: ItemDelegate {
                     id: option
+                    containmentMask: EchoRoundedHitMask {
+                        target: option
+                        radius: Theme.cardRadius
+                    }
                     EchoActionCursor {}
                     required property var modelData
                     required property int index

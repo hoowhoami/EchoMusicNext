@@ -85,6 +85,10 @@ Item {
                         model: [qsTr("新建空歌单"), qsTr("导入外部歌单")]
                         delegate: ItemDelegate {
                             id: action
+                            containmentMask: EchoRoundedHitMask {
+                                target: action
+                                radius: Theme.cardRadius
+                            }
                             EchoActionCursor {}
                             required property int index
                             required property string modelData

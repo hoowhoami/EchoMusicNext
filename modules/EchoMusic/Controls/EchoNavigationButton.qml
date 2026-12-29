@@ -5,6 +5,11 @@ import EchoMusic.Theme
 // Navigation rows share one visual and input contract across app surfaces.
 EchoActionButton {
     id: entry
+    containmentMask: EchoRoundedHitMask {
+        target: entry
+        radius: surface.radius
+        bounds: Qt.rect(surface.x, surface.y, surface.width, surface.height)
+    }
     property ThemeColors colors: Theme.colors
     property bool selected: false
     property bool dimWhenDisabled: true
@@ -44,6 +49,7 @@ EchoActionButton {
         opacity: entry.enabled || !entry.dimWhenDisabled ? 1 : .35
     }
     background: Rectangle {
+        id: surface
         objectName: "navigationEntrySurface"
         height: entry.height - Math.max(0, entry.height - entry.width) * entry.collapseProgress
         y: (entry.height - height) / 2

@@ -252,6 +252,57 @@ private slots:
         QQuickStyle::setStyle("Basic");
         configureUiTypography();
     }
+    void resumeHintOnlyPausesInsideCard()
+    {
+        if (QGuiApplication::platformName() != "offscreen")
+            QSKIP("Local pointer regression");
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("settings.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        PlaybackService playback(api, prefs, nullptr, dir.filePath("resume.sqlite"));
+        const auto cleanup = qScopeGuard([&] {
+            QSignalSpy closed(&playback, &PlaybackService::closed);
+            playback.shutdown();
+            QVERIFY(QTest::qWaitFor([&] { return !closed.isEmpty(); }, 15000));
+            api.shutdown();
+        });
+        QSignalSpy loaded(playback.resume(), &PlaybackResume::recordsLoaded);
+        playback.preferences()->setRememberProgress(true);
+        QTRY_VERIFY(!loaded.isEmpty());
+        PlaybackTrack track;
+        track.id = track.localPath = dir.filePath("chapter.wav");
+        track.title = "Chapter";
+        track.durationMs = 60000;
+        playback.resume()->checkpoint("queue:playlist:8", "List", track, 7000, 60000);
+        RouteController router;
+        QVERIFY(router.registerPage(
+            {"playlist-detail", "/playlist", QUrl("qrc:/page.qml"), {}, true, true, false, {}}));
+        QVERIFY(router.navigate("playlist-detail", {}, "8"));
+        ThemeStore theme(prefs);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        QQuickWindow window;
+        window.resize(420, 180);
+        QQmlComponent component(&engine, QUrl("qrc:/qt/qml/EchoMusic/App/ResumeDeck.qml"));
+        QScopedPointer<QObject> root(
+            component.createWithInitialProperties({{"playback", QVariant::fromValue(&playback)},
+                                                   {"router", QVariant::fromValue(&router)},
+                                                   {"availableHeight", 160}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *deck = qobject_cast<QQuickItem *>(root.data());
+        QVERIFY(deck);
+        deck->setParentItem(window.contentItem());
+        deck->setPosition({20, 20});
+        deck->setSize({348, 82});
+        window.show();
+        QVERIFY(QTest::qWaitForWindowExposed(&window));
+        QQuickItem *card = nullptr;
+        QTRY_VERIFY((card = findVisual(deck, "resumeCard")) && card->width() > 100);
+        QTest::mouseMove(&window, card->mapToScene({80, 40}).toPoint());
+        QTRY_VERIFY(deck->property("held").toBool());
+        QTest::mouseMove(&window, card->mapToScene({1, 1}).toPoint());
+        QTRY_VERIFY(!deck->property("held").toBool());
+    }
     void sidebarLongPlaylistTitleKeepsItsLineOnHover()
     {
         QTemporaryDir directory;
@@ -288,6 +339,8 @@ private slots:
         auto *label = findVisual(row, "sidebarPlaylistTitle");
         auto *play = findVisual(row, "sidebarPlaylistPlay");
         QVERIFY(row && label && play);
+        QVERIFY(!row->contains(QPointF(1, 1)));
+        QVERIFY(row->contains(row->boundingRect().center()));
         auto *text = label->property("textItem").value<QQuickItem *>();
         QVERIFY(text);
         const auto render = [&] {
@@ -5504,6 +5557,8 @@ Window {
         QCOMPARE(bars, 1);
         QQuickItem *candidate = nullptr;
         QTRY_VERIFY((candidate = findVisual(window->contentItem(), "shortcutCandidate-new-song")));
+        QVERIFY(!candidate->contains(QPointF(1, 1)));
+        QVERIFY(candidate->contains(candidate->boundingRect().center()));
         auto *artists = findVisual(window->contentItem(), "shortcutArtistsHeading");
         QVERIFY(artists);
         const auto before = artists->mapToScene(QPointF()).y();

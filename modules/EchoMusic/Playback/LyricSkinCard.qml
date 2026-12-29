@@ -5,7 +5,7 @@ import EchoMusic.Theme
 import EchoMusic.Controls
 import EchoMusic.Playback
 
-EchoActionButton {
+EchoCardButton {
     id: card
     required property string entryKey
     required property string title
@@ -23,14 +23,14 @@ EchoActionButton {
     Accessible.checked: card.selected
     onClicked: card.chosen()
     background: Rectangle {
-        radius: Theme.cardRadius
+        radius: card.cornerRadius
         color: card.hovered && !settingsButton.hovered ? Theme.floating.hover : Theme.floatingCard
         EchoDashedFrame {
             anchors.fill: parent
             solid: true
             strokeColor: card.selected || card.visualFocus ? Theme.accent : Theme.floatingBorder
             thickness: card.visualFocus ? 2 : 1
-            radius: Theme.cardRadius
+            radius: card.cornerRadius
         }
     }
     contentItem: ColumnLayout {

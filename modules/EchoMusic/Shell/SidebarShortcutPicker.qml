@@ -16,8 +16,9 @@ Item {
         Layout.fillWidth: true
         Layout.minimumWidth: 0
         implicitHeight: artist ? 108 : modelData.resourceId ? Math.max(28, label.implicitHeight) + 16 : Math.max(Theme.layoutOptionHeight, label.implicitHeight + 22)
-        EchoActionButton {
+        EchoCardButton {
             id: activate
+            cornerRadius: Theme.controlRadius
             objectName: "shortcutCandidate-" + option.modelData.key
             anchors.fill: parent
             enabled: option.available
@@ -26,13 +27,13 @@ Item {
             onClicked: if (popup.layout.openShortcut(popup.router, option.modelData.key))
                 popup.surface.close()
             background: Rectangle {
-                radius: Theme.controlRadius
+                radius: activate.cornerRadius
                 color: activate.hovered && activate.enabled ? Theme.floating.hover : Theme.floating.mutedSurface
                 EchoDashedFrame {
                     anchors.fill: parent
                     solid: true
                     strokeColor: Theme.floating.accent
-                    radius: Theme.controlRadius
+                    radius: activate.cornerRadius
                     thickness: activate.visualFocus ? 2 : 0
                     visible: activate.visualFocus
                 }

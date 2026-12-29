@@ -8,6 +8,10 @@ import EchoMusic.Controls
 
 ItemDelegate {
     id: card
+    containmentMask: EchoRoundedHitMask {
+        target: card
+        radius: Theme.controlRadius
+    }
     objectName: "homeSongCard"
     required property var entry
     required property DiscoveryService service

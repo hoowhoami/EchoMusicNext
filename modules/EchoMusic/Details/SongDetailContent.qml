@@ -118,6 +118,10 @@ Column {
                     spacing: 0
                     AbstractButton {
                         id: rankToggle
+                        containmentMask: EchoRoundedHitMask {
+                            target: rankToggle
+                            radius: Theme.cardRadius
+                        }
                         EchoActionCursor {}
                         objectName: "songRankingToggle"
                         Layout.fillWidth: true

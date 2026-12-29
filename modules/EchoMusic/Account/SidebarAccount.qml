@@ -29,7 +29,7 @@ Item {
         anchors.topMargin: 4 * (1 - profile.collapseProgress)
         anchors.bottomMargin: 4 * (1 - profile.collapseProgress)
         spacing: 3 * (1 - profile.collapseProgress)
-        EchoActionButton {
+        EchoCardButton {
             id: userLink
             objectName: "sidebarUserLink"
             Layout.fillWidth: true
@@ -46,7 +46,7 @@ Item {
             onClicked: profile.service.account.userId ? profile.profileRequested() : profile.service.openLogin()
             background: Rectangle {
                 objectName: "sidebarUserLinkBackground"
-                radius: Theme.cardRadius
+                radius: userLink.cornerRadius
                 color: userLink.hovered ? Theme.hover : Theme.mutedSurface
                 opacity: profile.collapseProgress
             }

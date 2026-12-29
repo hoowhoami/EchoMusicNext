@@ -138,8 +138,9 @@ EchoDialog {
                                     readonly property string displayArtist: sourceId.startsWith("plugin-list/") ? "" : sourceArtist || dialog.playback.artist
                                     width: candidates.width
                                     height: candidateButton.implicitHeight
-                                    EchoActionButton {
+                                    EchoCardButton {
                                         id: candidateButton
+                                        cornerRadius: Theme.itemRadius
                                         objectName: "lyricSourceChoice-" + candidate.index
                                         x: 0
                                         width: parent.width - 4
@@ -154,13 +155,13 @@ EchoDialog {
                                         Accessible.checked: candidate.selected
                                         onClicked: dialog.sources.select(candidate.index)
                                         background: Rectangle {
-                                            radius: Theme.itemRadius
+                                            radius: candidateButton.cornerRadius
                                             color: candidate.selected ? Theme.mix(Theme.floating.elevated, Theme.accent, candidate.recommended ? .10 : .07) : candidateButton.hovered ? Theme.mix(Theme.floating.elevated, Theme.accent, .07) : candidate.recommended ? Theme.mix(Theme.floating.elevated, Theme.accent, .06) : Theme.withAlpha(Theme.floating.tone, .07)
                                             EchoDashedFrame {
                                                 anchors.fill: parent
                                                 solid: true
                                                 strokeColor: candidate.selected ? Theme.mix(Theme.floating.controlBorder, Theme.accent, candidate.recommended ? .36 : .22) : candidateButton.hovered ? Theme.mix(Theme.floating.controlBorder, Theme.accent, .22) : candidate.recommended ? Theme.mix(Theme.floating.controlBorder, Theme.accent, .16) : Theme.floating.controlBorder
-                                                radius: Theme.itemRadius
+                                                radius: candidateButton.cornerRadius
                                             }
                                         }
                                         contentItem: ColumnLayout {
