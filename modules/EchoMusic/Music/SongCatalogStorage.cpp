@@ -3,6 +3,7 @@
 #include "SongPresentation.h"
 #include <QJsonArray>
 #include <limits>
+#include <utility>
 
 namespace EchoMusic
 {
@@ -78,15 +79,36 @@ void SongCatalogModel::replaceCachedRows(const QList<SongDatasetStore::CachedRow
     Q_ASSERT(m_store);
     if (!m_store)
         return;
+    // Cold pages publish the entire committed prefix. Check its identities in
+    // place before allocating entries. A reorder, removal or new generation
+    // still goes through full reconciliation, even if the row count grew.
+    const auto duplicateId = [](int index, const QString &id) {
+        return QStringLiteral("catalog-row:%1:%2").arg(index).arg(id);
+    };
+    const int first = m_entries.size();
+    bool prefix = m_sharedSource && rows.size() >= first;
+    for (int i = 0; prefix && i < first; ++i) {
+        const auto &row = rows[i];
+        const auto &old = m_entries.at(i);
+        const auto &id = row.reference.id;
+        const auto &source = row.reference.source ? row.reference.source : row.generation;
+        prefix = old.record == row.reference.record && old.source == source;
+        // Only an ID already seen *before* this row counts as a duplicate.
+        if (prefix && (id.isEmpty() || old.id != id))
+            prefix = (id.isEmpty() || m_indices.value(id, i) < i) && old.id == duplicateId(i, id);
+    }
+    const int start = prefix ? first : 0;
     QList<Entry> entries;
-    entries.reserve(rows.size());
+    entries.reserve(rows.size() - start);
     QSet<QString> ids;
-    for (const auto &row : rows) {
+    for (int i = start; i < rows.size(); ++i) {
+        const auto &row = rows[i];
         const auto &id = row.identity;
         Entry entry;
         entry.id = row.reference.id;
-        if (entry.id.isEmpty() || ids.contains(entry.id))
-            entry.id = QStringLiteral("catalog-row:%1:%2").arg(entries.size()).arg(entry.id);
+        if (entry.id.isEmpty() || (prefix && m_indices.contains(entry.id)) ||
+            ids.contains(entry.id))
+            entry.id = duplicateId(i, entry.id);
         ids.insert(entry.id);
         entry.domainId = id.id;
         entry.hash = id.hash;
@@ -112,38 +134,37 @@ void SongCatalogModel::replaceCachedRows(const QList<SongDatasetStore::CachedRow
         entries.append(std::move(entry));
     }
     const auto previousSelection = m_selected;
-    if (m_cacheRecovering)
-        for (const auto &entry : entries)
+    if (m_cacheRecovering) {
+        for (int i = 0; i < start; ++i)
+            if (m_recoverySelection.contains(m_entries.at(i).id))
+                m_selected.insert(m_entries.at(i).id);
+        for (const auto &entry : std::as_const(entries))
             if (m_recoverySelection.contains(entry.id))
                 m_selected.insert(entry.id);
-    bool prefix = m_sharedSource && entries.size() >= m_entries.size();
-    for (int i = 0; prefix && i < m_entries.size(); ++i)
-        prefix = entries[i].id == m_entries[i].id && entries[i].record == m_entries[i].record &&
-                 entries[i].source == m_entries[i].source;
+    }
     if (prefix) {
-        const auto oldSelection = previousSelection;
         if (!preserveSelection)
             m_selected.clear();
-        const int first = m_entries.size();
         const bool ordered = m_query.trimmed().isEmpty() && !m_sortField;
-        if (ordered && entries.size() > first)
-            beginInsertRows({}, first, entries.size() - 1);
-        for (int i = first; i < entries.size(); ++i) {
-            m_indices.insert(entries[i].id, i);
-            m_domainIndices.insert(entries[i].domainId, i);
-            m_entries.append(entries[i]);
+        if (ordered && !entries.isEmpty())
+            beginInsertRows({}, first, rows.size() - 1);
+        for (auto &entry : entries) {
+            const int i = m_entries.size();
+            m_indices.insert(entry.id, i);
+            m_domainIndices.insert(entry.domainId, i);
+            m_entries.append(std::move(entry));
             m_viewRows.append(ordered ? i : -1);
             if (ordered)
                 m_order.append(i);
         }
         m_writeCursor = m_entries.size();
-        if (ordered && entries.size() > first)
+        if (ordered && !entries.isEmpty())
             endInsertRows();
-        if (m_metadata && entries.size() > first)
+        if (m_metadata && !entries.isEmpty())
             m_metadataRefresh.start();
-        if (!ordered && entries.size() > first)
+        if (!ordered && !entries.isEmpty())
             rebuild();
-        if (oldSelection != m_selected) {
+        if (previousSelection != m_selected) {
             if (count())
                 emit dataChanged(index(0), index(count() - 1), {Selected});
             emit selectionChanged();

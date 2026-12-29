@@ -498,6 +498,58 @@ private slots:
         }
         close(database);
     }
+    void sharedPrefixesNormalizeIdsAndReconcileChangedRecords()
+    {
+        QTemporaryDir directory;
+        SessionDatabase database(directory.path());
+        {
+            SongSourceCache source(database);
+            QList<SongDatasetStore::CachedRow> rows;
+            source.cache({song(1), song(2), song(3), song(4), song(5), song(6)}, this,
+                         [&](auto result, auto error) {
+                             QVERIFY2(error.isEmpty(), qPrintable(error));
+                             rows = std::move(result);
+                         });
+            QTRY_COMPARE(rows.size(), 6);
+            SongCatalogModel model;
+            model.enableSessionStorage(database);
+            QAbstractItemModelTester tester(&model,
+                                            QAbstractItemModelTester::FailureReportingMode::QtTest);
+            rows[2].reference.id = rows[0].reference.id;
+            rows[3].reference.id.clear();
+            rows[5].reference.id = rows[4].reference.id;
+            model.replaceCachedRows(rows.first(2));
+            model.toggleSelected("1");
+            QSignalSpy inserts(&model, &QAbstractItemModel::rowsInserted);
+            model.replaceCachedRows(rows.first(4), true);
+            model.replaceCachedRows(rows, true);
+            QCOMPARE(inserts.size(), 2);
+            QCOMPARE(inserts.last().at(1).toInt(), 4);
+            QCOMPARE(inserts.last().at(2).toInt(), 5);
+            QCOMPARE(model.sourceIndexOf("catalog-row:2:1"), 2);
+            QCOMPARE(model.sourceIndexOf("catalog-row:3:"), 3);
+            QCOMPARE(model.sourceIndexOf("catalog-row:5:5"), 5);
+            QCOMPARE(model.selectedIds(), QStringList{"1"});
+            model.replaceCachedRows(rows);
+            QCOMPARE(inserts.size(), 2);
+            QCOMPARE(model.selectedCount(), 0);
+            // A matching ID and length alone cannot prove an append.
+            rows[0] = rows[2];
+            model.replaceCachedRows(rows, true);
+            QCOMPARE(SongCatalogStorageTestAccess::record(model, 0), rows[2].reference.record);
+            QTRY_COMPARE(model.sourceItem(0).value("title").toString(), QString("Song 3"));
+            model.replaceCachedRows(rows.first(2));
+            model.setQuery("Song 5");
+            model.toggleSort(2);
+            QTRY_VERIFY(!model.querying());
+            QCOMPARE(model.count(), 0);
+            model.replaceCachedRows(rows, true);
+            QTRY_VERIFY(!model.querying());
+            QCOMPARE(model.count(), 1);
+            QCOMPARE(model.totalCount(), 6);
+        }
+        close(database);
+    }
     void admittedSharedCommandsSurviveAppendAndReorderWithoutIncludingNewRows()
     {
         QTemporaryDir directory;

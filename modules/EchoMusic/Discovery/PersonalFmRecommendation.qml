@@ -50,20 +50,23 @@ Item {
                 color: Theme.text
                 font: Theme.font(15, Theme.semiboldWeight)
             }
-            EchoTabBar {
-                objectName: "recommendationFmPoolSwitch"
+            Loader {
                 Layout.row: heading.narrow ? 1 : 0
                 Layout.column: heading.narrow ? 0 : 1
                 Layout.columnSpan: heading.narrow ? 4 : 1
                 Layout.preferredWidth: Math.min(240, content.width)
-                compact: true
-                visible: panel.fm.signedIn
-                labels: [qsTr("口味"), qsTr("风格"), qsTr("探索")]
-                currentIndex: panel.fm.songPool
-                enabled: !panel.fm.busy
-                radioGroup: true
-                accessibleName: qsTr("私人 FM 歌曲范围")
-                onPicked: index => panel.fm.setSongPool(index)
+                active: panel.fm.signedIn
+                visible: active
+                sourceComponent: EchoTabBar {
+                    objectName: "recommendationFmPoolSwitch"
+                    compact: true
+                    labels: [qsTr("口味"), qsTr("风格"), qsTr("探索")]
+                    currentIndex: panel.fm.songPool
+                    enabled: !panel.fm.busy
+                    radioGroup: true
+                    accessibleName: qsTr("私人 FM 歌曲范围")
+                    onPicked: index => panel.fm.setSongPool(index)
+                }
             }
             Item {
                 Layout.row: 0

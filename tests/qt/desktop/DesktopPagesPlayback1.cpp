@@ -2677,6 +2677,34 @@ void DesktopPagesTest::desktopLyricWindowShowsWhileMainHidden()
     }
     floating->setDesktopEnabled(false);
     QTRY_VERIFY(!findWindow("desktopLyricWindow"));
+    if (QGuiApplication::platformName() == "offscreen") {
+        // Exercise the QML lifetime without mounting a native taskbar. Unload
+        // in the creation turn, before the viewport can consume its first update.
+        QObject *taskbar = nullptr;
+        for (auto *child : session.auxiliary->children())
+            if (child->property("windowSource").toUrl().fileName() == "TaskbarLyricWindow.qml")
+                taskbar = child;
+        QVERIFY(taskbar);
+        for (int pass = 0; pass < 2; ++pass) {
+            QVERIFY(taskbar->setProperty("requested", true));
+            QVERIFY(findWindow("taskbarLyricWindow"));
+            QVERIFY(taskbar->setProperty("requested", false));
+            QTRY_VERIFY(!findWindow("taskbarLyricWindow"));
+            floating->setDesktopEnabled(true);
+            QTRY_VERIFY(findWindow("desktopLyricWindow"));
+            floating->setLocked(true);
+            if (floating->unlockAvailable())
+                QTRY_VERIFY(findWindow("desktopLyricUnlockWindow"));
+            floating->setLocked(false);
+            QTRY_VERIFY(!findWindow("desktopLyricUnlockWindow"));
+            floating->setDesktopEnabled(false);
+            QTRY_VERIFY(!findWindow("desktopLyricWindow"));
+            floating->showMini();
+            QTRY_VERIFY(findWindow("miniPlayerWindow"));
+            floating->leaveMini();
+            QTRY_VERIFY(!findWindow("miniPlayerWindow"));
+        }
+    }
     session.window->show();
     QVERIFY(warnings.isEmpty());
 }

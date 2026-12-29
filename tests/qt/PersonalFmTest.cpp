@@ -731,6 +731,18 @@ Window {
             QVERIFY(visual(window->contentItem(), "personalFmPosterPaint"));
             QVERIFY(window->grabWindow().save(output + QString("/fm-home-%1.png").arg(testWidth)));
         }
+        QPointer<QQuickItem> oldPool = visual(window->contentItem(), "recommendationFmPoolSwitch");
+        QVERIFY(oldPool);
+        QVERIFY(f.api.setAccount(0, {}));
+        QTRY_VERIFY(!oldPool);
+        QVERIFY(!visual(window->contentItem(), "recommendationFmPoolSwitch"));
+        QVERIFY(f.api.setAccount(900001, "offline-domain-fixture"));
+        QTRY_VERIFY(visual(window->contentItem(), "recommendationFmPoolSwitch"));
+        QCOMPARE(visual(window->contentItem(), "recommendationFmPoolSwitch")
+                     ->property("currentIndex")
+                     .toInt(),
+                 f.fm().songPool());
+        QCOMPARE(warnings.size(), 0);
         root.reset();
         service.shutdown();
         router.shutdown();

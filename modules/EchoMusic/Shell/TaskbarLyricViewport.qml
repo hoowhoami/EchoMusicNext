@@ -27,7 +27,6 @@ Item {
     property real progress: 1
     property LyricRow primaryRow: rowA
     property LyricRow secondaryRow: rowB
-    property bool queued: false
     property bool resetPending: false
     clip: true
 
@@ -125,14 +124,17 @@ Item {
         requestUpdate();
     }
     function requestUpdate(): void {
-        if (queued)
-            return;
-        queued = true;
-        Qt.callLater(updateLines);
+        updateTimer.start();
+    }
+    // The Loader can retire the window before this turn ends. Keep the
+    // pending update with its viewport so it cannot run in a retired context.
+    Timer {
+        id: updateTimer
+        interval: 0
+        onTriggered: root.updateLines()
     }
     // Coalesce text, times and subtitle bindings into one settled snapshot.
     function updateLines(): void {
-        queued = false;
         if (!source)
             return;
         const old = presented;
