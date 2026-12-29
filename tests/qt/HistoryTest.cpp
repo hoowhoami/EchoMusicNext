@@ -162,9 +162,23 @@ public:
                                 R"({"kind":"business","message":"删除被拒绝","code":503})");
         s.m_api.cancel(id);
     }
+    static QHash<QString, qint64> capturedOccurrences(const HistoryRecentSource &s,
+                                                      const QString &id)
+    {
+        QHash<QString, qint64> keys;
+        const auto target = s.m_targets.constFind(id);
+        if (target != s.m_targets.cend())
+            for (const auto &row : target->local)
+                keys.insert(row.key, row.playedAt);
+        return keys;
+    }
+    static bool released(const HistoryRecentSource &s)
+    {
+        return s.m_local.isEmpty() && s.m_targets.isEmpty();
+    }
     static bool noRichCopies(const HistoryRecentSource &s)
     {
-        return std::all_of(s.m_records.cbegin(), s.m_records.cend(),
+        return std::all_of(s.m_local.cbegin(), s.m_local.cend(),
                            [](const auto &r) { return r.fallback.isEmpty(); });
     }
 };
@@ -256,7 +270,7 @@ class HistoryTest : public QObject
 {
     Q_OBJECT
 private slots:
-    void homeDefersLocalHistoryAndOnlyRefreshesDirtyRoutes()
+    void homeDefersLocalHistoryAndReleasesRowsOnExit()
     {
         QTemporaryDir dir;
         SettingsStore settings(dir.filePath("prefs.ini"));
@@ -294,22 +308,36 @@ private slots:
         QTRY_COMPARE(service.songs()->totalCount(), 1);
         QCOMPARE(reads.size(), 2);
         QCOMPARE(service.stats()["totalSongs"].toInt(), 1);
+        auto *recent = service.recent()->songs();
+        recent->setQuery("首条");
+        router.replaceQuery({{"tab", "rank"}});
+        QCOMPARE(service.songs()->totalCount(), 1);
         QVERIFY(router.navigate("home"));
+        QVERIFY(!service.localLoaded());
+        QVERIFY(HistoryServiceTestAccess::entries(service).isEmpty());
+        QCOMPARE(service.songs()->totalCount(), 0);
+        QCOMPARE(recent->totalCount(), 0);
+        QVERIFY(HistoryRecentSourceTestAccess::released(*service.recent()));
         router.back();
+        QCOMPARE(service.songs()->totalCount(), 0);
+        router.replaceQuery({{"tab", "songs"}});
+        QTRY_COMPARE(recent->totalCount(), 1);
+        QCOMPARE(recent->query(), QString("首条"));
+        QCOMPARE(reads.size(), 3);
         QVERIFY(router.navigate("home"));
         repository->record(100, historyTrack("2", "后台新增"), 2000);
         QTRY_COMPARE(writes.size(), 2);
-        QCOMPARE(reads.size(), 2);
-        QCOMPARE(service.songs()->totalCount(), 1);
+        QCOMPARE(reads.size(), 3);
+        QCOMPARE(service.songs()->totalCount(), 0);
         router.back();
         QTRY_COMPARE(service.songs()->totalCount(), 2);
-        QCOMPARE(reads.size(), 3);
+        QCOMPARE(reads.size(), 4);
         QCOMPARE(service.recent()->songs()->totalCount(), 2);
         QVERIFY(api.setAccount(200, "offline-fixture"));
         QVERIFY(service.stats().isEmpty());
         QCOMPARE(service.recent()->songs()->totalCount(), 0);
         QTRY_VERIFY(!service.loading());
-        QCOMPARE(reads.size(), 4);
+        QCOMPARE(reads.size(), 5);
         QCOMPARE(service.stats()["totalSongs"].toInt(), 0);
         QVERIFY(router.navigate("home"));
         QVERIFY(api.setAccount(100, "offline-fixture"));
@@ -317,12 +345,12 @@ private slots:
         QVERIFY(router.navigate("history", {{"tab", "stats"}}));
         QVERIFY(service.loading());
         QVERIFY(router.navigate("home"));
-        QTRY_COMPARE(reads.size(), 5);
+        QTRY_COMPARE(reads.size(), 6);
         QVERIFY(!service.loading());
         QVERIFY(!service.localLoaded());
         router.back();
         QTRY_COMPARE(service.stats()["totalSongs"].toInt(), 2);
-        QCOMPARE(reads.size(), 6);
+        QCOMPARE(reads.size(), 7);
         service.shutdown();
         router.shutdown();
         QSignalSpy closed(&playback, &PlaybackService::closed);
@@ -342,7 +370,9 @@ private slots:
         PlaybackService playback(api, prefs, nullptr, dir.filePath("playback.sqlite"));
         RouteController router;
         HistoryService service(api, playback, metadata, router, false);
-        service.refresh();
+        service.registerRoutes(router);
+        QVERIFY(router.registerPage({"home", "/main/home", QUrl("qrc:/not-instantiated.qml")}));
+        QVERIFY(router.navigate("history"));
         QTRY_VERIFY(!service.loading());
         QJsonArray entries;
         for (int i = 0; i < 1000; ++i) {
@@ -371,6 +401,28 @@ private slots:
                 << "complete_ms=" << clock.elapsed();
         QVERIFY(firstRows > 0 && firstRows <= 128);
         QCOMPARE(service.stats().value("totalSongs").toInt(), 1000);
+        // Exit during first-window publication. Neither the partial rows nor
+        // later completions may populate the next visit to the empty ledger.
+        QVERIFY(router.navigate("home"));
+        router.back();
+        QTRY_VERIFY(!service.loading());
+        bool left = false;
+        connect(service.recent(), &HistoryRecentSource::changed, &observer, [&] {
+            if (!left && service.recent()->songs()->totalCount() > 0) {
+                left = true;
+                QVERIFY(service.loading());
+                QVERIFY(router.navigate("home"));
+            }
+        });
+        HistoryServiceTestAccess::accept(service, entries);
+        QTRY_VERIFY(left);
+        QVERIFY(!service.localLoaded());
+        QVERIFY(HistoryRecentSourceTestAccess::released(*service.recent()));
+        QCOMPARE(service.recent()->songs()->totalCount(), 0);
+        router.back();
+        QTRY_VERIFY(!service.loading());
+        QCOMPARE(service.stats().value("totalSongs").toInt(), 0);
+        QCOMPARE(service.recent()->songs()->totalCount(), 0);
         service.shutdown();
         router.shutdown();
         QSignalSpy closed(&playback, &PlaybackService::closed);
@@ -435,6 +487,24 @@ private slots:
                     400000);
                 QVERIFY(!track.catalogMetadata.value("history_key").toString().isEmpty());
             }
+            // A track request and a full queue command can outlive the page.
+            QVERIFY(
+                router.registerPage({"other", "/main/other", QUrl("qrc:/not-instantiated.qml")}));
+            PlaybackTracks queued;
+            PlaybackTrack single;
+            service.recent()->songs()->requestSourceTracks(this, [&](auto rows) { queued = rows; });
+            service.songs()->requestTrack("1", this, [&](auto track) { single = track; });
+            QVERIFY(router.navigate("other"));
+            QTRY_COMPARE(queued.size(), 2);
+            QTRY_COMPARE(single.id, QString("1"));
+            QTRY_COMPARE(service.songs()->totalCount(), 0);
+            QCOMPARE(service.recent()->songs()->totalCount(), 0);
+            QVERIFY(HistoryRecentSourceTestAccess::released(*service.recent()));
+            QVERIFY(service.stats().isEmpty());
+            router.back();
+            QTRY_COMPARE(service.songs()->totalCount(), 2);
+            QTRY_VERIFY(!service.loading());
+            QCOMPARE(service.stats().value("listenedMs").toLongLong(), qint64(3000));
             // Deleting ledger membership must not destroy an admitted immutable
             // source version; another account can never resolve its private key.
             QSignalSpy manifest(repository, &PlaybackRepository::historyLoaded);
@@ -704,9 +774,10 @@ private slots:
         QVERIFY(router.navigate("other"));
         QCOMPARE(HistoryServiceTestAccess::metadataTicket(service), quint64(0));
         SongMetadataServiceTestAccess::complete(metadata, {"1"}, facts);
-        QTRY_COMPARE(service.songs()->trackProjection("1")->cover,
-                     QString("https://example.test/1.jpg"));
+        QCOMPARE(service.songs()->totalCount(), 0);
         router.back();
+        // The fixture has no SQL backend. Supply the rows for the new visit.
+        HistoryServiceTestAccess::accept(service, entries);
         QTRY_COMPARE(service.songs()->trackProjection("1")->cover,
                      QString("https://example.test/1.jpg"));
         HistoryServiceTestAccess::accept(service, entries);
@@ -1342,6 +1413,33 @@ Window {
         QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
         api.shutdown();
     }
+    void mergedOccurrenceKeysSurvivePromotionAndRelease()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        PlaybackService playback(api, prefs);
+        SongMetadataService metadata(api);
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, false);
+        auto *recent = service.recent();
+        const auto entry = [](QString key, qint64 time) {
+            auto track = historyTrack(key, key);
+            track.songId = 123;
+            return QJsonObject{{"track", track.toDomain()}, {"key", key}, {"played_at", time}};
+        };
+        HistoryServiceTestAccess::accept(service,
+                                         {entry("a", 100), entry("b", 300), entry("c", 200)});
+        QCOMPARE(recent->songs()->totalCount(), 1);
+        const QHash<QString, qint64> expected{{"a", 100}, {"b", 300}, {"c", 200}};
+        QCOMPARE(HistoryRecentSourceTestAccess::capturedOccurrences(*recent, "b"), expected);
+        recent->releaseRows();
+        QVERIFY(HistoryRecentSourceTestAccess::released(*recent));
+        service.shutdown();
+        playback.shutdown();
+        api.shutdown();
+    }
     void pluginHistoryMergesAndDeletesBySongId_data()
     {
         QTest::addColumn<bool>("sql");
@@ -1599,7 +1697,11 @@ Window {
         recent.retryDeletion();
         QCOMPARE(query().value("song_ids").toArray(), QJsonArray{1});
         QCOMPARE(query().value("played_at"), first.value("played_at"));
+        recent.releaseRows();
         A::finish(recent, false);
+        QVERIFY(recent.retryAvailable());
+        QVERIFY(A::released(recent));
+        QCOMPARE(recent.songs()->totalCount(), 0);
         QVERIFY(api.setAccount(900002, "another-test-account"));
         QVERIFY(!recent.retryAvailable());
         recent.retryDeletion();

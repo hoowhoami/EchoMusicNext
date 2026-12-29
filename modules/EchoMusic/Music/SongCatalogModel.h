@@ -154,6 +154,12 @@ public:
     {
         return m_commandEpoch;
     }
+    /// Retiring the source cancels these reads. A view dropping its cache
+    /// can defer retirement until accepted commands have taken their tracks.
+    bool hasPendingTrackReads() const
+    {
+        return m_pendingTrackReads != 0;
+    }
     void requestTrack(const QString &id, QObject *consumer,
                       std::function<void(PlaybackTrack)> done);
     /// Row playback keeps the source ordering and ignores the local text filter.
@@ -191,6 +197,7 @@ signals:
     void cacheRecoveryChanged();
     void cacheInvalidated();
     void changed();
+    void trackReadsFinished();
     void selectionChanged();
     void presentationsApplied(const QStringList &rows);
     void readFailed(const QString &message);
@@ -261,6 +268,8 @@ private:
     void queuePresentations(const QSet<int> &sources);
     void flushPresentations();
     void resetStorage(bool preserveCommands = false);
+    QObject *beginTrackRead(QObject *consumer);
+    int m_pendingTrackReads = 0;
     using ViewPtr = QExplicitlySharedDataPointer<Presentation>;
     ViewPtr viewFor(int source) const;
     static Entry storedEntry(const QJsonObject &, const Entry &);

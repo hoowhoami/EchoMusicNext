@@ -53,6 +53,7 @@ public:
     void setLocal(const QList<SongDatasetStore::CachedRow> &, const QJsonArray &statistics,
                   const QJsonArray &fallback = {});
     void setActive(bool);
+    void releaseRows();
     void applyPresentations(const QJsonArray &);
     Q_INVOKABLE void remove(const QString &id)
     {
@@ -69,11 +70,18 @@ signals:
 
 private:
     friend class HistoryRecentSourceTestAccess;
+    // A local row normally has one ledger key. Only merged identities need
+    // several, and only an actual deletion needs indexed lookup by key.
+    struct Occurrence
+    {
+        QString key;
+        qint64 playedAt;
+    };
     struct Record
     {
         SongDatasetStore::CachedRow row;
         QJsonObject fallback;
-        QHash<QString, qint64> local;
+        QList<Occurrence> local;
         QString group, id;
         quint64 songId = 0;
         qint64 at = -1;
@@ -81,7 +89,7 @@ private:
     struct DeleteTarget
     {
         QString group;
-        QHash<QString, qint64> local;
+        QList<Occurrence> local;
         quint64 songId;
         bool cloudDone = false;
     };
@@ -106,11 +114,12 @@ private:
     QList<Record> m_local;
     QList<DeleteTarget> m_pending, m_batch;
     QList<FailedDeletion> m_failed;
-    QHash<QString, Record> m_records;
+    QHash<QString, DeleteTarget> m_targets;
     QList<quint64> m_batchIds;
     quint64 m_request = 0, m_revision = 0, m_epoch = 0;
     qint64 m_operatedAt = 0;
     qsizetype m_processed = 0;
+    bool m_released = false;
     bool m_network, m_sql, m_active = false, m_deleting = false, m_closed = false;
 };
 } // namespace EchoMusic

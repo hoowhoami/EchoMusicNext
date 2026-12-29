@@ -54,6 +54,10 @@ void SongSourceCache::cache(QJsonArray songs, QObject *consumer, Completion done
         if (page->cursor == page->songs.size()) {
             page->waiting = true;
             lifetime->deleteLater();
+            // Publication can synchronously build several indexes. The committed
+            // rows now own their records, so retire the input before building them.
+            page->songs = {};
+            page->presentations = {};
             page->done(std::move(page->rows), {});
             return;
         }

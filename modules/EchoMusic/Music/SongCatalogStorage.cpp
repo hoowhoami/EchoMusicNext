@@ -359,6 +359,20 @@ void SongCatalogModel::flushStorage()
                          }))
         m_writing = false;
 }
+QObject *SongCatalogModel::beginTrackRead(QObject *consumer)
+{
+    auto *request = new QObject(this);
+    connect(consumer, &QObject::destroyed, request, &QObject::deleteLater);
+    if (m_sessionDatabase)
+        connect(m_sessionDatabase, &SessionDatabase::aboutToInvalidate, request,
+                &QObject::deleteLater);
+    ++m_pendingTrackReads;
+    connect(request, &QObject::destroyed, this, [this] {
+        if (--m_pendingTrackReads == 0)
+            emit trackReadsFinished();
+    });
+    return request;
+}
 void SongCatalogModel::requestTrack(const QString &id, QObject *consumer,
                                     std::function<void(PlaybackTrack)> done)
 {
@@ -475,11 +489,7 @@ void SongCatalogModel::requestQueryTracks(const QString &query, QObject *consume
     state->field = m_sortField;
     state->direction = m_sortDirection;
     state->done = std::move(done);
-    auto *request = new QObject(this);
-    connect(consumer, &QObject::destroyed, request, &QObject::deleteLater);
-    if (m_sessionDatabase)
-        connect(m_sessionDatabase, &SessionDatabase::aboutToInvalidate, request,
-                &QObject::deleteLater);
+    auto *request = beginTrackRead(consumer);
     const QPointer<QObject> lifetime(request), guard(consumer);
     const auto epoch = m_commandEpoch;
     auto step = std::make_shared<std::function<void()>>();
@@ -567,11 +577,7 @@ void SongCatalogModel::readEntries(QList<Entry> rows, QObject *consumer,
     state->rows = std::move(rows);
     state->generation = m_generation;
     state->done = std::move(done);
-    auto *request = new QObject(this);
-    connect(consumer, &QObject::destroyed, request, &QObject::deleteLater);
-    if (m_sessionDatabase)
-        connect(m_sessionDatabase, &SessionDatabase::aboutToInvalidate, request,
-                &QObject::deleteLater);
+    auto *request = beginTrackRead(consumer);
     const QPointer<QObject> guard(consumer), lifetime(request);
     const auto epoch = m_commandEpoch;
     auto step = std::make_shared<std::function<void()>>();

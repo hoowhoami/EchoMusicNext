@@ -105,6 +105,7 @@ private:
     bool applyFactsToRow(const QJsonObject &facts, QJsonObject &track, QJsonArray &projected);
     void cancelMetadata();
     void requestLocalHistory();
+    void releaseLocalHistory();
     ApiClient &m_api;
     PlaybackService &m_playback;
     SongMetadataService &m_metadata;
@@ -114,6 +115,7 @@ private:
     SongCatalogActions m_actions;
     HistoryStatsShare m_statsShare;
     std::unique_ptr<SongSourceCache> m_cache;
+    std::unique_ptr<QObject> m_ingestion;
     quint64 m_sourceEpoch = 0;
     QHash<QString, QString> m_historyKeys;
     QJsonArray m_entries;
@@ -127,9 +129,9 @@ private:
     };
     Load m_load = Load::Idle;
     bool m_closed = false, m_active = false, m_network = false;
-    // A cached route keeps its last presentation while away. A ledger write
-    // only invalidates it until the next local tab or explicit refresh.
-    bool m_followLocal = false, m_localDirty = false;
+    // Sibling tabs can reuse a snapshot. Leaving the route retires its rows
+    // as soon as commands accepted by either catalog have finished reading.
+    bool m_followLocal = false, m_localDirty = false, m_releasePending = false;
     QString m_error, m_routeInstance;
     QVariantMap m_stats;
 };

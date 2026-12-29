@@ -351,6 +351,9 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
     }
     m_songs.setMetadataActive(false);
     m_songs.setPresentationWindow(&m_recent, -1, -1);
+    for (auto *model : {&m_songs, m_recent.songs()})
+        connect(model, &SongCatalogModel::trackReadsFinished, this,
+                &HistoryService::releaseLocalHistory);
     connect(&m_recent, &HistoryRecentSource::refreshRequested, this, invalidateLocal);
     connect(&m_recent, &HistoryRecentSource::notice, this, &HistoryService::notice);
     connect(m_recent.songs(), &SongCatalogModel::storageFailed, this, &HistoryService::fail);
@@ -375,6 +378,7 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
     connect(&api, &ApiClient::sessionChanged, this, [this] {
         m_songs.finishCacheRecovery();
         ++m_sourceEpoch;
+        m_ingestion.reset();
         cancelMetadata();
         m_entries = {};
         m_historyKeys.clear();
@@ -382,7 +386,7 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
         m_stats.clear();
         m_error.clear();
         m_load = Load::Idle;
-        m_followLocal = m_localDirty = false;
+        m_followLocal = m_localDirty = m_releasePending = false;
         if (m_active)
             refresh();
         else
@@ -392,10 +396,13 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
     connect(&router, &RouteController::pageActivated, this, [this](RouteContext *context) {
         if (m_closed)
             return;
+        const bool historyPage = context && context->name() == "history";
+        if (historyPage)
+            m_releasePending = false;
         const bool resumeTab =
             context && QStringList{"album", "audiobook", "artist", "playlist"}.contains(
                            context->query().value("tab").toString());
-        if (!resumeTab && context && context->name() == "history") {
+        if (!resumeTab && historyPage) {
             const bool replaced =
                 !m_routeInstance.isEmpty() && m_routeInstance != context->instanceId();
             m_routeInstance = context->instanceId();
@@ -412,19 +419,30 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
                 }
             }
         }
-        const bool active = !resumeTab && context && context->name() == "history" &&
-                            context->query().value("tab").toString() != "rank";
+        const bool active =
+            !resumeTab && historyPage && context->query().value("tab").toString() != "rank";
         m_recent.setActive(active && context->query().value("tab").toString() != "stats");
         m_songs.setMetadataActive(active && m_network);
         if (!active || context->query().value("tab").toString() != "stats")
             m_statsShare.cancel();
+        if (!historyPage &&
+            (m_active || m_followLocal || localLoaded() || m_recent.songs()->totalCount())) {
+            m_active = m_followLocal = false;
+            ++m_sourceEpoch;
+            m_ingestion.reset();
+            cancelMetadata();
+            m_load = Load::Idle;
+            m_releasePending = true;
+            releaseLocalHistory();
+            return;
+        }
         if (m_active == active)
             return;
         m_active = active;
         m_followLocal = active;
         if (active) {
             // An accepted (even empty) local snapshot has a statistics map.
-            // Reuse it on ordinary navigation; explicit refresh rereads above.
+            // Reuse it when changing tabs within this route.
             if (m_localDirty)
                 requestLocalHistory();
             else if (m_stats.isEmpty())
@@ -434,6 +452,7 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
             cancelMetadata();
             if (loading()) {
                 ++m_sourceEpoch;
+                m_ingestion.reset();
                 m_load = Load::Idle;
                 m_localDirty = true;
                 emit changed();
@@ -444,6 +463,21 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
 HistoryService::~HistoryService()
 {
     shutdown();
+}
+void HistoryService::releaseLocalHistory()
+{
+    if (!m_releasePending || m_closed || m_songs.hasPendingTrackReads() ||
+        m_recent.songs()->hasPendingTrackReads())
+        return;
+    m_releasePending = false;
+    m_entries = {};
+    m_historyKeys = {};
+    m_stats.clear();
+    m_error.clear();
+    m_recent.releaseRows();
+    // Retire the source and payload leases, keeping query and sort controls.
+    m_songs.replaceSongs({});
+    emit changed();
 }
 void HistoryService::refresh()
 {
@@ -461,7 +495,9 @@ void HistoryService::requestLocalHistory()
     // A committed write may supersede an in-flight SQL ingest. Retire its
     // publication before scheduling the newer read, even while loading.
     ++m_sourceEpoch;
+    m_ingestion.reset();
     cancelMetadata();
+    m_releasePending = false;
     m_followLocal = true;
     m_localDirty = false;
     m_load = Load::Reading;
@@ -563,8 +599,11 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
             owner->m_playback.requestHistoryTracks(std::move(placeholders), consumer,
                                                    std::move(done));
         };
+        // Retiring this consumer also stops the next 128-row write from
+        // starting when the route closes during ingestion.
+        m_ingestion = std::make_unique<QObject>();
         m_cache->cache(
-            std::move(songs), this,
+            std::move(songs), m_ingestion.get(),
             [this, epoch, statistics, promoted](auto rows, auto error) {
                 if (m_closed || epoch != m_sourceEpoch)
                     return;
@@ -806,6 +845,7 @@ void HistoryService::fail(const QString &message)
         return;
     if (loading()) {
         ++m_sourceEpoch;
+        m_ingestion.reset();
         m_localDirty = true;
         m_load = Load::Idle;
     }
@@ -823,6 +863,7 @@ void HistoryService::shutdown()
     m_weekRank.shutdown();
     m_allRank.shutdown();
     ++m_sourceEpoch;
+    m_ingestion.reset();
     m_statsShare.cancel();
     cancelMetadata();
     disconnect(&m_playback, nullptr, this, nullptr);

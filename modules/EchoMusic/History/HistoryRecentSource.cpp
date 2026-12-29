@@ -74,8 +74,9 @@ void HistoryRecentSource::reset()
     if (const auto id = std::exchange(m_request, 0))
         m_api.cancel(id);
     m_revision = m_api.sessionRevision();
+    m_released = false;
     m_local.clear();
-    m_records.clear();
+    m_targets.clear();
     m_pending.clear();
     m_batch.clear();
     m_batchIds.clear();
@@ -86,12 +87,24 @@ void HistoryRecentSource::reset()
     m_processed = 0;
     emit changed();
 }
+void HistoryRecentSource::releaseRows()
+{
+    // Active and failed deletions own their captured keys and acknowledgements.
+    // Do not cancel them or let a late completion repopulate the hidden list.
+    m_released = true;
+    m_local = {};
+    m_targets = {};
+    m_songs.replaceSongs({});
+    emit changed();
+}
 void HistoryRecentSource::setLocal(const QList<SongDatasetStore::CachedRow> &rows,
                                    const QJsonArray &statistics, const QJsonArray &fallback)
 {
     if (m_closed)
         return;
+    m_released = false;
     m_local.clear();
+    m_local.reserve(statistics.size());
     for (qsizetype i = 0; i < statistics.size(); ++i) {
         const auto entry = statistics[i].toObject();
         const auto track = entry.value("track").toObject();
@@ -109,14 +122,14 @@ void HistoryRecentSource::setLocal(const QList<SongDatasetStore::CachedRow> &row
         record.group = groupKey(record.songId, record.row.identity, m_sql ? track : record.fallback,
                                 QStringLiteral("local:%1").arg(entry.value("key").toString()));
         record.at = entry.value("played_at").toInteger(-1);
-        record.local.insert(entry.value("key").toString(), record.at);
+        record.local.append({entry.value("key").toString(), record.at});
         m_local.append(std::move(record));
     }
     rebuild();
 }
 void HistoryRecentSource::rebuild()
 {
-    if (m_closed)
+    if (m_closed || m_released)
         return;
     QHash<QString, Record> groups;
     for (const auto &local : std::as_const(m_local)) {
@@ -124,11 +137,11 @@ void HistoryRecentSource::rebuild()
         if (found == groups.end())
             groups.insert(local.group, local);
         else {
-            auto keys = found->local;
-            keys.insert(local.local);
+            auto keys = std::move(found->local);
+            keys.append(local.local);
             if (local.at > found->at)
                 *found = local;
-            found->local = keys;
+            found->local = std::move(keys);
         }
     }
     const auto &cloud = m_cloud.records();
@@ -152,6 +165,7 @@ void HistoryRecentSource::rebuild()
         groups.insert(group, std::move(record));
     }
     QList<Record> ordered = groups.values();
+    groups.clear();
     std::sort(ordered.begin(), ordered.end(), [](const auto &a, const auto &b) {
         return a.at != b.at ? a.at > b.at : a.id < b.id;
     });
@@ -160,11 +174,14 @@ void HistoryRecentSource::rebuild()
             .token;
     const QPointer<HistoryRecentSource> owner(this);
     m_publication.publishValue(token, true, {}, [&] {
-        m_records.clear();
+        m_targets.clear();
+        m_targets.reserve(ordered.size());
         QList<SongDatasetStore::CachedRow> rows;
+        if (m_sql)
+            rows.reserve(ordered.size());
         QJsonArray songs;
         for (const auto &record : std::as_const(ordered)) {
-            m_records.insert(record.id, record);
+            m_targets.insert(record.id, DeleteTarget{record.group, record.local, record.songId});
             if (m_sql)
                 rows.append(record.row);
             else
@@ -195,6 +212,8 @@ void HistoryRecentSource::applyPresentations(const QJsonArray &values)
 void HistoryRecentSource::setActive(bool active)
 {
     m_active = active;
+    if (active && std::exchange(m_released, false) && !m_cloud.records().isEmpty())
+        rebuild();
     m_songs.setMetadataActive(active && m_network);
     m_cloud.setActive(active && !m_deleting);
 }
@@ -204,11 +223,11 @@ void HistoryRecentSource::removeMany(const QStringList &ids)
         return;
     QSet<QString> selected;
     for (const auto &id : ids) {
-        const auto row = m_records.constFind(id);
-        if (row == m_records.cend() || selected.contains(row->group))
+        const auto row = m_targets.constFind(id);
+        if (row == m_targets.cend() || selected.contains(row->group))
             continue;
         selected.insert(row->group);
-        m_pending.append({row->group, row->local, row->songId});
+        m_pending.append(*row);
     }
     if (m_pending.isEmpty())
         return;
@@ -264,7 +283,8 @@ void HistoryRecentSource::localDelete()
 {
     QHash<QString, qint64> keys;
     for (const auto &record : std::as_const(m_batch))
-        keys.insert(record.local);
+        for (const auto &occurrence : record.local)
+            keys.insert(occurrence.key, occurrence.playedAt);
     const auto epoch = m_epoch;
     auto complete = [this, epoch, keys](const QString &error) {
         if (m_closed || epoch != m_epoch || m_revision != m_api.sessionRevision())
@@ -278,18 +298,12 @@ void HistoryRecentSource::localDelete()
                      .arg(error));
             return;
         }
-        for (auto it = m_local.begin(); it != m_local.end();) {
-            for (auto key = it->local.begin(); key != it->local.end();) {
-                if (keys.contains(key.key()) && key.value() <= keys.value(key.key()))
-                    key = it->local.erase(key);
-                else
-                    ++key;
-            }
-            if (it->local.isEmpty())
-                it = m_local.erase(it);
-            else
-                ++it;
-        }
+        m_local.removeIf([&keys](const Record &record) {
+            // The unmerged source keeps one occurrence per ledger row.
+            const auto &occurrence = record.local.first();
+            const auto captured = keys.constFind(occurrence.key);
+            return captured != keys.cend() && occurrence.playedAt <= *captured;
+        });
         m_processed += m_batch.size();
         m_batch.clear();
         rebuild();
