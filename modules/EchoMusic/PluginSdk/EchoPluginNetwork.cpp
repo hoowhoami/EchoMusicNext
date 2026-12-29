@@ -372,11 +372,15 @@ EchoPluginOperation *EchoPluginNetwork::request(const QVariantMap &options)
     op->start([this, id] {
         QMetaObject::invokeMethod(m_worker, [worker = m_worker, id] { worker->cancel(id); });
     });
-    if (options.contains("revision"))
-        connect(&m_scope.host().playback, &PlaybackService::changed, op, [this, op, revision] {
-            if (!op->finished() && revision != m_scope.player()->revision())
-                op->cancel();
-        });
+    if (options.contains("revision")) {
+        const auto changed =
+            connect(&m_scope.host().playback, &PlaybackService::changed, op, [this, op, revision] {
+                if (!op->finished() && revision != m_scope.player()->revision())
+                    op->cancel();
+            });
+        connect(op, &EchoPluginOperation::completed, op,
+                [changed] { QObject::disconnect(changed); });
+    }
     QMetaObject::invokeMethod(
         m_worker, [worker = m_worker, id,
                    input = Request{request,

@@ -99,6 +99,7 @@ private slots:
     void playbackClockNativeSamplesAndPluginLifetime();
     void playbackClimaxReadModelAndEvents();
     void temporaryAppearancePriorityLiveBaseAndRevocation();
+    void pluginUninstallRevokesRetainedAppearanceLease();
     void applicationIconsPriorityNativeOwnersAndCancellation();
     void completeAudioMetadataRealFilesAndCancellation();
     void shortcutIconTransactionPreservesCurrentFields();

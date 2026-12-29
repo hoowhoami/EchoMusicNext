@@ -25,8 +25,9 @@ EchoPluginOperation *EchoPluginSharing::authorize(const QString &purpose,
     if (!op->finished() && m_scope.host().permissions) {
         const auto connection =
             connect(m_scope.host().permissions, &PluginPermissionStore::revoked, op,
-                    [this, op](const QString &installation, const QString &capability) {
-                        if (installation == m_scope.installationId() && capability == "sharing")
+                    [op, installation = m_scope.installationId()](
+                        const QString &revokedInstallation, const QString &capability) {
+                        if (revokedInstallation == installation && capability == "sharing")
                             op->cancel();
                     });
         connect(op, &EchoPluginOperation::completed, op, [connection] { disconnect(connection); });

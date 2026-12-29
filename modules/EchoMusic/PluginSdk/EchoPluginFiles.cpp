@@ -137,11 +137,15 @@ EchoPluginOperation *EchoPluginFiles::invoke(const QString &method, QVariantMap 
         if (op->state() == EchoPluginOperation::Canceled && m_service)
             m_service->cancel(id);
     });
-    if (options.contains("revision"))
-        connect(&m_scope.host().playback, &PlaybackService::changed, op, [this, op, revision] {
-            if (!op->finished() && revision != m_scope.player()->revision())
-                op->cancel();
-        });
+    if (options.contains("revision")) {
+        const auto changed =
+            connect(&m_scope.host().playback, &PlaybackService::changed, op, [this, op, revision] {
+                if (!op->finished() && revision != m_scope.player()->revision())
+                    op->cancel();
+            });
+        connect(op, &EchoPluginOperation::completed, op,
+                [changed] { QObject::disconnect(changed); });
+    }
     return op;
 }
 EchoPluginOperation *EchoPluginFiles::select(bool directory, const QVariantMap &options,
@@ -197,12 +201,15 @@ EchoPluginOperation *EchoPluginFiles::select(bool directory, const QVariantMap &
                     },
                     op);
             });
-    if (options.contains("revision"))
-        connect(&m_scope.host().playback, &PlaybackService::changed, op,
-                [this, op, revision = options.value("revision").toString()] {
-                    if (revision != m_scope.player()->revision())
-                        op->cancel();
-                });
+    if (options.contains("revision")) {
+        const auto changed = connect(&m_scope.host().playback, &PlaybackService::changed, op,
+                                     [this, op, revision = options.value("revision").toString()] {
+                                         if (revision != m_scope.player()->revision())
+                                             op->cancel();
+                                     });
+        connect(op, &EchoPluginOperation::completed, op,
+                [changed] { QObject::disconnect(changed); });
+    }
     picker->open();
     return op;
 }

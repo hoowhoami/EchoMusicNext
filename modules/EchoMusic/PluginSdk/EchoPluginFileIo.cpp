@@ -94,12 +94,14 @@ EchoPluginOperation *EchoPluginFiles::copyFile(const QVariantMap &source, const 
     if (!op->finished()) {
         auto *task = m_scope.ui()->createTask("file-copy-" + op->id(), tr("复制插件文件"));
         if (task) {
-            connect(m_service, &PluginFileService::progress, op,
-                    [task, this, op](quint64 nativeId, qint64 bytes, qint64 total) {
-                        if (m_requests.value(nativeId).operation == op && !op->finished())
-                            task->setProgress(total ? double(bytes) * 100 / total : 0,
-                                              tr("正在复制"));
-                    });
+            const auto progress = connect(
+                m_service, &PluginFileService::progress, op,
+                [task, this, op](quint64 nativeId, qint64 bytes, qint64 total) {
+                    if (m_requests.value(nativeId).operation == op && !op->finished())
+                        task->setProgress(total ? double(bytes) * 100 / total : 0, tr("正在复制"));
+                });
+            connect(op, &EchoPluginOperation::completed, op,
+                    [progress] { QObject::disconnect(progress); });
             connect(task, &EchoPluginTask::cancelRequested, op, &EchoPluginOperation::cancel);
             connect(op, &EchoPluginOperation::completed, task, [op, task] {
                 if (op->state() == EchoPluginOperation::Succeeded)

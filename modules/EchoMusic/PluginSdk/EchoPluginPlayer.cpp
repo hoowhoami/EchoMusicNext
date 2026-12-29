@@ -465,17 +465,24 @@ EchoPluginOperation *EchoPluginPlayer::readMedia(const QVariantMap &options)
             }
             m_scope.net()->readMedia(operation, source, limit, timeout, metadata);
         });
-    connect(&m_host, &PlaybackService::changed, op, [this, op, source, expectedRevision] {
-        if (!op->finished() &&
-            (expectedRevision != revision() || source != m_host.currentMediaUrl() || m_host.live()))
-            op->cancel();
-    });
-    if (auto *permissions = m_scope.host().permissions)
-        connect(permissions, &PluginPermissionStore::revoked, op,
-                [this, op](const QString &installation, const QString &capability) {
-                    if (installation == m_scope.installationId() && capability == "mediaRead")
-                        op->cancel();
-                });
+    const auto changed =
+        connect(&m_host, &PlaybackService::changed, op, [this, op, source, expectedRevision] {
+            if (!op->finished() && (expectedRevision != revision() ||
+                                    source != m_host.currentMediaUrl() || m_host.live()))
+                op->cancel();
+        });
+    connect(op, &EchoPluginOperation::completed, op, [changed] { QObject::disconnect(changed); });
+    if (auto *permissions = m_scope.host().permissions) {
+        const auto revoked =
+            connect(permissions, &PluginPermissionStore::revoked, op,
+                    [op, installation = m_scope.installationId()](
+                        const QString &revokedInstallation, const QString &capability) {
+                        if (revokedInstallation == installation && capability == "mediaRead")
+                            op->cancel();
+                    });
+        connect(op, &EchoPluginOperation::completed, op,
+                [revoked] { QObject::disconnect(revoked); });
+    }
     return op;
 }
 QVariantMap EchoPluginPlayer::clock() const

@@ -646,6 +646,29 @@ void PluginRuntimeTest::temporaryAppearancePriorityLiveBaseAndRevocation()
     QVERIFY(host.theme.temporaryAppearance().isEmpty());
     disconnect(retire);
 }
+void PluginRuntimeTest::pluginUninstallRevokesRetainedAppearanceLease()
+{
+    Host host;
+    approve(host);
+    Calls calls{host};
+    auto *scope = installPresentationServices(host, "uninstall-a");
+    QVERIFY(scope);
+    const auto installation = scope->installationId();
+    auto *lease = calls.lease(scope->appearance()->setOverride("retained", visuals(.4), 5));
+    QVERIFY(lease);
+    host.engine.globalObject().setProperty("retainedAppearanceLease",
+                                           host.engine.newQObject(lease));
+    QCOMPARE(host.theme.temporaryAppearance().size(), 1);
+    QTRY_VERIFY(!host.runtime.loading());
+    QSignalSpy finished(&host.runtime, &PluginRuntime::managementFinished);
+    QVERIFY(host.runtime.uninstall(installation, false));
+    QTRY_VERIFY(!host.runtime.loading());
+    QTRY_COMPARE(finished.count(), 1);
+    QVERIFY(finished[0][1].toBool());
+    QCOMPARE(host.runtime.rowCount(), 0);
+    QVERIFY(!lease->active());
+    QVERIFY(host.theme.temporaryAppearance().isEmpty());
+}
 void PluginRuntimeTest::applicationIconsPriorityNativeOwnersAndCancellation()
 {
     Host host;

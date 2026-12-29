@@ -2706,6 +2706,7 @@ add_test(
     COMMAND
         echo-plugin-runtime-test playbackClockNativeSamplesAndPluginLifetime
         abLoopNativePlaybackAndPluginLifetime temporaryAppearancePriorityLiveBaseAndRevocation
+        pluginUninstallRevokesRetainedAppearanceLease
         applicationIconsPriorityNativeOwnersAndCancellation
         completeAudioMetadataRealFilesAndCancellation shortcutIconTransactionPreservesCurrentFields
         shortcutIconRecoveryAcrossSessions applicationIconShutdownKeepsShortcutWinners

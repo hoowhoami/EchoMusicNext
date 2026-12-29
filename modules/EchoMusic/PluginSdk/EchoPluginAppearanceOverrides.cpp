@@ -60,8 +60,9 @@ EchoPluginOperation *EchoPluginAppearance::setOverride(const QString &id,
             connect(&m_scope, &EchoPluginContext::sessionInvalidated, lease,
                     &EchoPluginRegistration::dispose);
             connect(m_scope.host().permissions, &PluginPermissionStore::revoked, lease,
-                    [this, lease](const QString &installation, const QString &capability) {
-                        if (installation == m_scope.installationId() && capability == "appearance")
+                    [lease, installation = m_scope.installationId()](
+                        const QString &revokedInstallation, const QString &capability) {
+                        if (revokedInstallation == installation && capability == "appearance")
                             lease->dispose();
                     });
             if (m_scope.committed() && !lease->commit()) {

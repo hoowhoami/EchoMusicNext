@@ -106,8 +106,9 @@ EchoPluginOperation *EchoPluginCover::setFallback(const QString &id, const QJSVa
                                                 lease, &EchoPluginRegistration::dispose));
                     connections->append(
                         connect(m_scope.host().permissions, &PluginPermissionStore::revoked, lease,
-                                [this, lease](const auto &installation, const auto &cap) {
-                                    if (installation == m_scope.installationId() && cap == "cover")
+                                [lease, installationId = m_scope.installationId()](
+                                    const auto &installation, const auto &cap) {
+                                    if (installation == installationId && cap == "cover")
                                         lease->dispose();
                                 }));
                     return true;

@@ -178,12 +178,13 @@ EchoPluginOperation *EchoPluginNavigation::observe(const QString &id, const QJSV
                                 }));
                     connections->append(connect(&m_scope, &EchoPluginContext::sessionInvalidated,
                                                 lease, &EchoPluginRegistration::dispose));
-                    connections->append(connect(
-                        m_scope.host().permissions, &PluginPermissionStore::revoked, lease,
-                        [this, lease](const auto &installation, const auto &cap) {
-                            if (installation == m_scope.installationId() && cap == "navigation")
-                                lease->dispose();
-                        }));
+                    connections->append(
+                        connect(m_scope.host().permissions, &PluginPermissionStore::revoked, lease,
+                                [lease, installationId = m_scope.installationId()](
+                                    const auto &installation, const auto &cap) {
+                                    if (installation == installationId && cap == "navigation")
+                                        lease->dispose();
+                                }));
                     return true;
                 },
                 [connections] {
