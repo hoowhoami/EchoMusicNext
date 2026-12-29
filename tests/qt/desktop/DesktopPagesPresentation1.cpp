@@ -52,16 +52,19 @@ void DesktopPagesTest::transparentAvatarsRetireFallbackInCommentsAndSidebar()
     QVERIFY(server.listen(QHostAddress::LocalHost, 0));
     int sequence = 0;
     for (auto *avatar : {commentAvatar, sidebar}) {
-        auto *glyph = visual(avatar, "coverPlaceholderGlyph");
-        QVERIFY(glyph);
+        QPointer<QQuickItem> glyph;
+        const auto hasGlyph = [&] {
+            glyph = visual(avatar, "coverPlaceholderGlyph");
+            return glyph && glyph->isVisible();
+        };
         avatar->setProperty("source", QUrl());
         QTRY_COMPARE(avatar->property("status").toInt(), 0);
-        QTRY_VERIFY(glyph->isVisible());
+        QTRY_VERIFY(hasGlyph());
         const QUrl delayed(
             QString("http://127.0.0.1:%1/avatar-%2.png").arg(server.serverPort()).arg(++sequence));
         avatar->setProperty("source", delayed);
         QTRY_COMPARE(avatar->property("status").toInt(), 2);
-        QVERIFY(glyph->isVisible());
+        QVERIFY(hasGlyph());
         QTRY_VERIFY(server.hasPendingConnections());
         QScopedPointer<QTcpSocket> socket(server.nextPendingConnection());
         QVERIFY(socket);
@@ -72,8 +75,8 @@ void DesktopPagesTest::transparentAvatarsRetireFallbackInCommentsAndSidebar()
         socket->write(png);
         socket->disconnectFromHost();
         QTRY_COMPARE(avatar->property("status").toInt(), 1);
-        QTRY_VERIFY(!glyph->isVisible());
-        QTRY_COMPARE(glyph->property("status").toInt(), 0);
+        QTRY_VERIFY(glyph.isNull());
+        QVERIFY(!visual(avatar, "coverPlaceholderGlyph"));
 
         auto *recipe = avatar->property("transitionPlaceholder").value<QQmlComponent *>();
         QVERIFY(recipe);
@@ -93,18 +96,20 @@ void DesktopPagesTest::transparentAvatarsRetireFallbackInCommentsAndSidebar()
         // nothing: the image settles back on Null and keeps showing the fallback
         // rather than retaining an Error status.
         QTRY_COMPARE(avatar->property("status").toInt(), 0);
-        QTRY_VERIFY(glyph->isVisible());
+        QTRY_VERIFY(hasGlyph());
         avatar->setProperty("source", QUrl::fromLocalFile(opaquePath));
         QTRY_COMPARE(avatar->property("status").toInt(), 1);
-        QTRY_VERIFY(!glyph->isVisible());
+        QTRY_VERIFY(glyph.isNull());
         avatar->setProperty("resourceActive", false);
         QTRY_COMPARE(avatar->property("status").toInt(), 0);
+        QTRY_VERIFY(hasGlyph());
         avatar->setProperty("resourceActive", true);
         QTRY_COMPARE(avatar->property("status").toInt(), 1);
-        QTRY_VERIFY(!glyph->isVisible());
+        QTRY_VERIFY(!visual(avatar, "coverPlaceholderGlyph"));
         avatar->setProperty("source", QUrl::fromLocalFile(alphaPath));
+        QTRY_COMPARE(avatar->property("displayedSource").toUrl(), QUrl::fromLocalFile(alphaPath));
         QTRY_COMPARE(avatar->property("status").toInt(), 1);
-        QTRY_VERIFY(!glyph->isVisible());
+        QTRY_VERIFY(!visual(avatar, "coverPlaceholderGlyph"));
         if (QSGRendererInterface::isApiRhiBased(
                 session.window->rendererInterface()->graphicsApi())) {
             QVERIFY(session.settleScene());

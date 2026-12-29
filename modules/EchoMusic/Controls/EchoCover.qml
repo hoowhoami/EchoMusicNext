@@ -5,6 +5,8 @@ import EchoMusic.Theme
 Item {
     id: control
     property url source
+    onSourceChanged: if (cover)
+        cover.readyForReuse = false
     property string coverScope: "cover"
     property string coverAlt: ""
     property bool circular: false
@@ -32,10 +34,12 @@ Item {
     // Keep the fallback balanced from compact rows to full playback artwork.
     property real placeholderGlyphSize: Math.max(0, Math.min(width, height)) * 0.5
     property real placeholderOpacity: 0.3
-    // Pooled/inactive delegates release decoded images and their mask textures.
+    // Inactive delegates release their image source and rounded material.
     property bool resourceActive: true
     property bool transitionSourceActive: false
-    property real revealOpacity: 1
+    // Keep a live phase for playback compositing, without a QML expression
+    // forwarding every animation tick to the scene graph.
+    readonly property alias revealOpacity: maskOwner.opacity
     EchoMotionScope {
         id: revealScope
         target: control
@@ -44,8 +48,8 @@ Item {
     }
     NumberAnimation {
         id: reveal
-        target: control
-        property: "revealOpacity"
+        target: maskOwner
+        property: "opacity"
         from: 0
         to: 1
         duration: Theme.normalDuration
@@ -96,20 +100,22 @@ Item {
         // source image status. The ordinary fallback opts out once decoded.
         property bool glyphVisible: true
         color: control.placeholderColor
-        EchoIcon {
-            objectName: "coverPlaceholderGlyph"
-            // Resizing keeps the previous raster until the same glyph is ready
-            // at its new density, avoiding a blank placeholder between frames.
-            retainWhileLoading: true
-            // The small bundled glyph must exist on the first flight frame.
-            asynchronous: !surface.synchronous
+        // Keep the base under translucent artwork, but retire the entire
+        // glyph (including its image metrics and both image items) on Ready.
+        Loader {
             anchors.centerIn: parent
             width: surface.glyphSize
             height: surface.glyphSize
-            opacity: surface.glyphOpacity
-            visible: surface.glyphVisible
-            color: surface.glyphColor
-            name: control.placeholderGlyph
+            active: visible && surface.glyphVisible
+            sourceComponent: EchoIcon {
+                objectName: "coverPlaceholderGlyph"
+                retainWhileLoading: true
+                // The small bundled glyph must exist on the first flight frame.
+                asynchronous: !surface.synchronous
+                opacity: surface.glyphOpacity
+                color: surface.glyphColor
+                name: control.placeholderGlyph
+            }
         }
     }
     // Device-pixel alignment. Qt serves the scene at an integral logical size
@@ -146,7 +152,10 @@ Item {
             opacity: control.artworkOpacity
             // Transparent pixels in a real avatar must not reveal a fallback user
             // icon. Keep only the existing base surface beneath decoded artwork.
-            glyphVisible: !control.hasArtwork
+            // Restoring a pooled source briefly reports Null until metrics
+            // commits its size. A warm hit goes straight to Ready. A real
+            // Loading interval, a new URL or an error still gets the glyph.
+            glyphVisible: !control.hasArtwork && !(cover.readyForReuse && control.resourceActive && cover.status === Image.Null)
         }
         Image {
             id: cover
@@ -156,15 +165,18 @@ Item {
             asynchronous: true
             retainWhileLoading: control.retainWhileLoading
             property bool previouslyReady: false
+            property bool readyForReuse: false
             property bool revealPending: false
             onSourceChanged: {
                 reveal.stop();
-                control.revealOpacity = 1;
+                maskOwner.opacity = 1;
             }
             sourceSize: metrics.decodeSize
             onStatusChanged: {
                 // A Ready cache hit has no loading interval. Recycled covers
                 // should show it immediately instead of fading in again.
+                if (status !== Image.Null)
+                    readyForReuse = status === Image.Ready && control.source.toString().length > 0;
                 if (status === Image.Loading) {
                     revealPending = true;
                 } else if (status === Image.Ready) {
@@ -183,8 +195,8 @@ Item {
             visible: false
         }
         Loader {
+            id: maskOwner
             objectName: "coverMaskOwner"
-            opacity: control.artworkOpacity * control.revealOpacity
             anchors.fill: parent
             active: control.resourceActive && control.hasArtwork
             // Sample the existing Image texture directly. Cropping and rounded
@@ -192,6 +204,8 @@ Item {
             // The Image remains the square source for compositor flights.
             sourceComponent: EchoRoundedImage {
                 objectName: "coverMaskEffect"
+                // Flight visibility is independent of the cold-load fade.
+                opacity: control.artworkOpacity
                 image: cover
                 cornerRadius: control.cornerRadius
             }

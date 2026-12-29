@@ -135,6 +135,21 @@ struct Scene
         control.endFrame();
         return clock.nsecsElapsed() / 1000;
     }
+    QByteArray capture()
+    {
+        frame();
+        auto *rhi = control.rhi();
+        QRhiReadbackResult result;
+        auto *updates = rhi->nextResourceUpdateBatch();
+        updates->readBackTexture(QRhiReadbackDescription(color.get()), &result);
+        QRhiCommandBuffer *commands = nullptr;
+        if (rhi->beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
+            return QByteArray();
+        commands->resourceUpdate(updates);
+        rhi->endOffscreenFrame();
+        rhi->finish();
+        return result.data;
+    }
     ~Scene()
     {
         window.setVisible(false);
@@ -224,6 +239,89 @@ class HomeResourceTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void coverRevealKeepsPixelsAndRetiresGlyph()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        QQmlEngine engine;
+        theme.attachToEngine(engine);
+        auto *images = new Images(100);
+        engine.addImageProvider("fade", images);
+        Scene scene;
+        QVERIFY(scene.create());
+        QQmlComponent component(&engine);
+        component.loadFromModule("EchoMusic.Controls", "EchoCover");
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner, qPrintable(component.errorString()));
+        auto *cover = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY(cover);
+        cover->setParentItem(scene.window.contentItem());
+        cover->setSize({96, 80});
+        cover->setPosition({32, 32});
+        QPointer<QQuickItem> glyph = find(cover, "coverPlaceholderGlyph");
+        QVERIFY(glyph);
+        QSignalSpy phases(cover, SIGNAL(revealOpacityChanged()));
+        QVERIFY(phases.isValid());
+        cover->setProperty("source", QUrl("image://fade/first"));
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QTRY_VERIFY(glyph.isNull());
+        QTRY_COMPARE(cover->property("revealOpacity").toReal(), 1.);
+        QVERIFY(phases.size() > 2);
+        auto *mask = find(cover, "coverMaskOwner");
+        QPointer<QQuickItem> effect = find(cover, "coverMaskEffect");
+        QVERIFY(mask && effect);
+        for (bool circular : {true, false}) {
+            cover->setProperty("circular", circular);
+            for (qreal visibility : {1., .625}) {
+                cover->setProperty("artworkOpacity", visibility);
+                mask->setOpacity(0.);
+                const auto background = scene.capture();
+                QVERIFY(!background.isEmpty());
+                for (qreal phase : {.125, .5, .875, 1.}) {
+                    mask->setOpacity(phase);
+                    QCOMPARE(cover->property("revealOpacity").toReal(), phase);
+                    const auto actual = scene.capture();
+                    QCOMPARE(actual.size(), background.size());
+                    QVERIFY(actual != background);
+                    // Reference: the original single opacity on the mask owner.
+                    mask->setOpacity(visibility * phase);
+                    effect->setOpacity(1.);
+                    QVERIFY(actual == scene.capture());
+                    effect->setOpacity(visibility);
+                }
+            }
+        }
+        QCOMPARE(images->calls.load(), 1);
+        mask->setOpacity(1.);
+        cover->setProperty("artworkOpacity", 1.);
+        // A same-source restoration waits for the deferred size commit
+        // without constructing a glyph just to remove it on a warm hit.
+        cover->setVisible(false);
+        QCOMPARE(cover->property("status").toInt(), 0);
+        cover->setVisible(true);
+        QVERIFY(!find(cover, "coverPlaceholderGlyph"));
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QCOMPARE(cover->property("revealOpacity").toReal(), 1.);
+        QCOMPARE(images->calls.load(), 1);
+        cover->setVisible(false);
+        cover->setProperty("source", QUrl("image://fade/second"));
+        cover->setVisible(true);
+        QVERIFY(find(cover, "coverPlaceholderGlyph"));
+        QTRY_COMPARE(cover->property("status").toInt(), 2);
+        QVERIFY(find(cover, "coverPlaceholderGlyph"));
+        QTRY_COMPARE(images->calls.load(), 2);
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QVERIFY(cover->property("revealOpacity").toReal() < 1.);
+        scene.window.setVisible(false);
+        QCOMPARE(cover->property("revealOpacity").toReal(), 1.);
+        scene.window.setVisible(true);
+        QCOMPARE(cover->property("revealOpacity").toReal(), 1.);
+        cover->setProperty("resourceActive", false);
+        QTRY_VERIFY(!find(cover, "coverMaskEffect"));
+        QTRY_VERIFY(find(cover, "coverPlaceholderGlyph"));
+    }
+
     void recommendationSweepMatchesIndividualBones()
     {
         QTemporaryDir dir;
@@ -253,20 +351,6 @@ private slots:
         };
         collect(collect, root);
         QCOMPARE(bones.size(), 18);
-        auto capture = [&]() {
-            scene.frame();
-            auto *rhi = scene.control.rhi();
-            QRhiReadbackResult result;
-            auto *updates = rhi->nextResourceUpdateBatch();
-            updates->readBackTexture(QRhiReadbackDescription(scene.color.get()), &result);
-            QRhiCommandBuffer *commands = nullptr;
-            if (rhi->beginOffscreenFrame(&commands) != QRhi::FrameOpSuccess)
-                return QByteArray();
-            commands->resourceUpdate(updates);
-            rhi->endOffscreenFrame();
-            rhi->finish();
-            return result.data;
-        };
         for (const int columns : {1, 2}) {
             theme.setMotionEnabled(false);
             theme.setMode(columns == 1 ? ThemeStore::Dark : ThemeStore::Light);
@@ -285,12 +369,12 @@ private slots:
             }
             QTRY_VERIFY_WITH_TIMEOUT(sweep->property("phase").toReal() > 0., 1000);
             sweep->setProperty("phase", 0.);
-            const auto base = capture();
+            const auto base = scene.capture();
             QVERIFY(!base.isEmpty());
             for (qreal phase : {.18, .57, .94}) {
                 sweep->setOpacity(1.);
                 sweep->setProperty("phase", phase);
-                const auto grouped = capture();
+                const auto grouped = scene.capture();
                 QCOMPARE(grouped.size(), base.size());
                 QVERIFY(grouped != base);
                 sweep->setOpacity(0.);
@@ -304,7 +388,7 @@ private slots:
                     QCOMPARE(effects.size(), 1);
                     QVERIFY(effects.first()->setProperty("phase", phase));
                 }
-                const auto individual = capture();
+                const auto individual = scene.capture();
                 QCOMPARE(individual.size(), grouped.size());
                 QVERIFY(individual != base);
                 QVERIFY(grouped == individual);
