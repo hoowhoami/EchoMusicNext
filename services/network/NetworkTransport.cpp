@@ -269,13 +269,16 @@ private:
         const bool direct = m_endpoint.kind == NetworkProxyEndpoint::Kind::Direct;
         const auto address =
             m_addresses.isEmpty() ? m_connectHost : m_addresses[m_address++].toString();
-        auto *socket = new QSslSocket(this);
+        // CONNECT relays origin TLS unchanged. Only an HTTPS proxy needs
+        // another TLS layer between the bridge and the upstream socket.
+        auto *tls =
+            m_endpoint.kind == NetworkProxyEndpoint::Kind::Https ? new QSslSocket(this) : nullptr;
+        QTcpSocket *socket = tls ? tls : new QTcpSocket(this);
         m_upstream = socket;
         socket->setProxy(QNetworkProxy::NoProxy);
         socket->setReadBufferSize(bufferLimit);
         connect(socket, &QTcpSocket::readyRead, this, [this] { upstreamReady(); });
         connect(socket, &QTcpSocket::bytesWritten, this, [this] { relayClient(); });
-        connect(socket, &QSslSocket::encryptedBytesWritten, this, [this] { relayClient(); });
         connect(socket, &QTcpSocket::disconnected, this, [this] {
             if (m_relay) {
                 m_upstreamClosed = true;
@@ -303,14 +306,15 @@ private:
                     }
                 });
         const auto connected = [this] { connectedUpstream(); };
-        if (m_endpoint.kind == NetworkProxyEndpoint::Kind::Https) {
-            connect(socket, &QSslSocket::sslErrors, this, [](const QList<QSslError> &errors) {
+        if (tls) {
+            connect(tls, &QSslSocket::encryptedBytesWritten, this, [this] { relayClient(); });
+            connect(tls, &QSslSocket::sslErrors, this, [](const QList<QSslError> &errors) {
                 for (const auto &error : errors)
                     qCWarning(transportLog) << "Proxy TLS validation failed" << error.errorString();
             });
-            connect(socket, &QSslSocket::encrypted, this, connected);
-            socket->connectToHostEncrypted(address, quint16(m_endpoint.address.port(443)),
-                                           m_endpoint.address.host());
+            connect(tls, &QSslSocket::encrypted, this, connected);
+            tls->connectToHostEncrypted(address, quint16(m_endpoint.address.port(443)),
+                                        m_endpoint.address.host());
         } else {
             connect(socket, &QTcpSocket::connected, this, connected);
             socket->connectToHost(
@@ -334,9 +338,9 @@ private:
                 m_deadline.stop();
                 m_upstream->disconnect(this);
                 auto *upstream = std::exchange(m_upstream, nullptr);
-                new HttpProxyRequest(m_client, upstream, m_endpoint, m_target, m_header,
-                                     std::exchange(m_initialBody, {}), m_config.username,
-                                     m_password, this);
+                new HttpProxyRequest(m_client, upstream, m_endpoint, m_target,
+                                     std::exchange(m_header, {}), std::exchange(m_initialBody, {}),
+                                     m_config.username, m_password, this);
                 return;
             }
             if (!m_connect) {
@@ -527,10 +531,12 @@ private:
             m_sentRequest = true;
             m_upstream->write(header + "\r\n");
         }
+        m_header.clear();
         if (!m_initialBody.isEmpty())
             m_upstream->write(std::exchange(m_initialBody, {}));
         if (!m_handshake.isEmpty())
-            m_client->write(std::exchange(m_handshake, {}));
+            m_client->write(m_handshake);
+        m_handshake.clear();
         relayClient();
         relayUpstream();
     }
@@ -552,7 +558,7 @@ private:
             m_client->disconnectFromHost();
     }
     QTcpSocket *m_client;
-    QSslSocket *m_upstream = nullptr;
+    QTcpSocket *m_upstream = nullptr;
     NetworkConfiguration m_config;
     QString m_password;
     QThreadPool &m_resolvers;

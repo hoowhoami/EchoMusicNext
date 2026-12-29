@@ -321,5 +321,6 @@ private slots:
     void rejectedPromiseAndLifecycleTimeout();
     void reloadUsesNewCodeUrlAndIdentity();
     void actualHttpAndCancellation();
+    void httpOriginReuse();
     void persistedInstallAndSafeMode();
 };

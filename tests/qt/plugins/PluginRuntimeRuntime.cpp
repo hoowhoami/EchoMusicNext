@@ -253,3 +253,50 @@ void PluginRuntimeTest::actualHttpAndCancellation()
     QTRY_COMPARE(completed.count(), 1);
     QCOMPARE(canceled->state(), EchoPluginOperation::Canceled);
 }
+
+void PluginRuntimeTest::httpOriginReuse()
+{
+    Host host;
+    host.runtime.importDirectory(package(host.temporary.path(), "export function activate(ctx) {}",
+                                         {"net.request"}, {"unrestrictedNetwork"}));
+    QTRY_COMPARE(host.runtime.state(host.installation()), PluginRuntime::Active);
+    auto *io = host.runtime.context(host.installation())->net();
+
+    int accepted = 0;
+    int connected = 0;
+    QTcpServer origins[10];
+    for (auto &server : origins) {
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        connect(&server, &QTcpServer::newConnection, &server, [&] {
+            auto *peer = server.nextPendingConnection();
+            ++accepted;
+            ++connected;
+            connect(peer, &QTcpSocket::disconnected, &server, [&] { --connected; });
+            connect(peer, &QTcpSocket::readyRead, peer, [peer, buffer = QByteArray()]() mutable {
+                buffer += peer->readAll();
+                if (!buffer.contains("\r\n\r\n"))
+                    return;
+                buffer.clear();
+                peer->write(
+                    "HTTP/1.1 200 OK\r\nContent-Length: 2\r\nConnection: keep-alive\r\n\r\nok");
+            });
+        });
+    }
+    const auto fetch = [io](const QTcpServer &server, QString path) {
+        const auto url = "http://127.0.0.1:" + QString::number(server.serverPort()) + path;
+        return io->request({{"url", url}, {"responseType", "text"}});
+    };
+    for (auto &server : origins) {
+        auto *request = fetch(server, "/first");
+        QTRY_COMPARE(request->state(), EchoPluginOperation::Succeeded);
+        QCOMPARE(request->result().toMap().value("data").toString(), "ok");
+    }
+    QTRY_COMPARE(connected, 8);
+    auto *again = fetch(origins[0], "/another?query=1");
+    QTRY_COMPARE(again->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(accepted, 10);
+    auto *overflow = fetch(origins[9], "/another");
+    QTRY_COMPARE(overflow->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(accepted, 11);
+    QTRY_COMPARE(connected, 8);
+}

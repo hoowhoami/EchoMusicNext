@@ -1,6 +1,7 @@
 #include "EchoPluginNetwork.h"
 #include "EchoPluginContext.h"
 #include "PlaybackService.h"
+#include <QDeadlineTimer>
 #include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QJsonDocument>
@@ -43,6 +44,8 @@ public:
     {
         if (!network)
             network = new QNetworkAccessManager(this);
+        if (input.mediaInfo.isEmpty())
+            configureReuse(input.request);
         auto *reply = input.mediaInfo.isEmpty()
                           ? network->sendCustomRequest(input.request, input.method, input.body)
                           : network->get(input.request);
@@ -190,6 +193,26 @@ public:
             reply->abort();
         thread()->quit();
     }
+    // A burst across unrelated origins can leave a TLS session and its
+    // certificate chain idle for every completed request. Keep normal pooling
+    // for a small working set per plugin. Never interrupt in-flight transfers.
+    void configureReuse(QNetworkRequest &request)
+    {
+        constexpr int originLimit = 8;
+        constexpr int idleSeconds = 30;
+        auto origin = request.url().adjusted(QUrl::RemoveUserInfo | QUrl::RemovePath |
+                                             QUrl::RemoveQuery | QUrl::RemoveFragment);
+        origin.setPort(origin.port(origin.scheme() == "https" ? 443 : 80));
+        origins.removeIf([](auto it) { return it.value().hasExpired(); });
+        if (origins.size() >= originLimit && !origins.contains(origin)) {
+            request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, 0);
+            return;
+        }
+        origins.insert(origin, QDeadlineTimer(idleSeconds * 1000));
+        request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute,
+                             idleSeconds);
+    }
+    QHash<QUrl, QDeadlineTimer> origins;
     EchoPluginNetwork &owner;
     QNetworkAccessManager *network = nullptr;
     QHash<QString, QNetworkReply *> replies;

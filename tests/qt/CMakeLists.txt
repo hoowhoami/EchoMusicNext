@@ -1425,7 +1425,7 @@ add_test(
     NAME plugin-runtime-runtime
     COMMAND
         echo-plugin-runtime-test pluginDiagnosticsReachUnifiedLog packageIntegrityAndCompatibility
-        reloadUsesNewCodeUrlAndIdentity actualHttpAndCancellation
+        reloadUsesNewCodeUrlAndIdentity actualHttpAndCancellation httpOriginReuse
 )
 add_test(
     NAME plugin-runtime-shutdown
