@@ -87,6 +87,7 @@ RoutePage {
             height: heading.implicitHeight
             SongDetailHeader {
                 id: heading
+                uiScale: page.settings.uiScale
                 anchors.fill: parent
                 heading: page.detail.detail.title || (page.music ? qsTr("歌曲") : qsTr("评论"))
                 typeLabel: page.commentTab ? "COMMENT" : "SONG"
@@ -103,6 +104,11 @@ RoutePage {
                         source: page.detail.detail.cover_url || ""
                         resourceActive: page.pageActive
                         cornerRadius: Theme.mediaRadius / heading.coverScale
+                        EchoCoverPreviewButton {
+                            previewTitle: qsTr("歌曲封面")
+                            enabled: !heading.loading
+                            uiScale: heading.uiScale
+                        }
                     }
                 }
                 detailsComponent: Component {

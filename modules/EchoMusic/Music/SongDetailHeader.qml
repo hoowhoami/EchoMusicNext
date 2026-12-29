@@ -23,6 +23,7 @@ Item {
     property string day: ""
     property bool playable: false
     property bool resourceActive: true
+    property real uiScale: 1
     property bool coverRound: false
     property Component coverComponent
     property Component detailsComponent

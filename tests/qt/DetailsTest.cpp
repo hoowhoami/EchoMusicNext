@@ -59,12 +59,23 @@
 using namespace EchoMusic;
 namespace EchoMusic
 {
+class ArtistDetailContextTestAccess
+{
+public:
+    static void ready(ArtistDetailContext &context, const QString &avatar)
+    {
+        context.m_detail = {{"id", 3520}, {"name", "Artist"}, {"avatar_url", avatar}};
+        emit context.changed();
+    }
+};
 class AlbumDetailContextTestAccess
 {
 public:
-    static void ready(AlbumDetailContext &context)
+    static void ready(AlbumDetailContext &context, const QString &cover = {})
     {
         context.m_detail = {{"id", "960399"}, {"title", "专辑 Album"}};
+        if (!cover.isEmpty())
+            context.m_detail["cover_url"] = cover;
         context.m_complete = true;
         emit context.changed();
     }
@@ -72,11 +83,13 @@ public:
 class PlaylistDetailContextTestAccess
 {
 public:
-    static void ready(PlaylistDetailContext &context)
+    static void ready(PlaylistDetailContext &context, const QString &cover = {})
     {
         context.m_detail = {{"global_id", "141134598"},
                             {"title", "歌单 Playlist"},
                             {"creator_name", "歌手 Artist"}};
+        if (!cover.isEmpty())
+            context.m_detail["cover_url"] = cover;
         context.m_complete = true;
         emit context.changed();
     }
@@ -247,7 +260,7 @@ public:
                                 QJsonObject{{"platform", 1}, {"name", "潜力榜"}}}}};
         emit c.rankingsChanged();
     }
-    static void seed(SongDetailContext &c)
+    static void seed(SongDetailContext &c, const QString &cover = {})
     {
         c.m_mix = 32042818;
         c.m_hash = "105A2705BEEE36A8BED029A8E1A6311D";
@@ -259,6 +272,8 @@ public:
                       {"favorite_count", 42561},
                       {"comment_count", 12345},
                       {"ranking_summary", "见证歌曲的每一次登榜"}};
+        if (!cover.isEmpty())
+            c.m_detail["cover_url"] = cover;
         c.m_qualities = {"HQ", "SQ", "Hi-Res"};
         c.m_ranking = {{"info", QJsonArray{QJsonObject{{"platform", 1},
                                                        {"platform_name", "酷狗音乐榜"},
@@ -527,6 +542,49 @@ QList<QObject *> popups(QObject *host)
     };
     visit(visit, host);
     return found;
+}
+QString artworkFile(const QTemporaryDir &dir)
+{
+    QImage artwork(480, 240, QImage::Format_RGB32);
+    artwork.fill(Qt::blue);
+    const auto path = dir.filePath("detail cover.png");
+    return artwork.save(path) ? QUrl::fromLocalFile(path).toString() : QString();
+}
+QObject *imagePreview(QQuickWindow *window)
+{
+    for (auto *popup : popups(window))
+        if (popup->objectName() == "imagePreview")
+            return popup;
+    return nullptr;
+}
+void checkArtwork(QQuickWindow *window, const QString &url, const QString &title, qreal scale)
+{
+    auto *scene = window->contentItem();
+    QVERIFY(!imagePreview(window));
+    QQuickItem *button = nullptr;
+    QTRY_VERIFY(button = visual(scene, "coverPreviewButton"));
+    QCOMPARE(button->property("previewTitle").toString(), title);
+    QVERIFY(button->isEnabled());
+    click(window, button);
+    QPointer<QObject> dialog;
+    QTRY_VERIFY((dialog = imagePreview(window)) && dialog->property("opened").toBool());
+    QCOMPARE(dialog->property("heading").toString(), title);
+    QCOMPARE(dialog->property("uiScale").toReal(), scale);
+    QVERIFY(!dialog->property("copyEnabled").toBool());
+    QQuickItem *picture = nullptr;
+    QTRY_VERIFY((picture = visual(scene, "imagePreviewImage")) &&
+                picture->property("status").toInt() == 1);
+    QCOMPARE(picture->property("source").toUrl(), QUrl(url));
+    QCOMPARE(picture->scale(), 1.);
+    // The complete landscape source survives the square or circular thumbnail.
+    QTRY_VERIFY(picture->property("paintedHeight").toReal() > 0);
+    QVERIFY(qAbs(picture->property("paintedWidth").toReal() -
+                 2 * picture->property("paintedHeight").toReal()) < 2);
+    QTest::keyClick(window, Qt::Key_Equal);
+    QTRY_VERIFY(picture->scale() > 1.);
+    QTest::keyClick(window, Qt::Key_Escape);
+    QTRY_VERIFY(!dialog);
+    QVERIFY(!visual(scene, "imagePreviewImage", true));
 }
 void scrollTo(QQuickWindow *window, QQuickItem *scroll, QQuickItem *item)
 {
@@ -1220,7 +1278,9 @@ Window {
         QVERIFY(router.navigate("song-detail", {}, "32042818"));
         auto *song = details.songFor(router.current());
         QVERIFY(song);
-        DetailsTestAccess::seed(*song);
+        const auto artwork = artworkFile(dir);
+        QVERIFY(!artwork.isEmpty());
+        DetailsTestAccess::seed(*song, artwork);
         auto *discussion = details.playbackDiscussion();
         DetailsTestAccess::comments(*discussion->comments(), 5);
         DetailsTestAccess::singers(*discussion->comments());
@@ -1280,6 +1340,10 @@ Window {
             QObject *drawer = nullptr;
             QTRY_VERIFY((drawer = root->property("currentDrawer").value<QObject *>()) &&
                         drawer->property("opened").toBool());
+            if (kind == 1) {
+                checkArtwork(window, artwork, "歌曲封面", root->property("zoom").toReal());
+                QVERIFY(drawer->property("opened").toBool());
+            }
             for (bool gray : {false, true})
                 for (bool dark : {false, true})
                     for (qreal scale : {1., 1.25}) {
@@ -1565,9 +1629,9 @@ Window {
         QVERIFY(open());
         QTRY_VERIFY(!popups(window).isEmpty());
         QPointer<QObject> dialog = popups(window).first();
-        auto *stage = visual(scene, "commentPreviewStage");
-        auto *picture = visual(scene, "commentPreviewImage");
-        auto *badge = visual(scene, "commentPreviewZoom", true);
+        auto *stage = visual(scene, "imagePreviewStage");
+        auto *picture = visual(scene, "imagePreviewImage");
+        auto *badge = visual(scene, "imagePreviewZoom", true);
         QVERIFY(stage && picture && badge);
         QTRY_VERIFY(stage->property("ready").toBool());
         const auto center = stage->mapToScene(stage->boundingRect().center()).toPoint();
@@ -1689,8 +1753,8 @@ Window {
         QVERIFY(QMetaObject::invokeMethod(dialog, "close"));
         QTRY_VERIFY(!dialog);
         QVERIFY(open());
-        QTRY_VERIFY(visual(scene, "commentPreviewImage"));
-        QCOMPARE(visual(scene, "commentPreviewImage")->scale(), 1.);
+        QTRY_VERIFY(visual(scene, "imagePreviewImage"));
+        QCOMPARE(visual(scene, "imagePreviewImage")->scale(), 1.);
         root.reset();
         comments.shutdown();
         api.shutdown();
@@ -1840,9 +1904,9 @@ Window {
             QVERIFY(QMetaObject::invokeMethod(tile, "click"));
             QTRY_VERIFY(!popups(window).isEmpty());
             QPointer<QObject> preview = popups(window).first();
-            QCOMPARE(preview->objectName(), "commentImagePreview");
-            QTRY_VERIFY(visual(scene, "commentPreviewImage"));
-            auto *picture = visual(scene, "commentPreviewImage");
+            QCOMPARE(preview->objectName(), "imagePreview");
+            QTRY_VERIFY(visual(scene, "imagePreviewImage"));
+            auto *picture = visual(scene, "imagePreviewImage");
             QCOMPARE(picture->property("source").toUrl(), url);
             QTRY_COMPARE_WITH_TIMEOUT(picture->property("status").toInt(), 1, 15000);
             QVERIFY(QMetaObject::invokeMethod(preview, "close"));
@@ -2853,13 +2917,17 @@ Window {
     {
         productionRoutes(true);
     }
+    void detailCoverPreviews()
+    {
+        productionRoutes(true, true);
+    }
     void nativeProductionRoutes()
     {
         productionRoutes(false);
     }
 
 private:
-    void productionRoutes(bool headerOnly)
+    void productionRoutes(bool headerOnly, bool previews = false)
     {
         QTest::failOnWarning(QRegularExpression(".*TableView::forceLayout.*"));
         QTest::failOnWarning(QRegularExpression(".*DelegateModel::cancel.*"));
@@ -2968,6 +3036,82 @@ Window {
             playback.songCommands()->attachSharing(sharing);
             playback.attachLibrary(library, mutations);
             theme.setMotionEnabled(false);
+            if (previews) {
+                const auto url = artworkFile(dir);
+                QVERIFY(!url.isEmpty());
+                for (const auto &route :
+                     {QString("playlist-detail"), QString("album-detail"), QString("artist-detail"),
+                      QString("song-detail"), QString("song-comments")}) {
+                    const QString id = route == "playlist-detail" ? "141134598"
+                                       : route == "album-detail"  ? "960399"
+                                       : route == "artist-detail" ? "3520"
+                                                                  : "32042818";
+                    QVERIFY(router.navigate(route, {{"mixSongId", "32042818"}}, id));
+                    QString title;
+                    if (route == "playlist-detail") {
+                        auto *context = playlists.contextFor(router.current());
+                        PlaylistDetailContextTestAccess::ready(*context);
+                        QTRY_VERIFY(visual(window->contentItem(), "songDetailCoverSlot"));
+                        QVERIFY(!visual(window->contentItem(), "coverPreviewButton"));
+                        PlaylistDetailContextTestAccess::ready(*context, url);
+                        title = "歌单封面";
+                    } else if (route == "album-detail") {
+                        AlbumDetailContextTestAccess::ready(*albums.contextFor(router.current()),
+                                                            url);
+                        title = "专辑封面";
+                    } else if (route == "artist-detail") {
+                        ArtistDetailContextTestAccess::ready(
+                            *artistCatalog.contextFor(router.current()), url);
+                        title = "歌手头像";
+                    } else {
+                        DetailsTestAccess::seed(*service.songFor(router.current()), url);
+                        title = "歌曲封面";
+                    }
+                    for (bool dark : {false, true}) {
+                        theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
+                        shell.resetZoom();
+                        if (dark)
+                            for (int i = 0; i < 5; ++i)
+                                shell.zoomIn();
+                        checkArtwork(window, url, title, shell.uiScale());
+                        QCOMPARE(router.current()->name(), route);
+                        QVERIFY(playback.currentTrack().id.isEmpty());
+                    }
+                }
+                // The same target stays clickable after the header collapses to a 32px cover.
+                window->setHeight(360);
+                auto *header = visual(window->contentItem(), "songDetailHeader");
+                QVERIFY(header);
+                auto *viewport = header->parentItem()->property("container").value<QObject *>();
+                QVERIFY(viewport);
+                QVERIFY(QMetaObject::invokeMethod(viewport, "scrollTo", Q_ARG(double, 120.)));
+                QTRY_COMPARE(header->height(), 56.);
+                auto *button = visual(header, "coverPreviewButton");
+                QVERIFY(button);
+                click(window, button);
+                QPointer<QObject> preview;
+                QTRY_VERIFY((preview = imagePreview(window)) &&
+                            preview->property("opened").toBool());
+                // A failed high-resolution request may use only the original displayed image.
+                QQuickItem *picture = nullptr;
+                QTRY_VERIFY((picture = visual(window->contentItem(), "imagePreviewImage")) &&
+                            picture->property("status").toInt() == 1);
+                const auto missing = QUrl::fromLocalFile(dir.filePath("missing-large-cover.png"));
+                QTest::ignoreMessage(QtWarningMsg,
+                                     QRegularExpression(".*missing-large-cover[.]png.*"));
+                QVERIFY(preview->setProperty("artwork", missing));
+                QTRY_VERIFY(picture->property("useFallback").toBool());
+                QTRY_COMPARE(picture->property("status").toInt(), 1);
+                QCOMPARE(picture->property("source").toUrl(), QUrl(url));
+                errors.removeIf(
+                    [](const QString &error) { return error.contains("missing-large-cover.png"); });
+                DetailsTestAccess::seed(*service.songFor(router.current()));
+                QTRY_VERIFY(!preview);
+                QVERIFY(!visual(window->contentItem(), "coverPreviewButton"));
+                closeRoutes();
+                QVERIFY2(errors.isEmpty(), qPrintable(errors.join("\n")));
+                return;
+            }
             const auto output = qEnvironmentVariable("ECHO_DETAIL_HEADER_ARTIFACTS");
             if (!output.isEmpty())
                 QVERIFY(QDir().mkpath(output));

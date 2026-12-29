@@ -132,6 +132,11 @@ SongDetailHeader {
             resourceActive: header.resourceActive
             cornerRadius: Theme.mediaRadius / header.coverScale
             placeholderGlyph: "vinyl"
+            EchoCoverPreviewButton {
+                previewTitle: header.audiobook ? qsTr("有声封面") : qsTr("专辑封面")
+                enabled: !header.loading
+                uiScale: header.uiScale
+            }
         }
     }
     uniformMetadataRows: true

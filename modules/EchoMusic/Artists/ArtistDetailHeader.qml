@@ -162,6 +162,11 @@ SongDetailHeader {
             circular: true
             resourceActive: header.resourceActive
             placeholderGlyph: "user"
+            EchoCoverPreviewButton {
+                previewTitle: qsTr("歌手头像")
+                enabled: !header.loading
+                uiScale: header.uiScale
+            }
         }
     }
     uniformMetadataRows: true

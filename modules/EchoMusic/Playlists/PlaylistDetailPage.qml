@@ -71,6 +71,7 @@ RoutePage {
         headerComponent: Component {
             PlaylistDetailHeader {
                 id: playlistHeader
+                uiScale: page.settings.uiScale
                 Component {
                     id: orderAction
                     SongSortButton {

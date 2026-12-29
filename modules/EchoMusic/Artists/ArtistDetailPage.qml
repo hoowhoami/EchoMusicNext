@@ -219,6 +219,7 @@ RoutePage {
                 anchors.fill: parent
                 sourceComponent: Component {
                     ArtistDetailHeader {
+                        uiScale: page.settings.uiScale
                         activeTab: page.activeTab
                         detailContext: page.detail
                         shareId: String(page.detail.detail.id || page.context.resourceId)

@@ -109,6 +109,11 @@ SongDetailHeader {
             resourceActive: header.resourceActive
             cornerRadius: Theme.mediaRadius / header.coverScale
             placeholderGlyph: "playlist-add"
+            EchoCoverPreviewButton {
+                previewTitle: qsTr("歌单封面")
+                enabled: !header.loading
+                uiScale: header.uiScale
+            }
         }
     }
     uniformMetadataRows: true

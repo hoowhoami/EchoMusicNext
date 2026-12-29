@@ -165,6 +165,8 @@ qt_add_qml_module(
     EchoPlaybackButton.qml
     EchoPlayPauseIcon.qml
     EchoCover.qml
+    EchoCoverPreviewButton.qml
+    EchoImagePreview.qml
     EchoRoundedImage.qml
     EchoArtistLinks.qml
     EchoFilterButton.qml

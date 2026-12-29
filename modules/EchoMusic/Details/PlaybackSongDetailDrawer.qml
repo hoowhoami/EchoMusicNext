@@ -53,6 +53,10 @@ EchoDrawer {
                         source: drawer.detailContext.detail.cover_url || ""
                         resourceActive: drawer.visible
                         cornerRadius: Theme.mediaRadius
+                        EchoCoverPreviewButton {
+                            previewTitle: qsTr("歌曲封面")
+                            uiScale: drawer.uiScale
+                        }
                     }
                 }
             }

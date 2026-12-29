@@ -13,6 +13,8 @@ Item {
     // a cover shadow can keep their existing scene-graph/material ownership.
     property real artworkOpacity: 1
     readonly property int status: cover.status
+    readonly property alias artworkSource: coverSource.resolvedSource
+    readonly property alias displayedSource: cover.source
     // Theme-generated artwork represents the same cover while its color is
     // re-rendered. Ordinary/recycled song covers keep their placeholder policy.
     property bool retainWhileLoading: false

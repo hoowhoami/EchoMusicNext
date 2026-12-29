@@ -65,6 +65,7 @@ RoutePage {
         onMoreRequested: (id, sceneX, sceneY) => page.showSongMenu(id, sceneX, sceneY)
         headerComponent: Component {
             AlbumDetailHeader {
+                uiScale: page.settings.uiScale
                 audiobook: page.audiobook
                 detailContext: page.detail
                 shareId: String(page.detail.detail.id || page.context.resourceId)
