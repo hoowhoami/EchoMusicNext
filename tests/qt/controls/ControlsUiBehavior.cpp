@@ -1357,6 +1357,21 @@ void ControlsUiTest::progressBusyRendersAndRetiresNativeAnimation()
     slider->setParentItem(session.window->contentItem());
     slider->setX(20);
     slider->setY(240);
+    QVERIFY(!findVisual(slider, "sliderValueText"));
+    QVERIFY(slider->setProperty("showValue", true));
+    QPointer<QQuickItem> label = findVisual(slider, "sliderValueText");
+    QVERIFY(label);
+    QCOMPARE(label->property("text").toString(), QString("60"));
+    QVERIFY(slider->setProperty("valueSuffix", "%"));
+    QCOMPARE(label->property("text").toString(), QString("60%"));
+    QVERIFY(slider->setProperty("orientation", Qt::Vertical));
+    QTRY_VERIFY(label.isNull());
+    QVERIFY(slider->setProperty("orientation", Qt::Horizontal));
+    label = findVisual(slider, "sliderValueText");
+    QVERIFY(label);
+    QCOMPARE(label->property("text").toString(), QString("60%"));
+    QVERIFY(slider->setProperty("showValue", false));
+    QTRY_VERIFY(label.isNull());
     const auto capture = qEnvironmentVariable("ECHO_PROGRESS_BUSY_CAPTURE_DIR");
     if (!capture.isEmpty())
         QVERIFY(QDir().mkpath(capture));

@@ -109,8 +109,9 @@ void DesktopPagesTest::databaseVersionFailureUsesProductionStartupUi()
             database.setDatabaseName(path);
             QVERIFY(database.open());
             QSqlQuery query(database);
-            QVERIFY(
-                query.exec(playbackFailure ? "PRAGMA user_version=9" : "PRAGMA user_version=7"));
+            const auto schema =
+                playbackFailure ? PlaybackRepository::schema(path) : StorageService::schema(path);
+            QVERIFY(query.exec(QString("PRAGMA user_version=%1").arg(schema.version + 1)));
         }
         QSqlDatabase::removeDatabase(name);
         NetworkPreferences network(session.preferences, session.api);
@@ -253,6 +254,7 @@ void DesktopPagesTest::startupUsesRealFailuresAndReleasesItsEntirePage()
         QPointer<QQuickItem> page = visual(session.window->contentItem(), "startupPage");
         QVERIFY(page);
         QVERIFY(!visual(session.window->contentItem(), "shellFrame"));
+        QVERIFY(!visual(page, "startupErrorGroup"));
         auto *glow = visual(page, "startupGlowLoader");
         QVERIFY(glow);
         QTRY_VERIFY(glow->property("item").value<QObject *>());
@@ -265,6 +267,8 @@ void DesktopPagesTest::startupUsesRealFailuresAndReleasesItsEntirePage()
         startup.start();
         QTRY_VERIFY_WITH_TIMEOUT(startup.failed(), 15000);
         QCOMPARE(startup.canForceEnter(), deviceFailure);
+        QPointer<QQuickItem> errors = visual(page, "startupErrorGroup");
+        QVERIFY(errors);
         auto *force = visual(page, "startupForceEnter");
         auto *retry = visual(page, "startupRetry");
         auto *exit = visual(page, "startupExit");
@@ -329,6 +333,7 @@ void DesktopPagesTest::startupUsesRealFailuresAndReleasesItsEntirePage()
         QQuickItem *landing = nullptr;
         QTRY_VERIFY((landing = visual(session.window->contentItem(), "startupLandingPage")));
         QVERIFY(page);
+        QTRY_VERIFY(errors.isNull());
         QVERIFY(session.root->property("startupCoverNeeded").toBool());
         QCOMPARE(visual(page, "startupStatus")->property("text").toString(),
                  QStringLiteral("正在打开页面..."));

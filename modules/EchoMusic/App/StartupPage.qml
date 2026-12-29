@@ -154,110 +154,112 @@ Rectangle {
                 wrapMode: Text.Wrap
             }
         }
-        ColumnLayout {
-            objectName: "startupErrorGroup"
+        // Hidden Text still shapes its contents. Construct the recovery UI
+        // only on failure, synchronously so keyboard actions are ready too.
+        Loader {
             Layout.fillWidth: true
-            // The 384px text maximum propagates to this layout. Center the
-            // whole group within the wider column as well as its own children.
-            Layout.alignment: Qt.AlignHCenter
-            visible: page.startup.failed
-            spacing: 24
-            Rectangle {
-                objectName: "startupErrorIcon"
-                Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: 64
-                Layout.preferredHeight: 64
-                Layout.bottomMargin: 8
-                radius: 32
-                color: Theme.withAlpha("#ef4444", 0.1)
-                EchoIcon {
-                    anchors.centerIn: parent
-                    width: 32
-                    height: 32
-                    name: "alert-triangle"
-                    color: "#ef4444"
-                }
-            }
-            ColumnLayout {
-                Layout.fillWidth: true
-                Layout.maximumWidth: 384
-                Layout.alignment: Qt.AlignHCenter
-                spacing: 8
-                Text {
-                    id: errorHeading
-                    objectName: "startupErrorHeading"
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: 28
-                    Layout.fillWidth: true
-                    text: page.startup.canForceEnter ? qsTr("启动未完全就绪") : qsTr("启动失败")
-                    font: Theme.font(18, Theme.boldWeight)
-                    color: Theme.withAlpha("#ef4444", 0.9)
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                Text {
-                    objectName: "startupErrorMessage"
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: 24
-                    Layout.fillWidth: true
-                    text: page.startup.statusMessage
-                    font: Theme.font(14, Theme.mediumWeight)
-                    color: Theme.text
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-                Text {
-                    Layout.fillWidth: true
-                    visible: text.length > 0
-                    text: page.startup.forceEnterHint
-                    lineHeightMode: Text.FixedHeight
-                    lineHeight: 20
-                    font: Theme.font(12, Theme.regularWeight)
-                    color: Theme.secondaryText
-                    horizontalAlignment: Text.AlignHCenter
-                    wrapMode: Text.Wrap
-                }
-            }
-            Flow {
-                objectName: "startupErrorActions"
-                Layout.alignment: Qt.AlignHCenter
-                Layout.preferredWidth: Math.min((forceButton.visible ? forceButton.implicitWidth + spacing : 0) + retryButton.implicitWidth + exitButton.implicitWidth + copyButton.implicitWidth + 2 * spacing, page.width - 80)
-                Layout.preferredHeight: implicitHeight
-                Layout.topMargin: 24
-                spacing: 16
-                EchoButton {
-                    id: forceButton
-                    objectName: "startupForceEnter"
-                    visible: page.startup.canForceEnter
-                    text: qsTr("仍然进入")
-                    accent: true
-                    onClicked: page.startup.forceEnter()
-                }
-                EchoButton {
-                    id: retryButton
-                    objectName: "startupRetry"
-                    text: qsTr("重试启动")
-                    accent: true
-                    onClicked: page.startup.retry()
-                }
-                EchoErrorCopyButton {
-                    id: copyButton
-                    objectName: "startupErrorCopy"
-                    compact: page.width < 480
-                    details: [errorHeading.text, page.startup.statusMessage, page.startup.forceEnterHint].filter(Boolean).join("\n")
-                    // The startup window has no shell toast viewport.
-                    glyph: confirmation.running ? "check" : "copy"
-                    onClicked: confirmation.restart()
-                    Timer {
-                        id: confirmation
-                        interval: 1600
+            active: page.startup.failed
+            visible: active
+            sourceComponent: ColumnLayout {
+                objectName: "startupErrorGroup"
+                spacing: 24
+                Rectangle {
+                    objectName: "startupErrorIcon"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: 64
+                    Layout.preferredHeight: 64
+                    Layout.bottomMargin: 8
+                    radius: 32
+                    color: Theme.withAlpha("#ef4444", 0.1)
+                    EchoIcon {
+                        anchors.centerIn: parent
+                        width: 32
+                        height: 32
+                        name: "alert-triangle"
+                        color: "#ef4444"
                     }
                 }
-                EchoSoftButton {
-                    id: exitButton
-                    objectName: "startupExit"
-                    text: qsTr("退出应用")
-                    onClicked: page.startup.requestQuit()
+                ColumnLayout {
+                    Layout.fillWidth: true
+                    Layout.maximumWidth: 384
+                    Layout.alignment: Qt.AlignHCenter
+                    spacing: 8
+                    Text {
+                        id: errorHeading
+                        objectName: "startupErrorHeading"
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 28
+                        Layout.fillWidth: true
+                        text: page.startup.canForceEnter ? qsTr("启动未完全就绪") : qsTr("启动失败")
+                        font: Theme.font(18, Theme.boldWeight)
+                        color: Theme.withAlpha("#ef4444", 0.9)
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        objectName: "startupErrorMessage"
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 24
+                        Layout.fillWidth: true
+                        text: page.startup.statusMessage
+                        font: Theme.font(14, Theme.mediumWeight)
+                        color: Theme.text
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                    }
+                    Text {
+                        Layout.fillWidth: true
+                        visible: text.length > 0
+                        text: page.startup.forceEnterHint
+                        lineHeightMode: Text.FixedHeight
+                        lineHeight: 20
+                        font: Theme.font(12, Theme.regularWeight)
+                        color: Theme.secondaryText
+                        horizontalAlignment: Text.AlignHCenter
+                        wrapMode: Text.Wrap
+                    }
+                }
+                Flow {
+                    objectName: "startupErrorActions"
+                    Layout.alignment: Qt.AlignHCenter
+                    Layout.preferredWidth: Math.min((forceButton.visible ? forceButton.implicitWidth + spacing : 0) + retryButton.implicitWidth + exitButton.implicitWidth + copyButton.implicitWidth + 2 * spacing, page.width - 80)
+                    Layout.preferredHeight: implicitHeight
+                    Layout.topMargin: 24
+                    spacing: 16
+                    EchoButton {
+                        id: forceButton
+                        objectName: "startupForceEnter"
+                        visible: page.startup.canForceEnter
+                        text: qsTr("仍然进入")
+                        accent: true
+                        onClicked: page.startup.forceEnter()
+                    }
+                    EchoButton {
+                        id: retryButton
+                        objectName: "startupRetry"
+                        text: qsTr("重试启动")
+                        accent: true
+                        onClicked: page.startup.retry()
+                    }
+                    EchoErrorCopyButton {
+                        id: copyButton
+                        objectName: "startupErrorCopy"
+                        compact: page.width < 480
+                        details: [errorHeading.text, page.startup.statusMessage, page.startup.forceEnterHint].filter(Boolean).join("\n")
+                        // The startup window has no shell toast viewport.
+                        glyph: confirmation.running ? "check" : "copy"
+                        onClicked: confirmation.restart()
+                        Timer {
+                            id: confirmation
+                            interval: 1600
+                        }
+                    }
+                    EchoSoftButton {
+                        id: exitButton
+                        objectName: "startupExit"
+                        text: qsTr("退出应用")
+                        onClicked: page.startup.requestQuit()
+                    }
                 }
             }
         }

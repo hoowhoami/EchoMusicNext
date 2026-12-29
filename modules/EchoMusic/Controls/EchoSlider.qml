@@ -33,20 +33,22 @@ Slider {
     // edge too, so the track/handle share the row's actual vertical center.
     bottomPadding: 0
     hoverEnabled: true
-    Rectangle {
-        visible: control.showValue && control.horizontal
+    Loader {
+        active: control.showValue && control.horizontal
         anchors.right: parent.right
-        y: 0
-        width: valueText.implicitWidth + 12
-        height: valueText.implicitHeight + 4
-        radius: Theme.detailRadius
-        color: control.colors.mutedSurface
-        Text {
-            id: valueText
-            anchors.centerIn: parent
-            text: control.valueLabel
-            color: control.colors.secondaryText
-            font: Theme.font(11, Theme.semiboldWeight)
+        sourceComponent: Rectangle {
+            implicitWidth: valueText.implicitWidth + 12
+            implicitHeight: valueText.implicitHeight + 4
+            radius: Theme.detailRadius
+            color: control.colors.mutedSurface
+            Text {
+                id: valueText
+                objectName: "sliderValueText"
+                anchors.centerIn: parent
+                text: control.valueLabel
+                color: control.colors.secondaryText
+                font: Theme.font(11, Theme.semiboldWeight)
+            }
         }
     }
     background: Rectangle {
