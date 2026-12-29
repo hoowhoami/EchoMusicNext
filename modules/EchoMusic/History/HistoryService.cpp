@@ -329,18 +329,20 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
       m_actions(m_songs, playback, this), m_statsShare(*this, playback, this), m_network(network)
 {
     m_songs.attachMetadata(&metadata);
+    const auto invalidateLocal = [this] {
+        if (m_closed)
+            return;
+        if (m_followLocal)
+            requestLocalHistory();
+        else
+            m_localDirty = true;
+    };
     if (auto *database = metadata.sessionDatabase()) {
         m_cache = std::make_unique<SongSourceCache>(*database, this);
         m_songs.enableSessionStorage(*database);
-        connect(&m_songs, &SongCatalogModel::cacheInvalidated, this, [this] {
-            if (m_closed)
-                return;
-            cancelMetadata();
-            m_loading = false;
-            refresh();
-        });
+        connect(&m_songs, &SongCatalogModel::cacheInvalidated, this, invalidateLocal);
         connect(this, &HistoryService::changed, this, [this] {
-            if (!m_loading || !m_error.isEmpty())
+            if (!loading() || !m_error.isEmpty())
                 m_songs.finishCacheRecovery();
         });
         connect(&m_songs, &SongCatalogModel::storageFailed, this, &HistoryService::fail);
@@ -349,14 +351,24 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
     }
     m_songs.setMetadataActive(false);
     m_songs.setPresentationWindow(&m_recent, -1, -1);
-    connect(&m_recent, &HistoryRecentSource::refreshRequested, this, &HistoryService::refresh);
+    connect(&m_recent, &HistoryRecentSource::refreshRequested, this, invalidateLocal);
     connect(&m_recent, &HistoryRecentSource::notice, this, &HistoryService::notice);
     connect(m_recent.songs(), &SongCatalogModel::storageFailed, this, &HistoryService::fail);
     QQmlEngine::setObjectOwnership(this, QQmlEngine::CppOwnership);
     connect(&api, &ApiClient::sessionChanged, &m_statsShare, &HistoryStatsShare::cancel);
     m_actions.setQueueContext(tr("播放历史"), "queue:history");
-    connect(&playback, &PlaybackService::historyLoaded, this, &HistoryService::accept);
-    connect(&playback, &PlaybackService::historyFailed, this, &HistoryService::fail);
+    connect(&playback, &PlaybackService::historyChanged, this, invalidateLocal);
+    // The sidebar, photo wall and room picker also request this manifest.
+    // Their reads must not populate a hidden history page or rebuild its cache.
+    connect(&playback, &PlaybackService::historyLoaded, this,
+            [this](const QJsonArray &entries, HistoryPayloadLease lease) {
+                if (m_load == Load::Reading)
+                    accept(entries, std::move(lease));
+            });
+    connect(&playback, &PlaybackService::historyFailed, this, [this](const QString &message) {
+        if (m_followLocal)
+            fail(message);
+    });
     connect(&metadata, &SongMetadataService::completed, this, &HistoryService::acceptMetadata);
     connect(&playback, &PlaybackService::trackFactsApplied, this,
             &HistoryService::applyPlaybackFacts);
@@ -368,9 +380,13 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
         m_historyKeys.clear();
         m_songs.clear();
         m_stats.clear();
-        m_loading = false;
+        m_error.clear();
+        m_load = Load::Idle;
+        m_followLocal = m_localDirty = false;
         if (m_active)
             refresh();
+        else
+            emit changed();
     });
     connect(&api, &ApiClient::closed, this, &HistoryService::shutdown);
     connect(&router, &RouteController::pageActivated, this, [this](RouteContext *context) {
@@ -405,14 +421,24 @@ HistoryService::HistoryService(ApiClient &api, PlaybackService &playback,
         if (m_active == active)
             return;
         m_active = active;
+        m_followLocal = active;
         if (active) {
             // An accepted (even empty) local snapshot has a statistics map.
             // Reuse it on ordinary navigation; explicit refresh rereads above.
-            if (m_stats.isEmpty())
+            if (m_localDirty)
+                requestLocalHistory();
+            else if (m_stats.isEmpty())
                 refresh();
             completeSongs();
-        } else
+        } else {
             cancelMetadata();
+            if (loading()) {
+                ++m_sourceEpoch;
+                m_load = Load::Idle;
+                m_localDirty = true;
+                emit changed();
+            }
+        }
     });
 }
 HistoryService::~HistoryService()
@@ -421,15 +447,24 @@ HistoryService::~HistoryService()
 }
 void HistoryService::refresh()
 {
-    if (m_closed || m_loading)
+    if (m_closed || loading())
         return;
     if (m_songs.retryStorage()) {
         m_error.clear();
         emit changed();
         return;
     }
+    requestLocalHistory();
+}
+void HistoryService::requestLocalHistory()
+{
+    // A committed write may supersede an in-flight SQL ingest. Retire its
+    // publication before scheduling the newer read, even while loading.
+    ++m_sourceEpoch;
     cancelMetadata();
-    m_loading = true;
+    m_followLocal = true;
+    m_localDirty = false;
+    m_load = Load::Reading;
     m_error.clear();
     m_playback.requestHistory();
     emit changed();
@@ -470,7 +505,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
     if (m_cache) {
         cancelMetadata();
         const auto epoch = ++m_sourceEpoch, session = m_api.sessionRevision();
-        m_loading = true;
+        m_load = Load::Ingesting;
         QJsonArray songs, statistics;
         QList<QJsonObject> views;
         for (const auto &value : entries) {
@@ -547,7 +582,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
                 m_stats = buildStats(m_entries);
                 m_songs.replaceCachedRows(rows, true);
                 m_recent.setLocal(rows, statistics);
-                m_loading = false;
+                m_load = Load::Idle;
                 m_error.clear();
                 reapplyPlaybackFacts();
                 emit changed();
@@ -583,7 +618,7 @@ void HistoryService::accept(const QJsonArray &entries, HistoryPayloadLease lease
     m_stats = buildStats(m_entries);
     m_songs.replaceSongs(songs, true);
     m_recent.setLocal({}, m_entries, songs);
-    m_loading = false;
+    m_load = Load::Idle;
     m_error.clear();
     // A page load may arrive after its facts: replay session corrections
     // instead of letting the repository snapshot reset them.
@@ -769,7 +804,11 @@ void HistoryService::fail(const QString &message)
 {
     if (m_closed)
         return;
-    m_loading = false;
+    if (loading()) {
+        ++m_sourceEpoch;
+        m_localDirty = true;
+        m_load = Load::Idle;
+    }
     m_error = message;
     emit changed();
 }

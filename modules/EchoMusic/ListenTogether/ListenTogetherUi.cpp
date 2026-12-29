@@ -37,6 +37,10 @@ ListenSongPicker::ListenSongPicker(ApiClient &api, PlaybackService &player,
                 if (m_metadataRequests.remove(ticket) && m_session == m_api.sessionRevision())
                     m_songs.applyPresentations(values);
             });
+    connect(&player, &PlaybackService::historyChanged, this, [this] {
+        if (m_source == 0 && m_session == m_api.sessionRevision())
+            m_playback.requestHistory();
+    });
     connect(&player, &PlaybackService::historyLoaded, this, [this](const QJsonArray &entries) {
         if (m_source != 0 || m_session != m_api.sessionRevision())
             return;
@@ -56,7 +60,7 @@ ListenSongPicker::ListenSongPicker(ApiClient &api, PlaybackService &player,
         emit changed();
     });
     connect(&player, &PlaybackService::historyFailed, this, [this](const QString &error) {
-        if (m_source == 0) {
+        if (m_source == 0 && m_session == m_api.sessionRevision()) {
             m_loading = false;
             m_error = error;
             emit changed();

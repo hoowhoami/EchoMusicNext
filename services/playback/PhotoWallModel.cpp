@@ -47,6 +47,10 @@ void PhotoWallModel::setPlayback(PlaybackService *service)
     m_playback = service;
     if (service) {
         connect(service, &PlaybackService::changed, this, &PhotoWallModel::syncPlayback);
+        connect(service, &PlaybackService::historyChanged, this, [this] {
+            if (m_source == "history" && m_capacity)
+                m_playback->requestHistory();
+        });
         connect(service, &PlaybackService::historyLoaded, this, &PhotoWallModel::acceptHistory);
         connect(service, &PlaybackService::historyFailed, this, [this](const QString &error) {
             if (m_source == "history")

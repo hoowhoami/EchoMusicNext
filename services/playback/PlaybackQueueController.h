@@ -24,6 +24,7 @@ public:
     void appendTracksImpl(const PlaybackTracks &tracks, bool next, bool sequential);
     void playIndex(int index);
     void requestHistory();
+    bool acceptsHistory(quint64 request) const;
     void removeHistory(const QStringList &keys);
     void clearHistory();
     void playViewedIndex(int index);
@@ -33,5 +34,7 @@ public:
 
 private:
     PlaybackService &m_playback;
+    quint64 m_historyRequest = 0, m_historySession = 0;
+    bool m_historyQueued = false;
 };
 } // namespace EchoMusic

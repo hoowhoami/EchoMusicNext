@@ -62,7 +62,8 @@ signals:
     void historyLoaded(quint64 account, quint64 revision, const QJsonArray &entries,
                        EchoMusic::HistoryPayloadLease lease);
     void saved(const QStringList &payloadKeys, EchoMusic::PlaybackPayloadLease lease);
-    void historyFailed(const QString &message);
+    /// The read token is echoed on errors as well as success. Writes use zero.
+    void historyFailed(const QString &message, quint64 account, quint64 request);
     void historyChanged(quint64 account);
     void fmProfileChanged(quint64 account);
     void resumeLoaded(quint64 account, quint64 generation, const QJsonArray &rows);

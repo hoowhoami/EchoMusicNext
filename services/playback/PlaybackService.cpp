@@ -764,18 +764,22 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
                     }
                 });
         connect(m_repository.get(), &PlaybackRepository::historyLoaded, this,
-                [this](quint64 account, quint64 revision, const QJsonArray &entries,
+                [this](quint64 account, quint64 request, const QJsonArray &entries,
                        HistoryPayloadLease lease) {
-                    if (m_closing || account != m_account || revision != m_api.sessionRevision())
+                    if (account != m_account || !m_queueController->acceptsHistory(request))
                         return;
                     emit historyLoaded(entries, std::move(lease));
                 });
         connect(m_repository.get(), &PlaybackRepository::historyFailed, this,
-                &PlaybackService::historyFailed);
+                [this](const QString &error, quint64 account, quint64 request) {
+                    if (!m_closing && account == m_account &&
+                        (!request || m_queueController->acceptsHistory(request)))
+                        emit historyFailed(error);
+                });
         connect(m_repository.get(), &PlaybackRepository::historyChanged, this,
                 [this](quint64 account) {
                     if (!m_closing && account == m_account)
-                        requestHistory();
+                        emit historyChanged();
                 });
         connect(m_repository.get(), &PlaybackRepository::closed, this, [this] {
             if (++m_closedWorkers == 5)
@@ -850,9 +854,6 @@ PlaybackService::PlaybackService(ApiClient &api, EchoMusic::SettingsStore &setti
             persist();
             m_sessionController->restoreCurrentMetadata();
         }
-        // Account-owned history is never shared across sessions.
-        emit historyLoaded({});
-        requestHistory();
         emit changed();
         emit timelineReset();
         emit positionChanged();

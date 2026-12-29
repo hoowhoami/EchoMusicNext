@@ -25,6 +25,7 @@ class HistoryService final : public QObject
     Q_PROPERTY(EchoMusic::HistoryOnlineSource *cloudHistory READ cloudHistory CONSTANT)
     Q_PROPERTY(EchoMusic::HistoryOnlineSource *weekRank READ weekRank CONSTANT)
     Q_PROPERTY(EchoMusic::HistoryOnlineSource *allRank READ allRank CONSTANT)
+    Q_PROPERTY(bool localLoaded READ localLoaded NOTIFY changed)
     Q_PROPERTY(bool loading READ loading NOTIFY changed)
     Q_PROPERTY(QString errorMessage READ errorMessage NOTIFY changed)
     Q_PROPERTY(QVariantMap stats READ stats NOTIFY changed)
@@ -58,9 +59,13 @@ public:
     {
         return &m_actions;
     }
+    bool localLoaded() const
+    {
+        return !m_stats.isEmpty();
+    }
     bool loading() const
     {
-        return m_loading;
+        return m_load != Load::Idle;
     }
     QString errorMessage() const
     {
@@ -99,6 +104,7 @@ private:
     /// presentation when the row changed.
     bool applyFactsToRow(const QJsonObject &facts, QJsonObject &track, QJsonArray &projected);
     void cancelMetadata();
+    void requestLocalHistory();
     ApiClient &m_api;
     PlaybackService &m_playback;
     SongMetadataService &m_metadata;
@@ -113,7 +119,17 @@ private:
     QJsonArray m_entries;
     QHash<quint64, quint64> m_metadataRequests;
     quint64 m_metadataGeneration = 0, m_metadataSession = 0;
-    bool m_loading = false, m_closed = false, m_active = false, m_network = false;
+    enum class Load
+    {
+        Idle,
+        Reading,
+        Ingesting
+    };
+    Load m_load = Load::Idle;
+    bool m_closed = false, m_active = false, m_network = false;
+    // A cached route keeps its last presentation while away. A ledger write
+    // only invalidates it until the next local tab or explicit refresh.
+    bool m_followLocal = false, m_localDirty = false;
     QString m_error, m_routeInstance;
     QVariantMap m_stats;
 };

@@ -936,6 +936,9 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     QVERIFY(session.router.navigate("explore"));
     popup = session.openOwnedPopup("sidebarLayoutPopupOwner", {{"initialSection", "shortcuts"}});
     QVERIFY(popup);
+    QSignalSpy reads(&playback, &PlaybackService::historyLoaded);
+    playback.historyChanged();
+    QCOMPARE(reads.size(), 1);
     QJsonArray history;
     for (int i = 1; i <= 9; ++i) {
         const auto artist =
@@ -988,6 +991,11 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     QCOMPARE(session.router.current()->name(), QString("explore"));
     QVERIFY(QMetaObject::invokeMethod(popup, "close"));
     QTRY_VERIFY(popup.isNull());
+    reads.clear();
+    playback.historyChanged();
+    QVERIFY(reads.isEmpty());
+    playback.historyLoaded({});
+    QCOMPARE(layout->frequentArtists().size(), 6);
     QVERIFY(session.clickItem("sidebarShortcut-artist-detail:1"));
     QTRY_COMPARE(session.router.current()->resourceId(), QString("1"));
     QCOMPARE(session.router.current()->name(), QString("artist-detail"));
@@ -1018,6 +1026,13 @@ void DesktopPagesTest::sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots
     }
     QVERIFY(QMetaObject::invokeMethod(popup, "close"));
     QTRY_VERIFY(popup.isNull());
+    // At 125% the window falls below the automatic collapse breakpoint.
+    // The radius comparison below uses the expanded playlist leading slot.
+    if (session.shell.sidebarCollapsed()) {
+        session.shell.toggleSidebar();
+        QVERIFY(session.settleScene());
+    }
+    QVERIFY(!session.shell.sidebarCollapsed());
     auto *homeEntry = item("sidebarShortcut-home");
     QVERIFY(homeEntry);
     auto *homeGlyph = visual(homeEntry, "sidebarShortcutIcon");

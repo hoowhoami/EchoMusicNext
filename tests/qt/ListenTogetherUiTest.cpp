@@ -131,6 +131,42 @@ class ListenTogetherUiTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void onlyOpenRecentPickerFollowsHistoryChanges()
+    {
+        QTemporaryDir dir;
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        PlaybackService player(api, prefs);
+        UserPlaylistModel library(api);
+        SongMetadataService metadata(api);
+        RouteController router;
+        ListenTogetherUi service(api, player, library, metadata, router, false);
+        ListenTogetherControllerTestAccess::rooms(*player.listenTogether());
+        ListenTogetherControllerTestAccess::joined(*player.listenTogether());
+        // Without a repository an explicit read returns an empty manifest
+        // synchronously, so inactive states need no timing assumptions.
+        QSignalSpy reads(&player, &PlaybackService::historyLoaded);
+        player.historyChanged();
+        QCOMPARE(reads.size(), 0);
+        {
+            QObject popup;
+            auto *picker = service.createPicker(&popup);
+            QVERIFY(picker);
+            QCOMPARE(reads.size(), 1);
+            player.historyChanged();
+            QCOMPARE(reads.size(), 2);
+            picker->setSource(4);
+            player.historyChanged();
+            QCOMPARE(reads.size(), 2);
+            picker->setSource(0);
+            QCOMPARE(reads.size(), 3);
+        }
+        player.historyChanged();
+        QCOMPARE(reads.size(), 3);
+        player.shutdown();
+        api.shutdown();
+    }
     void chatPanelMatchesSourceAcrossWidths()
     {
         QTemporaryDir dir;

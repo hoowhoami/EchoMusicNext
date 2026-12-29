@@ -504,6 +504,8 @@ private slots:
             QCOMPARE(ids(*playback.queue()), (QStringList{"a", "b", "c", "d"}));
             QCOMPARE(playback.queue()->nextKeys(), QStringList{track("d").key()});
             QVERIFY(!playback.playing());
+            QVERIFY(history.isEmpty());
+            playback.requestHistory();
             QTRY_VERIFY(!history.isEmpty() && history.last()[0].value<QJsonArray>().size() == 1);
             QCOMPARE(history.last()[0]
                          .value<QJsonArray>()
@@ -514,8 +516,10 @@ private slots:
                      QString("c"));
             QVERIFY(api.setAccount(0, ""));
             QCOMPARE(playback.trackId(), QString("b"));
+            playback.requestHistory();
             QTRY_VERIFY(history.last()[0].value<QJsonArray>().isEmpty());
             QVERIFY(api.setAccount(101, "offline-fixture"));
+            playback.requestHistory();
             QTRY_COMPARE(history.last()[0].value<QJsonArray>().size(), 1);
             QCOMPARE(history.last()[0]
                          .value<QJsonArray>()

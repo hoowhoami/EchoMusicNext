@@ -256,6 +256,80 @@ class HistoryTest : public QObject
 {
     Q_OBJECT
 private slots:
+    void homeDefersLocalHistoryAndOnlyRefreshesDirtyRoutes()
+    {
+        QTemporaryDir dir;
+        SettingsStore settings(dir.filePath("prefs.ini"));
+        ApiClient api(DeviceIdentity::temporary());
+        QVERIFY(api.setNetworkTransport(1));
+        PlaybackService playback(api, settings, nullptr, dir.filePath("playback.sqlite"));
+        SongMetadataService metadata(api);
+        RouteController router;
+        HistoryService service(api, playback, metadata, router, false);
+        service.registerRoutes(router);
+        QVERIFY(router.registerPage({"home", "/main/home", QUrl("qrc:/not-instantiated.qml")}));
+        QVERIFY(router.navigate("home"));
+        auto *repository = PlaybackServiceTestAccess::repository(playback);
+        QSignalSpy reads(repository, &PlaybackRepository::historyLoaded);
+        QSignalSpy writes(&playback, &PlaybackService::historyChanged);
+        QVERIFY(api.setAccount(100, "offline-fixture"));
+        repository->record(100, historyTrack("1", "首条记录"), 1000);
+        QTRY_COMPARE(writes.size(), 1);
+        QVERIFY(router.navigate("history", {{"tab", "rank"}}));
+        QVERIFY(router.navigate("history", {{"tab", "album"}}));
+        QVERIFY(router.navigate("home"));
+        service.recent()->songs()->cacheInvalidated();
+        QVERIFY(!service.loading());
+        // The sidebar and photo wall can request a manifest in the same turn.
+        // They must share a read without constructing the history page models.
+        playback.requestHistory();
+        playback.requestHistory();
+        QTRY_COMPARE(reads.size(), 1);
+        QCOMPARE(reads.first()[2].toJsonArray().size(), 1);
+        QVERIFY(service.stats().isEmpty());
+        QVERIFY(HistoryServiceTestAccess::entries(service).isEmpty());
+        QCOMPARE(service.recent()->songs()->totalCount(), 0);
+        QCOMPARE(service.songs()->totalCount(), 0);
+        QVERIFY(router.navigate("history"));
+        QTRY_COMPARE(service.songs()->totalCount(), 1);
+        QCOMPARE(reads.size(), 2);
+        QCOMPARE(service.stats()["totalSongs"].toInt(), 1);
+        QVERIFY(router.navigate("home"));
+        router.back();
+        QVERIFY(router.navigate("home"));
+        repository->record(100, historyTrack("2", "后台新增"), 2000);
+        QTRY_COMPARE(writes.size(), 2);
+        QCOMPARE(reads.size(), 2);
+        QCOMPARE(service.songs()->totalCount(), 1);
+        router.back();
+        QTRY_COMPARE(service.songs()->totalCount(), 2);
+        QCOMPARE(reads.size(), 3);
+        QCOMPARE(service.recent()->songs()->totalCount(), 2);
+        QVERIFY(api.setAccount(200, "offline-fixture"));
+        QVERIFY(service.stats().isEmpty());
+        QCOMPARE(service.recent()->songs()->totalCount(), 0);
+        QTRY_VERIFY(!service.loading());
+        QCOMPARE(reads.size(), 4);
+        QCOMPARE(service.stats()["totalSongs"].toInt(), 0);
+        QVERIFY(router.navigate("home"));
+        QVERIFY(api.setAccount(100, "offline-fixture"));
+        QVERIFY(service.stats().isEmpty());
+        QVERIFY(router.navigate("history", {{"tab", "stats"}}));
+        QVERIFY(service.loading());
+        QVERIFY(router.navigate("home"));
+        QTRY_COMPARE(reads.size(), 5);
+        QVERIFY(!service.loading());
+        QVERIFY(!service.localLoaded());
+        router.back();
+        QTRY_COMPARE(service.stats()["totalSongs"].toInt(), 2);
+        QCOMPARE(reads.size(), 6);
+        service.shutdown();
+        router.shutdown();
+        QSignalSpy closed(&playback, &PlaybackService::closed);
+        playback.shutdown();
+        QTRY_COMPARE_WITH_TIMEOUT(closed.size(), 1, 15000);
+        api.shutdown();
+    }
     void firstHistoryWindowDoesNotWaitForFullSqlIngestion()
     {
         QTemporaryDir dir;
@@ -421,7 +495,7 @@ private slots:
                                                         {"state", QJsonObject{{"playing", true}}}});
         };
 
-        playback.requestHistory();
+        service.refresh();
         QTRY_VERIFY(!reads.isEmpty());
         const auto firstSeq = PlaybackServiceTestAccess::select(playback, first);
         QCOMPARE(service.songs()->count(), 0); // Selection/restoration alone is not a play.
@@ -2307,7 +2381,7 @@ Window {
         const auto badge = [](QQuickItem *root, int index) {
             return historyVisual(root, "detailTabBadge-" + QString::number(index));
         };
-        QVERIFY(!badge(page, recent ? 0 : 1)->isVisible());
+        QVERIFY(!badge(page, 0)->isVisible());
         QVERIFY(!badge(page, 1)->isVisible());
         QVERIFY(!badge(page, 2)->isVisible());
         auto *header = historyVisual(page, "songDetailHeader");

@@ -960,7 +960,7 @@ void PlaybackStorageWorker::addHistoryTime(quint64 account, const PlaybackTrack 
 void PlaybackStorageWorker::loadHistory(quint64 account, quint64 revision, bool projectionsOnly)
 {
     if (!m_valid) {
-        emit historyFailed(tr("播放历史存储不可用"));
+        emit historyFailed(tr("播放历史存储不可用"), account, revision);
         return;
     }
     QSqlQuery q(m_database);
@@ -973,7 +973,8 @@ void PlaybackStorageWorker::loadHistory(quint64 account, quint64 revision, bool 
             .arg(projectionsOnly ? "h.track_snapshot" : "p.snapshot"));
     q.addBindValue(QString::number(account));
     if (!q.exec()) {
-        emit historyFailed(SqlDiagnostics::failure(m_database, "load_history", q.lastError()));
+        emit historyFailed(SqlDiagnostics::failure(m_database, "load_history", q.lastError()),
+                           account, revision);
         return;
     }
     // Rows recorded under a superseded identity (view id changes) may share
@@ -994,7 +995,7 @@ void PlaybackStorageWorker::loadHistory(quint64 account, quint64 revision, bool 
         const auto snapshot = QJsonDocument::fromJson(q.value(4).toByteArray(), &error);
         if (error.error != QJsonParseError::NoError || !snapshot.isObject() ||
             snapshot.object().value("_invalid").toBool()) {
-            emit historyFailed(tr("播放历史的曲目资料已损坏"));
+            emit historyFailed(tr("播放历史的曲目资料已损坏"), account, revision);
             return;
         }
         Row row{q.value(0).toString(),   q.value(5).toString(),   q.value(6).toString(),
@@ -1019,8 +1020,8 @@ void PlaybackStorageWorker::loadHistory(quint64 account, quint64 revision, bool 
         dropRowids.append(row.rowid);
     }
     if (q.lastError().isValid()) {
-        emit historyFailed(
-            SqlDiagnostics::failure(m_database, "load_history.fetch", q.lastError()));
+        emit historyFailed(SqlDiagnostics::failure(m_database, "load_history.fetch", q.lastError()),
+                           account, revision);
         return;
     }
     if (!dropRowids.isEmpty()) {
@@ -1134,7 +1135,8 @@ void PlaybackStorageWorker::removeHistory(quint64 account, const QStringList &ke
     for (const auto &key : keys)
         q.addBindValue(key);
     if (!q.exec()) {
-        emit historyFailed(SqlDiagnostics::failure(m_database, "remove_history", q.lastError()));
+        emit historyFailed(SqlDiagnostics::failure(m_database, "remove_history", q.lastError()),
+                           account, 0);
         return;
     }
     scheduleHistoryCollection();
@@ -1179,7 +1181,8 @@ void PlaybackStorageWorker::clearHistory(quint64 account)
     q.prepare("DELETE FROM playback_history WHERE account_id=?");
     q.addBindValue(QString::number(account));
     if (!q.exec()) {
-        emit historyFailed(SqlDiagnostics::failure(m_database, "clear_history", q.lastError()));
+        emit historyFailed(SqlDiagnostics::failure(m_database, "clear_history", q.lastError()),
+                           account, 0);
         return;
     }
     scheduleHistoryCollection();

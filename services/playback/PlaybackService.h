@@ -534,8 +534,8 @@ public:
     Q_INVOKABLE void setQuality(const QString &quality);
     Q_INVOKABLE void openLocalFiles();
     Q_INVOKABLE void retry();
-    /// Local playback history is read/written through the storage worker. The
-    /// page owns presentation; PlaybackService keeps the account snapshot.
+    /// Read the current account's local manifest on demand. Consumers share the
+    /// worker result, but only interested surfaces should build a projection.
     Q_INVOKABLE void requestHistory();
     /// Resolve immutable history payload versions captured by a page command.
     void requestHistoryTracks(QList<QJsonObject>, QObject *,
@@ -601,6 +601,8 @@ signals:
     void timelineReset();
     void playbackEnded();
     void seekCompleted();
+    /// A committed local ledger change. No manifest is read without a consumer.
+    void historyChanged();
     void historyLoaded(const QJsonArray &entries, EchoMusic::HistoryPayloadLease lease = {});
     void historyFailed(const QString &message);
     /// Corrected identity facts from the playing file's own tags. Identity is

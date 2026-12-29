@@ -35,8 +35,14 @@ void SidebarLayoutModel::attachResources(ApiClient &api, PlaybackService &playba
     m_playback = &playback;
     m_resourceLibrary = &library;
     m_resourceNetwork = networkEnabled;
+    connect(&playback, &PlaybackService::historyChanged, this, [this] {
+        if (m_browsing)
+            m_playback->requestHistory();
+    });
     connect(&playback, &PlaybackService::historyLoaded, this, &SidebarLayoutModel::acceptHistory);
     connect(&playback, &PlaybackService::historyFailed, this, [this](const QString &message) {
+        if (!m_browsing)
+            return;
         m_historyLoading = false;
         m_historyError = message;
         emit changed();
@@ -91,6 +97,7 @@ void SidebarLayoutModel::browseResources(bool active)
         return;
     m_browsing = active;
     if (!active) {
+        m_historyLoading = false;
         updatePortraits();
         return;
     }
@@ -104,6 +111,8 @@ void SidebarLayoutModel::browseResources(bool active)
 }
 void SidebarLayoutModel::acceptHistory(const QJsonArray &entries)
 {
+    if (!m_browsing)
+        return;
     struct Artist
     {
         QVariantMap entry;

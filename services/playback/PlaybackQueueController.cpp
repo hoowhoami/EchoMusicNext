@@ -131,12 +131,33 @@ void PlaybackQueueController::requestHistory()
 {
     if (m_playback.m_closing)
         return;
-    if (m_playback.m_repository)
-        m_playback.m_repository->loadHistory(m_playback.m_account, m_playback.m_revision,
-                                             m_playback.m_metadata &&
-                                                 m_playback.m_metadata->sessionDatabase());
-    else
+    if (!m_playback.m_repository) {
         emit m_playback.historyLoaded({});
+        return;
+    }
+    // Multiple active surfaces can react to the same ledger write. Enqueue
+    // one worker read for this event turn, scoped to the requesting session.
+    if (m_historyQueued && m_historySession == m_playback.m_revision)
+        return;
+    m_historySession = m_playback.m_revision;
+    m_historyQueued = true;
+    QMetaObject::invokeMethod(
+        &m_playback,
+        [this, request = ++m_historyRequest] {
+            if (!acceptsHistory(request))
+                return;
+            m_historyQueued = false;
+            m_playback.m_repository->loadHistory(m_playback.m_account, request,
+                                                 m_playback.m_metadata &&
+                                                     m_playback.m_metadata->sessionDatabase());
+        },
+        Qt::QueuedConnection);
+}
+
+bool PlaybackQueueController::acceptsHistory(quint64 request) const
+{
+    return !m_playback.m_closing && request == m_historyRequest &&
+           m_historySession == m_playback.m_api.sessionRevision();
 }
 
 void PlaybackQueueController::removeHistory(const QStringList &keys)

@@ -515,6 +515,8 @@ private slots:
         QVERIFY(history.isEmpty());
         QCOMPARE(coverFailures.size(), 1);
         QCOMPARE(historyFailures.size(), 1);
+        QCOMPARE(historyFailures.first()[1].toULongLong(), 42);
+        QCOMPARE(historyFailures.first()[2].toULongLong(), 1);
         QCOMPARE(records.size(), 2);
         QCOMPARE(records[0]["operation"].toString(), QString("load_playlist_covers"));
         QCOMPARE(records[0]["database"].toString(), QString("music.sqlite"));

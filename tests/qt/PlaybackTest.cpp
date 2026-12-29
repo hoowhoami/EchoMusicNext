@@ -3005,6 +3005,8 @@ private slots:
         QList<PlaybackService::ProgressBusyReason> progress;
         bool observedPreparation = false;
         QObject observations;
+        connect(&playback, &PlaybackService::historyChanged, &observations,
+                [&] { playback.requestHistory(); });
         connect(&playback, &PlaybackService::historyLoaded, &observations,
                 [&](const QJsonArray &entries) { history = entries; });
         connect(&PlaybackServiceTestAccess::engine(playback), &AudioEngine::eventReceived,
@@ -4567,19 +4569,28 @@ private slots:
         PlaybackService playback(api, settings, nullptr, path);
         QSignalSpy history(&playback, &PlaybackService::historyLoaded);
         QSignalSpy failed(&playback, &PlaybackService::historyFailed);
+        auto *repository = PlaybackServiceTestAccess::repository(playback);
+        QSignalSpy stored(repository, &PlaybackRepository::historyLoaded);
         playback.requestHistory();
-        // Switch before the SQL worker can deliver A's queued read to the GUI.
+        // Dispatch the read but switch before the GUI can receive its result.
+        QCoreApplication::sendPostedEvents(&playback, QEvent::MetaCall);
         QVERIFY(api.setAccount(202, "offline-fixture"));
+        playback.requestHistory();
         QTRY_VERIFY(!history.isEmpty() && !history.last()[0].toJsonArray().isEmpty());
         for (const auto &event : history)
             for (const auto &value : event[0].toJsonArray())
                 QCOMPARE(value.toObject()["track"].toObject()["id"].toString(), QString("2"));
         history.clear();
         QVERIFY(api.setAccount(101, "offline-fixture"));
+        playback.requestHistory();
         QTRY_VERIFY(!history.isEmpty() && !history.last()[0].toJsonArray().isEmpty());
         QCOMPARE(
             history.last()[0].toJsonArray().first().toObject()["track"].toObject()["id"].toString(),
             QString("1"));
+        QCOMPARE(stored.size(), 3);
+        // Back on account 101, an error from its previous session is stale.
+        repository->historyFailed("stale", 101, stored.first()[1].toULongLong());
+        QVERIFY(failed.isEmpty());
         history.clear();
         QVERIFY(api.setAccount(0, {}));
         playback.requestHistory();
