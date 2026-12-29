@@ -37,7 +37,12 @@ ScrollBar {
         if (resourceActive)
             hideDelay.restart();
     }
-    onPositionChanged: revealTemporarily()
+    onPositionChanged: {
+        // A ListView can apply its top margin before the viewport has a
+        // size. Its temporary position is layout, not a scroll.
+        if (size > 0 && size < 1)
+            revealTemporarily();
+    }
     onActiveChanged: revealTemporarily()
     onHoveredChanged: {
         if (!hovered)

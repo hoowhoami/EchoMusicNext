@@ -155,6 +155,7 @@ private slots:
     void sidebarShortcutHoverDragAndFocus();
     void sidebarHistoryNavigationRevealsPlaylistSection_data();
     void sidebarHistoryNavigationRevealsPlaylistSection();
+    void scrollBarIgnoresInitialLayoutPositions();
     void productionSidebarScrollbar();
     void productionSidebarCardsMenusAndLayout();
     void sidebarShortcutCandidatesNavigateAndKeepResourceSnapshots_data();

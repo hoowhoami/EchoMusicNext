@@ -1326,6 +1326,27 @@ void DesktopPagesTest::sidebarHistoryNavigationRevealsPlaylistSection()
     details.shutdown();
 }
 
+void DesktopPagesTest::scrollBarIgnoresInitialLayoutPositions()
+{
+    Session session;
+    session.theme.attachToEngine(session.engine);
+    QQmlComponent component(&session.engine);
+    component.loadFromModule("EchoMusic.Controls", "EchoScrollBar");
+    session.root.reset(component.create());
+    QVERIFY2(session.root, qPrintable(component.errorString()));
+    auto *bar = session.root.data();
+    // ListView applies its top margin before the viewport gets its final size.
+    bar->setProperty("size", 0.);
+    bar->setProperty("position", 108. / 132.);
+    bar->setProperty("position", 0.);
+    bar->setProperty("size", 0.25);
+    QVERIFY(!bar->property("revealed").toBool());
+    bar->setProperty("position", 0.1);
+    QVERIFY(bar->property("revealed").toBool());
+    bar->setProperty("position", 0.);
+    QTRY_VERIFY(!bar->property("revealed").toBool());
+}
+
 void DesktopPagesTest::productionSidebarScrollbar()
 {
     Session session;
@@ -1386,13 +1407,6 @@ void DesktopPagesTest::productionSidebarScrollbar()
     const auto item = [&session](const QString &name) {
         return visual(session.window->contentItem(), name);
     };
-    QQuickItem *header = nullptr;
-    QTRY_VERIFY((header = item("sidebarPlaylistHeader")));
-    QTRY_COMPARE(header->height(), qreal(24));
-    const auto iconCenter = [header](QQuickItem *button) {
-        auto *content = button->property("contentItem").value<QQuickItem *>();
-        return content->mapRectToItem(header, content->boundingRect()).center().y();
-    };
     qInfo() << "Sidebar icon device pixel ratio" << session.window->effectiveDevicePixelRatio();
     const auto iconCaptures = qEnvironmentVariable("ECHO_SIDEBAR_ICON_CAPTURE_DIR");
     if (!iconCaptures.isEmpty())
@@ -1400,13 +1414,24 @@ void DesktopPagesTest::productionSidebarScrollbar()
     for (bool dark : {false, true}) {
         session.theme.setMode(dark ? ThemeStore::Dark : ThemeStore::Light);
         for (qreal scale : {1., 1.25, 1.5}) {
+            // Zoom can temporarily collapse the sidebar and recycle the
+            // header. Keep its logical viewport and re-fetch the live item.
             session.shell.resetZoom();
+            session.window->resize(qRound(1150 * scale), qRound(1200 * scale));
             while (session.shell.uiScale() < scale - .001)
                 session.shell.zoomIn();
+            QTRY_COMPARE(scroll->property("collapseProgress").toReal(), 0.);
+            QQuickItem *header = nullptr;
+            QTRY_VERIFY((header = item("sidebarPlaylistHeader")) && header->isVisible());
+            QTRY_COMPARE(header->height(), qreal(24));
+            const auto iconCenter = [header](QQuickItem *button) {
+                auto *content = button->property("contentItem").value<QQuickItem *>();
+                return content->mapRectToItem(header, content->boundingRect()).center().y();
+            };
             for (const auto &name :
                  {"sidebarPlaylistOrder", "sidebarPlaylistRefresh", "sidebarPlaylistAdd"}) {
-                auto *button = item(name);
-                QVERIFY(button && button->isVisible());
+                auto *button = visual(header, name);
+                QVERIFY2(button && button->isVisible(), name);
                 QCOMPARE(button->size(), QSizeF(24, 24));
                 auto *content = button->property("contentItem").value<QQuickItem *>();
                 QVERIFY(content);
