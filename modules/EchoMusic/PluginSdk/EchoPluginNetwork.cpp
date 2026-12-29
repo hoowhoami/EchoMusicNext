@@ -68,7 +68,11 @@ public:
             while (reply->isOpen() && reply->bytesAvailable() > 0) {
                 // Read one byte beyond the budget to detect overflow without
                 // materializing an arbitrarily large readyRead buffer.
-                bytes->append(reply->read(qMin<qint64>(128 * 1024, limit + 1 - bytes->size())));
+                const auto budget = qMin<qint64>(128 * 1024, limit + 1 - bytes->size());
+                const auto chunk = reply->read(qMin(reply->bytesAvailable(), budget));
+                if (chunk.isEmpty())
+                    break;
+                bytes->append(chunk);
                 if (bytes->size() > limit) {
                     *code = "ResponseTooLarge";
                     reply->abort();
@@ -198,13 +202,25 @@ public:
     // for a small working set per plugin. Never interrupt in-flight transfers.
     void configureReuse(QNetworkRequest &request)
     {
+        constexpr int immediateLimit = 2;
         constexpr int originLimit = 8;
         constexpr int idleSeconds = 30;
         auto origin = request.url().adjusted(QUrl::RemoveUserInfo | QUrl::RemovePath |
                                              QUrl::RemoveQuery | QUrl::RemoveFragment);
         origin.setPort(origin.port(origin.scheme() == "https" ? 443 : 80));
         origins.removeIf([](auto it) { return it.value().hasExpired(); });
-        if (origins.size() >= originLimit && !origins.contains(origin)) {
+        // Keep the first pair warm (e.g. API and CDN). Beyond that, require
+        // a second request before reserving idle capacity for a new origin.
+        // Remember only a bounded window of misses, never their sockets.
+        while (!candidates.isEmpty() && candidates.first().second.hasExpired())
+            candidates.removeFirst();
+        const bool repeated =
+            candidates.removeIf([&](const auto &entry) { return entry.first == origin; });
+        if (!origins.contains(origin) && origins.size() >= immediateLimit &&
+            (!repeated || origins.size() >= originLimit)) {
+            if (candidates.size() == originLimit)
+                candidates.removeFirst();
+            candidates.append({origin, QDeadlineTimer(idleSeconds * 1000)});
             request.setAttribute(QNetworkRequest::ConnectionCacheExpiryTimeoutSecondsAttribute, 0);
             return;
         }
@@ -213,6 +229,7 @@ public:
                              idleSeconds);
     }
     QHash<QUrl, QDeadlineTimer> origins;
+    QList<QPair<QUrl, QDeadlineTimer>> candidates;
     EchoPluginNetwork &owner;
     QNetworkAccessManager *network = nullptr;
     QHash<QString, QNetworkReply *> replies;

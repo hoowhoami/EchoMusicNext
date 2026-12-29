@@ -243,10 +243,14 @@ void PluginRuntimeTest::actualHttpAndCancellation()
     QTRY_COMPARE(host.runtime.state(host.installation()), PluginRuntime::Active);
     auto *io = host.runtime.context(host.installation())->net();
     const auto url = QUrl("http://127.0.0.1:" + QString::number(server.serverPort()) + "/test");
-    auto *request = io->request({{"url", url}, {"responseType", "arrayBuffer"}});
+    auto *request =
+        io->request({{"url", url}, {"responseType", "arrayBuffer"}, {"maxResponseBytes", 4}});
     QTRY_COMPARE(request->state(), EchoPluginOperation::Succeeded);
     QCOMPARE(request->result().toMap().value("status").toInt(), 200);
     QCOMPARE(request->result().toMap().value("data").toByteArray(), QByteArray("real"));
+    auto *overflow =
+        io->request({{"url", url}, {"responseType", "arrayBuffer"}, {"maxResponseBytes", 3}});
+    QTRY_COMPARE(overflow->errorCode(), "ResponseTooLarge");
     auto *canceled = io->request({{"url", url}, {"responseType", "arrayBuffer"}});
     QSignalSpy completed(canceled, &EchoPluginOperation::completed);
     canceled->cancel();
@@ -264,7 +268,7 @@ void PluginRuntimeTest::httpOriginReuse()
 
     int accepted = 0;
     int connected = 0;
-    QTcpServer origins[10];
+    QTcpServer origins[11];
     for (auto &server : origins) {
         QVERIFY(server.listen(QHostAddress::LocalHost));
         connect(&server, &QTcpServer::newConnection, &server, [&] {
@@ -291,12 +295,24 @@ void PluginRuntimeTest::httpOriginReuse()
         QTRY_COMPARE(request->state(), EchoPluginOperation::Succeeded);
         QCOMPARE(request->result().toMap().value("data").toString(), "ok");
     }
-    QTRY_COMPARE(connected, 8);
+    QTRY_COMPARE(connected, 2);
     auto *again = fetch(origins[0], "/another?query=1");
     QTRY_COMPARE(again->state(), EchoPluginOperation::Succeeded);
-    QCOMPARE(accepted, 10);
-    auto *overflow = fetch(origins[9], "/another");
-    QTRY_COMPARE(overflow->state(), EchoPluginOperation::Succeeded);
     QCOMPARE(accepted, 11);
+    // The oldest candidate rolled out of the eight-origin window.
+    auto *evicted = fetch(origins[2], "/again");
+    QTRY_COMPARE(evicted->state(), EchoPluginOperation::Succeeded);
+    QTRY_COMPARE(connected, 2);
+    for (int i = 4; i < 10; ++i) {
+        auto *promote = fetch(origins[i], "/second");
+        QTRY_COMPARE(promote->state(), EchoPluginOperation::Succeeded);
+        auto *reuse = fetch(origins[i], "/third");
+        QTRY_COMPARE(reuse->state(), EchoPluginOperation::Succeeded);
+    }
+    QCOMPARE(accepted, 18);
+    QTRY_COMPARE(connected, 8);
+    auto *overflow = fetch(origins[10], "/another");
+    QTRY_COMPARE(overflow->state(), EchoPluginOperation::Succeeded);
+    QCOMPARE(accepted, 19);
     QTRY_COMPARE(connected, 8);
 }

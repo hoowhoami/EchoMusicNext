@@ -43,6 +43,18 @@ struct ImageDownload
     std::atomic_bool cancelled{false};
     QPointer<QNetworkReply> reply; // Accessed only on the disk/network owner thread.
     QByteArray bytes;
+    void readAvailable(qint64 maximum)
+    {
+        // QIODevice::read(maxSize) can allocate for the requested size even
+        // if a small image or the last chunk has only a few bytes left.
+        while (reply->isOpen() && bytes.size() <= maximum && reply->bytesAvailable() > 0) {
+            const auto chunk =
+                reply->read(qMin(reply->bytesAvailable(), maximum + 1 - bytes.size()));
+            if (chunk.isEmpty())
+                break;
+            bytes.append(chunk);
+        }
+    }
 };
 class ImageReply final : public QNetworkReply
 {
@@ -216,7 +228,7 @@ public:
             job->reply = reply;
             reply->setReadBufferSize(65536);
             QObject::connect(reply, &QNetworkReply::readyRead, reply, [job, maximum] {
-                job->bytes.append(job->reply->read(maximum + 1 - job->bytes.size()));
+                job->readAvailable(maximum);
                 if (job->bytes.size() > maximum || job->cancelled)
                     job->reply->abort();
             });
@@ -232,8 +244,7 @@ public:
                     reply->deleteLater();
                     if (job->cancelled)
                         return;
-                    if (reply->isOpen())
-                        job->bytes.append(reply->read(maximum + 1 - job->bytes.size()));
+                    job->readAvailable(maximum);
                     QHash<QNetworkRequest::Attribute, QVariant> attributes;
                     for (const auto attribute : {QNetworkRequest::HttpStatusCodeAttribute,
                                                  QNetworkRequest::HttpReasonPhraseAttribute,

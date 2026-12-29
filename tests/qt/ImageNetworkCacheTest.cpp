@@ -188,6 +188,26 @@ private slots:
         QVERIFY(large->error() != QNetworkReply::NoError);
         delete large;
     }
+    void imageClientDrainsSplitResponseAtBudget()
+    {
+        QTemporaryDir dir;
+        Server server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QmlImageNetworkFactory factory(dir.path());
+        const auto body = "encoded-" + Server::tail(false);
+        std::unique_ptr<QNetworkAccessManager> client(
+            factory.createImageClient(nullptr, body.size()));
+        auto *reply = client->get(QNetworkRequest(server.url("/split-length")));
+        QSignalSpy done(reply, &QNetworkReply::finished);
+        QTRY_COMPARE(server.split.size(), 1);
+        auto socket = server.split.first();
+        QVERIFY(socket);
+        socket->write(Server::tail(false));
+        socket->disconnectFromHost();
+        QTRY_COMPARE(done.size(), 1);
+        QCOMPARE(reply->error(), QNetworkReply::NoError);
+        QCOMPARE(reply->readAll(), body);
+    }
     void mediaArtworkReusesDownloadedBytesAndKeepsProcessing()
     {
         QTemporaryDir dir;

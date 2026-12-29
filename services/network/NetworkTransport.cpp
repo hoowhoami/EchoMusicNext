@@ -545,7 +545,8 @@ private:
         const auto pending = pendingSocketWrite(m_upstream);
         if (m_relay && !m_failed && m_client->isOpen() && m_upstream->isOpen() &&
             m_client->bytesAvailable() > 0 && pending < bufferLimit)
-            m_upstream->write(m_client->read(bufferLimit - pending));
+            m_upstream->write(
+                m_client->read(qMin(m_client->bytesAvailable(), bufferLimit - pending)));
     }
     void relayUpstream()
     {
@@ -553,7 +554,8 @@ private:
         // those bytes before closing the client, without reading an empty socket.
         if (m_relay && !m_failed && m_client->isOpen() && m_upstream->bytesAvailable() > 0 &&
             m_client->bytesToWrite() < bufferLimit)
-            m_client->write(m_upstream->read(bufferLimit - m_client->bytesToWrite()));
+            m_client->write(m_upstream->read(
+                qMin(m_upstream->bytesAvailable(), bufferLimit - m_client->bytesToWrite())));
         if (m_upstreamClosed && !m_upstream->bytesAvailable())
             m_client->disconnectFromHost();
     }
