@@ -429,6 +429,7 @@ void DesktopPagesTest::productionEffectPanelAlignmentAndCompactContentTabs()
     QVERIFY(!session.root->findChild<QObject *>("playbackEffectPopup"));
     const auto provider = qEnvironmentVariable("ECHO_DSP_TEST_PROVIDER");
     if (!provider.isEmpty()) {
+        QTRY_VERIFY(playback.engineReady() && !playback.audioControls()->providers()->busy());
         playback.audioControls()->providers()->importFile(QUrl::fromLocalFile(provider));
         QTRY_VERIFY_WITH_TIMEOUT(!playback.audioControls()->effectPending() &&
                                      !playback.audioControls()->providerId().isEmpty(),
@@ -449,7 +450,7 @@ void DesktopPagesTest::productionEffectPanelAlignmentAndCompactContentTabs()
                     session.shell.zoomIn();
             auto popup = session.openPlayerPopup("effect", "playbackEffectPopup");
             QVERIFY(popup);
-            for (int tab = 0; tab < 4; ++tab) {
+            for (int tab = 0; tab < 5; ++tab) {
                 popup->setProperty("tab", tab);
                 QTest::qWait(150);
                 const auto image = session.window->grabWindow();
@@ -459,7 +460,7 @@ void DesktopPagesTest::productionEffectPanelAlignmentAndCompactContentTabs()
                 QVERIFY(navigation);
                 QCOMPARE(navigation->height(), 32.);
                 QCOMPARE(navigation->property("font").value<QFont>().pixelSize(), 13);
-                if (tab != 3) {
+                if (tab != 4) {
                     auto *heading = visual(session.window->contentItem(), "playbackEffectHeading");
                     QVERIFY(heading);
                     QVERIFY(qAbs(glyphCenterY(session.window, image, heading) - centerY(heading)) <
@@ -474,17 +475,13 @@ void DesktopPagesTest::productionEffectPanelAlignmentAndCompactContentTabs()
                             1.5 * scale);
                 }
                 if (tab == 2) {
-                    auto *tabs = visual(session.window->contentItem(), "effectLibraryTabs");
-                    QVERIFY(tabs);
-                    QCOMPARE(tabs->height(), 32.);
-                    QVERIFY(tabs->property("compact").toBool());
-                    auto *button = visual(tabs, "tab-0");
-                    auto *text = visualText(button, QStringLiteral("引擎预设"));
-                    QVERIFY(button && text);
-                    QCOMPARE(text->property("font").value<QFont>().pixelSize(), 12);
-                    QVERIFY(qAbs(glyphCenterY(session.window, image, text) - centerY(button)) <
-                            1.5 * scale);
+                    auto *picker = visual(session.window->contentItem(), "effectEnginePicker");
+                    QCOMPARE(picker != nullptr, !provider.isEmpty());
                     if (!provider.isEmpty()) {
+                        QCOMPARE(picker->height(), 32.);
+                        auto *title =
+                            visual(session.window->contentItem(), "playbackEffectHeading");
+                        QVERIFY(qAbs(centerY(title) - centerY(picker)) < .5);
                         auto *name = visual(session.window->contentItem(), "dspProviderNameRow");
                         auto *version = visual(name, "dspProviderVersion");
                         auto *status =
@@ -521,19 +518,30 @@ void DesktopPagesTest::productionEffectPanelAlignmentAndCompactContentTabs()
                         QVERIFY(presets.size() >= 6);
                         QList<QRectF> options;
                         int headphoneTags = 0, settingsButtons = 0;
-                        for (int index = 0; index < 6; ++index) {
-                            const auto data = presets[index].toMap();
+                        // The host's original-sound tile precedes the first six provider presets.
+                        for (int index = 0; index <= 6; ++index) {
+                            const auto data = index ? presets[index - 1].toMap() : QVariantMap{};
                             const auto id = data.value("id").toString();
-                            auto *option =
-                                visual(session.window->contentItem(), "dspPresetOption-" + id);
+                            auto *option = visual(session.window->contentItem(),
+                                                  index ? "dspPresetOption-" + id
+                                                        : QStringLiteral("dspOriginalOption"));
                             QVERIFY(option);
                             QCOMPARE(option->height(), 46.);
                             options.append(bounds(option));
-                            auto *button = visual(option, "dspPresetButton-" + id);
+                            auto *button =
+                                visual(option, index ? "dspPresetButton-" + id
+                                                     : QStringLiteral("dspOriginalButton"));
                             auto *label = visual(option, "dspPresetLabel");
                             auto *tag = visual(option, "dspPresetDeviceTag");
-                            auto *settings = visual(option, "dspPresetSettings-" + id);
+                            auto *settings =
+                                visual(option, index ? "dspPresetSettings-" + id
+                                                     : QStringLiteral("dspOriginalSettings"));
                             QVERIFY(button && label && tag && settings);
+                            if (index == 0) {
+                                QCOMPARE(button->property("text").toString(),
+                                         QStringLiteral("原声"));
+                                QVERIFY(!settings->isVisible());
+                            }
                             QCOMPARE(label->property("font").value<QFont>().pixelSize(), 12);
                             QVERIFY(qAbs(glyphCenterY(session.window, image, label) -
                                          centerY(option)) < 1.5 * scale);
@@ -576,6 +584,15 @@ void DesktopPagesTest::productionEffectPanelAlignmentAndCompactContentTabs()
                     }
                 }
                 if (tab == 3) {
+                    auto *source = visual(session.window->contentItem(), "myEffectSource-0");
+                    auto *label = visual(source, "myEffectSourceLabel-0");
+                    QVERIFY(source && label);
+                    auto *box = label->property("textBox").value<QQuickItem *>();
+                    QVERIFY(box);
+                    QVERIFY(qAbs(glyphCenterY(session.window, image, box) - centerY(source)) <
+                            1.5 * scale);
+                }
+                if (tab == 4) {
                     auto *categories =
                         visual(session.window->contentItem(), "effectPlazaCategoryTabs");
                     auto *sorts = visual(session.window->contentItem(), "effectPlazaSortTabs");

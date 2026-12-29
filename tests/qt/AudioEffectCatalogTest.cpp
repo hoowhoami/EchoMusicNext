@@ -315,6 +315,11 @@ private slots:
         song("Alice", {first});
         QVERIFY(!audio->impulseEnabled());
         song("Bob");
+        audio->setImpulseEnabled(false);
+        QTRY_VERIFY(!audio->effectPending());
+        const auto bob = install(5, "", "Bob");
+        QVERIFY(!audio->impulseEnabled());
+        audio->removeImpulseResponse(bob);
         song("Alice", {first});
         QVERIFY(audio->artistEffectActive());
         audio->selectImpulseResponse(manual);
@@ -493,7 +498,7 @@ Window {
     PlaybackEffectPopup {
         id: effect; objectName: "localEffectPopup"
         playback: host.playback; anchorItem: anchor; uiScale: host.zoom
-        tab: 2; libraryTab: 1
+        tab: 3
     }
     Component.onCompleted: Qt.callLater(function() { effect.open(); })
 })",
@@ -615,8 +620,8 @@ Window {
         QTRY_VERIFY2_WITH_TIMEOUT(
             !audio->effectPending() && !audio->providerId().isEmpty(),
             qPrintable(audio->errorMessage() + " / " + audio->providers()->errorMessage()), 15000);
-        // Switching the engine must work from the popup in both directions,
-        // without closing it or changing the current library tab.
+        QVERIFY(popup->setProperty("tab", 2));
+        QCOMPARE(audio->providers()->options().size(), 1);
         QQuickItem *picker = nullptr;
         QTRY_VERIFY(picker = visual(window->contentItem(), "effectEnginePicker"));
         const auto pick = [&](int index, const QString &id) {
@@ -631,11 +636,12 @@ Window {
             QTRY_VERIFY(!audio->effectPending() && audio->providerId() == id);
             QTRY_VERIFY(!option);
             QCOMPARE(picker->property("currentIndex").toInt(), index);
-            QCOMPARE(popup->property("libraryTab").toInt(), 1);
+            QCOMPARE(popup->property("tab").toInt(), 2);
             QVERIFY(popup->property("opened").toBool());
         };
-        pick(0, {});
-        pick(1, "test-dsp");
+        audio->deactivateProvider();
+        QTRY_VERIFY(!audio->effectPending() && audio->providerId().isEmpty());
+        pick(0, "test-dsp");
         auto *sidebar = visual(window->contentItem(), "effectSidebar");
         auto *body = visual(window->contentItem(), "effectPaneHost");
         QVERIFY(sidebar && body);
@@ -645,7 +651,6 @@ Window {
             return frame.pixelColor((item->mapToScene(point) * frame.devicePixelRatio()).toPoint());
         };
         QCOMPARE(sample(sidebar, {2, 24}), sample(body, {6, 24}));
-        QVERIFY(popup->setProperty("libraryTab", 0));
         const auto click = [&](const QString &name) {
             QQuickItem *button = nullptr;
             QTRY_VERIFY((button = Test::dspItem(body, name)) && button->isEnabled() &&
@@ -655,16 +660,56 @@ Window {
         };
         click("dspPresetButton-gain");
         QTRY_VERIFY(!audio->effectPending() && audio->providerPresetId() == "gain");
+        click("dspOriginalButton");
+        QTRY_VERIFY(!audio->effectPending() && !audio->engineActive() && !audio->impulseEnabled());
+        QCOMPARE(audio->providerPresetId(), QString("gain"));
+        QCOMPARE(picker->property("currentIndex").toInt(), 0);
+        pick(0, "test-dsp");
+        QTRY_VERIFY(audio->providerEffectActive());
+        click("dspOriginalButton");
+        QTRY_VERIFY(!audio->effectPending() && !audio->engineActive());
+        click("dspPresetButton-gain");
+        QTRY_VERIFY(!audio->effectPending() && audio->providerEffectActive());
         click("dspPresetSettings-gain");
         QTRY_VERIFY(Test::dspItem(window->contentItem(), "dspProviderControl-gain"));
         QTest::qWait(80);
+        auto *editor = visual(window->contentItem(), "dspPresetControlsPanel");
+        QVERIFY(editor);
+        QTRY_COMPARE(editor->mapToScene(QPointF()), body->mapToScene(QPointF()));
+        QTRY_COMPARE(editor->size(), body->size());
         Test::verifySliderRelease(window, *audio, "gain", {});
         auto *back = Test::dspItem(window->contentItem(), "dspPresetEditorBack");
         QVERIFY(back);
         QTest::mouseClick(window, Qt::LeftButton, {},
                           back->mapToScene(back->boundingRect().center()).toPoint());
         QTRY_VERIFY(!back->isVisible());
-        QVERIFY(popup->setProperty("libraryTab", 1));
+        QVERIFY(popup->setProperty("tab", 3));
+        const auto verifySummary = [&](const QString &title, const QString &detail, bool checked) {
+            auto *name = visual(body, "myEffectSummaryTitle");
+            auto *description = visual(body, "myEffectSummaryDetail");
+            auto *toggle = visual(body, "myEffectEnabledSwitch");
+            QVERIFY(name && description && toggle);
+            QTRY_COMPARE(name->property("text").toString(), title);
+            QTRY_COMPARE(description->property("text").toString(), detail);
+            QTRY_COMPARE(toggle->property("checked").toBool(), checked);
+            QVERIFY(toggle->isEnabled());
+        };
+        verifySummary("Gain", QString("正在使用 %1").arg(audio->providerName()), false);
+        click("myEffectEnabledSwitch");
+        QTRY_VERIFY(!audio->effectPending() && audio->impulseEnabled() && !audio->engineActive());
+        QCOMPARE(audio->impulseResponse(), lastPath);
+        verifySummary(names.last(), "本地导入", true);
+        auto *mix = visual(body, "impulseMixMode");
+        QVERIFY(mix && mix->isVisible() && mix->isEnabled());
+        click("myEffectEnabledSwitch");
+        QTRY_VERIFY(!audio->effectPending() && !audio->impulseEnabled() && !audio->engineActive());
+        verifySummary(names.last(), "音效已关闭", false);
+        QVERIFY(popup->setProperty("tab", 1));
+        QVERIFY(popup->setProperty("tab", 3));
+        verifySummary(names.last(), "音效已关闭", false);
+        audio->activateProvider("test-dsp");
+        QTRY_VERIFY(!audio->effectPending() && audio->providerEffectActive());
+        verifySummary("Gain", QString("正在使用 %1").arg(audio->providerName()), false);
         auto &catalog = s.catalog();
         AudioEffectCatalogTestAccess::blockAutomaticRequests(catalog);
         QTRY_VERIFY(AudioEffectCatalogTestAccess::ready(catalog));
@@ -713,7 +758,6 @@ Window {
             QTest::qWait(80);
             checkName(visual(eq, "effectPresetLabel"), eq, stressName);
             QVERIFY(popup->setProperty("tab", 2));
-            QVERIFY(popup->setProperty("libraryTab", 0));
             auto *providerGrid = visual(window->contentItem(), "dspPresetGrid");
             QVERIFY(providerGrid);
             QVERIFY(QMetaObject::invokeMethod(providerGrid, "positionViewAtIndex", Q_ARG(int, 0),
@@ -725,10 +769,10 @@ Window {
             QVERIFY(!option->contains(QPointF(1, 1)));
             QVERIFY(!provider->contains(QPointF(1, 1)));
             QVERIFY(provider->contains(provider->boundingRect().center()));
-            auto data = option->parentItem()->property("modelData").toMap();
+            auto data = option->parentItem()->property("presetData").toMap();
             data["recommendedDevice"] = "headphone";
             data["label"] = stressName;
-            QVERIFY(option->parentItem()->setProperty("modelData", data));
+            QVERIFY(option->parentItem()->setProperty("presetData", data));
             QTest::qWait(80);
             auto *label = visual(option, "dspPresetLabel");
             checkName(label, option, stressName);
@@ -740,7 +784,7 @@ Window {
             QVERIFY(textBounds->mapRectToScene(textBounds->boundingRect()).right() <=
                     tag->mapRectToScene(tag->boundingRect()).left());
             QVERIFY(option->height() < providerGrid->property("cellHeight").toReal());
-            QVERIFY(popup->setProperty("libraryTab", 1));
+            QVERIFY(popup->setProperty("tab", 3));
             for (int source = 0; source < sources.size(); ++source) {
                 QQuickItem *sourceGrid = nullptr;
                 QTRY_VERIFY(sourceGrid = visual(window->contentItem(), "myEffectGrid"));
@@ -768,7 +812,7 @@ Window {
                 checkName(visual(item, "effectPresetLabel"), item,
                           source == 0 ? names[0] : stressName + " " + sources[source]);
             }
-            QVERIFY(popup->setProperty("tab", 3));
+            QVERIFY(popup->setProperty("tab", 4));
             catalog.selectCategory("artist");
             QTest::qWait(100);
             QQuickItem *card = nullptr;
@@ -1712,18 +1756,23 @@ Window {
         auto *popup = root->findChild<QObject *>("effectSearchPopup");
         QVERIFY(popup);
         QPointer<QQuickItem> retiredPlaza = visual(window->contentItem(), "effectPlaza");
-        QVERIFY(popup->setProperty("tab", 2));
+        QVERIFY(popup->setProperty("tab", 3));
         QTRY_VERIFY(retiredPlaza.isNull());
         QVERIFY(!catalog.browsingActive());
         QQuickItem *mixMode = nullptr;
         QTRY_VERIFY((mixMode = visual(window->contentItem(), "impulseMixMode")));
         QTRY_VERIFY(mixMode->isVisible());
+        auto *toggle = visual(window->contentItem(), "myEffectEnabledSwitch");
+        auto *title = visual(window->contentItem(), "myEffectSummaryTitle");
+        QVERIFY(toggle && title);
+        QCOMPARE(title->property("text").toString(), QString("原声"));
+        QVERIFY(toggle->property("checked").toBool());
+        QVERIFY(!toggle->isEnabled() && !mixMode->isEnabled());
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          toggle->mapToScene(toggle->boundingRect().center()).toPoint());
+        QVERIFY(!s.playback.audioControls()->impulseEnabled());
+        QVERIFY(toggle->property("checked").toBool());
         QVERIFY(mixMode->width() > 0 && mixMode->height() >= 32);
-        auto *pageHost = visual(window->contentItem(), "effectPaneHost");
-        auto *editor = visual(window->contentItem(), "dspPresetControlsPanel");
-        QVERIFY(pageHost && editor);
-        QCOMPARE(editor->mapToScene(QPointF()), pageHost->mapToScene(QPointF()));
-        QCOMPARE(editor->size(), pageHost->size());
         QCOMPARE(s.playback.audioControls()->impulseMix(), 1.0);
         QCOMPARE(mixMode->property("value").toString(), QString("blend"));
         QVERIFY(
@@ -1739,15 +1788,15 @@ Window {
         }
         // Changing views must release the entire old page, including hidden
         // controls, while business values and directory position survive.
-        const QStringList pages{"effectSongPane", "effectEqualizerPane", "effectLibraryPane",
-                                "effectPlaza"};
+        const QStringList pages{"effectSongPane", "effectEqualizerPane", "effectEnginePane",
+                                "effectMyEffectsPane", "effectPlaza"};
         for (int cycle = 0; cycle < 3; ++cycle) {
-            QVERIFY(popup->setProperty("tab", 2));
-            auto *library = visual(window->contentItem(), pages[2]);
+            QVERIFY(popup->setProperty("tab", 3));
+            auto *library = visual(window->contentItem(), pages[3]);
             QVERIFY(library);
             QVERIFY(QMetaObject::invokeMethod(library, "sourcePicked", Q_ARG(int, 2)));
             QCOMPARE(library->property("sourceTab").toInt(), 2);
-            for (int tab : {0, 1, 3, 2}) {
+            for (int tab : {0, 1, 2, 4, 3}) {
                 QPointer<QQuickItem> retired;
                 for (const auto &name : pages)
                     if (auto *item = visual(window->contentItem(), name))
@@ -1758,19 +1807,104 @@ Window {
                     QCOMPARE(visual(window->contentItem(), pages[page]) != nullptr, page == tab);
                 if (tab != 2)
                     QVERIFY(!visual(window->contentItem(), "dspPresetControlsPanel"));
-                QCOMPARE(catalog.browsingActive(), tab == 3);
-                if (tab == 3) {
+                QCOMPARE(catalog.browsingActive(), tab == 4);
+                if (tab == 4) {
                     QTRY_COMPARE(catalog.query(), QString("Effect 999"));
                     QTRY_VERIFY((search = visual(window->contentItem(), "effectPlazaSearch")));
                     QCOMPARE(search->property("text").toString(), QString("Effect 999"));
                     QCOMPARE(catalog.rowCount(), 1);
                 }
             }
-            library = visual(window->contentItem(), pages[2]);
+            library = visual(window->contentItem(), pages[3]);
             QVERIFY(library);
             QCOMPARE(library->property("sourceTab").toInt(), 2);
             QCOMPARE(s.playback.audioControls()->impulseMixMode(), QString("reverb"));
         }
+
+        // Measure the market at the same popup size with verified and cached rows.
+        catalog.selectCategory("market");
+        catalog.setSort(3);
+        QTRY_VERIFY(!catalog.searching());
+        QJsonArray market;
+        const QStringList titles{"清透人声", "通用汽车音效", "现场空间",
+                                 "流行音乐", "低频增强",     "立体声"};
+        for (int i = 0; i < titles.size(); ++i) {
+            auto entry = effect(i + 1, titles[i],
+                                i == 1 ? QString(60, QChar('A')) : QString("调音师"), "market");
+            entry.remove("unavailable_reason");
+            entry["user_count"] = i ? 982 : 96040000;
+            market.append(entry);
+        }
+        AudioEffectCatalogTestAccess::page(catalog, s.api, market);
+        AudioEffectCatalogTestAccess::page(catalog, s.api, {});
+        QVERIFY(popup->setProperty("tab", 4));
+        QTRY_VERIFY(list = visual(window->contentItem(), "effectPlazaResults"));
+        QTRY_COMPARE(list->property("count").toInt(), titles.size());
+        QTest::qWait(150);
+        const auto at = [list](int index) {
+            QQuickItem *item = nullptr;
+            QMetaObject::invokeMethod(list, "itemAtIndex", Q_RETURN_ARG(QQuickItem *, item),
+                                      Q_ARG(int, index));
+            return item;
+        };
+        QTRY_VERIFY(at(0) && at(1));
+        int visibleRows = 0;
+        for (int i = 0; i < titles.size(); ++i) {
+            auto *item = at(i);
+            if (item &&
+                list->boundingRect().contains(item->mapRectToItem(list, item->boundingRect())))
+                ++visibleRows;
+        }
+        QVERIFY(visibleRows >= 5);
+        QVERIFY(!visual(window->contentItem(), "effectPlazaCoverage"));
+        auto *hint = visual(window->contentItem(), "effectPlazaHint");
+        QVERIFY(hint && hint->mapToItem(list, QPointF()).y() < 0);
+        QCOMPARE(hint->property("text").toString(), QString("下载后可在「我的音效」中使用"));
+        const auto checkMetadata = [&](int index, const QString &expected) {
+            auto *card = at(index);
+            QVERIFY(card);
+            auto *author = visual(card, "effectCardAuthor");
+            auto *metadata = visual(card, "effectCardMetadata");
+            auto *button = visual(card, "effectCardAction");
+            QVERIFY(author && metadata && button);
+            QCOMPARE(metadata->property("text").toString(), QString("· 音效市场 · ") + expected);
+            QVERIFY(!metadata->property("truncated").toBool());
+            const auto bounds = metadata->mapRectToItem(card, metadata->boundingRect());
+            QVERIFY(card->boundingRect().contains(bounds));
+            QVERIFY(bounds.right() < button->mapToItem(card, QPointF()).x());
+            QVERIFY(qAbs(bounds.center().y() -
+                         author->mapToItem(card, author->boundingRect().center()).y()) < 1);
+        };
+        checkMetadata(0, "9604 万人使用");
+        checkMetadata(1, "982 人使用");
+        qInfo() << "Market layout: list height, row height, full rows" << list->height()
+                << at(0)->height() << visibleRows;
+        if (!captures.isEmpty())
+            QVERIFY(window->grabWindow().save(captures + "/market-" + QTest::currentDataTag() +
+                                              ".png"));
+        ApiClientTestAccess::retire(s.api);
+        QTRY_VERIFY(row(catalog).value("needs_validation").toBool());
+        QTest::qWait(100);
+        checkMetadata(0, "本地缓存");
+        checkMetadata(1, "本地缓存");
+        if (!captures.isEmpty())
+            QVERIFY(window->grabWindow().save(captures + "/cached-" + QTest::currentDataTag() +
+                                              ".png"));
+        theme.setGlobalFontSizeScale(150);
+        QTest::qWait(100);
+        checkMetadata(1, "本地缓存");
+
+        // Validation uses the existing header and must not take space from the list.
+        catalog.setBrowsingActive(false);
+        const auto listHeight = list->height();
+        auto *busyIcon = visual(window->contentItem(), "effectPlazaRefreshIcon");
+        QVERIFY(busyIcon && !busyIcon->property("spinning").toBool());
+        catalog.activateKey(catalog.keyAt(0));
+        QTRY_VERIFY(catalog.validating());
+        QTRY_VERIFY(busyIcon->property("spinning").toBool());
+        QCOMPARE(hint->property("text").toString(), QString("正在联网确认音效…"));
+        QTest::qWait(60);
+        QCOMPARE(list->height(), listHeight);
     }
 };
 int main(int argc, char **argv)

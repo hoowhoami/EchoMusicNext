@@ -25,7 +25,7 @@ Window {
         playback: host.playback
         anchorItem: anchor
         uiScale: host.zoom
-        tab: 3
+        tab: 4
     }
     Component.onCompleted: Qt.callLater(function () {
         effect.open();

@@ -399,8 +399,7 @@ void ShellController::attachPlayback(PlaybackService &service)
         QString effectBadge;
         auto *audio = service.audioControls();
         if (service.hasTrack()) {
-            if (service.appliedSongEffect() != "none" ||
-                (!audio->providerId().isEmpty() && !audio->providerPresetId().isEmpty()))
+            if (service.appliedSongEffect() != "none" || audio->providerEffectActive())
                 effectBadge = "FX";
             else if (audio->impulseEnabled() && !audio->impulseResponse().isEmpty())
                 effectBadge = "IR";

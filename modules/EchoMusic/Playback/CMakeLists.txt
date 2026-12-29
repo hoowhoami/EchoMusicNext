@@ -103,6 +103,7 @@ qt_add_qml_module(
     PlaybackEffectName.qml
     PlaybackSongEffectPane.qml
     PlaybackEqualizerPane.qml
+    PlaybackEnginePane.qml
     PlaybackImpulseEffectPane.qml
     PlaybackEffectPlaza.qml
     PlaybackArtistEffectSwitch.qml

@@ -117,6 +117,16 @@ private slots:
             QTRY_VERIFY(qAbs(card->mapToScene({card->width(), 0}).x() -
                              import->mapToScene({import->width(), 0}).x() + 4) < 0.5);
             QTRY_VERIFY(textItem(window->contentItem(), QStringLiteral("使用中")));
+            audio.setImpulseEnabled(false);
+            QTRY_VERIFY(!audio.effectPending());
+            QTRY_VERIFY(!textItem(list, QStringLiteral("使用中")));
+            QVERIFY(button(list, QStringLiteral("启用")));
+            auto *status =
+                Test::dspItem(window->contentItem(), QStringLiteral("dspProviderStatusText"));
+            QVERIFY(status);
+            QCOMPARE(status->property("text").toString(), QStringLiteral("已关闭"));
+            audio.activateProvider(audio.providerId());
+            QTRY_VERIFY(!audio.effectPending() && textItem(list, QStringLiteral("使用中")));
             QCOMPARE(manager->property("width").toDouble(), 520.);
             if (QGuiApplication::platformName() != "offscreen" &&
                 window->rendererInterface()->graphicsApi() != QSGRendererInterface::Software) {
@@ -167,7 +177,7 @@ private slots:
                 ++presetIndex;
             QVERIFY(presetIndex < availablePresets.size());
             QVERIFY(QMetaObject::invokeMethod(presets, "positionViewAtIndex",
-                                              Q_ARG(int, presetIndex), Q_ARG(int, 4)));
+                                              Q_ARG(int, presetIndex + 1), Q_ARG(int, 4)));
             QQuickItem *edit = nullptr;
             QTRY_VERIFY((edit = button(window->contentItem(), label)));
             QVERIFY(QMetaObject::invokeMethod(edit, "clicked"));

@@ -9,7 +9,7 @@ import EchoMusic.Playback
 ColumnLayout {
     id: pane
     required property PlaybackAudioControls audio
-    readonly property bool locked: audio.providerId.length > 0
+    readonly property bool locked: audio.engineActive
     readonly property var frequencies: ["31", "62", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"]
     spacing: 0
     Label {

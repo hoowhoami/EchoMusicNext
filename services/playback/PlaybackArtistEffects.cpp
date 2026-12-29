@@ -129,7 +129,9 @@ void PlaybackAudioControls::setArtistAutoSwitch(bool enabled)
 }
 void PlaybackAudioControls::manualSelection()
 {
-    if (artistEffectActive())
+    // Changing the processing route can make a previously unsupported artist file
+    // eligible. It must not override an explicit preset, original sound or local IR.
+    if (m_artistAutoSwitch && (!m_artist.id.isEmpty() || !m_artist.name.isEmpty()))
         m_artistSuppressed = true;
     m_artistOverride.clear();
 }

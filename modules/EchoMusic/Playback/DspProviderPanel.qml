@@ -9,6 +9,7 @@ import EchoMusic.Playback
 
 GridView {
     id: panel
+    readonly property bool editing: controlDialog.visible
     required property PlaybackAudioControls audio
     property real uiScale: 1
     property Item editorHost: panel
@@ -20,10 +21,12 @@ GridView {
     leftMargin: 10
     rightMargin: 10
     // The final cell already includes a trailing row gap; retain the outer padding.
-    bottomMargin: audio.providerPresets.length > 0 ? 12 - presetGap : 12
+    bottomMargin: 12 - presetGap
     cellWidth: (width - 20) / 2
     cellHeight: presetHeight + presetGap
-    model: visible ? audio.providerPresets : null
+    // Slot zero is a host action, never a provider preset ID or payload.
+    readonly property var presets: audio.providerPresets
+    model: visible && audio.providerId.length ? presets.length + 1 : 0
     reuseItems: true
     EchoViewPoolGuard {
         targetView: panel
@@ -33,6 +36,11 @@ GridView {
     ScrollBar.vertical: EchoScrollBar {}
     header: ColumnLayout {
         id: body
+        // Keep the full header visible as the resource tags finish laying out.
+        onHeightChanged: {
+            if (!panel.moving && panel.contentY <= 0)
+                Qt.callLater(panel.positionViewAtBeginning);
+        }
         width: panel.width - 20
         spacing: 14
         Rectangle {
@@ -108,14 +116,14 @@ GridView {
                             Layout.minimumHeight: 6
                             Layout.maximumHeight: 6
                             radius: 3
-                            color: "#22a06b"
+                            color: panel.audio.engineActive ? "#22a06b" : Theme.floating.secondaryText
                         }
                         EchoTextTagRow {
                             objectName: "dspProviderStatusText"
-                            text: panel.audio.effectPending ? qsTr("加载中") : panel.audio.graph.provider_id ? qsTr("运行中") : qsTr("已就绪")
+                            text: panel.audio.effectPending ? qsTr("加载中") : !panel.audio.engineActive ? qsTr("已关闭") : panel.audio.graph.provider_id ? qsTr("运行中") : qsTr("已就绪")
                             font: Theme.font(9, Theme.boldWeight)
                             lineHeight: 20
-                            color: "#22a06b"
+                            color: panel.audio.engineActive ? "#22a06b" : Theme.floating.secondaryText
                         }
                     }
                 }
@@ -167,7 +175,6 @@ GridView {
             Layout.fillHeight: false
             spacing: 5
             objectName: "dspPresetSectionHeading"
-            visible: panel.audio.providerPresets.length > 0
             Layout.fillWidth: true
             Layout.leftMargin: 2
             Layout.rightMargin: 2
@@ -182,7 +189,7 @@ GridView {
             EchoTextTagRow {
                 Layout.fillWidth: false
                 Layout.maximumWidth: implicitWidth
-                text: qsTr("由当前音效引擎提供")
+                text: qsTr("原声由播放器提供")
                 font: Theme.font(9, Theme.semiboldWeight)
                 lineHeight: 17
                 color: Theme.floating.secondaryText
@@ -192,7 +199,12 @@ GridView {
     delegate: Item {
         id: preset
         required property int index
-        required property var modelData
+        readonly property bool original: index === 0
+        property var presetData: original ? {
+            label: qsTr("原声"),
+            description: qsTr("关闭引擎预设和文件音效")
+        } : panel.presets[index - 1] || {}
+        readonly property bool playing: original ? !panel.audio.engineActive && !panel.audio.impulseEnabled : panel.audio.providerEffectActive && panel.audio.providerPresetId === presetData.id
         width: panel.cellWidth
         height: panel.presetHeight
         // GridView owns cell coordinates. Split the sole 7px column gap inside
@@ -203,7 +215,7 @@ GridView {
                 target: presetOption
                 radius: Theme.itemRadius
             }
-            objectName: "dspPresetOption-" + preset.modelData.id
+            objectName: preset.original ? "dspOriginalOption" : "dspPresetOption-" + preset.presetData.id
             x: preset.index % 2 * panel.presetGap / 2
             width: preset.width - panel.presetGap / 2
             height: preset.height
@@ -211,7 +223,7 @@ GridView {
                 anchors.fill: parent
                 radius: Theme.itemRadius
                 colors: Theme.floating
-                accent: panel.audio.providerPresetId === preset.modelData.id
+                accent: preset.playing
                 highlighted: presetHover.hovered
                 pressed: presetButton.down
             }
@@ -225,7 +237,7 @@ GridView {
                     radius: Theme.itemRadius
                     bounds: Qt.rect(0, 0, presetOption.width, presetOption.height)
                 }
-                objectName: "dspPresetButton-" + preset.modelData.id
+                objectName: preset.original ? "dspOriginalButton" : "dspPresetButton-" + preset.presetData.id
                 anchors.left: parent.left
                 anchors.top: parent.top
                 anchors.bottom: parent.bottom
@@ -234,17 +246,22 @@ GridView {
                 rightPadding: 9
                 topPadding: 8
                 bottomPadding: 8
-                text: preset.modelData.label
+                text: preset.presetData.label
                 font: panel.presetFont
                 enabled: !panel.audio.effectPending
                 opacity: enabled ? 1 : 0.45
-                onClicked: panel.audio.selectProviderPreset(preset.modelData.id)
-                Accessible.description: preset.modelData.description || ""
+                onClicked: {
+                    if (preset.original)
+                        panel.audio.impulseEnabled = false;
+                    else
+                        panel.audio.selectProviderPreset(preset.presetData.id);
+                }
+                Accessible.description: preset.presetData.description || ""
                 EchoToolTip {
                     objectName: "dspPresetToolTip"
                     parent: preset
-                    text: preset.modelData.label
-                    description: preset.modelData.description !== preset.modelData.label ? preset.modelData.description || "" : ""
+                    text: preset.presetData.label
+                    description: preset.presetData.description !== preset.presetData.label ? preset.presetData.description || "" : ""
                     requestedVisible: presetHover.hovered && (description.length > 0 || presetText.truncated)
                 }
                 contentItem: Item {
@@ -256,13 +273,13 @@ GridView {
                         width: parent.width
                         text: presetButton.text
                         font: presetButton.font
-                        color: panel.audio.providerPresetId === preset.modelData.id ? Theme.floating.accentText : Theme.floating.text
+                        color: preset.playing ? Theme.floating.accentText : Theme.floating.text
                         wrapTags: false
                         fillTextWidth: true
                         textTagSpacing: 6
                         EchoTag {
                             objectName: "dspPresetDeviceTag"
-                            visible: preset.modelData.recommendedDevice === "headphone"
+                            visible: preset.presetData.recommendedDevice === "headphone"
                             text: qsTr("耳机")
                             tone: EchoTag.Accent
                             colors: Theme.floating
@@ -284,10 +301,10 @@ GridView {
             }
             EchoIconButton {
                 id: presetSettings
-                objectName: "dspPresetSettings-" + preset.modelData.id
-                visible: (preset.modelData.controls || []).length > 0
+                objectName: preset.original ? "dspOriginalSettings" : "dspPresetSettings-" + preset.presetData.id
+                visible: (preset.presetData.controls || []).length > 0
                 glyph: "settings"
-                text: preset.modelData.label + qsTr("设置")
+                text: preset.presetData.label + qsTr("设置")
                 colors: Theme.floating
                 implicitWidth: 28
                 implicitHeight: 28
@@ -297,7 +314,7 @@ GridView {
                 padding: 6.5
                 enabled: !panel.audio.effectPending
                 onClicked: {
-                    panel.audio.editProviderPreset(preset.modelData.id);
+                    panel.audio.editProviderPreset(preset.presetData.id);
                     controlDialog.open();
                 }
             }
@@ -448,7 +465,7 @@ GridView {
             bottomMargin: 14
             spacing: 7
             ScrollBar.vertical: EchoScrollBar {}
-            header: panel.audio.providerEditingPreset !== panel.audio.providerPresetId ? savedNote : null
+            header: !panel.audio.providerEffectActive || panel.audio.providerEditingPreset !== panel.audio.providerPresetId ? savedNote : null
             Component {
                 id: savedNote
                 Label {

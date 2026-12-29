@@ -12,9 +12,7 @@ EchoAnchoredPopup {
     readonly property PlaybackAudioControls audio: playback.audioControls
     readonly property AudioEffectCatalog catalog: playback.effectCatalog
     property int tab: 0
-    property int libraryTab: 0
     property int librarySourceTab: Math.max(0, ["local", "artist", "headphone", "market"].indexOf((audio.impulseResponses.find(file => file.path === audio.manualImpulseResponse) || {}).source || "local"))
-    readonly property bool spatialEffectActive: audio.impulseEnabled ? audio.impulseResponses.some(file => file.path === audio.impulseResponse) : audio.providerEffectActive
     preferredWidth: 540
     maximumHeight: 460
     padding: 0
@@ -28,7 +26,12 @@ EchoAnchoredPopup {
         Item {
             id: sidebar
             objectName: "effectSidebar"
-            width: 88
+            TextMetrics {
+                id: tabMetrics
+                text: qsTr("音效引擎")
+                font: Theme.font(13, Theme.semiboldWeight)
+            }
+            width: Math.max(88, Math.ceil(tabMetrics.advanceWidth) + 34)
             height: parent.height
             EchoDivider {
                 anchors.right: parent.right
@@ -39,16 +42,16 @@ EchoAnchoredPopup {
             Column {
                 x: 6
                 y: 12
-                width: 76
+                width: sidebar.width - 12
                 spacing: 4
                 Repeater {
-                    model: [qsTr("歌曲音效"), qsTr("均衡器"), qsTr("音效"), qsTr("音效广场")]
+                    model: [qsTr("歌曲音效"), qsTr("均衡器"), qsTr("音效引擎"), qsTr("我的音效"), qsTr("音效广场")]
                     delegate: EchoActionButton {
                         id: tabButton
                         required property string modelData
                         required property int index
                         objectName: "effectTab-" + index
-                        width: 76
+                        width: sidebar.width - 12
                         height: 32
                         text: modelData
                         font: Theme.font(13, Theme.semiboldWeight)
@@ -66,14 +69,14 @@ EchoAnchoredPopup {
                             }
                             EchoStatusDot {
                                 objectName: "effectSidebarCurrentDot"
-                                visible: tabButton.index === 2 && popup.spatialEffectActive
+                                visible: tabButton.index === 2 ? popup.audio.providerEffectActive : tabButton.index === 3 && popup.audio.impulseEnabled
                                 anchors.right: parent.right
-                                anchors.rightMargin: 8
+                                anchors.rightMargin: 4
                                 anchors.verticalCenter: parent.verticalCenter
                                 width: 5
                                 height: 5
-                                color: popup.tab === 2 ? "white" : Theme.floating.accent
-                                haloColor: Theme.withAlpha(color, popup.tab === 2 ? 0.18 : 0.14)
+                                color: popup.tab === tabButton.index ? "white" : Theme.floating.accent
+                                haloColor: Theme.withAlpha(color, popup.tab === tabButton.index ? 0.18 : 0.14)
                             }
                         }
                         background: Rectangle {
@@ -98,19 +101,20 @@ EchoAnchoredPopup {
         Item {
             id: pageHost
             objectName: "effectPaneHost"
-            x: 88
-            width: parent.width - 88
+            x: sidebar.width
+            width: parent.width - sidebar.width
             height: parent.height
             Item {
                 id: heading
                 width: parent.width
                 height: 48
-                visible: popup.tab !== 3
+                visible: popup.tab !== 4 && !((enginePage.item as PlaybackEnginePane)?.editing ?? false)
                 EchoTextTagRow {
                     x: 16
                     anchors.verticalCenter: parent.verticalCenter
+                    anchors.alignWhenCentered: false
                     objectName: "playbackEffectHeading"
-                    text: popup.tab === 0 ? qsTr("歌曲音效") : popup.tab === 1 ? qsTr("自定义调节") : qsTr("音效")
+                    text: popup.tab === 0 ? qsTr("歌曲音效") : popup.tab === 1 ? qsTr("自定义调节") : popup.tab === 2 ? qsTr("音效引擎") : qsTr("我的音效")
                     font: Theme.font(14, Theme.boldWeight)
                     lineHeight: 21
                     color: Theme.floating.text
@@ -130,14 +134,10 @@ EchoAnchoredPopup {
                         Accessible.name: qsTr("切换音效引擎")
                         enabled: !enginePickerHost.audio.effectPending && !enginePickerHost.audio.providers.busy
                         options: enginePickerHost.audio.providers.options
-                        value: enginePickerHost.audio.providerId
+                        value: enginePickerHost.audio.selectedProviderId
                         onValueEdited: id => {
-                            if (id === enginePickerHost.audio.providerId)
-                                return;
-                            if (id.length)
+                            if (id.length && (id !== enginePickerHost.audio.selectedProviderId || !enginePickerHost.audio.engineActive))
                                 enginePickerHost.audio.activateProvider(id);
-                            else
-                                enginePickerHost.audio.deactivateProvider();
                             // Selection follows the engine acknowledgement, including rejection.
                             syncValue();
                         }
@@ -151,7 +151,7 @@ EchoAnchoredPopup {
                     anchors.rightMargin: 16
                     anchors.verticalCenter: parent.verticalCenter
                     implicitHeight: 32
-                    enabled: popup.audio.providerId.length === 0
+                    enabled: !popup.audio.engineActive
                     visible: popup.tab === 1
                     text: qsTr("重置")
                     onClicked: popup.audio.resetEqualizer()
@@ -179,29 +179,38 @@ EchoAnchoredPopup {
                 }
             }
             Loader {
+                id: enginePage
                 y: 48
                 width: parent.width
                 height: parent.height - y
                 active: popup.tab === 2
-                sourceComponent: PlaybackImpulseEffectPane {
-                    objectName: "effectLibraryPane"
+                sourceComponent: PlaybackEnginePane {
+                    objectName: "effectEnginePane"
                     audio: popup.audio
-                    surface: popup
                     editorHost: pageHost
-                    libraryTab: popup.libraryTab
-                    sourceTab: popup.librarySourceTab
-                    onLibraryPicked: index => popup.libraryTab = index
-                    onSourcePicked: index => popup.librarySourceTab = index
-                    onPlazaRequested: source => {
-                        popup.catalog.selectCategory(source);
-                        popup.tab = 3;
-                    }
                     uiScale: popup.uiScale
                 }
             }
             Loader {
-                anchors.fill: parent
+                y: 48
+                width: parent.width
+                height: parent.height - y
                 active: popup.tab === 3
+                sourceComponent: PlaybackImpulseEffectPane {
+                    objectName: "effectMyEffectsPane"
+                    audio: popup.audio
+                    surface: popup
+                    sourceTab: popup.librarySourceTab
+                    onSourcePicked: index => popup.librarySourceTab = index
+                    onPlazaRequested: source => {
+                        popup.catalog.selectCategory(source);
+                        popup.tab = 4;
+                    }
+                }
+            }
+            Loader {
+                anchors.fill: parent
+                active: popup.tab === 4
                 sourceComponent: PlaybackEffectPlaza {
                     audio: popup.audio
                     resourceActive: popup.visible

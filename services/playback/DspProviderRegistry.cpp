@@ -384,7 +384,7 @@ QHash<int, QByteArray> DspProviderRegistry::roleNames() const
 }
 QVariantList DspProviderRegistry::options() const
 {
-    QVariantList choices{QVariantMap{{"label", tr("内置音效引擎")}, {"value", QString()}}};
+    QVariantList choices;
     for (const auto &row : m_rows) {
         const auto engine = row.toMap();
         choices.append(QVariantMap{{"label", engine.value("name")}, {"value", engine.value("id")}});

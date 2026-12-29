@@ -44,6 +44,8 @@ class PlaybackAudioControls final : public QObject
     Q_PROPERTY(double normalizationGainDb READ normalizationGainDb NOTIFY changed)
     Q_PROPERTY(QString normalizationStatus READ normalizationStatus NOTIFY changed)
     Q_PROPERTY(EchoMusic::DspProviderRegistry *providers READ providers CONSTANT)
+    Q_PROPERTY(QString selectedProviderId READ selectedProviderId NOTIFY changed)
+    Q_PROPERTY(bool engineActive READ engineActive NOTIFY changed)
     Q_PROPERTY(QString providerId READ providerId NOTIFY changed)
     Q_PROPERTY(QString providerMode READ providerMode NOTIFY changed)
     Q_PROPERTY(QString providerName READ providerName NOTIFY changed)
@@ -176,7 +178,9 @@ public:
     {
         m_importer.shutdown();
     }
-    Q_INVOKABLE void selectImpulseResponse(const QString &path);
+    /// My Effects prefers built-in convolution for plain IR. Other callers may attach
+    /// the file to the current provider. VPF bundles retain the provider's processing.
+    Q_INVOKABLE void selectImpulseResponse(const QString &path, bool preferBuiltIn = false);
     QString effectFilesRoot() const;
     Q_INVOKABLE void removeImpulseResponse(const QString &path);
     QString impulseMixMode() const
@@ -190,6 +194,15 @@ public:
     DspProviderRegistry *providers()
     {
         return &m_providers;
+    }
+    // The picker follows the requested selection. Bypass preserves it and its preset.
+    QString selectedProviderId() const
+    {
+        return m_targetProvider;
+    }
+    bool engineActive() const
+    {
+        return m_providerEnabled && !m_targetProvider.isEmpty();
     }
     QString providerId() const
     {
@@ -209,7 +222,7 @@ public:
     // A custom provider recipe remains active even without a named preset ID.
     bool providerEffectActive() const
     {
-        return !artistEffectActive() && !m_providerPreset.trimmed().isEmpty();
+        return engineActive() && !artistEffectActive() && !m_providerPreset.trimmed().isEmpty();
     }
     bool effectPending() const
     {
@@ -252,6 +265,7 @@ private:
     bool m_artistAutoSwitch = false, m_artistSuppressed = false, m_combinedArtist = false;
     void restoreArtistFiles();
     void manualSelection();
+    void restoreEffectSelection();
     void commitPresetEdit(const QString &id, const QString &json);
     QString artistCandidate() const;
     void refreshArtistEffect();
@@ -273,6 +287,9 @@ private:
     QString m_editingPreset;
     QString m_providerNotice;
     quint64 m_effectRevision = 0;
+    bool m_providerEnabled = true, m_appliedProviderEnabled = true;
+    bool m_appliedImpulseEnabled = false;
+    QString m_appliedImpulse;
     bool m_effectPending = false;
     QList<double> m_gains;
     QVariantList m_devices;

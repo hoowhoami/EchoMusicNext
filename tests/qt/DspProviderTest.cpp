@@ -35,6 +35,40 @@ class DspProviderTest : public QObject
                 return (*it)[0].toJsonObject().value("time").toDouble();
         return 0;
     }
+    static void writeImpulse(const QString &path)
+    {
+        QFile file(path);
+        QVERIFY(file.open(QIODevice::WriteOnly));
+        QDataStream wave(&file);
+        wave.setByteOrder(QDataStream::LittleEndian);
+        wave.writeRawData("RIFF", 4);
+        wave << quint32(36 + 128);
+        wave.writeRawData("WAVEfmt ", 8);
+        wave << quint32(16) << quint16(1) << quint16(1) << quint32(48000) << quint32(96000)
+             << quint16(2) << quint16(16);
+        wave.writeRawData("data", 4);
+        wave << quint32(128);
+        for (int j = 0; j < 64; ++j)
+            wave << qint16(j == 0 ? 32767 : 0);
+        file.close();
+    }
+    static void writeSilence(const QString &silence)
+    {
+        QFile silentFile(silence);
+        QVERIFY(silentFile.open(QIODevice::WriteOnly));
+        QDataStream stream(&silentFile);
+        stream.setByteOrder(QDataStream::LittleEndian);
+        const QByteArray pcm(48000 * 4 * 10, '\0');
+        stream.writeRawData("RIFF", 4);
+        stream << quint32(36 + pcm.size());
+        stream.writeRawData("WAVEfmt ", 8);
+        stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000)
+               << quint16(4) << quint16(16);
+        stream.writeRawData("data", 4);
+        stream << quint32(pcm.size());
+        stream.writeRawData(pcm.constData(), pcm.size());
+        silentFile.close();
+    }
 private slots:
     void managedEffectInstallerRejectsFrozenStorageAndReleasesOnFailure()
     {
@@ -91,20 +125,7 @@ private slots:
         audio.registerImpulseResponse(ir, "Combined", "market-combined", true, vpf);
         QVERIFY(!audio.partialImpulseResponse(ir));
         const auto silence = directory.filePath("silence.wav");
-        QFile silentFile(silence);
-        QVERIFY(silentFile.open(QIODevice::WriteOnly));
-        QDataStream stream(&silentFile);
-        stream.setByteOrder(QDataStream::LittleEndian);
-        const QByteArray pcm(48000 * 4 * 10, '\0');
-        stream.writeRawData("RIFF", 4);
-        stream << quint32(36 + pcm.size());
-        stream.writeRawData("WAVEfmt ", 8);
-        stream << quint32(16) << quint16(1) << quint16(2) << quint32(48000) << quint32(192000)
-               << quint16(4) << quint16(16);
-        stream.writeRawData("data", 4);
-        stream << quint32(pcm.size());
-        stream.writeRawData(pcm.constData(), pcm.size());
-        silentFile.close();
+        writeSilence(silence);
         engine.command(AudioEngine::Volume, 0);
         engine.load(silence, 1);
         QTRY_VERIFY_WITH_TIMEOUT(seen(events, "file-loaded"), 10000);
@@ -133,6 +154,14 @@ private slots:
                                   qPrintable(audio.graph().value("provider_state_json").toString()),
                                   10000);
         QVERIFY(resourceState().value("impulseResponseLoaded").toBool());
+        audio.selectImpulseResponse(ir, true);
+        QTRY_VERIFY(!audio.effectPending());
+        QVERIFY(audio.engineActive() && !audio.partialImpulseResponse(ir));
+        QCOMPARE(QJsonDocument::fromJson(
+                     audio.graph().value("provider_resource_json").toString().toUtf8())
+                     .array()
+                     .size(),
+                 2);
         audio.deactivateProvider();
         QTRY_VERIFY_WITH_TIMEOUT(!audio.effectPending(), 10000);
         QVERIFY(audio.providerId().isEmpty());
@@ -148,7 +177,7 @@ private slots:
         QVERIFY(audio.supportsVpf());
         QVERIFY(!audio.partialImpulseResponse(ir));
         audio.registerImpulseResponse(vpf, "VPF only", "market-vpf", true, vpf);
-        audio.selectImpulseResponse(vpf);
+        audio.selectImpulseResponse(vpf, true);
         QTRY_VERIFY_WITH_TIMEOUT(!audio.effectPending(), 10000);
         QVERIFY2(audio.errorMessage().isEmpty(), qPrintable(audio.errorMessage()));
         QCOMPARE(QJsonDocument::fromJson(
@@ -164,10 +193,20 @@ private slots:
                                       !resourceState().value("impulseResponseLoaded").toBool(),
                                   qPrintable(audio.graph().value("provider_state_json").toString()),
                                   10000);
+        audio.setImpulseEnabled(false);
+        QTRY_VERIFY(!audio.effectPending() && !audio.supportsVpf());
+        QCOMPARE(audio.providerId(), providerId);
+        audio.selectImpulseResponse(vpf, true);
+        QVERIFY(!audio.impulseEnabled() && audio.errorMessage().contains("VPF"));
+        audio.selectImpulseResponse(ir, true);
+        QTRY_VERIFY(!audio.effectPending() && audio.impulseEnabled());
+        QVERIFY(!audio.engineActive() && audio.partialImpulseResponse(ir));
+        audio.activateProvider(providerId);
+        QTRY_VERIFY(!audio.effectPending() && audio.supportsVpf());
         audio.deactivateProvider();
         QTRY_VERIFY_WITH_TIMEOUT(!audio.effectPending(), 10000);
         QVERIFY(!audio.impulseEnabled());
-        audio.selectImpulseResponse(vpf);
+        audio.selectImpulseResponse(vpf, true);
         QVERIFY(!audio.impulseEnabled());
         QVERIFY(audio.errorMessage().contains("VPF"));
         audio.removeImpulseResponse(ir);
@@ -176,6 +215,82 @@ private slots:
         QVERIFY(QFileInfo::exists(vpf));
         audio.removeImpulseResponse(vpf);
         QVERIFY(!QFileInfo::exists(vpf));
+        engine.shutdown();
+        QTRY_VERIFY_WITH_TIMEOUT(!closed.isEmpty(), 10000);
+    }
+    void originalAndBuiltInImpulsePreserveProviderSelection()
+    {
+        QTemporaryDir directory;
+        SettingsStore settings(directory.filePath("preferences.ini"));
+        NativeBridge native;
+        AudioEngine engine;
+        QSignalSpy events(&engine, &AudioEngine::eventReceived),
+            closed(&engine, &AudioEngine::closed);
+        QTRY_VERIFY_WITH_TIMEOUT(seen(events, "ready"), 15000);
+        PlaybackAudioControls audio(engine, native, settings);
+        // This short-lived controls owner retires event captures before engine drain.
+        connect(&engine, &AudioEngine::eventReceived, &audio, &PlaybackAudioControls::handleEvent);
+        audio.initialize();
+        QTRY_VERIFY_WITH_TIMEOUT(!audio.providers()->busy(), 5000);
+        audio.providers()->importFile(QUrl::fromLocalFile(DSP_TEST_LIBRARY));
+        QTRY_VERIFY(!audio.effectPending() && audio.providerId() == "test-dsp");
+        audio.selectProviderPreset("gain");
+        QTRY_VERIFY(!audio.effectPending() && audio.providerEffectActive());
+        const auto silence = directory.filePath("silence.wav");
+        writeSilence(silence);
+        engine.command(AudioEngine::Volume, 0);
+        engine.load(silence, 1);
+        QTRY_VERIFY_WITH_TIMEOUT(seen(events, "file-loaded"), 10000);
+        engine.command(AudioEngine::Play);
+        QTRY_COMPARE(audio.graph().value("provider_id").toString(), QString("test-dsp"));
+
+        const auto broken = directory.filePath("broken.wav");
+        QFile invalid(broken);
+        QVERIFY(invalid.open(QIODevice::WriteOnly));
+        invalid.write("invalid");
+        invalid.close();
+        events.clear();
+        audio.registerImpulseResponse(broken, "Broken");
+        audio.selectImpulseResponse(broken, true);
+        QTRY_VERIFY(!audio.effectPending());
+        QVERIFY(seen(events, "control-error"));
+        QVERIFY(audio.providerEffectActive() && !audio.impulseEnabled());
+        QVERIFY(settings.value("audio/providerEnabled").toBool());
+
+        const auto ir = directory.filePath("local.wav");
+        writeImpulse(ir);
+        audio.registerImpulseResponse(ir, "Local");
+        audio.selectImpulseResponse(ir, true);
+        QTRY_VERIFY(!audio.effectPending());
+        QVERIFY2(audio.errorMessage().isEmpty(), qPrintable(audio.errorMessage()));
+        QVERIFY(!audio.engineActive() && !audio.providerEffectActive() && audio.impulseEnabled());
+        QCOMPARE(audio.providerId(), QString("test-dsp"));
+        QCOMPARE(audio.providerPresetId(), QString("gain"));
+        QVERIFY(!settings.value("audio/providerEnabled", true).toBool());
+        QTRY_VERIFY(audio.graph().value("provider_id").toString().isEmpty());
+        audio.setImpulseMix(0.4);
+        audio.setImpulseMixMode("reverb");
+        QTRY_VERIFY(!audio.effectPending());
+        QVERIFY2(audio.errorMessage().isEmpty(), qPrintable(audio.errorMessage()));
+        audio.editProviderPreset("gain");
+        audio.setProviderControl("gain", 0.5);
+        QVERIFY(!audio.effectPending() && !audio.engineActive());
+        audio.setImpulseEnabled(false);
+        QTRY_VERIFY(!audio.effectPending() && !audio.impulseEnabled() && !audio.engineActive());
+        {
+            PlaybackAudioControls restored(engine, native, settings);
+            connect(&engine, &AudioEngine::eventReceived, &restored,
+                    &PlaybackAudioControls::handleEvent);
+            restored.initialize();
+            QTRY_VERIFY(!restored.effectPending() && restored.providerId() == "test-dsp");
+            QVERIFY(!restored.engineActive() && !restored.impulseEnabled());
+            QCOMPARE(restored.providerPresetId(), QString("gain"));
+        }
+        audio.activateProvider(audio.providerId());
+        QTRY_VERIFY(!audio.effectPending() && audio.providerEffectActive());
+        QTRY_COMPARE(audio.graph().value("provider_id").toString(), QString("test-dsp"));
+        QCOMPARE(audio.providerPresetId(), QString("gain"));
+        QCOMPARE(audio.providerControls().first().toMap().value("value").toDouble(), 0.5);
         engine.shutdown();
         QTRY_VERIFY_WITH_TIMEOUT(!closed.isEmpty(), 10000);
     }

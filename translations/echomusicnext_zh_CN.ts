@@ -2945,67 +2945,67 @@
 <context>
     <name>DspProviderDialog</name>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="15"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="13"/>
         <source>音效引擎</source>
         <translation>音效引擎</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="22"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="20"/>
         <source>VPF 参数音效</source>
         <translation>VPF 参数音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="22"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="20"/>
         <source>脉冲响应</source>
         <translation>脉冲响应</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="26"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="24"/>
         <source>%1 个预设</source>
         <translation>%1 个预设</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="28"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="26"/>
         <source>%1 项可调参数</source>
         <translation>%1 项可调参数</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="30"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="28"/>
         <source>最高 %1 声道</source>
         <translation>最高 %1 声道</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="31"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="29"/>
         <source>%1 帧延迟</source>
         <translation>%1 帧延迟</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="31"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="29"/>
         <source>零额外延迟</source>
         <translation>零额外延迟</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="94"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="97"/>
         <source>使用中</source>
         <translation>使用中</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="113"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="116"/>
         <source>删除音效引擎</source>
         <translation>删除音效引擎</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="190"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="198"/>
         <source>停用</source>
         <translation>停用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="190"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="198"/>
         <source>启用</source>
         <translation>启用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="204"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderDialog.qml" line="212"/>
         <source>暂无已安装的音效引擎</source>
         <translation>暂无已安装的音效引擎</translation>
     </message>
@@ -3039,81 +3039,96 @@
 <context>
     <name>DspProviderPanel</name>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="110"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="123"/>
         <source>加载中</source>
         <translation>加载中</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="110"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="123"/>
+        <source>已关闭</source>
+        <translation>已关闭</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="123"/>
         <source>运行中</source>
         <translation>运行中</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="110"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="123"/>
         <source>已就绪</source>
         <translation>已就绪</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="123"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="136"/>
         <source>输出设备</source>
         <translation>输出设备</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="137"/>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="399"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="150"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="430"/>
         <source>扬声器</source>
         <translation>扬声器</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="137"/>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="251"/>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="399"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="150"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="283"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="430"/>
         <source>耳机</source>
         <translation>耳机</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="152"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="165"/>
         <source>VPF 支持</source>
         <translation>VPF 支持</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="152"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="165"/>
         <source>脉冲响应</source>
         <translation>脉冲响应</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="172"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="184"/>
         <source>引擎预设</source>
         <translation>引擎预设</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="180"/>
-        <source>由当前音效引擎提供</source>
-        <translation>由当前音效引擎提供</translation>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="192"/>
+        <source>原声由播放器提供</source>
+        <translation>原声由播放器提供</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="269"/>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="348"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="204"/>
+        <source>原声</source>
+        <translation>原声</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="205"/>
+        <source>关闭引擎预设和文件音效</source>
+        <translation>关闭引擎预设和文件音效</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="307"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="379"/>
         <source>设置</source>
         <translation>设置</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="292"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="330"/>
         <source>当前引擎没有声明额外预设。</source>
         <translation>当前引擎没有声明额外预设。</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="378"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="409"/>
         <source>返回引擎预设</source>
         <translation>返回引擎预设</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="406"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="437"/>
         <source>恢复默认</source>
         <translation>恢复默认</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="434"/>
+        <location filename="../modules/EchoMusic/Playback/DspProviderPanel.qml" line="475"/>
         <source>参数自动保存，选用此音效时生效</source>
         <translation>参数自动保存，选用此音效时生效</translation>
     </message>
@@ -4326,24 +4341,9 @@
 <context>
     <name>EchoMusic::DspProviderRegistry</name>
     <message>
-        <location filename="../services/playback/DspProviderRegistry.cpp" line="279"/>
-        <source>音效引擎检查未被接受</source>
-        <translation>音效引擎检查未被接受</translation>
-    </message>
-    <message>
-        <location filename="../services/playback/DspProviderRegistry.cpp" line="287"/>
-        <source>音效引擎检查失败：%1</source>
-        <translation>音效引擎检查失败：%1</translation>
-    </message>
-    <message>
-        <location filename="../services/playback/DspProviderRegistry.cpp" line="310"/>
-        <source>音效引擎身份或manifest无效</source>
-        <translation>音效引擎身份或manifest无效</translation>
-    </message>
-    <message>
-        <location filename="../services/playback/DspProviderRegistry.cpp" line="368"/>
-        <source>请选择本地音效引擎文件</source>
-        <translation>请选择本地音效引擎文件</translation>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="289"/>
+        <source>音效引擎已删除，文件将在引擎释放后完成清理</source>
+        <translation>音效引擎已删除，文件将在引擎释放后完成清理</translation>
     </message>
     <message>
         <location filename="../services/playback/DspProviderRegistry.cpp" line="292"/>
@@ -4356,14 +4356,29 @@
         <translation>已取消安装音效引擎</translation>
     </message>
     <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="304"/>
+        <source>音效引擎检查未被接受</source>
+        <translation>音效引擎检查未被接受</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="312"/>
+        <source>音效引擎检查失败：%1</source>
+        <translation>音效引擎检查失败：%1</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="335"/>
+        <source>音效引擎身份或manifest无效</source>
+        <translation>音效引擎身份或manifest无效</translation>
+    </message>
+    <message>
         <location filename="../services/playback/DspProviderRegistry.cpp" line="339"/>
         <source>音效引擎安装已取消或引擎正在使用</source>
         <translation>音效引擎安装已取消或引擎正在使用</translation>
     </message>
     <message>
-        <location filename="../services/playback/DspProviderRegistry.cpp" line="387"/>
-        <source>内置音效引擎</source>
-        <translation>内置音效引擎</translation>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="406"/>
+        <source>请选择本地音效引擎文件</source>
+        <translation>请选择本地音效引擎文件</translation>
     </message>
 </context>
 <context>
@@ -5368,59 +5383,110 @@ SHA-256：%1</translation>
 <context>
     <name>EchoMusic::PlaybackAudioControls</name>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="24"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="33"/>
         <source>未命名音效</source>
         <translation>未命名音效</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="87"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="142"/>
         <source>已导入 %1 个音效文件</source>
         <translation>已导入 %1 个音效文件</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="101"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="158"/>
         <source>已保存的音效引擎不可用，使用内置音效引擎</source>
         <translation>已保存的音效引擎不可用，使用内置音效引擎</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="144"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="178"/>
+        <source>音效引擎已导入并启用</source>
+        <translation>音效引擎已导入并启用</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="207"/>
         <source>无法读取输入设备</source>
         <translation>无法读取输入设备</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="250"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="303"/>
+        <source>仅使用 IR 卷积，未应用 VPF 参数</source>
+        <translation>仅使用 IR 卷积，未应用 VPF 参数</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="357"/>
         <source>当前歌曲暂无响度信息，不会自动调整</source>
         <translation>当前歌曲暂无响度信息，不会自动调整</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="253"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="360"/>
         <source>当前歌曲 %1 LUFS，无需调整</source>
         <translation>当前歌曲 %1 LUFS，无需调整</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="254"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="361"/>
         <source>当前歌曲 %1 LUFS，将提高 %2 dB</source>
         <translation>当前歌曲 %1 LUFS，将提高 %2 dB</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="257"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="364"/>
         <source>当前歌曲 %1 LUFS，将降低 %2 dB</source>
         <translation>当前歌曲 %1 LUFS，将降低 %2 dB</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="558"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="452"/>
+        <source>音效引擎操作失败</source>
+        <translation>音效引擎操作失败</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="659"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="827"/>
+        <source>此音效仅含 VPF 参数，需要启用支持 VPF 的音效引擎</source>
+        <translation>此音效仅含 VPF 参数，需要启用支持 VPF 的音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="686"/>
+        <source>备份进行中，请稍后移除音效</source>
+        <translation>备份进行中，请稍后移除音效</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="733"/>
         <source>已移除音效</source>
         <translation>已移除音效</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="582"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="824"/>
         <source>脉冲响应文件不可读取</source>
         <translation>脉冲响应文件不可读取</translation>
     </message>
     <message>
-        <location filename="../services/playback/PlaybackAudioControls.cpp" line="592"/>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="836"/>
         <source>音效引擎不可用</source>
         <translation>音效引擎不可用</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="845"/>
+        <source>当前引擎不支持 VPF 音效</source>
+        <translation>当前引擎不支持 VPF 音效</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="878"/>
+        <source>已启用“%1”</source>
+        <translation>已启用“%1”</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="887"/>
+        <source>已停用“%1”</source>
+        <translation>已停用“%1”</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackAudioControls.cpp" line="903"/>
+        <source>音效引擎已删除</source>
+        <translation>音效引擎已删除</translation>
+    </message>
+    <message>
+        <location filename="../services/playback/PlaybackArtistEffects.cpp" line="148"/>
+        <source>原音效文件不可读取，已恢复原声</source>
+        <translation>原音效文件不可读取，已恢复原声</translation>
     </message>
 </context>
 <context>
@@ -11410,57 +11476,72 @@ SHA-256：%1</translation>
 <context>
     <name>PlaybackEffectCard</name>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="15"/>
-        <source>此音效需要支持 VPF 的音效引擎</source>
-        <translation>此音效需要支持 VPF 的音效引擎</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="21"/>
+        <source>本地缓存</source>
+        <translation>本地缓存</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="65"/>
-        <source>音效创作者</source>
-        <translation>音效创作者</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="65"/>
-        <source>歌手音效</source>
-        <translation>歌手音效</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="65"/>
-        <source>耳机音效</source>
-        <translation>耳机音效</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="65"/>
-        <source>音效市场</source>
-        <translation>音效市场</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="73"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="25"/>
         <source> 万人使用</source>
         <translation> 万人使用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="73"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="25"/>
         <source> 人使用</source>
         <translation> 人使用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="95"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="29"/>
+        <source>仅使用 IR 卷积</source>
+        <translation>仅使用 IR 卷积</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="30"/>
+        <source>歌手音效</source>
+        <translation>歌手音效</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="30"/>
+        <source>耳机音效</source>
+        <translation>耳机音效</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="30"/>
+        <source>音效市场</source>
+        <translation>音效市场</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="37"/>
+        <source>适用型号：</source>
+        <translation>适用型号：</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="102"/>
+        <source>音效创作者</source>
+        <translation>音效创作者</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="132"/>
         <source>使用中</source>
         <translation>使用中</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="95"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="132"/>
         <source>不可用</source>
         <translation>不可用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="95"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="132"/>
         <source>使用</source>
         <translation>使用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="95"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="132"/>
+        <source>验证并下载</source>
+        <translation>验证并下载</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectCard.qml" line="132"/>
         <source>下载</source>
         <translation>下载</translation>
     </message>
@@ -11468,160 +11549,196 @@ SHA-256：%1</translation>
 <context>
     <name>PlaybackEffectPlaza</name>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="31"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="123"/>
         <source>音效广场</source>
         <translation>音效广场</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="38"/>
-        <source>为歌声量身调校，发现熟悉旋律的另一面</source>
-        <translation>为歌声量身调校，发现熟悉旋律的另一面</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="131"/>
+        <source>正在联网确认音效…</source>
+        <translation>正在联网确认音效…</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="38"/>
-        <source>选择耳机品牌与型号，找到适合设备的调音</source>
-        <translation>选择耳机品牌与型号，找到适合设备的调音</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="131"/>
+        <source>正在下载音效 %1%</source>
+        <translation>正在下载音效 %1%</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="38"/>
-        <source>发现创作者的调音作品，收藏不同的听感</source>
-        <translation>发现创作者的调音作品，收藏不同的听感</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="131"/>
+        <source>下载后可在「我的音效」中使用</source>
+        <translation>下载后可在「我的音效」中使用</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="54"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="149"/>
         <source>刷新音效</source>
         <translation>刷新音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="66"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="173"/>
         <source>歌手音效</source>
         <translation>歌手音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="66"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="173"/>
         <source>耳机专属</source>
         <translation>耳机专属</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="66"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="173"/>
         <source>音效市场</source>
         <translation>音效市场</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="83"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="208"/>
         <source>推荐</source>
         <translation>推荐</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="83"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="208"/>
         <source>最热</source>
         <translation>最热</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="83"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="208"/>
         <source>最新</source>
         <translation>最新</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="92"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="218"/>
+        <source>相关度</source>
+        <translation>相关度</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="218"/>
+        <source>原列表顺序</source>
+        <translation>原列表顺序</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="227"/>
         <source>全部品牌</source>
         <translation>全部品牌</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="109"/>
-        <source>手动应用于播放，不会按歌曲歌手自动切换。</source>
-        <translation>手动应用于播放，不会按歌曲歌手自动切换。</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="148"/>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="245"/>
-        <source>加载中…</source>
-        <translation>加载中…</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="148"/>
-        <source>加载更多</source>
-        <translation>加载更多</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="176"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="323"/>
         <source>通用耳机</source>
         <translation>通用耳机</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="188"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="335"/>
         <source>按品牌查找</source>
         <translation>按品牌查找</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="221"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="375"/>
         <source> 款</source>
         <translation> 款</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="245"/>
-        <source>更多品牌</source>
-        <translation>更多品牌</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
+        <source>正在搜索…</source>
+        <translation>正在搜索…</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="258"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
         <source>正在加载音效…</source>
         <translation>正在加载音效…</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="258"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
         <source>暂无音效</source>
         <translation>暂无音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="274"/>
-        <source>下载后可在「音效 · 我的音效」中使用</source>
-        <translation>下载后可在「音效 · 我的音效」中使用</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
+        <source>暂无缓存音效</source>
+        <translation>暂无缓存音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="296"/>
-        <source>正在下载音效</source>
-        <translation>正在下载音效</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
+        <source>没有匹配的音效</source>
+        <translation>没有匹配的音效</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPlaza.qml" line="405"/>
+        <source>已缓存目录中暂无匹配</source>
+        <translation>已缓存目录中暂无匹配</translation>
     </message>
 </context>
 <context>
     <name>PlaybackEffectPopup</name>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="62"/>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="124"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="31"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="48"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="117"/>
+        <source>音效引擎</source>
+        <translation>音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="48"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="117"/>
         <source>歌曲音效</source>
         <translation>歌曲音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="62"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="48"/>
         <source>均衡器</source>
         <translation>均衡器</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="62"/>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="124"/>
-        <source>音效</source>
-        <translation>音效</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="48"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="117"/>
+        <source>我的音效</source>
+        <translation>我的音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="62"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="48"/>
         <source>音效广场</source>
         <translation>音效广场</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="124"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="117"/>
         <source>自定义调节</source>
         <translation>自定义调节</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="139"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="134"/>
+        <source>切换音效引擎</source>
+        <translation>切换音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="156"/>
         <source>重置</source>
         <translation>重置</translation>
     </message>
+</context>
+<context>
+    <name>PlaybackEnginePane</name>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackEffectPopup.qml" line="130"/>
-        <source>切换音效引擎</source>
-        <translation>切换音效引擎</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEnginePane.qml" line="22"/>
+        <source>正在查找音效引擎</source>
+        <translation>正在查找音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEnginePane.qml" line="22"/>
+        <source>尚未导入音效引擎</source>
+        <translation>尚未导入音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEnginePane.qml" line="30"/>
+        <source>正在读取已安装的第三方音效引擎</source>
+        <translation>正在读取已安装的第三方音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEnginePane.qml" line="30"/>
+        <source>请前往“设置 → 音效管理”导入第三方音效引擎</source>
+        <translation>请前往“设置 → 音效管理”导入第三方音效引擎</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackEnginePane.qml" line="38"/>
+        <source>请从上方下拉框选择音效引擎</source>
+        <translation>请从上方下拉框选择音效引擎</translation>
     </message>
 </context>
 <context>
@@ -11640,121 +11757,140 @@ SHA-256：%1</translation>
 <context>
     <name>PlaybackImpulseEffectPane</name>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="19"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="17"/>
         <source>本地导入</source>
         <translation>本地导入</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="19"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="17"/>
         <source>歌手音效</source>
         <translation>歌手音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="19"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="17"/>
         <source>耳机音效</source>
         <translation>耳机音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="19"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="17"/>
         <source>音效市场</source>
         <translation>音效市场</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="51"/>
-        <source>自定义调节</source>
-        <translation>自定义调节</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="51"/>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="81"/>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="160"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="54"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="86"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="169"/>
         <source>原声</source>
         <translation>原声</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="71"/>
-        <source>由内置音效引擎处理</source>
-        <translation>由内置音效引擎处理</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="73"/>
+        <source>正在使用 %1</source>
+        <translation>正在使用 %1</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="129"/>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="152"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="74"/>
+        <source>未选择音效</source>
+        <translation>未选择音效</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="74"/>
+        <source>音效已关闭</source>
+        <translation>音效已关闭</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="76"/>
+        <source>歌手自动启用 · %1</source>
+        <translation>歌手自动启用 · %1</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="86"/>
+        <source>启用音效</source>
+        <translation>启用音效</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="118"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="161"/>
         <source>音效强度</source>
         <translation>音效强度</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="137"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="126"/>
+        <source>启用音效后可调节</source>
+        <translation>启用音效后可调节</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="126"/>
+        <source>保留原声，调节混响叠加量</source>
+        <translation>保留原声，调节混响叠加量</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="126"/>
         <source>原声与当前音效的混合比例</source>
         <translation>原声与当前音效的混合比例</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="137"/>
-        <source>启用空间音效后可调节</source>
-        <translation>启用空间音效后可调节</translation>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="126"/>
+        <source>选择音效后可调节</source>
+        <translation>选择音效后可调节</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="168"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="139"/>
+        <source>原声 / 音效混合</source>
+        <translation>原声 / 音效混合</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="143"/>
+        <source>叠加混响</source>
+        <translation>叠加混响</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="148"/>
+        <source>卷积混合方式</source>
+        <translation>卷积混合方式</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="169"/>
+        <source>无混响</source>
+        <translation>无混响</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="177"/>
+        <source>最大混响</source>
+        <translation>最大混响</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="177"/>
         <source>完整音效</source>
         <translation>完整音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="183"/>
-        <source>引擎预设</source>
-        <translation>引擎预设</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="183"/>
-        <source>我的音效</source>
-        <translation>我的音效</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="185"/>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="231"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="235"/>
         <source>当前音效位于%1</source>
         <translation>当前音效位于%1</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="265"/>
-        <source>正在查找音效引擎</source>
-        <translation>正在查找音效引擎</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="265"/>
-        <source>尚未导入音效引擎</source>
-        <translation>尚未导入音效引擎</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="273"/>
-        <source>正在读取已安装的第三方音效引擎</source>
-        <translation>正在读取已安装的第三方音效引擎</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="273"/>
-        <source>请前往“设置 → 音效管理”导入第三方音效引擎</source>
-        <translation>请前往“设置 → 音效管理”导入第三方音效引擎</translation>
-    </message>
-    <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="345"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="310"/>
         <source>暂无本地导入音效</source>
         <translation>暂无本地导入音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="345"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="310"/>
         <source>此分类暂无已下载音效</source>
         <translation>此分类暂无已下载音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="352"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="317"/>
         <source>在「设置 → 音效管理」中导入音效文件</source>
         <translation>在「设置 → 音效管理」中导入音效文件</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="352"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="317"/>
         <source>前往音效广场，找到喜欢的音效</source>
         <translation>前往音效广场，找到喜欢的音效</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="359"/>
+        <location filename="../modules/EchoMusic/Playback/PlaybackImpulseEffectPane.qml" line="324"/>
         <source>去音效广场</source>
         <translation>去音效广场</translation>
     </message>

@@ -105,12 +105,12 @@ Item {
     }
     ColumnLayout {
         anchors.fill: parent
-        spacing: 9
+        spacing: 7
         RowLayout {
             Layout.fillHeight: false
             spacing: 5
             Layout.fillWidth: true
-            Layout.topMargin: 14
+            Layout.topMargin: 12
             Layout.bottomMargin: 1
             Layout.leftMargin: 14
             Layout.rightMargin: 14
@@ -127,7 +127,8 @@ Item {
                 }
                 Label {
                     Layout.fillWidth: true
-                    text: plaza.catalog.category === "artist" ? qsTr("为歌声量身调校，发现熟悉旋律的另一面") : plaza.catalog.category === "headphone" ? qsTr("选择耳机品牌与型号，找到适合设备的调音") : qsTr("发现创作者的调音作品，收藏不同的听感")
+                    objectName: "effectPlazaHint"
+                    text: plaza.catalog.validating ? qsTr("正在联网确认音效…") : plaza.catalog.downloading ? qsTr("正在下载音效 %1%").arg(Math.round(plaza.catalog.downloadProgress * 100)) : qsTr("下载后可在「我的音效」中使用")
                     font: Theme.font(10, Theme.regularWeight)
                     color: Theme.floating.secondaryText
                     elide: Text.ElideRight
@@ -146,14 +147,17 @@ Item {
                 padding: 6
                 glyph: "refresh"
                 text: qsTr("刷新音效")
-                enabled: !plaza.catalog.loading
+                readonly property bool busy: plaza.catalog.loading || plaza.catalog.downloading
+                enabled: !busy
+                Accessible.description: plaza.catalog.coverageText
+                tooltipText: plaza.catalog.complete ? text : text + " · " + plaza.catalog.coverageText
                 contentItem: EchoSpinner {
                     objectName: "effectPlazaRefreshIcon"
                     visible: !refreshButton.iconCovered && !refreshButton.publicPart.replaced
                     opacity: refreshButton.enabled ? 1 : refreshButton.disabledOpacity
-                    name: plaza.catalog.loading ? "verification-spinner" : refreshButton.glyph
+                    name: refreshButton.busy ? "verification-spinner" : refreshButton.glyph
                     color: refreshButton.visualForeground
-                    spinning: plaza.catalog.loading
+                    spinning: refreshButton.busy
                     resourceActive: plaza.resourceActive && refreshButton.visualContentActive
                 }
                 onClicked: plaza.catalog.refresh()
@@ -187,16 +191,6 @@ Item {
                 plaza.catalog.query = text
             onInputMethodComposingChanged: if (!inputMethodComposing && activeFocus)
                 plaza.catalog.query = text
-        }
-        Label {
-            objectName: "effectPlazaCoverage"
-            Layout.fillWidth: true
-            Layout.leftMargin: 14
-            Layout.rightMargin: 14
-            text: plaza.catalog.coverageText
-            color: Theme.floating.secondaryText
-            font: Theme.font(9, Theme.regularWeight)
-            elide: Text.ElideRight
         }
         RowLayout {
             Layout.fillHeight: false
@@ -263,7 +257,7 @@ Item {
                     targetView: effects
                 }
                 cacheBuffer: 256
-                spacing: 8
+                spacing: 7
                 leftMargin: 12
                 rightMargin: 12
                 bottomMargin: 12
@@ -404,16 +398,6 @@ Item {
                         plaza.stopRestore()
                 }
             }
-            EchoSpinner {
-                objectName: "effectCatalogMoreSpinner"
-                anchors.horizontalCenter: parent.horizontalCenter
-                anchors.bottom: parent.bottom
-                anchors.bottomMargin: 12
-                width: 18
-                height: 18
-                visible: plaza.resourceActive && plaza.catalog.loading && plaza.catalog.cachedCount > 0
-                resourceActive: visible
-            }
             Label {
                 anchors.centerIn: parent
                 visible: plaza.catalog.resultCount === 0 && !plaza.catalog.errorMessage.length
@@ -423,46 +407,15 @@ Item {
                 font: Theme.font(11, Theme.regularWeight)
             }
         }
-        EchoDivider {
-            lineColor: Theme.floating.controlBorder
-            Layout.fillWidth: true
-        }
-        Label {
-            Layout.fillWidth: true
-            Layout.leftMargin: 12
-            Layout.rightMargin: 12
-            Layout.bottomMargin: 9
-            horizontalAlignment: Text.AlignHCenter
-            text: qsTr("下载后可在「音效 · 我的音效」中使用")
-            color: Theme.floating.secondaryText
-            font: Theme.font(9, Theme.regularWeight)
-        }
         Loader {
             Layout.fillWidth: true
             Layout.leftMargin: 14
             Layout.rightMargin: 14
+            visible: active
             active: plaza.resourceActive && plaza.catalog.errorMessage.length > 0
             sourceComponent: EchoLoadError {
                 message: plaza.catalog.errorMessage
                 onRetryRequested: plaza.catalog.loadMore()
-            }
-        }
-        RowLayout {
-            Layout.fillHeight: false
-            spacing: 5
-            visible: plaza.catalog.downloading
-            Layout.fillWidth: true
-            Layout.leftMargin: 14
-            Layout.rightMargin: 14
-            Label {
-                text: plaza.catalog.validating ? qsTr("正在联网确认音效…") : qsTr("正在下载音效")
-                font: Theme.font(10, Theme.regularWeight)
-                color: Theme.floating.secondaryText
-            }
-            ProgressBar {
-                Layout.fillWidth: true
-                value: plaza.catalog.downloadProgress
-                indeterminate: plaza.catalog.validating
             }
         }
     }

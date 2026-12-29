@@ -230,10 +230,10 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
     QVERIFY(effect);
     for (auto mode : {ThemeStore::Light, ThemeStore::Dark}) {
         session.theme.setMode(mode);
-        for (int tab : {0, 1, 2, 3}) {
+        for (int tab : {0, 1, 2, 3, 4}) {
             effect->setProperty("tab", tab);
             QTest::qWait(100);
-            if (tab != 3) {
+            if (tab != 4) {
                 auto *heading = visual(session.window->contentItem(), "playbackEffectHeading");
                 QVERIFY(heading);
                 QCOMPARE(heading->property("color").value<QColor>(), session.theme.floatingText());
@@ -252,10 +252,11 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
                 QVERIFY(visual(session.window->contentItem(), "accompanimentPanel"));
             }
             if (tab == 2) {
-                auto *libraryTabs = visual(session.window->contentItem(), "effectLibraryTabs");
-                QVERIFY(libraryTabs);
-                QCOMPARE(libraryTabs->height(), 32.);
-                effect->setProperty("libraryTab", 1);
+                QVERIFY(visual(session.window->contentItem(), "effectEnginePane"));
+                QVERIFY(!visual(session.window->contentItem(), "dspPresetGrid"));
+            }
+            if (tab == 3) {
+                QVERIFY(visual(session.window->contentItem(), "myEffectGrid"));
                 QTRY_VERIFY(visual(session.window->contentItem(), "myEffectSource-3"));
             }
             // Capture after the shared tab-selection transition settles.
@@ -281,7 +282,6 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
         effect->setProperty("tab", 1);
         QTRY_VERIFY(!band->isEnabled());
         effect->setProperty("tab", 2);
-        effect->setProperty("libraryTab", 0);
         QTest::qWait(300);
         if (!captureDirectory.isEmpty())
             QVERIFY(session.window->grabWindow().save(captureDirectory + "/effect-provider.png"));
@@ -293,8 +293,8 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
                availablePresets[presetIndex].toMap().value("id") != "kugou-vinyl")
             ++presetIndex;
         QVERIFY(presetIndex < availablePresets.size());
-        QVERIFY(QMetaObject::invokeMethod(presets, "positionViewAtIndex", Q_ARG(int, presetIndex),
-                                          Q_ARG(int, 4)));
+        QVERIFY(QMetaObject::invokeMethod(presets, "positionViewAtIndex",
+                                          Q_ARG(int, presetIndex + 1), Q_ARG(int, 4)));
         QQuickItem *edit = nullptr;
         QTRY_VERIFY((edit = visual(session.window->contentItem(),
                                    QStringLiteral("dspPresetSettings-kugou-vinyl"))) &&
@@ -303,7 +303,7 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
         QVERIFY(qAbs(edit->mapToItem(edit->parentItem(), QPointF(0, edit->height() / 2)).y() -
                      edit->parentItem()->height() / 2) < .5);
         QVERIFY(QMetaObject::invokeMethod(edit, "clicked"));
-        QQuickItem *editor = nullptr;
+        QPointer<QQuickItem> editor;
         QTRY_VERIFY((editor = visual(session.window->contentItem(), "dspPresetControlsPanel")));
         auto *sidebar = visual(session.window->contentItem(), "effectSidebar");
         QVERIFY(sidebar);
@@ -312,12 +312,13 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
         QTRY_VERIFY(qAbs(editor->mapToScene({0, 0}).y() - sidebar->mapToScene({0, 0}).y()) < 0.5);
         const auto controls = audio->providerControls();
         QVERIFY(!controls.isEmpty());
+        QTest::qWait(100);
+        QVERIFY(editor && editor->isVisible());
         QQuickItem *control = nullptr;
         QTRY_VERIFY(
             (control = visual(editor, "dspProviderControl-" +
                                           controls.first().toMap().value("id").toString())));
         QTRY_VERIFY(qAbs(control->mapToItem(editor, {0, 0}).x() - 14) < 0.5);
-        QTest::qWait(100);
         auto *controlLabel = visual(control, "dspControlLabel");
         auto *controlValue = visual(control, "dspControlValue");
         QVERIFY(controlLabel && controlValue);
@@ -339,20 +340,21 @@ void DesktopPagesTest::realPlaybackSurfacesAndBoundedFiftyThousandQueue()
         auto *back = visual(session.window->contentItem(), QStringLiteral("dspPresetEditorBack"));
         QVERIFY(back);
         QVERIFY(QMetaObject::invokeMethod(back, "clicked"));
+        const auto id = audio->providerId();
+        audio->setImpulseEnabled(false);
+        QTRY_VERIFY(!audio->effectPending() && !audio->engineActive());
+        effect->setProperty("tab", 1);
+        band = visual(session.window->contentItem(), "equalizerBand-0");
+        QVERIFY(band && band->isEnabled());
         audio->deactivateProvider();
         QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && audio->providerId().isEmpty(), 15000);
-        QQuickItem *installed = nullptr;
-        QTRY_VERIFY(
-            (installed = visual(session.window->contentItem(), "dspInstalledProviderCard")) &&
-            installed->isVisible());
-        QTest::qWait(200);
-        if (!captureDirectory.isEmpty())
-            QVERIFY(session.window->grabWindow().save(captureDirectory +
-                                                      "/effect-installed-provider.png"));
-        auto *activate = visual(installed, "activateInstalledDspProvider");
-        QVERIFY(activate);
-        QVERIFY(QMetaObject::invokeMethod(activate, "clicked"));
-        QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && !audio->providerId().isEmpty(), 15000);
+        effect->setProperty("tab", 2);
+        auto *picker = visual(session.window->contentItem(), "effectEnginePicker");
+        QVERIFY(picker && picker->isVisible());
+        QVERIFY(!visual(session.window->contentItem(), "dspInstalledProviderCard"));
+        QVERIFY(QMetaObject::invokeMethod(picker, "valueEdited", Q_ARG(QVariant, QVariant(id))));
+        QTRY_VERIFY_WITH_TIMEOUT(
+            !audio->effectPending() && audio->providerId() == id && audio->engineActive(), 15000);
     }
     QVERIFY(QMetaObject::invokeMethod(effect, "close"));
     sleep = session.openOwnedPopup("sleepTimerPopupOwner");

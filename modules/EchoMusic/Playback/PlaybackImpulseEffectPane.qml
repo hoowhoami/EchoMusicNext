@@ -10,20 +10,16 @@ ColumnLayout {
     id: pane
     required property PlaybackAudioControls audio
     required property Popup surface
-    property Item editorHost: pane.parent
-    property real uiScale: 1
-    property int libraryTab: 0
     property int sourceTab: Math.max(0, sources.indexOf(selectedFile ? selectedFile.source : "local"))
-    signal libraryPicked(int index)
     signal sourcePicked(int index)
     signal plazaRequested(string source)
     readonly property var sources: ["local", "artist", "headphone", "market"]
     readonly property var sourceLabels: [qsTr("本地导入"), qsTr("歌手音效"), qsTr("耳机音效"), qsTr("音效市场")]
     readonly property var files: audio.impulseResponses.filter(file => file.source === sources[sourceTab])
     readonly property var selectedFile: audio.impulseResponses.find(file => file.path === audio.impulseResponse)
-    readonly property bool effectActive: audio.impulseEnabled || audio.providerEffectActive
     readonly property bool myLibraryContainsActive: audio.impulseEnabled && selectedFile !== undefined
-    readonly property bool engineLibraryContainsActive: !audio.impulseEnabled && audio.providerEffectActive
+    readonly property bool showingPreset: !myLibraryContainsActive && audio.providerEffectActive
+    readonly property bool showingOriginal: !showingPreset && !selectedFile
     spacing: 8
     Rectangle {
         Layout.fillWidth: true
@@ -32,7 +28,7 @@ ColumnLayout {
         Layout.topMargin: -2
         implicitHeight: 59
         radius: Theme.cardRadius
-        color: pane.effectActive ? Theme.withAlpha(Theme.floating.accent, 0.07) : Theme.floating.mutedSurface
+        color: pane.myLibraryContainsActive ? Theme.withAlpha(Theme.floating.accent, 0.07) : Theme.floating.mutedSurface
         RowLayout {
             anchors.fill: parent
             anchors.leftMargin: 10
@@ -46,73 +42,62 @@ ColumnLayout {
                 spacing: 2
                 EchoActionButton {
                     id: currentEffect
+                    objectName: "myEffectSummaryTitle"
                     Layout.fillWidth: true
                     implicitHeight: 26
                     padding: 0
                     hoverEnabled: true
-                    text: pane.audio.impulseEnabled && pane.selectedFile ? pane.selectedFile.name : pane.audio.providerEffectActive ? pane.audio.providerPresets.filter(p => p.id === pane.audio.providerPresetId).map(p => p.label).join("") || qsTr("自定义调节") : qsTr("原声")
+                    enabled: pane.myLibraryContainsActive
+                    text: {
+                        if (pane.showingPreset)
+                            return pane.audio.providerPresets.find(preset => preset.id === pane.audio.providerPresetId)?.label || pane.audio.providerName;
+                        return pane.showingOriginal ? qsTr("原声") : pane.selectedFile.name;
+                    }
                     font: Theme.font(12, Theme.boldWeight)
                     contentItem: EchoTextTagRow {
                         text: currentEffect.text
                         font: currentEffect.font
-                        color: pane.effectActive ? Theme.floating.accentText : Theme.floating.text
+                        color: pane.myLibraryContainsActive ? Theme.floating.accentText : Theme.floating.text
                         lineHeight: 26
                     }
                     background: Item {}
-                    onClicked: {
-                        if (pane.audio.impulseEnabled && pane.selectedFile) {
-                            pane.sourceTab = pane.sources.indexOf(pane.selectedFile.source);
-                            pane.sourcePicked(pane.sourceTab);
-                            pane.libraryPicked(1);
-                        } else {
-                            pane.libraryPicked(0);
-                        }
-                    }
+                    onClicked: pane.sourcePicked(pane.sources.indexOf(pane.selectedFile.source))
                 }
                 Label {
                     Layout.fillWidth: true
-                    readonly property string detail: pane.audio.impulseEnabled && pane.selectedFile && pane.selectedFile.partial ? pane.selectedFile.support_text : pane.audio.providerId.length > 0 ? pane.audio.providerName : qsTr("由内置音效引擎处理")
+                    objectName: "myEffectSummaryDetail"
+                    readonly property string detail: {
+                        if (pane.myLibraryContainsActive)
+                            return pane.selectedFile.partial ? pane.selectedFile.support_text : pane.sourceLabels[pane.sources.indexOf(pane.selectedFile.source)];
+                        if (pane.showingPreset)
+                            return qsTr("正在使用 %1").arg(pane.audio.providerName);
+                        return pane.showingOriginal ? qsTr("未选择音效") : qsTr("音效已关闭");
+                    }
                     text: pane.audio.artistEffectActive ? qsTr("歌手自动启用 · %1").arg(detail) : detail
                     color: Theme.floating.secondaryText
                     font: Theme.font(9, 550)
                     elide: Text.ElideRight
                 }
             }
-            EchoSoftButton {
-                Layout.fillWidth: false
-                Layout.fillHeight: false
-                Layout.maximumWidth: implicitWidth
-                text: qsTr("原声")
+            EchoSwitch {
+                objectName: "myEffectEnabledSwitch"
+                compact: true
                 colors: Theme.floating
-                implicitHeight: 26
-                implicitWidth: Math.max(46, contentItem.implicitWidth + 20)
-                leftPadding: 10
-                rightPadding: 10
-                font: Theme.font(10, Theme.boldWeight)
-                accent: !pane.effectActive
-                enabled: pane.effectActive && !pane.audio.effectPending
-                opacity: 1
-                onClicked: {
-                    if (pane.audio.providerId.length > 0)
-                        pane.audio.selectProviderPreset("");
+                Accessible.name: pane.showingOriginal ? qsTr("原声") : qsTr("启用音效")
+                // Original sound is checked only for display. It has no file to toggle.
+                checked: pane.showingOriginal || pane.audio.impulseEnabled
+                enabled: !pane.audio.effectPending && (pane.audio.impulseEnabled || !!pane.selectedFile?.available)
+                onToggled: {
+                    if (checked)
+                        pane.audio.selectImpulseResponse(pane.selectedFile.path, true);
                     else
                         pane.audio.impulseEnabled = false;
-                }
-                EchoStatusDot {
-                    objectName: "originalEffectCurrentDot"
-                    visible: !pane.effectActive
-                    x: parent.width - 7
-                    y: 3
-                    width: 4
-                    height: 4
-                    haloWidth: 2
-                    color: Theme.floating.accent
                 }
             }
         }
     }
     Rectangle {
-        visible: pane.audio.providerId.length === 0 && (!pane.selectedFile || pane.selectedFile.has_ir)
+        visible: !pane.audio.engineActive && (!pane.selectedFile || pane.selectedFile.has_ir)
         Layout.fillWidth: true
         Layout.leftMargin: 10
         Layout.rightMargin: 10
@@ -138,7 +123,7 @@ ColumnLayout {
                     Layout.fillWidth: true
                 }
                 Label {
-                    text: !pane.audio.impulseEnabled ? qsTr("启用空间音效后可调节") : pane.audio.impulseMixMode === "reverb" ? qsTr("保留原声，调节混响叠加量") : qsTr("原声与当前音效的混合比例")
+                    text: pane.showingOriginal ? qsTr("选择音效后可调节") : !pane.audio.impulseEnabled ? qsTr("启用音效后可调节") : pane.audio.impulseMixMode === "reverb" ? qsTr("保留原声，调节混响叠加量") : qsTr("原声与当前音效的混合比例")
                     font: Theme.font(9, Theme.regularWeight)
                     color: Theme.floating.secondaryText
                 }
@@ -196,22 +181,7 @@ ColumnLayout {
             }
         }
     }
-    EchoTabBar {
-        objectName: "effectLibraryTabs"
-        // Compact content navigation leaves the 32px sidebar unchanged.
-        compact: true
-        Layout.fillWidth: true
-        Layout.leftMargin: 10
-        Layout.rightMargin: 10
-        colors: Theme.floating
-        labels: [qsTr("引擎预设"), qsTr("我的音效")]
-        markedTabs: [pane.engineLibraryContainsActive, pane.myLibraryContainsActive]
-        markerDescription: qsTr("当前音效位于%1")
-        currentIndex: pane.libraryTab
-        onPicked: index => pane.libraryPicked(index)
-    }
     Item {
-        visible: pane.libraryTab === 1
         Layout.fillWidth: true
         Layout.leftMargin: 10
         Layout.rightMargin: 10
@@ -223,7 +193,7 @@ ColumnLayout {
         }
         RowLayout {
             width: parent.width
-            spacing: 4
+            spacing: 0
             Repeater {
                 model: pane.sourceLabels
                 delegate: EchoActionButton {
@@ -235,7 +205,7 @@ ColumnLayout {
                     Layout.preferredWidth: 0
                     Layout.fillWidth: true
                     Layout.preferredHeight: 34
-                    padding: 2
+                    padding: 0
                     text: modelData
                     hoverEnabled: true
                     contentItem: Item {
@@ -274,7 +244,6 @@ ColumnLayout {
                         }
                     }
                     onClicked: {
-                        pane.sourceTab = index;
                         pane.sourcePicked(index);
                     }
                 }
@@ -283,7 +252,7 @@ ColumnLayout {
     }
     PlaybackArtistEffectSwitch {
         audio: pane.audio
-        visible: pane.libraryTab === 1 && pane.sources[pane.sourceTab] === "artist"
+        visible: pane.sources[pane.sourceTab] === "artist"
         Layout.fillWidth: true
         Layout.leftMargin: 14
         Layout.rightMargin: 14
@@ -291,60 +260,6 @@ ColumnLayout {
     Item {
         Layout.fillWidth: true
         Layout.fillHeight: true
-        Column {
-            x: 16
-            y: 16
-            width: parent.width - 32
-            spacing: 5
-            visible: pane.libraryTab === 0 && pane.audio.providerId.length === 0 && (pane.audio.providers.busy || pane.audio.providers.count === 0)
-            Label {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                text: pane.audio.providers.busy ? qsTr("正在查找音效引擎") : qsTr("尚未导入音效引擎")
-                font: Theme.font(12, Theme.boldWeight)
-                color: Theme.floating.text
-            }
-            Label {
-                width: parent.width
-                horizontalAlignment: Text.AlignHCenter
-                wrapMode: Text.Wrap
-                text: pane.audio.providers.busy ? qsTr("正在读取已安装的第三方音效引擎") : qsTr("请前往“设置 → 音效管理”导入第三方音效引擎")
-                font: Theme.font(10, Theme.semiboldWeight)
-                color: Theme.floating.secondaryText
-            }
-        }
-        ListView {
-            id: installedProviders
-            anchors.fill: parent
-            visible: pane.libraryTab === 0 && pane.audio.providerId.length === 0 && !pane.audio.providers.busy && pane.audio.providers.count > 0
-            model: pane.surface.visible && visible ? pane.audio.providers : null
-            leftMargin: 10
-            rightMargin: 10
-            bottomMargin: 12
-            spacing: 14
-            reuseItems: true
-            EchoViewPoolGuard {
-                targetView: installedProviders
-            }
-            clip: true
-            delegate: DspInstalledProviderCard {
-                width: installedProviders.width - 20
-                height: implicitHeight
-                audio: pane.audio
-            }
-            ScrollBar.vertical: EchoPopupScrollBar {
-                surface: pane.surface
-                view: installedProviders
-                resourceActive: pane.surface.visible && installedProviders.visible
-            }
-        }
-        DspProviderPanel {
-            anchors.fill: parent
-            audio: pane.audio
-            editorHost: pane.editorHost
-            visible: pane.libraryTab === 0 && pane.audio.providerId.length > 0
-            uiScale: pane.uiScale
-        }
         GridView {
             id: localEffects
             objectName: "myEffectGrid"
@@ -355,7 +270,6 @@ ColumnLayout {
             topMargin: 8
             leftMargin: 8
             rightMargin: 8
-            visible: pane.libraryTab === 1
             cellWidth: (width - 16) / 3
             cellHeight: presetHeight + 8
             model: pane.surface.visible && visible ? pane.files : null
@@ -374,9 +288,9 @@ ColumnLayout {
                 minimumHeight: 42
                 font: localEffects.presetFont
                 text: modelData.name
-                enabled: modelData.available
+                enabled: modelData.available && !pane.audio.effectPending
                 accent: pane.audio.impulseEnabled && pane.audio.impulseResponse === modelData.path
-                onClicked: pane.audio.selectImpulseResponse(modelData.path)
+                onClicked: pane.audio.selectImpulseResponse(modelData.path, true)
             }
             ScrollBar.vertical: EchoPopupScrollBar {
                 surface: pane.surface
@@ -389,7 +303,7 @@ ColumnLayout {
             y: 32
             width: parent.width - 32
             spacing: 7
-            visible: pane.libraryTab === 1 && localEffects.count === 0
+            visible: localEffects.count === 0
             Label {
                 width: parent.width
                 horizontalAlignment: Text.AlignHCenter

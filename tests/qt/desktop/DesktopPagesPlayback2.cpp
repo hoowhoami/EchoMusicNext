@@ -590,6 +590,12 @@ void DesktopPagesTest::playbackToolbarsMatchSourceAcrossWidths()
         QTRY_VERIFY_WITH_TIMEOUT(
             !audio->effectPending() && audio->providerPresetId() == "kugou-vinyl", 15000);
         QTRY_COMPARE(effectBadge(), QString("FX"));
+        audio->setImpulseEnabled(false);
+        QTRY_VERIFY(!audio->effectPending());
+        QTRY_COMPARE(effectBadge(), QString("EQ"));
+        audio->activateProvider(audio->providerId());
+        QTRY_VERIFY(!audio->effectPending());
+        QTRY_COMPARE(effectBadge(), QString("FX"));
         audio->deactivateProvider();
         QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && audio->providerId().isEmpty(), 15000);
         QTRY_COMPARE(effectBadge(), QString("EQ"));
@@ -919,17 +925,12 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
         {{"anchorItem", QVariant::fromValue(&anchor)}, {"uiScale", 1.}, {"tab", 2}});
     QVERIFY(effect);
     QTRY_VERIFY(effect->property("opened").toBool());
-    auto *original = visual(session.window->contentItem(), "originalEffectCurrentDot");
     auto *side =
         visual(visual(session.window->contentItem(), "effectTab-2"), "effectSidebarCurrentDot");
-    auto *tabs = visual(session.window->contentItem(), "effectLibraryTabs");
-    QVERIFY(original && side && tabs);
-    auto *engine = visual(visual(tabs, "tab-0"), "tabCurrentDot");
-    auto *mine = visual(visual(tabs, "tab-1"), "tabCurrentDot");
-    QVERIFY(engine && mine);
-    QVERIFY(original->isVisible());
-    QVERIFY(!side->isVisible() && !engine->isVisible() && !mine->isVisible());
-    QCOMPARE(visual(original, "statusDotHalo")->size(), QSizeF(8, 8));
+    auto *mine =
+        visual(visual(session.window->contentItem(), "effectTab-3"), "effectSidebarCurrentDot");
+    QVERIFY(side && mine);
+    QVERIFY(!side->isVisible() && !mine->isVisible());
     const auto provider = qEnvironmentVariable("ECHO_DSP_TEST_PROVIDER");
     if (!provider.isEmpty()) {
         auto *audio = playback.audioControls();
@@ -938,8 +939,7 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
         const auto id = audio->providerPresets().first().toMap().value("id").toString();
         audio->selectProviderPreset(id);
         QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && audio->providerPresetId() == id, 15000);
-        QTRY_VERIFY(side->isVisible() && engine->isVisible());
-        QVERIFY(!original->isVisible() && !mine->isVisible());
+        QTRY_VERIFY(side->isVisible() && !mine->isVisible());
         for (const auto tab : {2, 0}) {
             effect->setProperty("tab", tab);
             QTest::qWait(230);
@@ -958,11 +958,6 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
             if (!capture.isEmpty())
                 QVERIFY(image.save(capture + QString("/current-engine-tab-%1.png").arg(tab)));
         }
-        audio->selectProviderPreset("");
-        QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending(), 15000);
-        effect->setProperty("tab", 2);
-        QTRY_VERIFY(original->isVisible());
-        QVERIFY(!side->isVisible() && !engine->isVisible() && !mine->isVisible());
     }
     // A real, local PCM impulse exercises the other library and source
     // markers without fabricating an upstream response or using user files.
@@ -989,7 +984,7 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
         QVERIFY(QFile::copy(path, copy));
         audio->registerImpulseResponse(copy, key, key);
     }
-    effect->setProperty("libraryTab", 1);
+    effect->setProperty("tab", 3);
     auto *market = visual(session.window->contentItem(), "myEffectSource-3");
     QVERIFY(market && QMetaObject::invokeMethod(market, "clicked"));
     const QList<int> counts{0, 1, 0, 3};
@@ -1032,25 +1027,29 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
     auto *local = visual(session.window->contentItem(), "myEffectSource-0");
     QVERIFY(local && QMetaObject::invokeMethod(local, "clicked"));
     QVERIFY(session.settleScene());
-    const auto localBounds = local->mapRectToScene(local->boundingRect());
+    const auto localBounds = local->mapRectToItem(local->parentItem(), local->boundingRect());
     auto *localLabel = visual(local, "myEffectSourceLabel-0");
     QVERIFY(localLabel);
-    const auto labelBounds = localLabel->mapRectToScene(localLabel->boundingRect());
+    const auto labelBounds =
+        localLabel->mapRectToItem(local->parentItem(), localLabel->boundingRect());
     audio->registerImpulseResponse(path, QStringLiteral("本机脉冲"));
-    audio->selectImpulseResponse(path);
+    QQuickItem *fileButton = nullptr;
+    QTRY_VERIFY(fileButton = visual(session.window->contentItem(), "myEffectPreset-0"));
+    QVERIFY(QMetaObject::invokeMethod(fileButton, "clicked"));
     QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending() && audio->impulseEnabled(), 15000);
-    effect->setProperty("libraryTab", 1);
-    QTRY_VERIFY(side->isVisible() && mine->isVisible());
-    QVERIFY(!engine->isVisible() && !original->isVisible());
-    QCOMPARE(local->mapRectToScene(local->boundingRect()), localBounds);
-    QCOMPARE(localLabel->mapRectToScene(localLabel->boundingRect()), labelBounds);
+    QVERIFY(!audio->engineActive());
+    QTRY_VERIFY(!side->isVisible() && mine->isVisible());
+    auto *toggle = visual(session.window->contentItem(), "myEffectEnabledSwitch");
+    QVERIFY(toggle && toggle->property("checked").toBool());
+    auto *mix = visual(session.window->contentItem(), "impulseMixMode");
+    QVERIFY(mix && mix->isVisible() && mix->isEnabled());
+    QCOMPARE(local->mapRectToItem(local->parentItem(), local->boundingRect()), localBounds);
+    QCOMPARE(localLabel->mapRectToItem(local->parentItem(), localLabel->boundingRect()),
+             labelBounds);
     auto *sourceDot = local ? visual(local, "myEffectSourceCurrentDot") : nullptr;
     QVERIFY(sourceDot && sourceDot->isVisible());
     QCOMPARE(visual(sourceDot, "statusDotHalo")->size(), QSizeF(11, 11));
-    // Browsing a different category/library must retain the applied marker.
-    effect->setProperty("libraryTab", 0);
-    QTRY_VERIFY(mine->isVisible() && !engine->isVisible());
-    effect->setProperty("libraryTab", 1);
+    // Browsing another category retains the applied marker.
     auto *other = visual(session.window->contentItem(), "myEffectSource-1");
     QVERIFY(other);
     QVERIFY(QMetaObject::invokeMethod(other, "clicked"));
@@ -1061,9 +1060,8 @@ void DesktopPagesTest::productionPlaybackPopoverSpacingAndEffectMarkers()
     }
     audio->setImpulseEnabled(false);
     QTRY_VERIFY_WITH_TIMEOUT(!audio->effectPending(), 15000);
-    QTRY_VERIFY(original->isVisible());
-    QVERIFY(!side->isVisible() && !engine->isVisible() && !mine->isVisible() &&
-            !sourceDot->isVisible());
+    QTRY_VERIFY(!toggle->property("checked").toBool());
+    QVERIFY(!side->isVisible() && !mine->isVisible() && !sourceDot->isVisible());
     QCOMPARE(warnings.size(), 0);
 }
 

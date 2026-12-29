@@ -54,6 +54,7 @@ EchoDialog {
             delegate: Item {
                 id: row
                 required property var details
+                readonly property bool active: manager.audio.engineActive && details.id === manager.audio.providerId
                 width: engines.width
                 height: card.implicitHeight + 28
                 Rectangle {
@@ -64,11 +65,11 @@ EchoDialog {
                     anchors.leftMargin: 2
                     anchors.rightMargin: 28
                     radius: Theme.cardRadius
-                    color: row.details.id === manager.audio.providerId ? Theme.withAlpha(Theme.floating.accent, 0.07) : Theme.floating.mutedSurface
+                    color: row.active ? Theme.withAlpha(Theme.floating.accent, 0.07) : Theme.floating.mutedSurface
                     EchoDashedFrame {
                         anchors.fill: parent
                         solid: true
-                        strokeColor: row.details.id === manager.audio.providerId ? Theme.floating.accent : Theme.withAlpha(Theme.floating.text, 0.11)
+                        strokeColor: row.active ? Theme.floating.accent : Theme.withAlpha(Theme.floating.text, 0.11)
                         radius: Theme.cardRadius
                     }
                 }
@@ -94,7 +95,7 @@ EchoDialog {
                                 color: Theme.floating.text
                                 tags: EchoTag {
                                     text: qsTr("使用中")
-                                    visible: row.details.id === manager.audio.providerId
+                                    visible: row.active
                                     tone: EchoTag.Accent
                                     colors: Theme.floating
                                 }
@@ -194,9 +195,9 @@ EchoDialog {
                             size: EchoControlSize.Compact
                             accent: false
                             colors: Theme.floating
-                            text: row.details.id === manager.audio.providerId ? qsTr("停用") : qsTr("启用")
+                            text: row.active ? qsTr("停用") : qsTr("启用")
                             enabled: !manager.audio.effectPending && !manager.audio.providers.busy
-                            onClicked: row.details.id === manager.audio.providerId ? manager.audio.deactivateProvider() : manager.audio.activateProvider(row.details.id)
+                            onClicked: row.active ? manager.audio.deactivateProvider() : manager.audio.activateProvider(row.details.id)
                         }
                     }
                 }
