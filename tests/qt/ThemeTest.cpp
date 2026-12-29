@@ -3775,6 +3775,56 @@ Window {
         QVERIFY(!reopened.liquidGlass());
         QVERIFY(!reopened.windowFrosted());
     }
+#ifdef Q_OS_MACOS
+    void shellFontPreparationIsScopedAndKeepsTextPixels()
+    {
+        ThemeSession session;
+        session.theme.attachToEngine(session.engine);
+        session.theme.setMotionEnabled(false);
+        QQmlComponent component(&session.engine);
+        component.setData(R"(
+import QtQuick
+import EchoMusic.Theme
+Window {
+    width: 480; height: 150
+    color: Theme.main
+    Column {
+        Text { text: "歌曲推荐 Music"; font: Theme.spacedFont(24, Theme.semiboldWeight, -.6); color: Theme.text }
+        Text { text: "正在播放 · 中文歌曲"; font: Theme.font(14, Theme.boldWeight); color: Theme.text }
+        Text { text: "搜索音乐 123"; font: Theme.font(13, Theme.mediumWeight); color: Theme.text }
+        Text { text: "最近播放"; font: Theme.font(12, Theme.regularWeight); color: Theme.secondaryText }
+    }
+})",
+                          QUrl());
+        std::unique_ptr<QObject> root(component.create());
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.get());
+        QVERIFY(window);
+        QVERIFY(!prepareShellFontMetrics(*window, session.theme));
+        window->show();
+        QVERIFY(QTest::qWaitForWindowExposed(window));
+        for (const int scale : {100, 125}) {
+            session.theme.setMode(scale == 100 ? ThemeStore::Light : ThemeStore::Dark);
+            session.theme.setGlobalFontSizeScale(scale);
+            session.theme.setGlobalFontWeightOffset(scale - 100);
+            render(window);
+            const auto before = window->grabWindow();
+            QVERIFY(!before.isNull());
+            auto scope = prepareShellFontMetrics(*window, session.theme);
+            QVERIFY(scope);
+            for (int frame = 0; frame < 12; ++frame)
+                render(window);
+            scope.reset();
+            QCOMPARE(window->grabWindow(), before);
+            // Entry can interrupt preparation with a queued GUI callback.
+            scope = prepareShellFontMetrics(*window, session.theme);
+            window->grabWindow();
+            scope.reset();
+            render(window);
+            QCOMPARE(window->grabWindow(), before);
+        }
+    }
+#endif
     void fractionalSourceFontSizeKeepsFamilyAndWeight()
     {
         QTemporaryDir directory;

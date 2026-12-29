@@ -24,6 +24,7 @@
 #include "ShortcutService.h"
 #include "StartupController.h"
 #include "ThemeStore.h"
+#include "UiTypography.h"
 #include "WindowController.h"
 #include "MainWindowHost.h"
 #include <QQmlComponent>
@@ -188,6 +189,15 @@ void AppContext::mountUi()
     else
         m_mainUi->show();
     if (useStartup) {
+#ifdef Q_OS_MACOS
+        bind(&startup, &StartupController::changed, &m_callbacks,
+             [&, metrics = std::unique_ptr<QObject>()]() mutable {
+                 if (startup.stage() != StartupController::Stage::Finishing)
+                     metrics.reset();
+                 else if (!metrics && window.mainWindow())
+                     metrics = prepareShellFontMetrics(*window.mainWindow(), theme);
+             });
+#endif
         bind(&startup, &StartupController::changed, &m_callbacks, [&] {
             if (startup.failed() && !quitting)
                 window.showWindow();

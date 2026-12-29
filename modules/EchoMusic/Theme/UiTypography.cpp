@@ -3,6 +3,11 @@
 #include <QFontInfo>
 #include <cmath>
 #include <QGuiApplication>
+#ifdef Q_OS_MACOS
+#include "ThemeStore.h"
+#include <QFontMetricsF>
+#include <QQuickWindow>
+#endif
 
 namespace EchoMusic
 {
@@ -69,4 +74,41 @@ void configureUiTypography(const QString &family)
 {
     QGuiApplication::setFont(uiFont(family));
 }
+#ifdef Q_OS_MACOS
+std::unique_ptr<QObject> prepareShellFontMetrics(QQuickWindow &window, const ThemeStore &theme)
+{
+    if (!window.isVisible() || window.visibility() == QWindow::Minimized)
+        return {};
+
+    // CoreText resolves variation axes on first use of each face and size.
+    // Only ask for height, leaving shaping, fallback and glyphs to real text.
+    const auto base = theme.applicationFont();
+    const auto font = [&](int size, QFont::Weight weight) {
+        return styledUiFont(base, size * theme.globalFontSizeScale() / 100.0,
+                            qBound(1, int(weight) + theme.globalFontWeightOffset(), 1000), 0, false,
+                            false);
+    };
+    // Search, playback metadata, navigation and the standard page heading.
+    const QList<QFont> fonts{font(13, QFont::Medium), font(14, QFont::Normal),
+                             font(14, QFont::Bold),   font(12, QFont::Normal),
+                             font(13, QFont::Normal), font(24, QFont::DemiBold)};
+    auto scope = std::make_unique<QObject>();
+    // Qt's caches are thread-local. Alternate completed frames so the render
+    // and GUI threads do not compete for the font database on the same frame.
+    const auto prepare = [fonts](int parity) {
+        return [fonts, parity, frame = 0]() mutable {
+            if (frame >= 2 * fonts.size())
+                return;
+            const int current = frame++;
+            if (current % 2 == parity)
+                (void)QFontMetricsF(fonts.at(current / 2)).height();
+        };
+    };
+    QObject::connect(&window, &QQuickWindow::afterFrameEnd, scope.get(), prepare(0),
+                     Qt::DirectConnection);
+    QObject::connect(&window, &QQuickWindow::afterFrameEnd, scope.get(), prepare(1),
+                     Qt::QueuedConnection);
+    return scope;
+}
+#endif
 } // namespace EchoMusic
