@@ -130,6 +130,38 @@ class ImageNetworkCacheTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void imageReaderReceivesCachedReplyWithoutGuiDispatch()
+    {
+        QTemporaryDir dir;
+        Server server;
+        QVERIFY(server.listen(QHostAddress::LocalHost));
+        QmlImageNetworkFactory factory(dir.path());
+        const auto url = server.url("/reader");
+        auto warm = fetch(factory, url);
+        QTRY_VERIFY(warm.isFinished());
+        QCOMPARE(warm.result().bytes, "encoded-image");
+        QVERIFY(!factory.requestImage(QUrl("file:///ignored"), 128, this));
+
+        // The GUI thread deliberately does not pump events while the worker
+        // reads a warm cache entry. Only the reader's own event loop may run.
+        QThreadPool pool;
+        auto result = QtConcurrent::run(&pool, [&factory, url] {
+            QEventLoop reader;
+            auto *reply = factory.requestImage(url, 128, &reader);
+            if (!reply || reply->thread() != QThread::currentThread())
+                return QByteArray{};
+            QObject::connect(reply, &QNetworkReply::finished, &reader, &QEventLoop::quit);
+            QTimer::singleShot(3000, &reader, &QEventLoop::quit);
+            reader.exec();
+            if (!reply->isFinished() || reply->error() != QNetworkReply::NoError ||
+                !reply->attribute(QNetworkRequest::SourceIsFromCacheAttribute).toBool())
+                return QByteArray{};
+            return reply->readAll();
+        });
+        pool.waitForDone();
+        QCOMPARE(result.result(), "encoded-image");
+        QCOMPARE(server.requests["/reader"], 1);
+    }
     void guiClientsShareBackgroundCacheAndCancelWithoutLateResults()
     {
         QTemporaryDir dir;

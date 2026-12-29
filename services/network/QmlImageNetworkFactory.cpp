@@ -38,7 +38,7 @@ public:
         }
     }
 };
-struct ImageDownload
+struct ImageDownload : QObject
 {
     std::atomic_bool cancelled{false};
     QPointer<QNetworkReply> reply; // Accessed only on the disk/network owner thread.
@@ -177,7 +177,6 @@ public:
     ImageDiskCacheOwner(QString directory, qint64 maximumCacheSize)
         : m_directory(std::move(directory)), m_maximumCacheSize(qMax<qint64>(1, maximumCacheSize))
     {
-        m_delivery = new QObject;
         m_worker = new QObject;
         m_worker->moveToThread(&m_thread);
         QObject::connect(&m_thread, &QThread::finished, m_worker, &QObject::deleteLater);
@@ -188,7 +187,6 @@ public:
     {
         m_thread.quit();
         m_thread.wait();
-        delete m_delivery;
     }
     template <typename F> auto call(F action)
     {
@@ -206,8 +204,11 @@ public:
     }
     QNetworkReply *download(const QNetworkRequest &request, qint64 maximum, QObject *parent)
     {
-        Q_ASSERT(QThread::isMainThread());
-        auto job = std::make_shared<ImageDownload>();
+        Q_ASSERT(!parent || parent->thread() == QThread::currentThread());
+        // Use the per-request object as the delivery context. The worker
+        // never dereferences the receiver, which can disappear on cancellation.
+        auto job = std::shared_ptr<ImageDownload>(
+            new ImageDownload, [](ImageDownload *download) { download->deleteLater(); });
         auto cancel = [owner = shared_from_this(), job] {
             QMetaObject::invokeMethod(owner->m_worker, [job] {
                 if (job->reply)
@@ -233,41 +234,38 @@ public:
                     job->reply->abort();
             });
             QObject::connect(reply, &QNetworkReply::downloadProgress, reply,
-                             [this, guard](qint64 received, qint64 total) {
-                                 QMetaObject::invokeMethod(m_delivery, [guard, received, total] {
+                             [job, guard](qint64 received, qint64 total) {
+                                 QMetaObject::invokeMethod(job.get(), [guard, received, total] {
                                      if (guard && !guard->isFinished())
                                          emit guard->downloadProgress(received, total);
                                  });
                              });
-            QObject::connect(
-                reply, &QNetworkReply::finished, reply, [this, job, reply, maximum, guard] {
-                    reply->deleteLater();
-                    if (job->cancelled)
-                        return;
-                    job->readAvailable(maximum);
-                    QHash<QNetworkRequest::Attribute, QVariant> attributes;
-                    for (const auto attribute : {QNetworkRequest::HttpStatusCodeAttribute,
-                                                 QNetworkRequest::HttpReasonPhraseAttribute,
-                                                 QNetworkRequest::SourceIsFromCacheAttribute,
-                                                 QNetworkRequest::RedirectionTargetAttribute,
-                                                 QNetworkRequest::ConnectionEncryptedAttribute})
-                        attributes.insert(attribute, reply->attribute(attribute));
-                    const auto url = reply->url();
-                    const auto headers = reply->rawHeaderPairs();
-                    const bool oversized = job->bytes.size() > maximum;
-                    const auto error =
-                        oversized ? QNetworkReply::UnknownContentError : reply->error();
-                    const auto message = oversized
-                                             ? QStringLiteral("Image response exceeds byte budget")
-                                             : reply->errorString();
-                    QMetaObject::invokeMethod(m_delivery, [guard, url, headers, attributes,
-                                                           bytes = std::move(job->bytes), error,
-                                                           message]() mutable {
-                        if (guard)
-                            guard->complete(url, headers, attributes, std::move(bytes), error,
-                                            message);
-                    });
+            QObject::connect(reply, &QNetworkReply::finished, reply, [job, reply, maximum, guard] {
+                reply->deleteLater();
+                if (job->cancelled)
+                    return;
+                job->readAvailable(maximum);
+                QHash<QNetworkRequest::Attribute, QVariant> attributes;
+                for (const auto attribute : {QNetworkRequest::HttpStatusCodeAttribute,
+                                             QNetworkRequest::HttpReasonPhraseAttribute,
+                                             QNetworkRequest::SourceIsFromCacheAttribute,
+                                             QNetworkRequest::RedirectionTargetAttribute,
+                                             QNetworkRequest::ConnectionEncryptedAttribute})
+                    attributes.insert(attribute, reply->attribute(attribute));
+                const auto url = reply->url();
+                const auto headers = reply->rawHeaderPairs();
+                const bool oversized = job->bytes.size() > maximum;
+                const auto error = oversized ? QNetworkReply::UnknownContentError : reply->error();
+                const auto message = oversized
+                                         ? QStringLiteral("Image response exceeds byte budget")
+                                         : reply->errorString();
+                QMetaObject::invokeMethod(job.get(), [guard, url, headers, attributes,
+                                                      bytes = std::move(job->bytes), error,
+                                                      message]() mutable {
+                    if (guard)
+                        guard->complete(url, headers, attributes, std::move(bytes), error, message);
                 });
+            });
         });
         return result;
     }
@@ -286,7 +284,6 @@ private:
     const qint64 m_maximumCacheSize;
     QThread m_thread;
     QObject *m_worker = nullptr;
-    QObject *m_delivery = nullptr;
     QNetworkDiskCache *m_disk = nullptr;
     QNetworkAccessManager *m_network = nullptr;
 };
@@ -459,6 +456,14 @@ QNetworkAccessManager *QmlImageNetworkFactory::create(QObject *parent)
     auto *manager = new PixmapNetworkManager(parent);
     manager->setCache(new ImageDiskCacheAdapter(m_cache, manager));
     return manager;
+}
+QNetworkReply *QmlImageNetworkFactory::requestImage(const QUrl &url, qint64 maximum,
+                                                    QObject *parent)
+{
+    if (url.scheme() != "http" && url.scheme() != "https")
+        return nullptr;
+    return m_cache->download(QNetworkRequest(url), qBound<qint64>(1, maximum, MaximumEntrySize),
+                             parent);
 }
 QNetworkAccessManager *QmlImageNetworkFactory::createImageClient(QObject *parent, qint64 maximum)
 {

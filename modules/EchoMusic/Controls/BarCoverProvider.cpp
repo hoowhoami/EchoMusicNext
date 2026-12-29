@@ -2,7 +2,6 @@
 #include <QBuffer>
 #include <QImageReader>
 #include <QMutex>
-#include <QNetworkAccessManager>
 #include <QNetworkReply>
 #include <QPointer>
 #include <QQuickWindow>
@@ -86,37 +85,31 @@ private:
 class BarResponse final : public QQuickImageResponse
 {
 public:
-    BarResponse(QNetworkAccessManager *client, const QUrl &url)
+    BarResponse(const BarCoverProvider::Fetch &fetch, const QUrl &url)
     {
-        moveToThread(client->thread());
-        QMetaObject::invokeMethod(
-            this,
-            [this, client = QPointer(client), url] {
-                if (!client || !eligible(url)) {
-                    emit finished();
-                    return;
-                }
-                m_reply = client->get(QNetworkRequest(url));
-                // The engine can destroy the image client during a pending GET.
-                connect(m_reply, &QObject::destroyed, this, &QQuickImageResponse::finished);
-                connect(m_reply, &QNetworkReply::finished, this, [this] {
-                    auto *reply = m_reply.data();
-                    disconnect(reply, &QObject::destroyed, this, &QQuickImageResponse::finished);
-                    m_reply = nullptr;
-                    reply->deleteLater();
-                    if (!reply->isOpen() || reply->error() != QNetworkReply::NoError ||
-                        reply->bytesAvailable() >= BarCoverProvider::PixelBytes) {
-                        emit finished();
-                        return;
-                    }
-                    m_bytes = reply->readAll();
-                    QThreadPool::globalInstance()->start([this] {
-                        m_pixels = decode(m_bytes);
-                        emit finished();
-                    });
-                });
-            },
-            Qt::QueuedConnection);
+        // Start on Qt Quick's image reader. Neither starting the download nor
+        // scheduling the decode needs a turn of the GUI event loop.
+        if (eligible(url))
+            m_reply = fetch(url, this);
+        if (!m_reply) {
+            QMetaObject::invokeMethod(this, &QQuickImageResponse::finished, Qt::QueuedConnection);
+            return;
+        }
+        connect(m_reply, &QNetworkReply::finished, this, [this] {
+            auto *reply = m_reply.data();
+            m_reply = nullptr;
+            reply->deleteLater();
+            if (!reply->isOpen() || reply->error() != QNetworkReply::NoError ||
+                reply->bytesAvailable() >= BarCoverProvider::PixelBytes) {
+                emit finished();
+                return;
+            }
+            m_bytes = reply->readAll();
+            QThreadPool::globalInstance()->start([this] {
+                m_pixels = decode(m_bytes);
+                emit finished();
+            });
+        });
     }
     void cancel() override
     {
@@ -153,6 +146,6 @@ QUrl BarCoverProvider::source(const QUrl &url)
 }
 QQuickImageResponse *BarCoverProvider::requestImageResponse(const QString &id, const QSize &)
 {
-    return new BarResponse(m_client, QUrl::fromEncoded(QByteArray::fromHex(id.toLatin1())));
+    return new BarResponse(m_fetch, QUrl::fromEncoded(QByteArray::fromHex(id.toLatin1())));
 }
 } // namespace EchoMusic

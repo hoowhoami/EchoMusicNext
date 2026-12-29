@@ -266,15 +266,12 @@ private slots:
         {
         public:
             QUrl file;
-            QList<QUrl> requests;
-            QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,
+            QNetworkReply *createRequest(Operation op, const QNetworkRequest &,
                                          QIODevice *data) override
             {
-                requests.append(request.url());
                 return QNetworkAccessManager::createRequest(op, QNetworkRequest(file), data);
             }
-        } client;
-        client.file = file;
+        };
         class LocalFactory final : public QQmlNetworkAccessManagerFactory
         {
         public:
@@ -292,10 +289,20 @@ private slots:
         fallback.file = QUrl::fromLocalFile(small);
         SettingsStore prefs(dir.filePath("prefs.ini"));
         ThemeStore theme(prefs);
+        std::atomic_int requests{0};
+        QUrl firstRequest;
         QQmlEngine engine;
         engine.setNetworkAccessManagerFactory(&fallback);
         theme.attachToEngine(engine);
-        auto *provider = new BarCoverProvider(&client);
+        const QUrl alternate("https://imge.kugou.com/stdmusic/800/small.jpg");
+        auto *provider =
+            new BarCoverProvider([&requests, &firstRequest, file, alternate,
+                                  smallFile = fallback.file](const QUrl &url, QObject *parent) {
+                if (++requests == 1)
+                    firstRequest = url;
+                auto *manager = new QNetworkAccessManager(parent);
+                return manager->get(QNetworkRequest(url == alternate ? smallFile : file));
+            });
         engine.addImageProvider(BarCoverProvider::Name, provider);
         Scene scene;
         QVERIFY(scene.create());
@@ -323,7 +330,8 @@ private slots:
         QCOMPARE(restored, before);
         QVERIFY(restored.constBits() != before.constBits());
         QVERIFY(factory->image().isNull());
-        QCOMPARE(client.requests, QList<QUrl>{original});
+        QCOMPARE(requests.load(), 1);
+        QCOMPARE(firstRequest, original);
 
         QQmlComponent component(&engine);
         component.loadFromModule("EchoMusic.Controls", "EchoCover");
@@ -345,27 +353,46 @@ private slots:
         QCOMPARE(cover->property("displayedSource").toUrl(), original);
         const auto actual = scene.capture();
         QVERIFY(!actual.isEmpty());
+        // Flight and preview copy the loaded URL and size after the initial
+        // upload. A second consumer must not start another download.
+        QQmlComponent flight(&engine);
+        flight.setData(R"(
+import QtQuick
+Image {
+    sourceSize: Qt.size(800, 800)
+    fillMode: Image.PreserveAspectCrop
+    asynchronous: true
+}
+)",
+                       QUrl());
+        std::unique_ptr<QObject> frozen(flight.create());
+        QVERIFY2(frozen, qPrintable(flight.errorString()));
+        // Both items must belong to the same DPR-2 scene before loading.
+        auto *flightItem = qobject_cast<QQuickItem *>(frozen.get());
+        QVERIFY(flightItem);
+        flightItem->setParentItem(scene.window.contentItem());
+        frozen->setProperty("source", key);
+        QTRY_COMPARE(frozen->property("status").toInt(), 1);
+        QCOMPARE(requests.load(), 2);
+        frozen.reset();
         cover->setProperty("source", file);
         QTRY_COMPARE(image->property("source").toUrl(), file);
         QTRY_COMPARE(cover->property("status").toInt(), 1);
         QTRY_COMPARE(cover->property("revealOpacity").toReal(), 1.);
         QVERIFY(actual == scene.capture());
-        QCOMPARE(client.requests.size(), 2);
+        QCOMPARE(requests.load(), 2);
 
         // Unexpected CDN sizes must still render via the original Image,
         // and the next track must be able to use the provider again.
-        const QUrl alternate("https://imge.kugou.com/stdmusic/800/small.jpg");
-        client.file = fallback.file;
         cover->setProperty("source", alternate);
         QTRY_COMPARE(image->property("source").toUrl(), alternate);
         QTRY_COMPARE(cover->property("status").toInt(), 1);
-        QCOMPARE(client.requests.size(), 3);
-        client.file = file;
+        QCOMPARE(requests.load(), 3);
         const QUrl next("https://imge.kugou.com/stdmusic/800/next.jpg");
         cover->setProperty("source", next);
         QTRY_COMPARE(image->property("source").toUrl(), BarCoverProvider::source(next));
         QTRY_COMPARE(cover->property("status").toInt(), 1);
-        QCOMPARE(client.requests.size(), 4);
+        QCOMPARE(requests.load(), 4);
         response.reset(provider->requestImageResponse(id, {}));
         QSignalSpy cancelled(response.get(), &QQuickImageResponse::finished);
         response->cancel();

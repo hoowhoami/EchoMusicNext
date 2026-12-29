@@ -3,6 +3,9 @@
 #include <QString>
 #include <memory>
 
+class QNetworkReply;
+class QUrl;
+
 namespace EchoMusic
 {
 class ImageDiskCacheOwner;
@@ -15,6 +18,9 @@ public:
     explicit QmlImageNetworkFactory(QString directory, qint64 maximumCacheSize = MaximumCacheSize);
     ~QmlImageNetworkFactory() override;
     QNetworkAccessManager *create(QObject *parent) override;
+    /// A bounded HTTP(S) GET for image providers. Reply and notifications
+    /// stay on the caller's event loop, including the Qt Quick image reader.
+    QNetworkReply *requestImage(const QUrl &url, qint64 maximumResponseBytes, QObject *parent);
     /// GUI-owned image client. HTTP/cache work runs on the shared owner thread;
     /// encoded delivery is bounded independently of the disk cache budget.
     QNetworkAccessManager *createImageClient(QObject *parent, qint64 maximumResponseBytes);
