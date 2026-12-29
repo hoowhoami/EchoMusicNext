@@ -13,10 +13,16 @@ void configureSceneGraph()
         qputenv("QSG_ATLAS_WIDTH", "2048");
     if (!qEnvironmentVariableIsSet("QSG_ATLAS_HEIGHT"))
         qputenv("QSG_ATLAS_HEIGHT", "1024");
-    // Sparse CJK glyph allocation otherwise grows toward Metal's 16384px
-    // texture limit. Bound each page of Qt's existing glyph cache; glyph
-    // resolution and the native reuse/eviction path remain unchanged.
-    if (!qEnvironmentVariableIsSet("QSG_DISTANCEFIELD_MAX_TEXTURE_SIZE"))
+    // Qt 6.12 grows each distance-field page by uploading a new zero-filled
+    // texture. On macOS, repeated growth toward 2048 leaves large temporary
+    // buffers in malloc. Keep room for dense CJK text across Qt's three
+    // pages without reducing glyph resolution or changing the image atlas.
+    if (!qEnvironmentVariableIsSet("QSG_DISTANCEFIELD_MAX_TEXTURE_SIZE")) {
+#ifdef Q_OS_MACOS
+        qputenv("QSG_DISTANCEFIELD_MAX_TEXTURE_SIZE", "1600");
+#else
         qputenv("QSG_DISTANCEFIELD_MAX_TEXTURE_SIZE", "2048");
+#endif
+    }
 }
 } // namespace EchoMusic

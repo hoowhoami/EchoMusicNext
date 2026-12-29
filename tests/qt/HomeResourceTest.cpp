@@ -44,6 +44,7 @@ public:
     static void complete(DiscoveryService &s, DiscoveryService::Part part, const QJsonValue &data)
     {
         constexpr quint64 id = 99001;
+        s.beginSnapshot(part);
         s.m_pending.insert(id, {part, s.m_api.sessionRevision()});
         s.succeeded(
             id, (data.isArray() ? QJsonDocument(data.toArray()) : QJsonDocument(data.toObject()))
@@ -56,6 +57,7 @@ public:
     static void complete(ExploreService &s, ExploreService::Part part, const QJsonValue &data)
     {
         constexpr quint64 id = 99002;
+        s.beginSnapshot(part);
         s.m_pending.insert(id, {part, s.m_api.sessionRevision()});
         s.accept(id,
                  (data.isArray() ? QJsonDocument(data.toArray()) : QJsonDocument(data.toObject()))
@@ -339,7 +341,7 @@ Rectangle {
         QVERIFY(populatedGlyphs >= 1200); // Inspect the cache actually populated by QML Text.
         QVERIFY(sameDarkCoverage);
         QVERIFY(maximumDelta <= 1);
-        QVERIFY2(maximumSide <= 2048, "Sparse distance-field atlas grew to the GPU texture limit");
+        QVERIFY2(maximumSide <= 1600, "Distance-field page exceeded the macOS memory budget");
         root.reset();
     }
     void specialBackgroundsKeepDecodeBudgets();
@@ -390,6 +392,20 @@ Rectangle {
             {{"renderer", renderer}, {"fontSize", fontSize}, {"zoom", zoom}}));
         QVERIFY2(root, qPrintable(component.errorString()));
         qobject_cast<QQuickItem *>(root.get())->setParentItem(scene.window.contentItem());
+        QRawFont rawFont;
+        QSGRhiDistanceFieldGlyphCache *cache = nullptr;
+        if (renderer == QQuickWindow::QtTextRendering) {
+            QFont font("PingFang SC");
+            font.setPixelSize(fontSize);
+            rawFont = QRawFont::fromFont(font);
+            QVERIFY(rawFont.isValid());
+            auto *context = static_cast<QSGDefaultRenderContext *>(
+                QQuickWindowPrivate::get(&scene.window)->context);
+            QVERIFY(context);
+            cache = static_cast<QSGRhiDistanceFieldGlyphCache *>(
+                context->distanceFieldGlyphCache(rawFont, -1));
+            QVERIFY(cache);
+        }
         QList<qint64> cpuTurns;
         QList<double> gpuFrames;
         auto *rhi = scene.control.rhi();
@@ -409,6 +425,18 @@ Rectangle {
             if (const auto seconds = scene.control.commandBuffer()->lastCompletedGpuTime();
                 seconds > 0)
                 gpuFrames.append(seconds * 1000.);
+            // A small atlas can evict glyphs still needed by other rows.
+            // Check every batch outside the timed submission and GPU work.
+            if (cache) {
+                const auto glyphs = rawFont.glyphIndexesForString(text);
+                QCOMPARE(glyphs.size(), text.size());
+                const auto resident = [cache](quint32 glyph) {
+                    const auto *texture = cache->glyphTexture(glyph);
+                    return glyph && texture && texture->texture;
+                };
+                QVERIFY2(std::all_of(glyphs.cbegin(), glyphs.cend(), resident),
+                         "Visible CJK glyph lost its atlas page");
+            }
         }
         std::sort(cpuTurns.begin(), cpuTurns.end());
         std::sort(gpuFrames.begin(), gpuFrames.end());
@@ -1306,6 +1334,7 @@ Item {
   width: 360; height: 300; coverSource: "image://budgets/mini"; baseColor: "white"
  }
  BackgroundArtwork {
+  style: "mesh"; fullCover: false; pulse: 0
   coverSource: "image://budgets/playback"; phase: 0
   targetSize: Qt.size(64, 64); renderDpr: 2
  }
