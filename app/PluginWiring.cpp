@@ -1,4 +1,5 @@
 #include "AppConstants.h"
+#include "BarCoverProvider.h"
 #include "AppContext_p.h"
 #include "QmlImageNetworkFactory.h"
 #include "SingleInstance.h"
@@ -53,6 +54,9 @@ void AppContext::createPlugins()
     m_engine = std::make_unique<QQmlApplicationEngine>();
     auto &engine = *m_engine;
     engine.setNetworkAccessManagerFactory(network.imageNetworkFactory());
+    auto *barImages =
+        network.imageNetworkFactory()->createImageClient(&engine, BarCoverProvider::PixelBytes);
+    engine.addImageProvider(BarCoverProvider::Name, new BarCoverProvider(barImages));
     theme.attachToEngine(engine);
     const auto pluginRoot = AppConstants::Paths::pluginRoot(applicationData);
     PluginHost pluginHost{playback,

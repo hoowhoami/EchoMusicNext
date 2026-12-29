@@ -3749,7 +3749,12 @@ Item {
  scale: zoom; transformOrigin: Item.TopLeft
  EchoCover { id: small; objectName: "detailSource"; x: 20; y: 20; width: 56; height: 56; minimumDecodeSize: 380; source: parent.artwork }
  EchoCover { id: large; objectName: "detailTarget"; x: 100; y: 100; width: 280; height: 280; minimumDecodeSize: 380; source: parent.artwork; visible: false }
- PlaybackPageMotion { id: flight; objectName: "detailFlight"; anchors.fill: parent; sourceCover: small; targetCover: large }
+ PlaybackPageMotion {
+  id: flight; objectName: "detailFlight"; anchors.fill: parent; sourceCover: small; targetCover: large
+  property size sizeAtSourceChange
+  onSnapshotArtworkSourceChanged: if (snapshotArtworkSource.toString().length)
+   sizeAtSourceChange = snapshotArtworkSize
+ }
 })",
                       QUrl());
     QScopedPointer<QObject> object(component.create());
@@ -3783,6 +3788,8 @@ Item {
         auto *originalPixels = QQuickImageBasePrivate::get(originalImage)->currentPix;
         auto *flightPixels = QQuickImageBasePrivate::get(flightImage)->currentPix;
         QVERIFY(originalPixels->textureFactory());
+        QCOMPARE(motion->property("sizeAtSourceChange").toSize(),
+                 originalImage->property("sourceSize").toSize());
         QCOMPARE(flightPixels->textureFactory(), originalPixels->textureFactory());
         const auto accepted = frozen->property("source").toUrl();
         QImage replacement(128, 128, QImage::Format_RGB32);

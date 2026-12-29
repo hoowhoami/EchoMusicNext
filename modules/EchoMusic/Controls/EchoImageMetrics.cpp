@@ -1,5 +1,6 @@
 #include "EchoImageMetrics.h"
 #include "EchoItemObserver.h"
+#include "BarCoverProvider.h"
 #include <QQuickWindow>
 #include <QRegularExpression>
 #include <QtMath>
@@ -26,6 +27,14 @@ void EchoImageMetrics::setDeferRequests(bool defer)
     m_deferRequests = defer;
     scheduleRequest();
     emit deferRequestsChanged();
+}
+QUrl EchoImageMetrics::barTextureSource(const QUrl &url) const
+{
+    auto *engine = qmlEngine(this);
+    if (m_fixedDecodeSize != BarCoverProvider::Side || !engine ||
+        !engine->imageProvider(BarCoverProvider::Name))
+        return url;
+    return BarCoverProvider::source(url);
 }
 void EchoImageMetrics::setFixedDecodeSize(int size)
 {

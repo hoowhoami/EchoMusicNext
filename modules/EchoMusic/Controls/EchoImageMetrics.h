@@ -91,6 +91,7 @@ public:
     {
         return m_deferRequests;
     }
+    Q_INVOKABLE QUrl barTextureSource(const QUrl &url) const;
     void setFixedDecodeSize(int size);
     void setMaximumDecodeSize(int size);
     void setDeferRequests(bool defer);

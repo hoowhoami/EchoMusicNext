@@ -103,6 +103,8 @@ qt_add_qml_module(
     EchoCoverRegistry.cpp
     EchoIconSource.h
     EchoIconSource.cpp
+    BarCoverProvider.h
+    BarCoverProvider.cpp
     EchoImageMetrics.h
     EchoImageMetrics.cpp
     EchoItemObserver.h
@@ -435,6 +437,7 @@ target_link_libraries(
             echo_themeplugin
             Qt6::Widgets
             Qt6::Gui
+            Qt6::Network
             Qt6::Qml
             Qt6::Quick
             Qt6::QuickPrivate

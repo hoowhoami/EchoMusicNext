@@ -16,7 +16,7 @@ Item {
     property real artworkOpacity: 1
     readonly property int status: cover.status
     readonly property alias artworkSource: coverSource.resolvedSource
-    readonly property alias displayedSource: cover.source
+    readonly property alias displayedSource: metrics.resolvedSource
     // Theme-generated artwork represents the same cover while its color is
     // re-rendered. Ordinary/recycled song covers keep their placeholder policy.
     property bool retainWhileLoading: false
@@ -88,6 +88,7 @@ Item {
         item: control.decodeReference
         active: control.resourceActive && (control.visible || control.transitionSourceActive)
         source: coverSource.resolvedSource
+        onRequestChanged: cover.useOriginal = false
         minimumSize: Qt.size(control.minimumDecodeSize, control.minimumDecodeSize)
     }
     component CoverPlaceholder: Rectangle {
@@ -161,7 +162,9 @@ Item {
             id: cover
             objectName: "coverImage"
             anchors.fill: parent
-            source: metrics.resolvedSource
+            // Flights and temporary previews copy this exact Image key.
+            property bool useOriginal: false
+            source: control.coverScope === "playerbar" && !useOriginal ? metrics.barTextureSource(metrics.resolvedSource) : metrics.resolvedSource
             asynchronous: true
             retainWhileLoading: control.retainWhileLoading
             property bool previouslyReady: false
@@ -173,6 +176,10 @@ Item {
             }
             sourceSize: metrics.decodeSize
             onStatusChanged: {
+                if (status === Image.Error && control.coverScope === "playerbar" && !useOriginal && source.toString() !== metrics.resolvedSource.toString()) {
+                    useOriginal = true;
+                    return;
+                }
                 // A Ready cache hit has no loading interval. Recycled covers
                 // should show it immediately instead of fading in again.
                 if (status !== Image.Null)

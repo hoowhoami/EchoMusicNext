@@ -77,8 +77,10 @@ Item {
                 snapshotSource = cover.transitionArtwork;
                 snapshotPlaceholder = cover.status === Image.Ready ? null : cover.transitionPlaceholder;
                 const image = snapshotPlaceholder ? null : snapshotSource as Image;
-                snapshotArtworkSource = image?.source ?? "";
+                // The flight Image already exists. Set the size first so the
+                // URL immediately hits the accepted cover's exact cache key.
                 snapshotArtworkSize = image?.sourceSize ?? Qt.size(0, 0);
+                snapshotArtworkSource = image?.source ?? "";
                 snapshotViewSize = image ? Qt.size(image.width, image.height) : Qt.size(0, 0);
             }
         }

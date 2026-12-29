@@ -1,4 +1,10 @@
 #include "AccountService.h"
+#include "BarCoverProvider.h"
+#include <QNetworkAccessManager>
+#include <QQmlNetworkAccessManagerFactory>
+#include <QSGTexture>
+#include <QtQuick/private/qsgrhiatlastexture_p.h>
+#include <QtQuick/private/qsgplaintexture_p.h>
 #include "DiscoveryRouteCoordinator.h"
 #include "DiscoveryService.h"
 #include "ExploreService.h"
@@ -239,6 +245,132 @@ class HomeResourceTest final : public QObject
 {
     Q_OBJECT
 private slots:
+    void barCoverRestoresExactPixelsAndFallsBack()
+    {
+        QTemporaryDir dir;
+        const auto path = dir.filePath("original.jpg");
+        QImage pattern(800, 800, QImage::Format_RGB32);
+        for (int y = 0; y < 800; ++y)
+            for (int x = 0; x < 800; ++x)
+                pattern.setPixel(x, y, qRgb(x % 256, y % 256, (x ^ y) % 256));
+        QVERIFY(pattern.save(path));
+        const QUrl original("https://imge.kugou.com/stdmusic/800/test.jpg");
+        const auto key = BarCoverProvider::source(original);
+        QCOMPARE(key.host(), QString(BarCoverProvider::Name));
+        const auto file = QUrl::fromLocalFile(path);
+        for (const auto &other : {file, QUrl(original.toString() + "?signature=1"),
+                                  QUrl("https://imge.kugou.com/stdmusic/1600/test.jpg"),
+                                  QUrl("https://example.org/stdmusic/800/test.jpg")})
+            QCOMPARE(BarCoverProvider::source(other), other);
+        class LocalClient final : public QNetworkAccessManager
+        {
+        public:
+            QUrl file;
+            QList<QUrl> requests;
+            QNetworkReply *createRequest(Operation op, const QNetworkRequest &request,
+                                         QIODevice *data) override
+            {
+                requests.append(request.url());
+                return QNetworkAccessManager::createRequest(op, QNetworkRequest(file), data);
+            }
+        } client;
+        client.file = file;
+        class LocalFactory final : public QQmlNetworkAccessManagerFactory
+        {
+        public:
+            QUrl file;
+            QNetworkAccessManager *create(QObject *parent) override
+            {
+                auto *manager = new LocalClient;
+                manager->setParent(parent);
+                manager->file = file;
+                return manager;
+            }
+        } fallback;
+        const auto small = dir.filePath("small.jpg");
+        QVERIFY(pattern.scaled(320, 240).save(small));
+        fallback.file = QUrl::fromLocalFile(small);
+        SettingsStore prefs(dir.filePath("prefs.ini"));
+        ThemeStore theme(prefs);
+        QQmlEngine engine;
+        engine.setNetworkAccessManagerFactory(&fallback);
+        theme.attachToEngine(engine);
+        auto *provider = new BarCoverProvider(&client);
+        engine.addImageProvider(BarCoverProvider::Name, provider);
+        Scene scene;
+        QVERIFY(scene.create());
+        const auto id = key.path().mid(1);
+        std::unique_ptr<QQuickImageResponse> response(provider->requestImageResponse(id, {}));
+        QSignalSpy finished(response.get(), &QQuickImageResponse::finished);
+        QTRY_COMPARE(finished.size(), 1);
+        std::unique_ptr<QQuickTextureFactory> factory(response->textureFactory());
+        QVERIFY(factory);
+        response.reset();
+        QCOMPARE(factory->textureSize(), pattern.size());
+        QCOMPARE(factory->textureByteCount(), 2560000);
+        const auto before = factory->image();
+        QCOMPARE(before, QImage(path));
+        std::unique_ptr<QSGTexture> first(factory->createTexture(&scene.window));
+        QVERIFY(first);
+        QVERIFY(factory->image().isNull());
+        std::unique_ptr<QSGTexture> second(factory->createTexture(&scene.window));
+        QVERIFY(second && second != first);
+        QCOMPARE(second->textureSize(), before.size());
+        const auto restored =
+            second->isAtlasTexture()
+                ? static_cast<QSGRhiAtlasTexture::Texture *>(second.get())->image()
+                : static_cast<QSGPlainTexture *>(second.get())->image();
+        QCOMPARE(restored, before);
+        QVERIFY(restored.constBits() != before.constBits());
+        QVERIFY(factory->image().isNull());
+        QCOMPARE(client.requests, QList<QUrl>{original});
+
+        QQmlComponent component(&engine);
+        component.loadFromModule("EchoMusic.Controls", "EchoCover");
+        std::unique_ptr<QObject> owner(component.create());
+        QVERIFY2(owner, qPrintable(component.errorString()));
+        auto *cover = qobject_cast<QQuickItem *>(owner.get());
+        QVERIFY(cover);
+        cover->setParentItem(scene.window.contentItem());
+        cover->setSize({56, 56});
+        cover->setProperty("coverScope", "playerbar");
+        cover->setProperty("fixedDecodeSize", 800);
+        cover->setProperty("source", original);
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QTRY_COMPARE(cover->property("revealOpacity").toReal(), 1.);
+        auto *image = find(cover, "coverImage");
+        QVERIFY(image);
+        QCOMPARE(image->property("source").toUrl(), key);
+        QCOMPARE(image->property("sourceSize").toSize(), pattern.size());
+        QCOMPARE(cover->property("displayedSource").toUrl(), original);
+        const auto actual = scene.capture();
+        QVERIFY(!actual.isEmpty());
+        cover->setProperty("source", file);
+        QTRY_COMPARE(image->property("source").toUrl(), file);
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QTRY_COMPARE(cover->property("revealOpacity").toReal(), 1.);
+        QVERIFY(actual == scene.capture());
+        QCOMPARE(client.requests.size(), 2);
+
+        // Unexpected CDN sizes must still render via the original Image,
+        // and the next track must be able to use the provider again.
+        const QUrl alternate("https://imge.kugou.com/stdmusic/800/small.jpg");
+        client.file = fallback.file;
+        cover->setProperty("source", alternate);
+        QTRY_COMPARE(image->property("source").toUrl(), alternate);
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QCOMPARE(client.requests.size(), 3);
+        client.file = file;
+        const QUrl next("https://imge.kugou.com/stdmusic/800/next.jpg");
+        cover->setProperty("source", next);
+        QTRY_COMPARE(image->property("source").toUrl(), BarCoverProvider::source(next));
+        QTRY_COMPARE(cover->property("status").toInt(), 1);
+        QCOMPARE(client.requests.size(), 4);
+        response.reset(provider->requestImageResponse(id, {}));
+        QSignalSpy cancelled(response.get(), &QQuickImageResponse::finished);
+        response->cancel();
+        QTRY_COMPARE(cancelled.size(), 1);
+    }
     void coverRevealKeepsPixelsAndRetiresGlyph()
     {
         QTemporaryDir dir;
