@@ -336,6 +336,7 @@ QStringList PluginPackage::supportedFeatures()
                          "kugou.verification",
                          "storage",
                          "storage.sqlite",
+                         "storage.removeOnUninstall",
                          "backups.operations",
                          "backups.providers",
                          "net.request",

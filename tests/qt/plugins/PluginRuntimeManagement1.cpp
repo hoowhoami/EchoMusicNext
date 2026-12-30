@@ -1729,7 +1729,7 @@ void PluginRuntimeTest::managementPageUsesProductionModelsAndDialogs()
                 "c.registerCommand('fail', function() { throw new Error('actual callback "
                 "failure\\nfile:///C:/插件/runtime/very-long-path/abcdefghijklmnopqrstuvwxyz/"
                 "MyQualityInjector.qml:3:1: module \"QtQuick.Controls\" <missing>'); }); }",
-                {"lifecycle", "ui.settings", "commands"});
+                {"lifecycle", "ui.settings", "commands", "storage.removeOnUninstall"});
     write(source + "/Settings.qml",
           "import QtQuick\nimport EchoMusic.PluginSdk\nItem { required property "
           "EchoPluginContext plugin; implicitHeight: 80; objectName: 'actualPluginSettings' }");
@@ -2031,18 +2031,35 @@ ApplicationWindow {
         QTest::qWait(150);
         QVERIFY(window->grabWindow().save(output + "/installed-dark.png"));
     }
-    card = visual(window->contentItem(), "pluginCard-test.runtime");
-    QVERIFY(card);
-    QVERIFY(
-        QMetaObject::invokeMethod(card, "uninstallRequested", Q_ARG(QString, host.installation())));
-    QTRY_VERIFY(visual(window->contentItem(), "pluginRemoveDataLabel"));
-    QPointer<QObject> uninstallDialog = root->findChild<QObject *>("pluginUninstallDialog");
+    QPointer<QObject> uninstallDialog;
+    const auto openUninstall = [&](const QString &id, bool checked) {
+        QVERIFY(!root->findChild<QObject *>("pluginUninstallDialog"));
+        QQuickItem *target = nullptr;
+        QTRY_VERIFY((target = visual(window->contentItem(), "pluginCard-" + id)));
+        QVERIFY(QMetaObject::invokeMethod(target, "uninstallRequested",
+                                          Q_ARG(QString, host.runtime.installationForId(id))));
+        QTRY_VERIFY((uninstallDialog = root->findChild<QObject *>("pluginUninstallDialog")));
+        QTRY_VERIFY(uninstallDialog->property("opened").toBool());
+        QTRY_COMPARE(uninstallDialog->property("opacity").toReal(), 1.0);
+        auto *data = visual(window->contentItem(), "pluginRemoveData");
+        QVERIFY(data && data->isVisible());
+        QCOMPARE(data->property("checked").toBool(), checked);
+        QVERIFY(!uninstallDialog->property("removeEngines").toBool());
+    };
+    const auto clickOption = [window](const QString &name) {
+        auto *item = visual(window->contentItem(), name);
+        QVERIFY(item && item->isVisible() && item->isEnabled());
+        QTest::mouseClick(window, Qt::LeftButton, {},
+                          item->mapToScene(item->boundingRect().center()).toPoint());
+    };
+    openUninstall("test.runtime", true);
     QVERIFY(uninstallDialog);
-    QTRY_COMPARE(uninstallDialog->property("opacity").toReal(), 1.0);
     if (!output.isEmpty()) {
         QTest::qWait(100);
         QVERIFY(window->grabWindow().save(output + "/uninstall-dialog.png"));
     }
+    clickOption("pluginRemoveDataLabel");
+    QVERIFY(!uninstallDialog->property("removeData").toBool());
     QVERIFY(QMetaObject::invokeMethod(uninstallDialog, "close"));
     QTRY_VERIFY(!uninstallDialog);
     QVERIFY(!root->findChild<QObject *>("pluginLocalInstallOverlay"));
@@ -2104,6 +2121,25 @@ ApplicationWindow {
                                                             : "/dependency-dark.png")));
         }
     }
+    // Canceling a previous choice must not override the installed manifest on reopen.
+    const PluginPaths paths(host.runtime.directory());
+    const auto retained = paths.data("test.runtime") + "/keep.txt";
+    write(retained, "keep");
+    openUninstall("test.runtime", true);
+    clickOption("pluginRemoveData");
+    clickOption("pluginConfirmUninstall");
+    QTRY_VERIFY(!uninstallDialog && !host.runtime.loading());
+    QVERIFY(host.runtime.installationForId("test.runtime").isEmpty());
+    QVERIFY(QFileInfo::exists(retained));
+
+    write(paths.data("test.blocked") + "/remove.txt", "remove");
+    openUninstall("test.blocked", false);
+    clickOption("pluginRemoveDataLabel");
+    clickOption("pluginConfirmUninstall");
+    QTRY_VERIFY(!uninstallDialog && !host.runtime.loading());
+    QVERIFY(host.runtime.installationForId("test.blocked").isEmpty());
+    QVERIFY(!QDir(paths.data("test.blocked")).exists());
+    QVERIFY(QFileInfo::exists(retained));
     QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
     root.reset();
     manager.shutdown();

@@ -28,6 +28,8 @@
 
 排查命令路由时开启宿主 Debug 日志，`echo.plugins.commands` 的 `dispatch` 记录操作 ID、插件 ID、安装身份、作用域、激活代次与命令名；不记录命令参数或结果。可据 `command=play` 等记录确认实际执行者。
 
+在 `requires.features` 中声明 `storage.removeOnUninstall` 可让卸载确认框默认勾选“同时删除插件私有数据”。省略时默认保留。用户可独立改选私有数据和音效引擎，确认卸载后才执行。授权目录中的文件始终保留。详见[清单示例](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sdk.md#卸载时删除私有数据)。
+
 ## 歌单分享与局部背景
 
 歌单解析器可在 `target.query` 传入创建者 `userid` 和公开歌单 `specialid`，两者均为正整数的十进制字符串。宿主查询正式集合 ID 后打开详情。直接查询支持 `kugou.playlistSpecialId`，详见[分享指南](https://github.com/hoowhoami/EchoMusicNextPlugins/blob/main/docs/sharing-clipboard.md)。

@@ -365,7 +365,7 @@ void PluginRuntime::finishMutation(Entry &entry)
     else
         notify();
 }
-QVariantMap PluginRuntime::uninstallEngines(const QString &installation) const
+QVariantMap PluginRuntime::uninstallOptions(const QString &installation) const
 {
     const auto *entry = find(installation);
     if (!entry)
@@ -376,13 +376,16 @@ QVariantMap PluginRuntime::uninstallEngines(const QString &installation) const
         const auto name = registry->record(id).value("name").toString().trimmed();
         names.append(name.isEmpty() ? id : name);
     }
-    return {{"names", names},
-            {"checked", entry->package.features.contains("audio.dsp.removeOnUninstall")}};
+    const auto &features = entry->package.features;
+    return {{"removeData",
+             entry->package.error.isEmpty() && features.contains("storage.removeOnUninstall")},
+            {"engineNames", names},
+            {"removeEngines", features.contains("audio.dsp.removeOnUninstall")}};
 }
 bool PluginRuntime::uninstall(const QString &installation, bool removeData)
 {
     return uninstall(installation, removeData,
-                     uninstallEngines(installation).value("checked").toBool());
+                     uninstallOptions(installation).value("removeEngines").toBool());
 }
 bool PluginRuntime::uninstall(const QString &installation, bool removeData, bool removeEngines)
 {

@@ -15,10 +15,10 @@ EchoDialog {
     property bool removeEngines: false
     property string engineNames: ""
     function resetOptions(): void {
-        removeData = false;
-        const engines = runtime.uninstallEngines(installationId);
-        engineNames = (engines.names || []).join("、");
-        removeEngines = engineNames.length > 0 && !!engines.checked;
+        const options = runtime.uninstallOptions(installationId);
+        removeData = !!options.removeData;
+        engineNames = (options.engineNames || []).join("、");
+        removeEngines = engineNames.length > 0 && !!options.removeEngines;
     }
     onAboutToShow: resetOptions()
     onInstallationIdChanged: if (visible)

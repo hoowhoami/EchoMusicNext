@@ -426,7 +426,7 @@ void PluginRuntimeTest::bundledDspEngineInstallation()
     QCOMPARE(audio->providerId(), engineId);
     QCOMPARE(registry->count(), 1);
     QVERIFY(QFileInfo::exists(registry->record(engineId).value("path").toString()));
-    QCOMPARE(host.runtime.uninstallEngines(installation).value("checked").toBool(), linked);
+    QCOMPARE(host.runtime.uninstallOptions(installation).value("removeEngines").toBool(), linked);
     QVERIFY(host.runtime.uninstall(installation, true));
     QTRY_VERIFY_WITH_TIMEOUT(!host.runtime.loading() && !registry->busy() &&
                                  !registry->hasInstallation(installation),

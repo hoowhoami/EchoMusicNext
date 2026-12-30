@@ -123,7 +123,8 @@ public:
                           const QVariantMap &expectedManifest = {},
                           QSharedPointer<QTemporaryDir> sourceLease = {},
                           const QString &confirmedSourceIdentity = {});
-    Q_INVOKABLE QVariantMap uninstallEngines(const QString &installation) const;
+    /// Initial dialog choices only. Removal uses the user's confirmed values.
+    Q_INVOKABLE QVariantMap uninstallOptions(const QString &installation) const;
     Q_INVOKABLE bool uninstall(const QString &installation, bool removeData);
     Q_INVOKABLE bool uninstall(const QString &installation, bool removeData, bool removeEngines);
     Q_INVOKABLE EchoMusic::EchoPluginContext *settingsContext(const QString &installation) const
