@@ -1267,13 +1267,14 @@ void ApiClient::deliver(quint64 id, quint64 revision, int status, const QByteArr
     clearTransport(id);
     auto pending = m_pending.take(id);
     const auto original = pending.logicalId;
-    const auto error = QJsonDocument::fromJson(payload).object();
+    const bool routine = status == EchoStatus::Success || status == EchoStatus::Cancelled;
+    // A successful response can be large. Let its owner decode it without
+    // retaining a second JSON tree across synchronous signal delivery.
+    const auto error = routine ? QJsonObject{} : QJsonDocument::fromJson(payload).object();
     // Failure wire sections are redacted and bounded in the native request
     // scope. Correlate them with the logical request before entering Qt's queue.
     const auto category =
         QByteArray("echo.api.") + pending.request.value("operation").toString().toLatin1();
-    const auto code = error.value("code");
-    const bool routine = status == EchoStatus::Success || status == EchoStatus::Cancelled;
     QString summary = status == EchoStatus::Success     ? QStringLiteral("Request completed")
                       : status == EchoStatus::Cancelled ? QStringLiteral("Request cancelled")
                                                         : QStringLiteral("Request failed");
@@ -1293,6 +1294,7 @@ void ApiClient::deliver(quint64 id, quint64 revision, int status, const QByteArr
         const auto transport = error.value("transport").toString();
         if (!transport.isEmpty())
             summary += QStringLiteral(" transport=%1").arg(transport);
+        const auto code = error.value("code");
         if (code.isDouble())
             summary += QStringLiteral(" code=%1").arg(code.toInteger());
         const auto diagnostics = error.value("diagnostics").toObject();
@@ -1354,7 +1356,8 @@ void ApiClient::deliver(quint64 id, quint64 revision, int status, const QByteArr
     }
     if (status == EchoStatus::Success && pending.verifiesRequest) {
         const auto target = m_suspended.constFind(pending.verifiesRequest);
-        if (target != m_suspended.cend() && error.value("acknowledged").toBool())
+        if (target != m_suspended.cend() &&
+            QJsonDocument::fromJson(payload).object().value("acknowledged").toBool())
             retryVerifiedEvent(*target);
     }
     if (m_closing || revision != m_revision)

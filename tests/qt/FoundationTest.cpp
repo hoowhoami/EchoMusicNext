@@ -1428,6 +1428,27 @@ private slots:
         QVERIFY(client.verificationInfo(account) == 0);
         QVERIFY(client.submitVerification(account, 23, QStringLiteral("proof")) == 0);
     }
+    void onlyPositiveVerificationReplyResumesSuspendedRequest()
+    {
+        ApiClient client;
+        const auto original = client.search(ApiClient::SearchKind::Song, QString());
+        ApiClientTestAccess::challenge(client, original, QStringLiteral("fixture-event"));
+        QSignalSpy success(&client, &ApiClient::succeeded);
+        const auto unrelated = ApiClientTestAccess::completedNativeAwaitingGui(client);
+        const auto bytes = QByteArrayLiteral("{ \"acknowledged\": true, \"songs\": [] }\n");
+        ApiClientTestAccess::succeed(client, unrelated, bytes);
+        QCOMPARE(success.size(), 1);
+        QCOMPARE(success.first().at(0).toULongLong(), unrelated);
+        QCOMPARE(success.first().at(1).toByteArray(), bytes);
+        QCOMPARE(ApiClientTestAccess::retryId(client, original), 0ULL);
+
+        const auto negative = ApiClientTestAccess::pendingAcknowledgement(client, original);
+        ApiClientTestAccess::succeed(client, negative,
+                                     QByteArrayLiteral("{\"acknowledged\":false}"));
+        QCOMPARE(ApiClientTestAccess::retryId(client, original), 0ULL);
+        ApiClientTestAccess::acknowledge(client, original);
+        QVERIFY(ApiClientTestAccess::retryId(client, original));
+    }
     void verificationDeduplicatesAndRetriesOnceWithOriginalLogicalId()
     {
         ApiClient client;
