@@ -1530,7 +1530,7 @@ void DesktopPagesTest::miniProgressVolumeBackdropFavoriteAndDesktopBadge()
     QQuickItem *desktopAction = nullptr;
     QTRY_VERIFY(
         (desktopAction = visual(session.window->contentItem(), "playerbar-action-desktop-lyric")));
-    auto *badge = visual(desktopAction, "actionBadge");
+    QPointer<QQuickItem> badge = visual(desktopAction, "actionBadge");
     QVERIFY(badge);
     QTRY_COMPARE(badge->property("count").toString(), QString("OFF"));
     floating->setDesktopEnabled(true);
@@ -1538,9 +1538,12 @@ void DesktopPagesTest::miniProgressVolumeBackdropFavoriteAndDesktopBadge()
     QVERIFY(badge->isVisible());
     QVERIFY(desktopAction->property("actionActive").toBool());
     QVERIFY(session.commands.playerbarActions()->setBadgeVisible("host/desktop-lyric", false));
-    QTRY_VERIFY(!badge->isVisible());
+    QTRY_VERIFY(badge.isNull());
     QVERIFY(session.commands.playerbarActions()->setBadgeVisible("host/desktop-lyric", true));
-    QTRY_VERIFY(badge->isVisible());
+    QTRY_VERIFY((badge = visual(desktopAction, "actionBadge")) && badge->isVisible());
+    QCOMPARE(badge->property("count").toString(), QString("ON"));
+    QCOMPARE(badge->mapToItem(desktopAction, QPointF()).x(),
+             desktopAction->width() - badge->width() * .65);
 
     floating->setDesktopEnabled(false);
     floating->toggleMini();

@@ -642,8 +642,8 @@ void DesktopPagesTest::taskIndicatorUsesSingleDot()
     auto *button = visual(session.window->contentItem(), "titlebar-action-tasks");
     QVERIFY(button);
     auto *dot = visual(button, "taskIndicatorDot");
-    auto *badge = visual(button, "actionBadge");
-    QVERIFY(dot && badge);
+    QVERIFY(dot);
+    QVERIFY(!visual(button, "actionBadge"));
     // The drag handle owns a dormant duplicate glyph. Wait for the actual
     // visible button image before accepting a rendered toolbar snapshot.
     QTRY_VERIFY(std::ranges::any_of(visualAll(button, "iconImage"), [](QQuickItem *item) {
@@ -656,7 +656,7 @@ void DesktopPagesTest::taskIndicatorUsesSingleDot()
     entry.content.name = "插件更新";
     const auto handle = session.commands.tasks()->registerTask(producer, entry);
     QTRY_VERIFY(dot->isVisible());
-    QVERIFY(!badge->isVisible());
+    QVERIFY(!visual(button, "actionBadge"));
     QCOMPARE(dot->width(), 5.);
     QCOMPARE(dot->height(), 5.);
     QCOMPARE(dot->x(), button->width() - 10.);
@@ -670,6 +670,14 @@ void DesktopPagesTest::taskIndicatorUsesSingleDot()
         QVERIFY(session.window->grabWindow().save(
             output + QString("/task-dot-%1-%2.png").arg(dark).arg(scale)));
     }
+    button->forceActiveFocus(Qt::TabFocusReason);
+    QPointer<QQuickItem> outline;
+    QTRY_VERIFY((outline = visual(button, "dashedFrameAlignedSurface")) && outline->isVisible());
+    QVERIFY(outline->property("solid").toBool());
+    QVERIFY(outline->width() >= button->width());
+    button->setFocus(false);
+    QTRY_VERIFY(!button->property("visualFocus").toBool());
+    QTRY_VERIFY(outline.isNull());
     QVERIFY(session.commands.titlebarActions()->setBadgeVisible("host/tasks", false));
     QTRY_VERIFY(!dot->isVisible());
     QVERIFY(session.commands.titlebarActions()->setBadgeVisible("host/tasks", true));

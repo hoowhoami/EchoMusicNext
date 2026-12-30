@@ -61,13 +61,18 @@ EchoIconButton {
     }
     Loader {
         active: button.player && button.builtinId === "volume" && button.playback !== null && button.visualContentActive
-        anchors.right: parent.right
-        anchors.top: parent.top
-        anchors.rightMargin: button.padding - 2
-        anchors.topMargin: button.padding - 1
-        sourceComponent: PlaybackVolumeBoostMark {
+        anchors.fill: parent
+        sourceComponent: PlayerVolumeWheelArea {
             playback: button.playback
-            colors: button.colors
+            enabled: button.visible && button.enabled
+            PlaybackVolumeBoostMark {
+                anchors.right: parent.right
+                anchors.top: parent.top
+                anchors.rightMargin: button.padding - 2
+                anchors.topMargin: button.padding - 1
+                playback: button.playback
+                colors: button.colors
+            }
         }
     }
     HoverHandler {
@@ -79,11 +84,6 @@ EchoIconButton {
                 button.actions.activate(button.actionKey);
             }
         }
-    }
-    PlayerVolumeWheelArea {
-        anchors.fill: parent
-        playback: button.playback
-        enabled: button.visible && button.visualContentActive && button.player && button.builtinId === "volume" && button.playback !== null && button.enabled
     }
     Loader {
         scale: button.visualScale
@@ -98,31 +98,34 @@ EchoIconButton {
             color: button.foreground
         }
     }
-    Shape {
-        scale: button.visualScale
+    Loader {
+        active: button.animatePlayPause && button.visualContentActive
         anchors.centerIn: parent
-        width: 16
-        height: 16
-        visible: button.player && button.builtinId === "play-toggle" && button.playbackLoading
-        ShapePath {
-            fillColor: "transparent"
-            strokeColor: button.foreground
-            strokeWidth: 2
-            PathAngleArc {
-                centerX: 8
-                centerY: 8
-                radiusX: 7
-                radiusY: 7
-                startAngle: 0
-                sweepAngle: 270
+        sourceComponent: Shape {
+            scale: button.visualScale
+            width: 16
+            height: 16
+            visible: button.playbackLoading
+            ShapePath {
+                fillColor: "transparent"
+                strokeColor: button.foreground
+                strokeWidth: 2
+                PathAngleArc {
+                    centerX: 8
+                    centerY: 8
+                    radiusX: 7
+                    radiusY: 7
+                    startAngle: 0
+                    sweepAngle: 270
+                }
             }
-        }
-        RotationAnimator on rotation {
-            from: 0
-            to: 360
-            duration: 800
-            loops: Animation.Infinite
-            running: button.visible && button.playbackLoading && Theme.store.motionEnabled
+            RotationAnimator on rotation {
+                from: 0
+                to: 360
+                duration: 800
+                loops: Animation.Infinite
+                running: button.visible && button.playbackLoading && Theme.store.motionEnabled
+            }
         }
     }
     background: Rectangle {
@@ -134,13 +137,15 @@ EchoIconButton {
                 return button.playbackLoading || button.lyricStyle && button.hoverHighlighted || !button.lyricStyle && Theme.dark ? button.colors.hover : button.colors.mutedSurface;
             return !button.player && button.hoverHighlighted ? button.colors.hover : "transparent";
         }
-        EchoDashedFrame {
+        Loader {
             anchors.fill: parent
-            solid: true
-            strokeColor: button.colors.accent
-            radius: plate.radius
-            thickness: button.visualFocus ? 2 : 0
-            visible: button.visualFocus
+            active: button.visualFocus && button.visualContentActive
+            sourceComponent: EchoDashedFrame {
+                solid: true
+                strokeColor: button.colors.accent
+                radius: plate.radius
+                thickness: 2
+            }
         }
     }
     Keys.onShortcutOverride: event => {
@@ -153,14 +158,20 @@ EchoIconButton {
             event.accepted = true;
         }
     }
-    EchoBadge {
-        scale: button.visualScale
-        objectName: "actionBadge"
-        visible: button.badgeVisible && button.builtinId !== "tasks"
-        count: button.actionBadge
-        colors: button.colors
-        placement: EchoBadge.Floating
-        tone: ["quality", "effect", "ab-loop", "accompaniment", "desktop-lyric", "taskbar-lyric", "wallpaper", "cast"].includes(button.builtinId) ? button.actionBadge === "OFF" ? EchoBadge.Muted : EchoBadge.Accent : EchoBadge.Neutral
+    Loader {
+        // Keep the floating badge's coordinate space equal to the button.
+        anchors.fill: parent
+        active: button.visualContentActive && button.badgeVisible && button.builtinId !== "tasks"
+        sourceComponent: Item {
+            EchoBadge {
+                scale: button.visualScale
+                objectName: "actionBadge"
+                count: button.actionBadge
+                colors: button.colors
+                placement: EchoBadge.Floating
+                tone: ["quality", "effect", "ab-loop", "accompaniment", "desktop-lyric", "taskbar-lyric", "wallpaper", "cast"].includes(button.builtinId) ? button.actionBadge === "OFF" ? EchoBadge.Muted : EchoBadge.Accent : EchoBadge.Neutral
+            }
+        }
     }
     Rectangle {
         objectName: "taskIndicatorDot"
