@@ -192,14 +192,14 @@ Item {
                         Layout.minimumWidth: 0
                         active: panel.inlineInformation
                         visible: active
-                        sourceComponent: HeaderInformation {}
+                        sourceComponent: panel.style ? filterInformation : cardInformation
                     }
                 }
                 Loader {
                     Layout.fillWidth: true
                     active: panel.hasInformation && !panel.inlineInformation
                     visible: active
-                    sourceComponent: HeaderInformation {}
+                    sourceComponent: panel.style ? filterInformation : cardInformation
                 }
             }
             Loader {
@@ -236,46 +236,55 @@ Item {
             }
         }
     }
-    component HeaderInformation: Item {
-        implicitHeight: 28
+    // Use the same header extent for both variants. Only the active
+    // variant needs text nodes and a connection to its model.
+    Component {
+        id: cardInformation
         Item {
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, parent.width)
-            implicitWidth: informationRow.implicitWidth + 16
-            height: 28
-            visible: !panel.style
-            RowLayout {
-                id: informationRow
-                anchors.fill: parent
-                spacing: 6
-                EchoIcon {
-                    Layout.preferredWidth: 12
-                    Layout.preferredHeight: 12
-                    name: panel.informationGlyph
-                    color: Theme.secondaryText
-                }
-                EchoTextLine {
-                    objectName: "recommendationInformation-" + panel.card.key
-                    Layout.fillWidth: true
-                    Layout.minimumWidth: 0
-                    text: panel.information.length ? panel.information : panel.informationFallback
-                    font: Theme.font(11, Theme.regularWeight)
-                    color: Theme.secondaryText
+            implicitHeight: 28
+            Item {
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width)
+                implicitWidth: informationRow.implicitWidth + 16
+                height: 28
+                RowLayout {
+                    id: informationRow
+                    anchors.fill: parent
+                    spacing: 6
+                    EchoIcon {
+                        Layout.preferredWidth: 12
+                        Layout.preferredHeight: 12
+                        name: panel.informationGlyph
+                        color: Theme.secondaryText
+                    }
+                    EchoTextLine {
+                        objectName: "recommendationInformation-" + panel.card.key
+                        Layout.fillWidth: true
+                        Layout.minimumWidth: 0
+                        text: panel.information.length ? panel.information : panel.informationFallback
+                        font: Theme.font(11, Theme.regularWeight)
+                        color: Theme.secondaryText
+                    }
                 }
             }
         }
-        EchoFilterButton {
-            objectName: panel.style ? "styleRecommendationFilters" : ""
-            anchors.left: parent.left
-            anchors.verticalCenter: parent.verticalCenter
-            width: Math.min(implicitWidth, parent.width)
-            visible: panel.style
-            text: qsTr("筛选：%1").arg(panel.service.styleSummary)
-            expanded: stylePicker.visible
-            size: EchoControlSize.Small
-            enabled: panel.service.styleGroups.length > 0
-            onClicked: stylePicker.open()
+    }
+    Component {
+        id: filterInformation
+        Item {
+            implicitHeight: 28
+            EchoFilterButton {
+                objectName: "styleRecommendationFilters"
+                anchors.left: parent.left
+                anchors.verticalCenter: parent.verticalCenter
+                width: Math.min(implicitWidth, parent.width)
+                text: qsTr("筛选：%1").arg(panel.service.styleSummary)
+                expanded: stylePicker.visible
+                size: EchoControlSize.Small
+                enabled: panel.service.styleGroups.length > 0
+                onClicked: stylePicker.open()
+            }
         }
     }
     Component {

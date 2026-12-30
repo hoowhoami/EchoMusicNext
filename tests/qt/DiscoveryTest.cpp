@@ -1731,6 +1731,10 @@ Window {
         QCOMPARE(layout->at(0)->key(), "fm");
         QCOMPARE(layout->at(1)->key(), "daily");
         QCOMPARE(layout->at(4)->key(), "new");
+        const auto fmRole = layout->roleNames().key("personalFm", -1);
+        QVERIFY(fmRole >= Qt::UserRole);
+        QVERIFY(layout->index(0).data(fmRole).toBool());
+        QVERIFY(!layout->index(1).data(fmRole).toBool());
         const QStringList previousDefaults{"daily", "style", "3001", "3004", "3005", "3006", "3014",
                                            "3101",  "3102",  "3103", "3105", "3106", "new"};
         prefs.setValue("discovery/cards", previousDefaults);
@@ -1762,6 +1766,8 @@ Window {
         const auto second = layout->at(1)->key();
         layout->move(1, 0);
         QCOMPARE(layout->at(0)->key(), second);
+        QVERIFY(!layout->index(0).data(fmRole).toBool());
+        QVERIFY(layout->index(1).data(fmRole).toBool());
         QCOMPARE(prefs.value("discovery/cards").toStringList().first(), second);
         while (layout->count() > 1)
             layout->toggle(layout->at(layout->count() - 1)->key());
@@ -4242,6 +4248,11 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QVERIFY(window);
         songInstances.watch(window->contentItem());
         panelInstances.watch(window->contentItem());
+        // The last section is many viewports away. Count even short-lived
+        // delegates that disappear before the first layout settles.
+        Test::DelegateInstances farSections(
+            [](const QString &name) { return name == "recommendationPanel-new"; });
+        farSections.watch(window->contentItem());
         QVERIFY(Test::prepareNativeInput(window));
         QVERIFY(router.navigate("home"));
         QJsonArray songs;
@@ -4284,6 +4295,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
             findVisual(window->contentItem(), "recommendationInformation-daily");
         QVERIFY(dailyInformation);
         QTRY_COMPARE(dailyInformation->property("text").toString(), QString("11月24日"));
+        QCOMPARE(farSections.created(), 0);
         // A narrow single-column preview can fill the initial viewport. Reveal
         // the next heading before checking its controls, retaining the first row.
         auto *firstSection = findVisual(window->contentItem(), "recommendationPanel-daily");
@@ -4334,6 +4346,8 @@ ApplicationWindow { id:host; required property RouteController router; required 
         auto *dailyPanel = findVisual(window->contentItem(), "recommendationPanel-daily");
         auto *stylePanel = findVisual(window->contentItem(), "recommendationPanel-style");
         QVERIFY(dailyPanel && stylePanel);
+        QVERIFY(!findVisual(dailyPanel, "filterLabel"));
+        QVERIFY(!findVisual(stylePanel, "recommendationInformation-style"));
         QCOMPARE(dailyPanel->mapToItem(view, QPointF()).x(), 24.);
         QCOMPARE(dailyPanel->width(), view->width() - 48);
         QCOMPARE(stylePanel->mapToItem(view, QPointF()).y() -

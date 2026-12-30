@@ -519,7 +519,13 @@ RecommendationCard *RecommendationCards::at(int row) const
 }
 QVariant RecommendationCards::data(const QModelIndex &i, int role) const
 {
-    return i.isValid() && role == Qt::UserRole + 1 ? QVariant::fromValue(at(i.row())) : QVariant{};
+    if (!i.isValid() || i.row() >= m_order.size())
+        return {};
+    if (role == CardRole)
+        return QVariant::fromValue(at(i.row()));
+    if (role == PersonalFmRole)
+        return m_order.at(i.row()) == QStringLiteral("fm");
+    return {};
 }
 QVariantList RecommendationCards::catalog() const
 {

@@ -1,5 +1,6 @@
 pragma ComponentBehavior: Bound
 import QtQuick
+import QtQml.Models
 import QtQuick.Controls.Basic
 import QtQuick.Layouts
 import EchoMusic.Shell
@@ -76,39 +77,40 @@ RoutePage {
                 container: viewport
                 viewActive: page.pageActive
             }
-            delegate: Item {
-                id: slot
-                required property RecommendationCard card
-                property bool pooled: false
-                width: cards.width
-                height: section.implicitHeight
-                ListView.onPooled: pooled = true
-                ListView.onReused: pooled = false
-                Loader {
-                    id: section
-                    x: Theme.pageHorizontalInset
-                    width: Math.max(0, slot.width - Theme.pageHorizontalInset * 2)
-                    readonly property bool resourceActive: page.pageActive && !slot.pooled && slot.y + slot.height > cards.contentY && slot.y < cards.contentY + cards.height
-                    sourceComponent: slot.card.key === "fm" ? fmSection : songSection
-                    Component {
-                        id: songSection
-                        RecommendationPanel {
-                            width: section.width
-                            card: slot.card
+            // Create the section with its slot so the ListView can measure its
+            // natural height before admitting the next section. The preview
+            // bodies inside each section still incubate asynchronously.
+            delegate: DelegateChooser {
+                role: "personalFm"
+                DelegateChoice {
+                    roleValue: true
+                    delegate: SectionSlot {
+                        id: fmSlot
+                        height: fm.implicitHeight
+                        PersonalFmRecommendation {
+                            id: fm
+                            x: Theme.pageHorizontalInset
+                            width: fmSlot.panelWidth
                             service: page.service
                             router: page.router
                             uiScale: page.settings.uiScale
-                            resourceActive: section.resourceActive
+                            resourceActive: fmSlot.resourceActive
                         }
                     }
-                    Component {
-                        id: fmSection
-                        PersonalFmRecommendation {
-                            width: section.width
+                }
+                DelegateChoice {
+                    delegate: SectionSlot {
+                        id: songSlot
+                        height: songs.implicitHeight
+                        RecommendationPanel {
+                            id: songs
+                            x: Theme.pageHorizontalInset
+                            width: songSlot.panelWidth
+                            card: songSlot.card
                             service: page.service
                             router: page.router
                             uiScale: page.settings.uiScale
-                            resourceActive: section.resourceActive
+                            resourceActive: songSlot.resourceActive
                         }
                     }
                 }
@@ -178,6 +180,15 @@ RoutePage {
                 }
             }
         }
+    }
+    component SectionSlot: Item {
+        required property RecommendationCard card
+        property bool pooled: false
+        width: cards.width
+        readonly property real panelWidth: Math.max(0, width - Theme.pageHorizontalInset * 2)
+        readonly property bool resourceActive: page.pageActive && !pooled && height > 0 && y + height > cards.contentY && y < cards.contentY + cards.height
+        ListView.onPooled: pooled = true
+        ListView.onReused: pooled = false
     }
     EchoPopupLoader {
         id: configOwner

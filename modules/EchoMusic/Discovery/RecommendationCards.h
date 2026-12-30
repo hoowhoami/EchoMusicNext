@@ -197,6 +197,11 @@ class RecommendationCards final : public QAbstractListModel
     Q_PROPERTY(QVariantList catalog READ catalog NOTIFY changed)
     Q_PROPERTY(int count READ count NOTIFY changed)
 public:
+    enum Role
+    {
+        CardRole = Qt::UserRole + 1,
+        PersonalFmRole
+    };
     explicit RecommendationCards(QObject *parent = nullptr) : QAbstractListModel(parent) {}
     void add(RecommendationCard *);
     void setPreferences(SettingsStore *);
@@ -210,7 +215,7 @@ public:
     }
     QHash<int, QByteArray> roleNames() const override
     {
-        return {{Qt::UserRole + 1, "card"}};
+        return {{CardRole, "card"}, {PersonalFmRole, "personalFm"}};
     }
     QVariant data(const QModelIndex &, int) const override;
     QVariantList catalog() const;
