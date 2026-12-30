@@ -47,7 +47,13 @@ void PluginRuntime::start(const QStringList &imports)
     }
     ++m_imports;
     emit loadingChanged();
-    auto *watcher = new QFutureWatcher<QPair<QVariantList, QString>>(this);
+    struct StartupCatalog
+    {
+        QVariantList records;
+        QVariantMap releases;
+        QString error;
+    };
+    auto *watcher = new QFutureWatcher<StartupCatalog>(this);
     connect(watcher, &QFutureWatcherBase::finished, this, [this, watcher, imports] {
         --m_imports;
         const auto result = watcher->result();
@@ -56,13 +62,13 @@ void PluginRuntime::start(const QStringList &imports)
             checkClosed();
             return;
         }
-        if (!result.second.isEmpty()) {
-            m_sdkError = result.second;
-            emit notice(result.second, true);
+        if (!result.error.isEmpty()) {
+            m_sdkError = result.error;
+            emit notice(result.error, true);
             emit loadingChanged();
             return;
         }
-        for (const auto &value : result.first) {
+        for (const auto &value : result.records) {
             const auto record = value.toMap();
             importResolved(record.value("root").toString(), record.value("source").toString(),
                            record.value("installation").toString(),
@@ -73,15 +79,20 @@ void PluginRuntime::start(const QStringList &imports)
                 entry->transaction = record.value("transaction").toString();
             }
         }
+        for (auto it = result.releases.cbegin(); it != result.releases.cend(); ++it)
+            if (it->metaType().id() == QMetaType::Bool)
+                releaseDspEngines(it.key(), it->toBool());
         m_explicitImports = imports;
         m_startScanPending = true;
         QTimer::singleShot(0, this, &PluginRuntime::advanceRefresh);
     });
     watcher->setFuture(QtConcurrent::run([root = m_root] {
-        auto error = PluginInstallTransaction::recover(root);
-        auto records =
-            error.isEmpty() ? PluginInstallationStore(root).records(&error) : QVariantList{};
-        return qMakePair(records, error);
+        StartupCatalog catalog;
+        catalog.error = PluginInstallTransaction::recover(root);
+        if (catalog.error.isEmpty())
+            catalog.records =
+                PluginInstallationStore(root).records(&catalog.error, &catalog.releases);
+        return catalog;
     }));
 }
 void PluginRuntime::importDirectory(const QString &source, bool enabled)

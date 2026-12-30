@@ -123,7 +123,9 @@ public:
                           const QVariantMap &expectedManifest = {},
                           QSharedPointer<QTemporaryDir> sourceLease = {},
                           const QString &confirmedSourceIdentity = {});
+    Q_INVOKABLE QVariantMap uninstallEngines(const QString &installation) const;
     Q_INVOKABLE bool uninstall(const QString &installation, bool removeData);
+    Q_INVOKABLE bool uninstall(const QString &installation, bool removeData, bool removeEngines);
     Q_INVOKABLE EchoMusic::EchoPluginContext *settingsContext(const QString &installation) const
     {
         return context(installation);
@@ -172,7 +174,7 @@ private:
             Removing
         } mutation = None;
         bool snapshotReady = false, dataRestored = false, applying = false, newInstall = false,
-             removeData = false;
+             removeData = false, removeEngines = false;
         QString previousSource, transactionError, transaction, previousTransaction, importedInput;
         QString source, error;
         QString lastDiagnostic;
@@ -227,6 +229,7 @@ private:
     void applyMutation(Entry &entry);
     void finishMutation(Entry &entry);
     void removeEntry(Entry &entry);
+    void releaseDspEngines(const QString &installation, bool remove, bool deactivating = false);
     void discardSnapshot(const QString &backup, std::function<void()> complete = {},
                          const QString &input = {});
     QQmlEngine &m_engine;

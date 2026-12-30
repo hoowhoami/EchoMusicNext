@@ -4461,14 +4461,20 @@
         <source>已保存的音效引擎文件校验失败</source>
         <translation>已保存的音效引擎文件校验失败</translation>
     </message>
+    <message>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="221"/>
+        <location filename="../services/playback/DspProviderRegistry.cpp" line="253"/>
+        <source>无法更新音效引擎归属</source>
+        <translation>无法更新音效引擎归属</translation>
+    </message>
 </context>
 <context>
     <name>EchoMusic::EchoPluginAudio</name>
     <message>
         <location filename="../modules/EchoMusic/PluginSdk/EchoPluginAudio.cpp" line="112"/>
-        <source>只允许可信来源。安装后可在音效面板切换。停用或卸载插件不会移除引擎。
+        <source>只允许可信来源。安装后可在音效面板切换。卸载插件时可选择删除独占的引擎。
 SHA-256：%1</source>
-        <translation>只允许可信来源。安装后可在音效面板切换。停用或卸载插件不会移除引擎。
+        <translation>只允许可信来源。安装后可在音效面板切换。卸载插件时可选择删除独占的引擎。
 SHA-256：%1</translation>
     </message>
 </context>
@@ -6552,6 +6558,11 @@ SHA-256：%1</translation>
         <location filename="../modules/EchoMusic/Plugins/PluginRuntimeMutation.cpp" line="331"/>
         <source>插件已卸载，但部分文件无法清理</source>
         <translation>插件已卸载，但部分文件无法清理</translation>
+    </message>
+    <message>
+        <location filename="../modules/EchoMusic/Plugins/PluginRuntimeMutation.cpp" line="503"/>
+        <source>未能停用音效引擎，将在下次启动时重试移除</source>
+        <translation>未能停用音效引擎，将在下次启动时重试移除</translation>
     </message>
 </context>
 <context>
@@ -13918,32 +13929,32 @@ SHA-256：%1</translation>
 <context>
     <name>PluginUninstallDialog</name>
     <message>
-        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="17"/>
+        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="26"/>
         <source>卸载插件</source>
         <translation>卸载插件</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="18"/>
+        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="27"/>
         <source>确定卸载 %1？插件目录会被删除。</source>
         <translation>确定卸载 %1？插件目录会被删除。</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="27"/>
-        <source>同时删除插件私有数据</source>
-        <translation>同时删除插件私有数据</translation>
+        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="68"/>
+        <source>同时删除插件私有数据（保留授权目录中的文件）</source>
+        <translation>同时删除插件私有数据（保留授权目录中的文件）</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="34"/>
-        <source>同时删除插件私有数据（用户授权目录中的文件会保留）</source>
-        <translation>同时删除插件私有数据（用户授权目录中的文件会保留）</translation>
+        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="76"/>
+        <source>同时删除音效引擎「%1」</source>
+        <translation>同时删除音效引擎「%1」</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="53"/>
+        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="87"/>
         <source>取消</source>
         <translation>取消</translation>
     </message>
     <message>
-        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="60"/>
+        <location filename="../modules/EchoMusic/Plugins/PluginUninstallDialog.qml" line="94"/>
         <source>卸载</source>
         <translation>卸载</translation>
     </message>

@@ -352,6 +352,7 @@ QStringList PluginPackage::supportedFeatures()
                          "plugins.commands",
                          "plugins.management",
                          "audio.dsp.install",
+                         "audio.dsp.removeOnUninstall",
                          "audio.spectrum",
                          "audio.spectrum.frames",
                          "ui.surfaces",
@@ -641,6 +642,9 @@ PluginPackage PluginPackage::inspectManifest(const QByteArray &bytes)
     if (!strings(object.value("capabilities"), result.capabilities) ||
         !strings(requirements.value("features"), result.features))
         return fail("Capabilities and required features must be unique string arrays");
+    if (result.features.contains("audio.dsp.removeOnUninstall") &&
+        !result.capabilities.contains("dspInstall"))
+        return fail("audio.dsp.removeOnUninstall requires dspInstall capability");
     if (result.capabilities.contains("dspInstall") &&
         !result.features.contains("audio.dsp.install"))
         return fail("dspInstall requires audio.dsp.install feature");

@@ -14,7 +14,8 @@ public:
     ~DspProviderStore() override;
     void open();
     void prepare(const QString &path, const QString &expectedDigest);
-    void commit(const QVariantMap &record);
+    void commit(QVariantMap record, const QString &installation);
+    void releaseInstallation(const QString &installation, bool remove);
     void remove(const QString &id);
     void discard(const QString &path);
     void close();
@@ -24,6 +25,7 @@ signals:
     void failed(const QString &message);
 
 private:
+    bool retire(const QString &id);
     void publish();
     void collect();
     QString m_directory;

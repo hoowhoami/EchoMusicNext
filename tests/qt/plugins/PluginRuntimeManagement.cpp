@@ -417,6 +417,8 @@ void PluginRuntimeTest::bundledDspEngineInstallation()
     QCOMPARE(registry->count(), 1);
     audio->activateProvider(engineId);
     QTRY_VERIFY(!audio->effectPending() && audio->providerId() == engineId);
+    const auto installation = scope->installationId();
+    const bool linked = scope->package().features.contains("audio.dsp.removeOnUninstall");
     auto *retired = api->installDspEngine(relative, digest);
     QVERIFY(host.runtime.setEnabled(scope->installationId(), false));
     QCOMPARE(retired->state(), EchoPluginOperation::Canceled);
@@ -424,4 +426,193 @@ void PluginRuntimeTest::bundledDspEngineInstallation()
     QCOMPARE(audio->providerId(), engineId);
     QCOMPARE(registry->count(), 1);
     QVERIFY(QFileInfo::exists(registry->record(engineId).value("path").toString()));
+    QCOMPARE(host.runtime.uninstallEngines(installation).value("checked").toBool(), linked);
+    QVERIFY(host.runtime.uninstall(installation, true));
+    QTRY_VERIFY_WITH_TIMEOUT(!host.runtime.loading() && !registry->busy() &&
+                                 !registry->hasInstallation(installation),
+                             15000);
+    QCOMPARE(registry->count(), linked ? 0 : 1);
+    QCOMPARE(audio->providerId(), linked ? QString() : engineId);
+}
+
+void PluginRuntimeTest::bundledDspEngineRemoval()
+{
+    QTemporaryDir profile;
+    const QString relative = "engines/test." + QFileInfo(DSP_TEST_LIBRARY).suffix();
+    QFile library(DSP_TEST_LIBRARY);
+    QVERIFY(library.open(QIODevice::ReadOnly));
+    const auto bytes = library.readAll();
+    const auto digest =
+        QString::fromLatin1(QCryptographicHash::hash(bytes, QCryptographicHash::Sha256).toHex());
+    const auto install = [&](Host &host, const QString &id) {
+        const QJsonObject requiresHost{
+            {"hostVersion", ">=0.1.0"},
+            {"sdkVersion", ">=1.0.0"},
+            {"features", QJsonArray{"audio.dsp.install", "audio.dsp.removeOnUninstall"}}};
+        const auto source =
+            pluginPackage(host.temporary.path(), id, noop,
+                          {{"capabilities", QJsonArray{"dspInstall"}}, {"requires", requiresHost}});
+        write(source + '/' + relative, bytes);
+        QVERIFY(host.runtime.installDirectory(source));
+        QTRY_VERIFY(!host.runtime.loading());
+        auto *scope = host.runtime.context(host.runtime.installationForId(id));
+        QVERIFY(scope);
+        auto *store = host.runtime.permissions();
+        QSignalSpy prompts(store, &PluginPermissionStore::confirmationRequested);
+        auto *op = scope->audio()->installDspEngine(relative, digest);
+        QTRY_COMPARE(prompts.size(), 1);
+        store->decide(prompts.first()[0].toString(), true);
+        QCOMPARE(settle(host, op)->state(), EchoPluginOperation::Succeeded);
+    };
+    {
+        Host host({}, false, nullptr, profile.path());
+        auto *audio = host.playback.audioControls();
+        auto *registry = audio->providers();
+        QTRY_VERIFY(host.playback.engineReady() && !registry->busy());
+        install(host, "test.one");
+        install(host, "test.two");
+        const auto first = host.runtime.installationForId("test.one");
+        const auto second = host.runtime.installationForId("test.two");
+        QCOMPARE(registry->count(), 1);
+        QVERIFY(registry->exclusiveEngines(first).isEmpty());
+        QVERIFY(host.runtime.uninstall(first, true, true));
+        QTRY_VERIFY(!host.runtime.loading() && !registry->busy() &&
+                    !registry->hasInstallation(first));
+        QCOMPARE(registry->exclusiveEngines(second), QStringList{"test-dsp"});
+        audio->activateProvider("test-dsp");
+        QTRY_VERIFY(!audio->effectPending() && audio->providerId() == "test-dsp");
+    }
+    QString retired;
+    {
+        Host host({}, false, nullptr, profile.path());
+        auto *audio = host.playback.audioControls();
+        auto *registry = audio->providers();
+        QTRY_VERIFY(!audio->effectPending() && audio->providerId() == "test-dsp");
+        retired = registry->record("test-dsp").value("path").toString();
+        const auto second = host.runtime.installationForId("test.two");
+        QCOMPARE(registry->exclusiveEngines(second), QStringList{"test-dsp"});
+        QQmlComponent component(&host.engine);
+        component.setData(R"(
+import QtQuick
+import QtQuick.Controls.Basic
+import EchoMusic.Plugins
+ApplicationWindow {
+    id: win
+    required property PluginRuntime runtime
+    required property string token
+    width: 780; height: 560; visible: true
+    PluginUninstallDialog {
+        id: dialog
+        runtime: win.runtime
+        installationId: win.token
+    }
+    Component.onCompleted: Qt.callLater(function() { dialog.open(); })
+})",
+                          QUrl("qrc:/dsp-uninstall-test.qml"));
+        QVERIFY2(component.isReady(), qPrintable(component.errorString()));
+        QScopedPointer<QObject> root(component.createWithInitialProperties(
+            {{"runtime", QVariant::fromValue(&host.runtime)}, {"token", second}}));
+        QVERIFY2(root, qPrintable(component.errorString()));
+        auto *window = qobject_cast<QQuickWindow *>(root.data());
+        QVERIFY(window);
+        auto *dialog = root->findChild<QObject *>("pluginUninstallDialog");
+        QVERIFY(dialog);
+        QTRY_VERIFY(dialog->property("opened").toBool());
+        auto *check = visual(window->contentItem(), "pluginRemoveEngines");
+        auto *label = visual(window->contentItem(), "pluginRemoveEnginesLabel");
+        auto *confirm = visual(window->contentItem(), "pluginConfirmUninstall");
+        QVERIFY(check && check->isVisible() && label && confirm);
+        QVERIFY(label->property("text").toString().contains("Test DSP"));
+        QVERIFY(check->property("checked").toBool());
+        const auto click = [window](QQuickItem *item) {
+            QTest::mouseClick(window, Qt::LeftButton, {},
+                              item->mapToScene(item->boundingRect().center()).toPoint());
+        };
+        click(label);
+        QVERIFY(!dialog->property("removeEngines").toBool());
+        click(check);
+        QVERIFY(dialog->property("removeEngines").toBool());
+        QVERIFY(!dialog->property("removeData").toBool());
+        const auto capture = qEnvironmentVariable("ECHO_DSP_UNINSTALL_CAPTURE");
+        if (!capture.isEmpty())
+            QVERIFY(window->grabWindow().save(capture));
+        click(confirm);
+        QTRY_VERIFY(host.runtime.rowCount() == 0 && registry->count() == 0 && !registry->busy());
+        QVERIFY(audio->providerId().isEmpty());
+        QTRY_VERIFY(!host.runtime.loading());
+    }
+    {
+        Host host({}, false, nullptr, profile.path());
+        auto *audio = host.playback.audioControls();
+        auto *registry = audio->providers();
+        QTRY_VERIFY(host.playback.engineReady() && !registry->busy());
+        QCOMPARE(registry->count(), 0);
+        QVERIFY(!QFileInfo::exists(retired));
+        // Neither importing a previously manual library nor reimporting a
+        // plugin library manually gives the plugin deletion rights.
+        registry->importFile(QUrl::fromLocalFile(DSP_TEST_LIBRARY));
+        QTRY_VERIFY(!registry->busy() && !audio->effectPending() &&
+                    audio->providerId() == "test-dsp");
+        install(host, "test.manual");
+        const auto manual = host.runtime.installationForId("test.manual");
+        QVERIFY(!registry->hasInstallation(manual));
+        QVERIFY(host.runtime.uninstall(manual, false, true));
+        QTRY_VERIFY(!host.runtime.loading());
+        QCOMPARE(registry->count(), 1);
+        audio->removeProvider("test-dsp");
+        QTRY_COMPARE(registry->count(), 0);
+        install(host, "test.keep");
+        const auto keep = host.runtime.installationForId("test.keep");
+        // Failure to persist the uninstall must not consume the ownership.
+        const auto path = PluginPaths(host.runtime.directory()).installationCatalog();
+        QVERIFY(QFile::rename(path, path + ".bak"));
+        QVERIFY(QDir().mkdir(path));
+        QSignalSpy result(&host.runtime, &PluginRuntime::managementFinished);
+        QVERIFY(host.runtime.uninstall(keep, false, true));
+        QTRY_VERIFY(!result.isEmpty());
+        QVERIFY(!result.first()[1].toBool());
+        QVERIFY(QDir().rmdir(path));
+        QVERIFY(QFile::rename(path + ".bak", path));
+        QTRY_VERIFY(!host.runtime.loading());
+        QCOMPARE(host.runtime.installationForId("test.keep"), keep);
+        QCOMPARE(registry->exclusiveEngines(keep), QStringList{"test-dsp"});
+        QVERIFY(host.runtime.uninstall(keep, true, false));
+        QTRY_VERIFY(!host.runtime.loading() && !registry->busy() &&
+                    !registry->hasInstallation(keep));
+        QCOMPARE(registry->count(), 1);
+        audio->removeProvider("test-dsp");
+        QTRY_COMPARE(registry->count(), 0);
+        install(host, "test.reimport");
+        const auto reimport = host.runtime.installationForId("test.reimport");
+        registry->importFile(QUrl::fromLocalFile(DSP_TEST_LIBRARY));
+        QTRY_VERIFY(!registry->busy() && !audio->effectPending() &&
+                    audio->providerId() == "test-dsp");
+        QVERIFY(!registry->hasInstallation(reimport));
+        QVERIFY(host.runtime.uninstall(reimport, false, true));
+        QTRY_VERIFY(!host.runtime.loading());
+        QCOMPARE(registry->count(), 1);
+        audio->removeProvider("test-dsp");
+        QTRY_COMPARE(registry->count(), 0);
+        install(host, "test.recover");
+        audio->activateProvider("test-dsp");
+        QTRY_VERIFY(!audio->effectPending() && audio->providerId() == "test-dsp");
+    }
+    // Simulate shutdown immediately after the durable uninstall commit.
+    const auto root = profile.filePath("plugins");
+    PluginInstallationStore catalog(root);
+    const auto rows = catalog.records();
+    QCOMPARE(rows.size(), 1);
+    const auto row = rows.first().toMap();
+    const auto removal = PluginInstallTransaction::remove(
+        root, "test.recover", row.value("installation").toString(), true);
+    QVERIFY(removal.second.isEmpty());
+    QVERIFY(catalog.detach(row, false, true).isEmpty());
+    Host recovered({}, false, nullptr, profile.path());
+    auto *registry = recovered.playback.audioControls()->providers();
+    QVariantMap pending;
+    QTRY_VERIFY((catalog.records(nullptr, &pending), pending.isEmpty()));
+    QVERIFY(!registry->busy());
+    QCOMPARE(registry->count(), 0);
+    QCOMPARE(recovered.runtime.rowCount(), 0);
+    QVERIFY(recovered.playback.audioControls()->providerId().isEmpty());
 }

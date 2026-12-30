@@ -1571,7 +1571,9 @@ set_source_files_properties(
     plugins/PluginRuntimeManagement.cpp
     PROPERTIES COMPILE_DEFINITIONS "DSP_TEST_LIBRARY=\"$<TARGET_FILE:echo-dsp-test-provider>\""
 )
-add_test(NAME plugin-runtime-dsp COMMAND echo-plugin-runtime-test bundledDspEngineInstallation)
+add_test(NAME plugin-runtime-dsp COMMAND echo-plugin-runtime-test bundledDspEngineInstallation
+                                         bundledDspEngineRemoval
+)
 set_tests_properties(
     plugin-runtime-dsp PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 60
 )

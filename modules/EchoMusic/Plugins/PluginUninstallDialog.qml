@@ -12,34 +12,68 @@ EchoDialog {
     required property PluginRuntime runtime
     required property string installationId
     property bool removeData: false
-    onOpened: removeData = false
+    property bool removeEngines: false
+    property string engineNames: ""
+    function resetOptions(): void {
+        removeData = false;
+        const engines = runtime.uninstallEngines(installationId);
+        engineNames = (engines.names || []).join("、");
+        removeEngines = engineNames.length > 0 && !!engines.checked;
+    }
+    onAboutToShow: resetOptions()
+    onInstallationIdChanged: if (visible)
+        resetOptions()
     heading: qsTr("卸载插件")
     description: qsTr("确定卸载 %1？插件目录会被删除。").arg(dialog.runtime.record(dialog.installationId).name || "")
     closable: !dialog.runtime.loading
-    body: Component {
-        RowLayout {
-            spacing: 8
-            EchoCheckBox {
-                checked: dialog.removeData
-                onToggled: dialog.removeData = checked
-                objectName: "pluginRemoveData"
-                Accessible.name: qsTr("同时删除插件私有数据")
-                colors: Theme.floating
+    component RemovalOption: RowLayout {
+        id: option
+        required property string key
+        required property string label
+        required property bool selected
+        signal toggle
+        spacing: 8
+        EchoCheckBox {
+            checked: option.selected
+            onToggled: option.toggle()
+            objectName: option.key
+            Accessible.name: option.label
+            colors: Theme.floating
+            enabled: !dialog.runtime.loading
+        }
+        Label {
+            objectName: option.key + "Label"
+            Layout.fillWidth: true
+            text: option.label
+            textFormat: Text.PlainText
+            color: Theme.floatingText
+            font: Theme.font(14, Theme.regularWeight)
+            wrapMode: Text.Wrap
+            MouseArea {
+                cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
+                anchors.fill: parent
                 enabled: !dialog.runtime.loading
+                onClicked: option.toggle()
             }
-            Label {
-                objectName: "pluginRemoveDataLabel"
+        }
+    }
+    body: Component {
+        ColumnLayout {
+            spacing: 12
+            RemovalOption {
                 Layout.fillWidth: true
-                text: qsTr("同时删除插件私有数据（用户授权目录中的文件会保留）")
-                color: Theme.floatingText
-                font: Theme.font(14, Theme.regularWeight)
-                wrapMode: Text.Wrap
-                MouseArea {
-                    cursorShape: enabled ? Qt.PointingHandCursor : Qt.ArrowCursor
-                    anchors.fill: parent
-                    enabled: !dialog.runtime.loading
-                    onClicked: dialog.removeData = !dialog.removeData
-                }
+                key: "pluginRemoveData"
+                selected: dialog.removeData
+                onToggle: dialog.removeData = !dialog.removeData
+                label: qsTr("同时删除插件私有数据（保留授权目录中的文件）")
+            }
+            RemovalOption {
+                Layout.fillWidth: true
+                visible: dialog.engineNames.length > 0
+                key: "pluginRemoveEngines"
+                selected: dialog.removeEngines
+                onToggle: dialog.removeEngines = !dialog.removeEngines
+                label: qsTr("同时删除音效引擎「%1」").arg(dialog.engineNames)
             }
         }
     }
@@ -55,10 +89,11 @@ EchoDialog {
                 onClicked: dialog.close()
             }
             PluginActionButton {
+                objectName: "pluginConfirmUninstall"
                 danger: true
                 text: qsTr("卸载")
                 enabled: !dialog.runtime.loading
-                onClicked: dialog.runtime.uninstall(dialog.installationId, dialog.removeData)
+                onClicked: dialog.runtime.uninstall(dialog.installationId, dialog.removeData, dialog.removeEngines)
             }
         }
     }

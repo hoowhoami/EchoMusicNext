@@ -80,9 +80,15 @@ QString PluginInstallationStore::write(const QVariantMap &catalog) const
                ? QString()
                : "Cannot commit plugin installation catalog";
 }
-QVariantList PluginInstallationStore::records(QString *error) const
+QVariantList PluginInstallationStore::records(QString *error, QVariantMap *dspReleases) const
 {
-    auto rows = read(error).value("installations").toList();
+    const auto catalog = read(error);
+    auto rows = catalog.value("installations").toList();
+    if (dspReleases) {
+        *dspReleases = catalog.value("pendingDspReleases").toMap();
+        for (const auto &row : rows)
+            dspReleases->remove(row.toMap().value("installation").toString());
+    }
     for (auto &value : rows) {
         auto r = value.toMap();
         r["root"] = m_paths.code(r.value("id").toString());
@@ -262,7 +268,23 @@ QString PluginInstallationStore::removeRetained(const QString &key) const
     catalog["retained"] = rows;
     return write(catalog);
 }
-QString PluginInstallationStore::detach(const QVariantMap &record, bool keepData) const
+QString PluginInstallationStore::finishDspRelease(const QString &installation) const
+{
+    QString error;
+    auto catalog = read(&error);
+    if (!error.isEmpty())
+        return error;
+    auto releases = catalog.value("pendingDspReleases").toMap();
+    if (!releases.remove(installation))
+        return {};
+    if (releases.isEmpty())
+        catalog.remove("pendingDspReleases");
+    else
+        catalog["pendingDspReleases"] = releases;
+    return write(catalog);
+}
+QString PluginInstallationStore::detach(const QVariantMap &record, bool keepData,
+                                        std::optional<bool> removeEngines) const
 {
     QString error;
     auto catalog = read(&error);
@@ -281,6 +303,13 @@ QString PluginInstallationStore::detach(const QVariantMap &record, bool keepData
         retained.append(QVariantMap{{"id", record.value("id")},
                                     {"name", record.value("name")},
                                     {"origin", record.value("origin")}});
+    // Persist the decision with the uninstall commit. A failed detach must
+    // never release a provider, and an interrupted release is safe to replay.
+    if (removeEngines) {
+        auto releases = catalog.value("pendingDspReleases").toMap();
+        releases.insert(record.value("installation").toString(), *removeEngines);
+        catalog["pendingDspReleases"] = releases;
+    }
     catalog["installations"] = installed;
     catalog["retained"] = retained;
     return write(catalog);

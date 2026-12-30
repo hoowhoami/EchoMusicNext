@@ -11,6 +11,7 @@
 #include <QUuid>
 #include <QTimer>
 #include <QRegularExpression>
+#include <algorithm>
 #include <utility>
 
 namespace EchoMusic
@@ -148,7 +149,7 @@ void DspProviderStore::prepare(const QString &path, const QString &expectedDiges
     emit prepared(
         {{"path", target}, {"contentHash", digest}, {"fileName", QFileInfo(path).fileName()}});
 }
-void DspProviderStore::commit(const QVariantMap &record)
+void DspProviderStore::commit(QVariantMap record, const QString &installation)
 {
     const auto id = record.value("id").toString(), path = record.value("path").toString();
     if (!m_database.transaction()) {
@@ -156,14 +157,32 @@ void DspProviderStore::commit(const QVariantMap &record)
         return;
     }
     QSqlQuery previous(m_database);
-    previous.prepare("SELECT path FROM dsp_engines WHERE id=?");
+    previous.prepare("SELECT path,record FROM dsp_engines WHERE id=?");
     previous.addBindValue(id);
     if (!previous.exec()) {
         m_database.rollback();
         emit failed(tr("无法读取音效引擎版本"));
         return;
     }
-    const auto old = previous.next() ? previous.value(0).toString() : QString();
+    const bool exists = previous.next();
+    const auto old = exists ? previous.value(0).toString() : QString();
+    // A manual import is independent, including a reimport of the same bytes.
+    // Never let a plugin claim an existing independent or pre-tracking engine.
+    if (!installation.isEmpty()) {
+        QStringList owners;
+        if (exists)
+            owners = QJsonDocument::fromJson(previous.value(1).toByteArray())
+                         .object()
+                         .value("pluginOwners")
+                         .toVariant()
+                         .toStringList();
+        if (!exists || !owners.isEmpty()) {
+            if (!owners.contains(installation))
+                owners.append(installation);
+            record["pluginOwners"] = owners;
+        }
+    }
+    previous.finish();
     QSqlQuery q(m_database);
     q.prepare("INSERT OR REPLACE INTO dsp_engines(id,path,record) VALUES(?,?,?)");
     q.addBindValue(id);
@@ -185,12 +204,8 @@ void DspProviderStore::commit(const QVariantMap &record)
     // own their mappings. Windows removal is retried until the mapping releases.
     publish();
 }
-void DspProviderStore::remove(const QString &id)
+bool DspProviderStore::retire(const QString &id)
 {
-    if (!m_database.transaction()) {
-        emit failed(tr("无法移除音效引擎"));
-        return;
-    }
     QSqlQuery q(m_database);
     q.prepare("INSERT OR IGNORE INTO retired_libraries SELECT path FROM dsp_engines WHERE id=?");
     q.addBindValue(id);
@@ -198,6 +213,55 @@ void DspProviderStore::remove(const QString &id)
     q.prepare("DELETE FROM dsp_engines WHERE id=?");
     q.addBindValue(id);
     ok = q.exec() && ok;
+    return ok;
+}
+void DspProviderStore::releaseInstallation(const QString &installation, bool remove)
+{
+    if (!m_database.transaction()) {
+        emit failed(tr("无法更新音效引擎归属"));
+        return;
+    }
+    QSqlQuery rows(m_database);
+    bool ok = rows.exec("SELECT id,record FROM dsp_engines");
+    QMap<QString, QJsonObject> updates;
+    while (ok && rows.next()) {
+        auto record = QJsonDocument::fromJson(rows.value(1).toByteArray()).object();
+        auto owners = record.value("pluginOwners").toVariant().toStringList();
+        if (!owners.removeAll(installation))
+            continue;
+        if (owners.isEmpty())
+            record.remove("pluginOwners");
+        else
+            record["pluginOwners"] = QJsonArray::fromStringList(owners);
+        updates.insert(rows.value(0).toString(), record);
+    }
+    rows.finish();
+    for (auto it = updates.cbegin(); ok && it != updates.cend(); ++it) {
+        if (remove && !it->contains("pluginOwners")) {
+            ok = retire(it.key());
+            continue;
+        }
+        QSqlQuery update(m_database);
+        update.prepare("UPDATE dsp_engines SET record=? WHERE id=?");
+        update.addBindValue(
+            QString::fromUtf8(QJsonDocument(it.value()).toJson(QJsonDocument::Compact)));
+        update.addBindValue(it.key());
+        ok = update.exec();
+    }
+    if (!ok || !m_database.commit()) {
+        m_database.rollback();
+        emit failed(tr("无法更新音效引擎归属"));
+        return;
+    }
+    publish();
+}
+void DspProviderStore::remove(const QString &id)
+{
+    if (!m_database.transaction()) {
+        emit failed(tr("无法移除音效引擎"));
+        return;
+    }
+    const bool ok = retire(id);
     if (!ok || !m_database.commit()) {
         m_database.rollback();
         emit failed(tr("无法移除音效引擎"));
@@ -275,6 +339,7 @@ DspProviderRegistry::DspProviderRegistry(NativeBridge &native, const QString &di
         endResetModel();
         const auto id = std::exchange(m_importing, {});
         auto finished = std::exchange(m_finished, {});
+        auto released = std::exchange(m_released, {});
         m_permitted = {};
         const auto installed = record(id);
         m_busy = false;
@@ -288,7 +353,9 @@ DspProviderRegistry::DspProviderRegistry(NativeBridge &native, const QString &di
             m_removing.clear();
             emit notice(tr("音效引擎已删除，文件将在引擎释放后完成清理"), true);
         }
-        if (finished)
+        if (released)
+            released({});
+        else if (finished)
             finished(installed, installed.isEmpty() ? tr("未能读取已安装的音效引擎") : QString());
         else if (!id.isEmpty())
             emit imported(id);
@@ -354,8 +421,10 @@ DspProviderRegistry::DspProviderRegistry(NativeBridge &native, const QString &di
                                   .toVariantMap());
                 m_candidate.clear();
                 m_importing = providerId;
-                QMetaObject::invokeMethod(m_store,
-                                          [store = m_store, record] { store->commit(record); });
+                QMetaObject::invokeMethod(
+                    m_store, [store = m_store, record, owner = std::exchange(m_installation, {})] {
+                        store->commit(record, owner);
+                    });
             });
     m_thread.start();
     QMetaObject::invokeMethod(m_store, &DspProviderStore::open);
@@ -409,10 +478,12 @@ void DspProviderRegistry::importFile(const QUrl &url)
     prepareImport(url.toLocalFile(), {});
 }
 bool DspProviderRegistry::installBundled(const QString &path, const QString &digest,
-                                         InstallGuard permitted, InstallResult finished)
+                                         const QString &installation, InstallGuard permitted,
+                                         InstallResult finished)
 {
-    if (m_busy || digest.isEmpty() || !permitted || !finished)
+    if (m_busy || digest.isEmpty() || installation.isEmpty() || !permitted || !finished)
         return false;
+    m_installation = installation;
     m_permitted = std::move(permitted);
     m_finished = std::move(finished);
     prepareImport(path, digest);
@@ -425,6 +496,34 @@ void DspProviderRegistry::prepareImport(const QString &path, const QString &dige
     emit changed();
     QMetaObject::invokeMethod(m_store,
                               [store = m_store, path, digest] { store->prepare(path, digest); });
+}
+bool DspProviderRegistry::hasInstallation(const QString &installation) const
+{
+    return std::any_of(m_rows.cbegin(), m_rows.cend(), [&](const QVariant &row) {
+        return row.toMap().value("pluginOwners").toStringList().contains(installation);
+    });
+}
+QStringList DspProviderRegistry::exclusiveEngines(const QString &installation) const
+{
+    QStringList ids;
+    for (const auto &row : m_rows) {
+        const auto engine = row.toMap();
+        if (engine.value("pluginOwners").toStringList() == QStringList{installation})
+            ids.append(engine.value("id").toString());
+    }
+    return ids;
+}
+void DspProviderRegistry::releaseInstallation(const QString &installation, bool remove,
+                                              ReleaseResult finished)
+{
+    Q_ASSERT(!m_busy && !installation.isEmpty());
+    m_busy = true;
+    m_released = std::move(finished);
+    m_error.clear();
+    emit changed();
+    QMetaObject::invokeMethod(m_store, [store = m_store, installation, remove] {
+        store->releaseInstallation(installation, remove);
+    });
 }
 void DspProviderRegistry::remove(const QString &id)
 {
@@ -442,13 +541,17 @@ void DspProviderRegistry::fail(const QString &message)
         QMetaObject::invokeMethod(m_store, [store = m_store, path] { store->discard(path); });
     m_candidate.clear();
     m_importing.clear();
+    m_installation.clear();
+    auto released = std::exchange(m_released, {});
     auto finished = std::exchange(m_finished, {});
     m_permitted = {};
     m_busy = false;
     m_error = message;
     m_removing.clear();
     emit changed();
-    if (finished)
+    if (released)
+        released(message);
+    else if (finished)
         finished({}, message);
     else if (m_restored)
         emit notice(message, false);

@@ -1,4 +1,5 @@
 #include "PluginRuntime.h"
+#include "PlaybackService.h"
 #include "ThemeStore.h"
 #include "PluginRuntimeHelpers_p.h"
 #include "PluginImportResult_p.h"
@@ -364,7 +365,26 @@ void PluginRuntime::finishMutation(Entry &entry)
     else
         notify();
 }
+QVariantMap PluginRuntime::uninstallEngines(const QString &installation) const
+{
+    const auto *entry = find(installation);
+    if (!entry)
+        return {};
+    const auto *registry = m_host.playback.audioControls()->providers();
+    QStringList names;
+    for (const auto &id : registry->exclusiveEngines(installation)) {
+        const auto name = registry->record(id).value("name").toString().trimmed();
+        names.append(name.isEmpty() ? id : name);
+    }
+    return {{"names", names},
+            {"checked", entry->package.features.contains("audio.dsp.removeOnUninstall")}};
+}
 bool PluginRuntime::uninstall(const QString &installation, bool removeData)
+{
+    return uninstall(installation, removeData,
+                     uninstallEngines(installation).value("checked").toBool());
+}
+bool PluginRuntime::uninstall(const QString &installation, bool removeData, bool removeEngines)
 {
     auto *entry = find(installation);
     if (!entry || !PluginPaths::validId(entry->package.id) || m_closing || m_maintenance ||
@@ -373,6 +393,7 @@ bool PluginRuntime::uninstall(const QString &installation, bool removeData)
         return false;
     entry->mutation = Entry::Removing;
     entry->removeData = removeData;
+    entry->removeEngines = removeEngines;
     entry->applying = false;
     if (entry->context)
         retire(*entry, Disabled);
@@ -395,8 +416,12 @@ void PluginRuntime::removeEntry(Entry &entry)
             const auto result = watcher->result();
             watcher->deleteLater();
             auto error = result.second;
+            auto *registry = m_host.playback.audioControls()->providers();
+            const bool release = registry->busy() || registry->hasInstallation(installation);
+            const bool removeEngines = target->removeEngines;
             if (error.isEmpty())
-                error = PluginInstallationStore(m_root).detach(record, !removeData);
+                error = PluginInstallationStore(m_root).detach(
+                    record, !removeData, release ? std::optional(removeEngines) : std::nullopt);
             if (!error.isEmpty()) {
                 auto *rollback = new QFutureWatcher<QString>(this);
                 connect(rollback, &QFutureWatcherBase::finished, this,
@@ -434,6 +459,8 @@ void PluginRuntime::removeEntry(Entry &entry)
             m_entries.erase(m_entries.begin() + row);
             endRemoveRows();
             emit catalogChanged();
+            if (release)
+                releaseDspEngines(installation, removeEngines);
             m_preferences.remove(SettingsKeys::Plugins::FailuresPrefix + installation);
             auto *cleanup = new QFutureWatcher<QString>(this);
             connect(cleanup, &QFutureWatcherBase::finished, this,
@@ -455,6 +482,47 @@ void PluginRuntime::removeEntry(Entry &entry)
     watcher->setFuture(QtConcurrent::run([root = m_root, id, installation, removeData] {
         return PluginInstallTransaction::remove(root, id, installation, removeData);
     }));
+}
+void PluginRuntime::releaseDspEngines(const QString &installation, bool remove, bool deactivating)
+{
+    // The durable detach has already committed. An engine import or an audio
+    // graph transition can still be finishing, even after the plugin retired.
+    if (m_closing || !PluginInstallationStore::validToken(installation) || find(installation))
+        return;
+    auto *audio = m_host.playback.audioControls();
+    auto *registry = audio->providers();
+    const auto retry = [this, installation, remove, deactivating] {
+        releaseDspEngines(installation, remove, deactivating);
+    };
+    constexpr auto once = Qt::ConnectionType(Qt::QueuedConnection | Qt::SingleShotConnection);
+    // On recovery the saved provider can be queued for activation before the
+    // audio engine is ready. Recheck after initialization has run.
+    if (remove && !m_host.playback.engineReady()) {
+        connect(&m_host.playback, &PlaybackService::engineInitializationChanged, this, retry, once);
+        return;
+    }
+    if (registry->busy() || audio->effectPending()) {
+        connect(audio, &PlaybackAudioControls::changed, this, retry, once);
+        return;
+    }
+    if (remove && registry->exclusiveEngines(installation).contains(audio->providerId())) {
+        if (deactivating) {
+            emit notice(tr("未能停用音效引擎，将在下次启动时重试移除"), true);
+            return;
+        }
+        audio->deactivateProvider();
+        releaseDspEngines(installation, remove, true);
+        return;
+    }
+    registry->releaseInstallation(
+        installation, remove, [self = QPointer<PluginRuntime>(this), installation](QString error) {
+            if (!self)
+                return;
+            if (error.isEmpty())
+                error = PluginInstallationStore(self->m_root).finishDspRelease(installation);
+            if (!error.isEmpty())
+                emit self->notice(error, true);
+        });
 }
 void PluginRuntime::discardSnapshot(const QString &transaction, std::function<void()> complete,
                                     const QString &input)

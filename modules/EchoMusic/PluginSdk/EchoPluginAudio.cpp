@@ -109,7 +109,7 @@ EchoPluginOperation *EchoPluginAudio::installDspEngine(const QString &path, cons
     connect(op, &EchoPluginOperation::completed, op, [revoked] { disconnect(revoked); });
     permissions->authorize(
         m_scope, "dspInstall",
-        tr("只允许可信来源。安装后可在音效面板切换。停用或卸载插件不会移除引擎。\nSHA-256：%1")
+        tr("只允许可信来源。安装后可在音效面板切换。卸载插件时可选择删除独占的引擎。\nSHA-256：%1")
             .arg(digest),
         op,
         [this, library, digest, op] {
@@ -133,7 +133,8 @@ EchoPluginOperation *EchoPluginAudio::installDspEngine(const QString &path, cons
                                             {"version", record.value("version")}});
             };
             if (audio->effectPending() ||
-                !registry->installBundled(library, digest, permitted, complete))
+                !registry->installBundled(library, digest, m_scope.installationId(), permitted,
+                                          complete))
                 op->fail("Busy", "Audio engine change already in progress");
         },
         resource);

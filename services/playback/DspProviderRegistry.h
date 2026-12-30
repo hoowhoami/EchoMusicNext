@@ -43,8 +43,12 @@ public:
     // changing playback. Both callbacks run on the registry thread.
     using InstallGuard = std::function<bool(const QString &providerId)>;
     using InstallResult = std::function<void(const QVariantMap &, const QString &)>;
-    bool installBundled(const QString &path, const QString &digest, InstallGuard permitted,
-                        InstallResult finished);
+    bool installBundled(const QString &path, const QString &digest, const QString &installation,
+                        InstallGuard permitted, InstallResult finished);
+    bool hasInstallation(const QString &installation) const;
+    QStringList exclusiveEngines(const QString &installation) const;
+    using ReleaseResult = std::function<void(const QString &error)>;
+    void releaseInstallation(const QString &installation, bool remove, ReleaseResult finished);
     void remove(const QString &id);
 signals:
     void changed();
@@ -55,6 +59,8 @@ signals:
 private:
     void prepareImport(const QString &path, const QString &digest);
     void fail(const QString &message);
+    QString m_installation;
+    ReleaseResult m_released;
     InstallGuard m_permitted;
     InstallResult m_finished;
     NativeBridge &m_native;
