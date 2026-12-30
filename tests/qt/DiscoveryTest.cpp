@@ -324,6 +324,16 @@ QString previewPresentationError(QQuickItem *root)
                 .arg(roleTitle, expected)
                 .arg(item->property("resourceId").toString() ==
                      model->data(model->index(row), SongCatalogModel::ResourceId).toString());
+        if (item->property("presentationMode").toInt() == 0) {
+            auto *info = findVisual(item, "recommendationSongInfo");
+            auto *title = findVisual(item, "recommendationSongTitle");
+            auto *artist = findVisual(item, "recommendationSongArtist");
+            if (!info || !title || !artist || info->opacity() == 0 ||
+                title->property("text").toString() != expected.simplified() ||
+                artist->property("text").toString() !=
+                    item->property("artistText").toString().simplified())
+                return QString("row %1: song text has not been presented").arg(row);
+        }
     }
     return {};
 }
@@ -5160,6 +5170,7 @@ ApplicationWindow { id:host; required property RouteController router; required 
         QTRY_COMPARE(view->property("count").toInt(), 30);
         QVERIFY(Test::prepareNativeInput(window));
         QVERIFY(Test::settleNativeItem(panel));
+        QTRY_COMPARE(previewPresentationError(view), QString());
         const int columns = panel->property("contentWidth").toReal() >= 652 ? 2 : 1;
         QCOMPARE(panel->property("bodyHeight").toReal(), 6. / columns * 84);
         const auto rowAt = [&](int index) {

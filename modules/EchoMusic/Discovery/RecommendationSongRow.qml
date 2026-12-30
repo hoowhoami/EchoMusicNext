@@ -15,6 +15,15 @@ ItemDelegate {
     required property var entry
     required property SongCatalogActions commands
     property bool resourceActive: true
+    // Standalone rows and subsequent model changes display immediately.
+    enum TextPhase {
+        Pending,
+        Details,
+        Complete
+    }
+    property int textPhase: RecommendationSongRow.Complete
+    readonly property bool detailsReady: textPhase !== RecommendationSongRow.Pending
+    readonly property bool titleReady: textPhase === RecommendationSongRow.Complete
     property bool customPlayback: false
     property bool openOnClick: false
     property bool openPending: false
@@ -85,7 +94,7 @@ ItemDelegate {
             Layout.minimumHeight: Layout.preferredHeight
             Layout.maximumHeight: Layout.preferredHeight
             spacing: songReason.visible ? Math.max(0, (row.artworkSide - row.textHeight) / 2) : 3
-            opacity: row.entry.catalogPlayable === false ? .45 : 1
+            opacity: !row.titleReady ? 0 : row.entry.catalogPlayable === false ? .45 : 1
             EchoTextTagRow {
                 id: songTitle
                 objectName: "recommendationSongTitle"
@@ -94,7 +103,9 @@ ItemDelegate {
                 Layout.maximumHeight: Layout.preferredHeight
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: String(row.entry.title || "").replace(/\s+/g, " ").trim()
+                // Reserve the same line box before there is any ink.
+                fillTextWidth: !row.titleReady
+                text: row.titleReady ? String(row.entry.title || "").replace(/\s+/g, " ").trim() : ""
                 font: Theme.font(13, Theme.semiboldWeight)
                 color: row.current ? Theme.accentText : Theme.text
                 spacing: 4
@@ -126,7 +137,8 @@ ItemDelegate {
                 Layout.maximumHeight: Layout.preferredHeight
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
-                text: String(row.entry.artistText || "").replace(/\s+/g, " ").trim()
+                fillTextWidth: !row.detailsReady
+                text: !row.detailsReady ? "" : String(row.entry.artistText || "").replace(/\s+/g, " ").trim()
                 font: Theme.font(12, Theme.regularWeight)
                 color: Theme.secondaryText
             }
@@ -139,7 +151,8 @@ ItemDelegate {
                 Layout.fillWidth: true
                 Layout.minimumWidth: 0
                 visible: row.reason.length > 0
-                text: row.curator.name ? String(row.curator.name).replace(/\s+/g, " ").trim() + qsTr(" 推荐 · ") + row.reason : row.reason
+                fillTextWidth: !row.detailsReady
+                text: !row.detailsReady ? "" : row.curator.name ? String(row.curator.name).replace(/\s+/g, " ").trim() + qsTr(" 推荐 · ") + row.reason : row.reason
                 font: Theme.font(10, Theme.regularWeight)
                 color: Theme.secondaryText
             }

@@ -324,6 +324,9 @@ Item {
         required property var recommendation
         required property bool presentationReady
         property int presentationMode: 0
+        property int textPhase: RecommendationSongRow.Complete
+        signal rowLoaded
+        readonly property bool incubating: presentation.status === Loader.Loading
         property bool pooled: false
         readonly property SongCatalogModel collection: panel.card.previewCollection
         property SongCatalogModel presentationCollection: null
@@ -357,8 +360,11 @@ Item {
         ListView.onPooled: pooled = true
         ListView.onReused: pooled = false
         Loader {
+            id: presentation
             anchors.fill: parent
             anchors.bottomMargin: preview.presentationMode === 0 ? 2 : 0
+            visible: preview.presentationMode !== 0 || status === Loader.Ready
+            onLoaded: preview.rowLoaded()
             // Native view reuse keeps a bounded presentation tree. Pooling
             // retires its images/motion via resourceActive instead of tearing
             // down and rebuilding the same controls during each slide.
@@ -369,6 +375,7 @@ Item {
         Component {
             id: songRow
             RecommendationSongRow {
+                textPhase: preview.textPhase
                 openOnClick: panel.card.key === "3107"
                 onOpenRequested: panel.openDetail()
                 customPlayback: panel.card.key === "3107"
@@ -401,6 +408,26 @@ Item {
         Item {
             GridView {
                 id: previews
+                // Each asynchronous row can otherwise grow both glyph caches
+                // independently. Batch regular text, then reveal it with the
+                // semibold titles on the next frame. Covers load independently.
+                property int textPhase: RecommendationSongRow.Pending
+                FrameAnimation {
+                    id: textFrame
+                    onTriggered: {
+                        if (previews.textPhase === RecommendationSongRow.Pending) {
+                            for (let i = 0; i < panel.previewSongs; ++i) {
+                                const row = previews.itemAtIndex(i) as SongPreview;
+                                if (row && row.incubating)
+                                    return;
+                            }
+                            previews.textPhase = RecommendationSongRow.Details;
+                            return;
+                        }
+                        stop();
+                        previews.textPhase = RecommendationSongRow.Complete;
+                    }
+                }
                 objectName: panel.style ? "styleRecommendationPreview" : "recommendationPreview"
                 anchors.left: parent.left
                 anchors.right: parent.right
@@ -422,6 +449,9 @@ Item {
                 delegate: SongPreview {
                     width: previews.cellWidth - 12
                     height: 84
+                    textPhase: previews.textPhase
+                    onRowLoaded: if (textPhase === RecommendationSongRow.Pending && !textFrame.running)
+                        textFrame.start()
                 }
             }
             Loader {
