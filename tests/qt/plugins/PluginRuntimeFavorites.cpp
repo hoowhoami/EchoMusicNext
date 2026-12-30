@@ -154,6 +154,12 @@ void PluginRuntimeTest::currentMediaReadAuthorizationLimitsAndCancellation()
     op = keep(scope->player()->readMedia());
     scope->beginRetire();
     QTRY_COMPARE(op->state(), EchoPluginOperation::Canceled);
+    // A retired scope returns an already completed operation from authorize().
+    op = keep(scope->player()->readMedia());
+    QCOMPARE(op->state(), EchoPluginOperation::Failed);
+    QCOMPARE(op->errorCode(), "ScopeClosed");
+    QVERIFY(!disconnect(&host.playback, &PlaybackService::changed, op, nullptr));
+    QVERIFY(!disconnect(store, &PluginPermissionStore::revoked, op, nullptr));
 }
 void PluginRuntimeTest::favoriteProviderPageAndPlayerbarStaySynchronized()
 {

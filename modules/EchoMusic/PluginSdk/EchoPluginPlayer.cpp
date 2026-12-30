@@ -465,6 +465,9 @@ EchoPluginOperation *EchoPluginPlayer::readMedia(const QVariantMap &options)
             }
             m_scope.net()->readMedia(operation, source, limit, timeout, metadata);
         });
+    // Authorization can finish synchronously, before we can observe completed().
+    if (op->finished())
+        return op;
     const auto changed =
         connect(&m_host, &PlaybackService::changed, op, [this, op, source, expectedRevision] {
             if (!op->finished() && (expectedRevision != revision() ||

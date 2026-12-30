@@ -646,11 +646,25 @@ void PluginRuntimeTest::temporaryAppearancePriorityLiveBaseAndRevocation()
     QVERIFY(host.theme.temporaryAppearance().isEmpty());
     disconnect(retire);
 }
+void PluginRuntimeTest::pluginUninstallRevokesRetainedAppearanceLease_data()
+{
+    QTest::addColumn<bool>("withSecondPlugin");
+    QTest::newRow("single") << false;
+    QTest::newRow("same-id-in-another-plugin") << true;
+}
 void PluginRuntimeTest::pluginUninstallRevokesRetainedAppearanceLease()
 {
+    QFETCH(bool, withSecondPlugin);
     Host host;
     approve(host);
     Calls calls{host};
+    QPointer<EchoPluginRegistration> other;
+    if (withSecondPlugin) {
+        auto *second = installPresentationServices(host, "uninstall-b");
+        QVERIFY(second);
+        other = calls.lease(second->appearance()->setOverride("retained", visuals(.8), 1));
+        QVERIFY(other);
+    }
     auto *scope = installPresentationServices(host, "uninstall-a");
     QVERIFY(scope);
     const auto installation = scope->installationId();
@@ -658,15 +672,24 @@ void PluginRuntimeTest::pluginUninstallRevokesRetainedAppearanceLease()
     QVERIFY(lease);
     host.engine.globalObject().setProperty("retainedAppearanceLease",
                                            host.engine.newQObject(lease));
-    QCOMPARE(host.theme.temporaryAppearance().size(), 1);
+    QCOMPARE(host.theme.temporaryAppearance().size(), withSecondPlugin ? 2 : 1);
+    QVERIFY(qAbs(host.theme.main().alphaF() - .4) < .01);
     QTRY_VERIFY(!host.runtime.loading());
     QSignalSpy finished(&host.runtime, &PluginRuntime::managementFinished);
     QVERIFY(host.runtime.uninstall(installation, false));
     QTRY_VERIFY(!host.runtime.loading());
     QTRY_COMPARE(finished.count(), 1);
     QVERIFY(finished[0][1].toBool());
-    QCOMPARE(host.runtime.rowCount(), 0);
+    QCOMPARE(host.runtime.rowCount(), withSecondPlugin ? 1 : 0);
     QVERIFY(!lease->active());
+    if (withSecondPlugin) {
+        QVERIFY(other && other->active());
+        const auto remaining = host.theme.temporaryAppearance();
+        QCOMPARE(remaining.size(), 1);
+        QCOMPARE(remaining.first().toMap().value("pluginId").toString(), "uninstall-b");
+        QVERIFY(qAbs(host.theme.main().alphaF() - .8) < .01);
+        other->dispose();
+    }
     QVERIFY(host.theme.temporaryAppearance().isEmpty());
 }
 void PluginRuntimeTest::applicationIconsPriorityNativeOwnersAndCancellation()

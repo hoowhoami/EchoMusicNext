@@ -225,10 +225,11 @@ EchoPluginOperation *EchoPluginLyrics::write(const QString &revision, const QVar
         delete job->data();
         *job = nullptr;
     });
-    connect(&host, &PlaybackService::changed, op, [op, &host, revision] {
+    const auto changed = connect(&host, &PlaybackService::changed, op, [op, &host, revision] {
         if (!op->finished() && revision != QString::number(host.sourceRevision()))
             op->cancel();
     });
+    connect(op, &EchoPluginOperation::completed, op, [changed] { QObject::disconnect(changed); });
     *job = controller->extensions()->parse(
         document, op,
         [this, op, revision, generation, epoch, document](QJsonObject lyrics, QString error) {

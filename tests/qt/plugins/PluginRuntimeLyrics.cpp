@@ -341,6 +341,8 @@ void PluginRuntimeTest::lyricWritesLayersCancellationAndRetirement()
     auto revision = one->player()->revision();
     auto *op = keep(one->lyrics()->write(revision, lyricDocument("One")));
     QTRY_COMPARE(op->state(), EchoPluginOperation::Succeeded);
+    // A retained result must have no playback listener left to disconnect.
+    QVERIFY(!disconnect(&host.playback, &PlaybackService::changed, op, nullptr));
     QTRY_COMPARE(firstLine(host.playback.lyrics()), "One");
     QTRY_VERIFY(host.engine.globalObject().property("lyricSnapshotCount").toInt() > 1);
     watch->dispose();
@@ -353,6 +355,7 @@ void PluginRuntimeTest::lyricWritesLayersCancellationAndRetirement()
     op = keep(two->lyrics()->write(revision, {{"format", "yrc"}, {"content", "invalid"}}));
     QTRY_COMPARE(op->state(), EchoPluginOperation::Failed);
     QCOMPARE(op->errorCode(), "InvalidLyrics");
+    QVERIFY(!disconnect(&host.playback, &PlaybackService::changed, op, nullptr));
     QCOMPARE(firstLine(host.playback.lyrics()), "Two");
     op = keep(two->lyrics()->clear(revision));
     QTRY_COMPARE(op->state(), EchoPluginOperation::Succeeded);
@@ -372,6 +375,7 @@ void PluginRuntimeTest::lyricWritesLayersCancellationAndRetirement()
     const auto next = localLyricsTrack(host, "two");
     host.playback.playTracks({next}, 0, "Lyrics", "queue:manual");
     QTRY_COMPARE(op->state(), EchoPluginOperation::Canceled);
+    QVERIFY(!disconnect(&host.playback, &PlaybackService::changed, op, nullptr));
     op = keep(base->lyrics()->write(revision, lyricDocument("Stale")));
     QCOMPARE(op->errorCode(), "StaleTrack");
     host.playback.ensureLyrics();
